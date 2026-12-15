@@ -1130,22 +1130,27 @@ func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (P
 		if err != nil {
 			return ProjectIdentity{}, fmt.Errorf("multi-project operations require project: %w", err)
 		}
-		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
+		projects, err := h.linkedCreateProjects(ctx, id)
 		if err != nil {
 			return ProjectIdentity{}, err
 		}
 		if i := slices.IndexFunc(projects, func(p ProjectIdentity) bool { return p.ID == id }); i >= 0 {
-			return projects[i], h.linkCreateProject(ctx)
+			return projects[i], nil
 		}
 	}
 	return h.createTarget(ctx, selector)
 }
 
-func (h toolHandlers) linkCreateProject(ctx context.Context) error {
-	if h.options.LinkCreateProject == nil {
-		return nil
+// linkedCreateProjects records the repository link for a project the startup
+// scope accepted, then lists the scope. Linking comes first so the link does
+// not depend on names that can change after the listing.
+func (h toolHandlers) linkedCreateProjects(ctx context.Context, id int64) ([]ProjectIdentity, error) {
+	if h.options.LinkCreateProject != nil && h.options.Scope.accepts(id) {
+		if err := h.options.LinkCreateProject(ctx, id); err != nil {
+			return nil, err
+		}
 	}
-	return h.options.LinkCreateProject(ctx)
+	return h.options.Scope.Projects(ctx, h.options.Client, false)
 }
 
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

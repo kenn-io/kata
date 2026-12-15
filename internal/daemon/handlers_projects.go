@@ -869,7 +869,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	if err := config.ValidateProjectName(name); err != nil {
 		return nil, api.NewError(400, "validation", err.Error(), "", nil)
 	}
-	project, err := store.ProjectByName(ctx, name)
+	project, err := aliasTargetProject(ctx, store, in.ProjectID, name)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name), map[string]any{"project": name})
 	}
@@ -897,6 +897,19 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 		Project: dbProjectToOut(project),
 		Alias:   attached,
 	}, nil
+}
+
+// aliasTargetProject picks the live project a first-seen alias attaches to. A
+// caller that already chose one passes its ID, because a name can be reused.
+func aliasTargetProject(ctx context.Context, store db.Storage, id int64, name string) (db.Project, error) {
+	if id == 0 {
+		return store.ProjectByName(ctx, name)
+	}
+	project, err := store.ProjectByID(ctx, id)
+	if err == nil && project.DeletedAt != nil {
+		return db.Project{}, db.ErrNotFound
+	}
+	return project, err
 }
 
 // boundProjectName is the name of the live project identity is attached to,

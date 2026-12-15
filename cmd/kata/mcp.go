@@ -389,7 +389,7 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 // mcpCreateProjectHooks returns how a local stdio server finds the linked
 // project for a create, and how it records the repository link once the scope
 // has accepted that project. Both are nil when there is no local repository.
-func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonAPI) (func(context.Context) (int64, error), func(context.Context) error) {
+func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonAPI) (func(context.Context) (int64, error), func(context.Context, int64) error) {
 	start, err := resolveStartPath("")
 	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
 		return nil, nil
@@ -397,15 +397,15 @@ func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonA
 	resolve := func(ctx context.Context) (int64, error) {
 		return resolveScopedCreateProjectID(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
 	}
-	link := func(ctx context.Context) error {
-		return linkCreateProjectAlias(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
+	link := func(ctx context.Context, id int64) error {
+		return linkCreateProjectAlias(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, id)
 	}
 	return resolve, link
 }
 
 // linkCreateProjectAlias attaches an unknown repository alias to the
-// .kata.toml project, so a later rename keeps it. It never rewrites .kata.toml.
-func linkCreateProjectAlias(a daemonAPI, start string) error {
+// accepted project, so a later rename keeps it. It never rewrites .kata.toml.
+func linkCreateProjectAlias(a daemonAPI, start string, id int64) error {
 	body, _, err := buildResolveRequest(a.ctx, start)
 	if err != nil {
 		return err
@@ -417,7 +417,7 @@ func linkCreateProjectAlias(a daemonAPI, start string) error {
 	}
 	identity, _ := alias["identity"].(string)
 	kind, _ := alias["kind"].(string)
-	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
+	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind, ProjectID: &id}})
 	return err
 }
 

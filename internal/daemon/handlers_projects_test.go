@@ -355,6 +355,27 @@ func TestResolve_ByAliasInput_PathFree(t *testing.T) {
 	assert.Contains(t, string(bs), `"name":"kata"`)
 }
 
+// A caller that already chose a project keeps it even when the name it sends
+// now belongs to another project.
+func TestResolve_AliasAttachesToChosenProjectID(t *testing.T) {
+	ts := newTestServer(t)
+	var chosen struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}
+	_, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"name": "api", "actor": "user-a"})
+	require.NoError(t, json.Unmarshal(bs, &chosen))
+	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"name": "other", "actor": "user-a"})
+
+	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+		"name":  "other",
+		"alias": map[string]any{"identity": "github.com/example/repo", "kind": "git", "project_id": chosen.Project.ID},
+	})
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	assert.Contains(t, string(bs), `"name":"api"`)
+}
+
 // TestResolve_ByAliasInput_NotRegistered returns 404 when neither
 // the alias nor a name match. The daemon must not derive a project
 // name from the alias and create-by-convention — resolve is strict.

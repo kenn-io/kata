@@ -113,6 +113,10 @@ components:
         kind:
           description: "\"git\" or \"local\""
           type: string
+        project_id:
+          description: "resolve only: attach a first-seen alias to this project, whichever project holds name"
+          format: int64
+          type: integer
       required:
         - identity
         - kind

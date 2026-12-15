@@ -75,7 +75,7 @@ type Options struct {
 	ResolveCreateProject func(context.Context) (int64, error)
 	// LinkCreateProject records the repository link after the scope accepts
 	// the resolved project.
-	LinkCreateProject func(context.Context) error
+	LinkCreateProject func(context.Context, int64) error
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup lists kata_close and kata_projects at startup, plus
@@ -193,8 +193,7 @@ func hasLinkedCreateProject(ctx context.Context, options Options) bool {
 		return false
 	}
 	id, err := options.ResolveCreateProject(ctx)
-	return err == nil && (options.Scope.mode == ScopeAll ||
-		slices.ContainsFunc(options.Scope.projects, func(p ProjectIdentity) bool { return p.ID == id }))
+	return err == nil && options.Scope.accepts(id)
 }
 
 func projectSchemaMiddleware(options Options) sdkmcp.Middleware {

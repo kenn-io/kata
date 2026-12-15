@@ -161,6 +161,9 @@ type AliasInput struct {
 
 	// Kind "git" or "local"
 	Kind string `json:"kind" validate:"required"`
+
+	// ProjectID resolve only: attach a first-seen alias to this project, whichever project holds name
+	ProjectID *int64 `json:"project_id,omitempty"`
 }
 
 func (a AliasInput) Validate() error {
