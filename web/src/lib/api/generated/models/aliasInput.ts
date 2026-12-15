@@ -7,6 +7,4 @@ export interface AliasInput {
   identity: string
   /** "git" or "local" */
   kind: string
-  /** resolve only: attach a first-seen alias to this project, whichever project holds name */
-  project_id?: number
 }

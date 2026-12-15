@@ -1600,10 +1600,6 @@ func resolveFederationProject(
 }
 
 func resolveFederationProjectByName(a daemonAPI, name string) (projectRef, error) {
-	return resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name})
-}
-
-func resolveProjectByBody(a daemonAPI, body *generated.ResolveProjectBody) (projectRef, error) {
 	var resp struct {
 		Project struct {
 			ID   int64  `json:"id"`
@@ -1614,7 +1610,7 @@ func resolveProjectByBody(a daemonAPI, body *generated.ResolveProjectBody) (proj
 	if err != nil {
 		return projectRef{}, err
 	}
-	callResp, callErr := apiClient.ResolveProjectWithResponse(a.ctx, &generated.ResolveProjectRequestOptions{Body: body})
+	callResp, callErr := apiClient.ResolveProjectWithResponse(a.ctx, &generated.ResolveProjectRequestOptions{Body: &generated.ResolveProjectBody{Name: &name}})
 	if callResp == nil {
 		return projectRef{}, externalCLITransportError(callResp, callErr)
 	}

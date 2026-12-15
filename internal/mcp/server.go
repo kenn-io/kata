@@ -73,9 +73,6 @@ type Options struct {
 
 	// ResolveCreateProject resolves the local repository for issue creation.
 	ResolveCreateProject func(context.Context) (int64, error)
-	// LinkCreateProject records the repository link after the scope accepts
-	// the resolved project.
-	LinkCreateProject func(context.Context, int64) error
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup lists kata_close and kata_projects at startup, plus

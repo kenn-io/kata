@@ -1130,7 +1130,7 @@ func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (P
 		if err != nil {
 			return ProjectIdentity{}, fmt.Errorf("multi-project operations require project: %w", err)
 		}
-		projects, err := h.linkedCreateProjects(ctx, id)
+		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 		if err != nil {
 			return ProjectIdentity{}, err
 		}
@@ -1139,18 +1139,6 @@ func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (P
 		}
 	}
 	return h.createTarget(ctx, selector)
-}
-
-// linkedCreateProjects records the repository link for a project the startup
-// scope accepted, then lists the scope. Linking comes first so the link does
-// not depend on names that can change after the listing.
-func (h toolHandlers) linkedCreateProjects(ctx context.Context, id int64) ([]ProjectIdentity, error) {
-	if h.options.LinkCreateProject != nil && h.options.Scope.accepts(id) {
-		if err := h.options.LinkCreateProject(ctx, id); err != nil {
-			return nil, err
-		}
-	}
-	return h.options.Scope.Projects(ctx, h.options.Client, false)
 }
 
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

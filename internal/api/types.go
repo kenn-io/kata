@@ -378,9 +378,8 @@ type ResolveProjectResponse struct {
 // stat'ing the client's workspace. Mirrors config.AliasInfo on the
 // wire.
 type AliasInput struct {
-	Identity  string `json:"identity" doc:"alias identity (normalized git remote or local://<abs>)"`
-	Kind      string `json:"kind" doc:"\"git\" or \"local\""`
-	ProjectID int64  `json:"project_id,omitempty" doc:"resolve only: attach a first-seen alias to this project, whichever project holds name"`
+	Identity string `json:"identity" doc:"alias identity (normalized git remote or local://<abs>)"`
+	Kind     string `json:"kind" doc:"\"git\" or \"local\""`
 }
 
 // InitProjectRequest is POST /api/v1/projects (used by `kata init`).

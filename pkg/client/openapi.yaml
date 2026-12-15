@@ -113,10 +113,6 @@ components:
         kind:
           description: "\"git\" or \"local\""
           type: string
-        project_id:
-          description: "resolve only: attach a first-seen alias to this project, whichever project holds name"
-          format: int64
-          type: integer
       required:
         - identity
         - kind
@@ -9693,7 +9689,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.132.0
+  version: 0.131.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

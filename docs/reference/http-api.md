@@ -452,7 +452,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.132.0` | `POST /api/v1/projects/resolve` accepts `alias.project_id` and attaches a first-seen alias to that project, even when `name` now belongs to another. Older daemons reject the unknown field, so MCP records no repository link through them, and refuses an omitted-`project` create that would leave the repository alias unrecorded. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |

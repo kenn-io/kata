@@ -33,7 +33,6 @@ const (
 	apiVersionEffectiveCloseEventUID    = "0.40.0"
 	apiVersionFileEvidence              = "0.127.0"
 	apiVersionInitNameFromRemote        = "0.129.0"
-	apiVersionAliasProjectID            = "0.132.0"
 	apiVersionCommentLinks              = "0.28.0"
 	apiVersionNotifyGuards              = "0.78.0"
 	apiVersionNotifyFollowUp            = "0.120.0"

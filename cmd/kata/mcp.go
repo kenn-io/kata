@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -147,7 +148,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
-			resolveCreate, linkCreate := mcpCreateProjectHooks(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
+			resolveCreate := mcpCreateProjectHook(scope, projects, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -173,7 +174,6 @@ func newMCPServeCmd() *cobra.Command {
 					EnableTokenAdmin:  enableTokenAdmin,
 
 					ResolveCreateProject: resolveCreate,
-					LinkCreateProject:    linkCreate,
 				})
 			}
 			server, err := newServer(true)
@@ -386,106 +386,26 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 	return io.NopCloser(reader)
 }
 
-// mcpCreateProjectHooks returns how a local stdio server finds the linked
-// project for a create, and how it records the repository link once the scope
-// has accepted that project. Both are nil when there is no local repository.
-func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonAPI) (func(context.Context) (int64, error), func(context.Context, int64) error) {
+// mcpCreateProjectHook resolves the startup workspace for local stdio creates.
+func mcpCreateProjectHook(scope *mcpserver.Scope, projects []string, httpAddress string, a daemonAPI) func(context.Context) (int64, error) {
 	start, err := resolveStartPath("")
 	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
-		return nil, nil
-	}
-	resolve := func(ctx context.Context) (int64, error) {
-		return resolveScopedCreateProjectID(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
-	}
-	link := func(ctx context.Context, id int64) error {
-		return linkAcceptedCreateProject(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, id)
-	}
-	return resolve, link
-}
-
-// linkAcceptedCreateProject records no link through a daemon too old to take
-// a project ID, because it would pick the project by name. It fails if that
-// would leave the workspace's repository alias unrecorded.
-func linkAcceptedCreateProject(a daemonAPI, start string, id int64) error {
-	err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionAliasProjectID, "linking a repository")
-	if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
-		return requireRecordedAlias(a, start, id, tooOld)
-	}
-	if err != nil {
-		return err
-	}
-	return linkCreateProjectAlias(a, start, id)
-}
-
-// requireRecordedAlias returns tooOld unless the create loses no repository
-// identity: there is no alias, or it already points at the accepted project.
-func requireRecordedAlias(a daemonAPI, start string, id int64, tooOld *cliError) error {
-	_, alias, err := createRepositoryAlias(a.ctx, start)
-	if err != nil || alias == nil {
-		return err
-	}
-	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: alias})
-	if err == nil && linked.ID == id {
 		return nil
 	}
-	tooOld.Message += ", or pass project"
-	return tooOld
-}
-
-// createRepositoryAlias returns the workspace's project name and repository
-// alias. The alias is nil unless the workspace has both.
-func createRepositoryAlias(ctx context.Context, start string) (string, *generated.AliasInput, error) {
-	body, _, err := buildResolveRequest(ctx, start)
-	if err != nil {
-		return "", nil, err
+	return func(ctx context.Context) (int64, error) {
+		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
+		if scope.Mode() == mcpserver.ScopeAllowlist {
+			body, _, err := buildResolveRequest(ctx, start)
+			if err != nil {
+				return 0, err
+			}
+			if name, _ := body["name"].(string); name != "" && !slices.ContainsFunc(projects, func(project string) bool { return strings.TrimSpace(project) == name }) {
+				return 0, errors.New("workspace project is outside the allowed projects")
+			}
+		}
+		id, _, err := resolveProjectIDAndNameWithClient(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
+		return id, err
 	}
-	name, _ := body["name"].(string)
-	alias, _ := body["alias"].(map[string]any)
-	if name == "" || alias == nil {
-		return name, nil, nil
-	}
-	identity, _ := alias["identity"].(string)
-	kind, _ := alias["kind"].(string)
-	return name, &generated.AliasInput{Identity: identity, Kind: kind}, nil
-}
-
-// linkCreateProjectAlias attaches an unknown repository alias to the
-// accepted project, so a later rename keeps it. It never rewrites .kata.toml.
-func linkCreateProjectAlias(a daemonAPI, start string, id int64) error {
-	name, alias, err := createRepositoryAlias(a.ctx, start)
-	if err != nil || alias == nil {
-		return err
-	}
-	alias.ProjectID = &id
-	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: alias})
-	return err
-}
-
-// resolveScopedCreateProjectID resolves an existing alias or project without
-// attaching an unknown alias before the create's scope check.
-func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
-	name, alias, err := createRepositoryAlias(a.ctx, start)
-	if err != nil {
-		return 0, err
-	}
-	if alias == nil {
-		return resolveCreateProjectID(a, start)
-	}
-	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: alias})
-	var cliErr *cliError
-	if err != nil && (!errors.As(err, &cliErr) || (cliErr.HTTPStatus != http.StatusNotFound && (cliErr.HTTPStatus != http.StatusBadRequest || cliErr.Code != "validation" || !strings.HasPrefix(cliErr.Message, "every project name derived from ")))) {
-		return 0, err
-	}
-	if err == nil {
-		return linked.ID, nil
-	}
-	named, err := resolveFederationProjectByName(a, name)
-	return named.ID, err
-}
-
-func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {
-	id, _, err := resolveProjectIDAndNameWithClient(a, start)
-	return id, err
 }
 
 // resolveMCPRuntime lets an embedding client pin the daemon it has already
