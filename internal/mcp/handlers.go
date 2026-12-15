@@ -864,11 +864,17 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 }
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
+	keyed := input.IdempotencyKey != ""
 	var session transcript.Transcript
 	if input.Transcript != nil {
 		session = transcript.Transcript{Agent: input.Transcript.Agent, SessionID: input.Transcript.SessionID}
 		if err := session.Validate(); err != nil {
 			return nil, MutationOutput{}, err
+		}
+		// HTTP strips header whitespace. A blank key cannot protect a
+		// session sent solely to identify a retry in an opted-out project.
+		if keyed && strings.TrimSpace(input.IdempotencyKey) == "" {
+			return nil, MutationOutput{}, errors.New("idempotency_key must not be blank")
 		}
 	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
@@ -892,11 +898,11 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	var headers *generated.CloseIssueHeaders
 	var retryProtocol *generated.CloseActionRequestBodyRetryProtocol
-	if input.IdempotencyKey != "" || input.Revision != nil {
+	if keyed || input.Revision != nil {
 		headers = &generated.CloseIssueHeaders{}
 		protocol := generated.CloseV1
 		retryProtocol = &protocol
-		if input.IdempotencyKey != "" {
+		if keyed {
 			headers.IdempotencyKey = &input.IdempotencyKey
 		}
 		if input.Revision != nil {
@@ -915,8 +921,8 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		DryRun:        optionalTrue(input.DryRun),
 		RetryProtocol: retryProtocol,
 	}
-	if input.Transcript != nil && h.options.CloseTranscript.AnyEnabled() {
-		if err := h.attachCloseTranscript(ctx, body, project, ref, session, input.IdempotencyKey != ""); err != nil {
+	if input.Transcript != nil && client.CloseTranscriptEligible(body) && h.options.CloseTranscript.AnyEnabled() {
+		if err := h.attachCloseTranscript(ctx, body, project, ref, session, keyed); err != nil {
 			return nil, MutationOutput{}, err
 		}
 	}

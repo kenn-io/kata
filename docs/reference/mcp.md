@@ -463,10 +463,12 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
 
-To link a close to the calling session, pass an optional `transcript` argument
-to `kata_close`, for example `{"agent":"pi","session_id":"session-1"}`.
-`claude` and `codex` require a UUID. Invalid sessions and caller-supplied URLs
-are rejected before the close. Only the
+To link a close to the calling session, include at least one evidence item
+and pass `transcript` to `kata_close`, for example
+`{"agent":"pi","session_id":"session-1"}`. A `wontfix` close with
+`evidence: []` skips attachment. `claude` and `codex` require a UUID.
+When you supply `transcript`, the tool rejects invalid sessions, caller-supplied
+URLs and whitespace-only idempotency keys before contacting the daemon. Only the
 [closing-session settings](configuration.md#closing-session-transcripts)
 read by `kata mcp serve` can enable recording or supply an AgentsView base URL.
 MCP never infers a session. Keep the same agent and session ID on keyed retries.

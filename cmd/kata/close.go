@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
+	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -353,7 +354,7 @@ func runActionWithHeaders(
 		if err := json.Unmarshal(encoded, &payload); err != nil {
 			return err
 		}
-		if len(payload.Evidence) > 0 {
+		if internalclient.CloseTranscriptEligible(&payload) {
 			keyed := headers["Idempotency-Key"] != ""
 			candidate := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, keyed)
 			if err := attachCloseTranscript(ctx, cmd, client, baseURL, &payload, candidate, keyed); err != nil {

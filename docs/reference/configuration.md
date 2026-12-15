@@ -25,7 +25,9 @@ configuration check and `kata daemon start` validate the full configuration.
 
 To help readers find the chat that completed an issue, enable transcript
 attachment in `<KATA_HOME>/config.toml` on the machine running `kata close`
-or `kata mcp serve`.
+or `kata mcp serve`. Both clients attach a session only when the close
+includes at least one evidence item. A `wontfix` close with no evidence
+omits the session even on a keyed retry.
 
 ```toml
 [close.transcript]
@@ -42,14 +44,15 @@ old reference points to an issue that moved. When a project has no entry, Kata
 uses the global settings. When an entry is present, it inherits `enabled` if
 you omit it and uses its own `agentsview_url`. If the URL is empty, omitted, or
 invalid, Kata records only the session identifier. To omit a project's
-transcript, set its `enabled` key to `false`. For keyed retries, the client
-still sends the candidate session identifier to the daemon, and an opted-out
-close stores only its fingerprint. If the transcript lookup cannot determine
-the current project, Kata omits the session unless a process override of
-`true` or `auto` enables recording the identifier alone. `kata close` also
-warns on stderr when this lookup fails. If the issue moves between selection
-and close, the close returns an `issue_moved` conflict. Resolve the issue and
-retry with the same key.
+transcript, set its `enabled` key to `false`. For keyed closes with evidence,
+the client still sends the candidate session identifier to the daemon for
+retry matching. An opted-out close stores only its fingerprint.
+
+If the transcript lookup cannot determine the current project, Kata omits
+the session unless a process override of `true` or `auto` enables recording
+the identifier alone. `kata close` also warns on stderr when this lookup
+fails. If the issue moves between selection and close, the close returns an
+`issue_moved` conflict. Resolve the issue and retry with the same key.
 
 Claude Code and Codex transcripts need HTTP API `0.26.0` or newer, while other
 agents need HTTP API `0.34.0` or newer. Project targets need HTTP API `0.52.0`

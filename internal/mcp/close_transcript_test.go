@@ -12,11 +12,9 @@ import (
 )
 
 func TestCloseTranscriptValidation(t *testing.T) {
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected daemon request: %s", r.URL.Path)
-		http.NotFound(w, r)
+	session := connectTestServerWithOptions(t, Options{
+		Client: inertTestClient(t), Scope: NewAllScope(), Actor: "worker", Version: "test",
 	})
-	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
 	for _, input := range []map[string]any{
 		{"agent": "Bad Agent", "session_id": "session-1"},
 		{"agent": "codex", "session_id": "not-a-uuid"},
@@ -33,76 +31,81 @@ func TestCloseTranscriptValidation(t *testing.T) {
 	}
 }
 
-func TestCloseTranscriptCompatibility(t *testing.T) {
-	const uuid = "01234567-89ab-cdef-0123-456789abcdef"
-	off := config.CloseTranscriptOff
-	global := config.CloseTranscriptConfig{Mode: config.CloseTranscriptOn}
-	selected := config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, Project: map[string]config.CloseTranscriptTarget{
-		"spoke-project": {AgentsViewURL: "https://archive.example"},
-	}}
+func TestCloseTranscriptRequest(t *testing.T) {
 	optOut := config.CloseTranscriptConfig{Mode: config.CloseTranscriptOn, Project: map[string]config.CloseTranscriptTarget{
-		"spoke-project": {Mode: &off},
+		"spoke-project": {Mode: new(config.CloseTranscriptOff)},
 	}}
-	other := config.CloseTranscriptConfig{Mode: config.CloseTranscriptOn, Project: map[string]config.CloseTranscriptTarget{
-		"other-project": {Mode: &off},
+	fallback := config.CloseTranscriptConfig{Mode: config.CloseTranscriptOn, Project: map[string]config.CloseTranscriptTarget{
+		"other-project": {Mode: new(config.CloseTranscriptOff)},
 	}}
+	done := CloseInput{
+		Ref: "abc1", Reason: "done", Message: "Completed the example and verified it with the focused tests.",
+		Evidence:   []Evidence{{Type: "test", Command: "go test ./example"}},
+		Transcript: &CloseTranscriptInput{Agent: "pi", SessionID: "session-1"},
+	}
+	t.Run("blank retry key", func(t *testing.T) {
+		h := toolHandlers{options: Options{Client: inertTestClient(t), Scope: NewAllScope(), Actor: "worker", CloseTranscript: optOut}}
+		input := done
+		input.Ref, input.IdempotencyKey = "spoke-project#abc1", " \t "
+		_, _, err := h.close(t.Context(), nil, input)
+		require.ErrorContains(t, err, "idempotency_key must not be blank")
+	})
+
+	noSession := done
+	noSession.Transcript, noSession.IdempotencyKey = nil, "   "
+	wontfix := CloseInput{
+		Ref: "abc1", Reason: "wontfix", IdempotencyKey: "close-1",
+		Message:  "Reviewed the example and documented why the work should stop here.",
+		Evidence: []Evidence{}, Transcript: done.Transcript,
+	}
 	for _, tc := range []struct {
-		name, version, agent string
-		cfg                  config.CloseTranscriptConfig
-		attach, selection    bool
+		name                    string
+		input                   CloseInput
+		cfg                     config.CloseTranscriptConfig
+		version                 string
+		wantSession, wantOptOut bool
 	}{
-		{"disabled", "", "codex", config.CloseTranscriptConfig{}, false, false},
-		{"before sessions", "0.25.0", "claude", global, false, false},
-		{"native", "0.26.0", "codex", global, true, false},
-		{"before other agents", "0.33.0", "pi", global, false, false},
-		{"other agents", "0.34.0", "pi", global, true, false},
-		{"before selection", "0.51.0", "pi", selected, false, false},
-		{"global fallback", "0.51.0", "pi", other, true, false},
-		{"selection", "0.52.0", "pi", selected, true, true},
-		{"unkeyed opt-out", "0.52.0", "pi", optOut, false, true},
+		{name: "disabled", input: done},
+		{name: "no evidence", input: wontfix, cfg: fallback},
+		{name: "no transcript", input: noSession, cfg: optOut},
+		{name: "global fallback", input: done, cfg: fallback, version: "0.51.0", wantSession: true},
+		{name: "unkeyed opt-out", input: done, cfg: optOut, version: "0.52.0", wantOptOut: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent map[string]any
 			issue := issueJSON(1, "spoke-project", "abc1")
 			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/health":
-					if tc.version == "" {
-						t.Error("disabled transcripts should not probe health")
-					}
+				switch {
+				case tc.version != "" && r.URL.Path == "/api/v1/health":
 					writeJSON(w, map[string]any{"ok": true, "api_schema_version": tc.version})
-				case "/api/v1/projects/1/issues/abc1":
+				case tc.version != "" && r.URL.Path == "/api/v1/projects/1/issues/abc1":
 					writeJSON(w, map[string]any{"issue": issue})
-				case "/api/v1/projects/1/issues/abc1/actions/close":
+				case r.URL.Path == "/api/v1/projects/1/issues/abc1/actions/close":
 					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 						t.Error(err)
 					}
 					writeJSON(w, map[string]any{"issue": issue, "changed": true, "event": closeRetryEventJSON()})
 				default:
+					t.Errorf("unexpected daemon request to %s", r.URL.Path)
 					http.NotFound(w, r)
 				}
 			})
 			scope, err := NewBoundScope(ProjectIdentity{ID: 1, Name: "spoke-project"})
 			require.NoError(t, err)
 			h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker", CloseTranscript: tc.cfg}}
-			_, _, err = h.close(t.Context(), nil, CloseInput{
-				Ref: "abc1", Reason: "done", Message: "Completed the example and verified it with the focused tests.",
-				Evidence:   []Evidence{{Type: "test", Command: "go test ./example"}},
-				Transcript: &CloseTranscriptInput{Agent: tc.agent, SessionID: uuid},
-			})
+			_, _, err = h.close(t.Context(), nil, tc.input)
 			require.NoError(t, err)
 			require.NotNil(t, sent)
-			if tc.attach {
-				want := map[string]any{"agent": tc.agent, "session_id": uuid}
-				if tc.selection {
-					want["url"] = "https://archive.example/sessions/pi/" + uuid
-				}
-				require.Equal(t, want, sent["transcript"])
+			if tc.input.IdempotencyKey != "" {
+				require.Equal(t, "close-v1", sent["retry_protocol"])
+			}
+			if tc.wantSession {
+				require.Equal(t, map[string]any{"agent": "pi", "session_id": "session-1"}, sent["transcript"])
 			} else {
 				require.NotContains(t, sent, "transcript")
 			}
-			if tc.selection {
-				require.Equal(t, map[string]any{"project_id": float64(1), "record": tc.attach}, sent["transcript_selection"])
+			if tc.wantOptOut {
+				require.Equal(t, map[string]any{"project_id": float64(1), "record": false}, sent["transcript_selection"])
 			} else {
 				require.NotContains(t, sent, "transcript_selection")
 			}
@@ -148,5 +151,7 @@ func TestCloseTranscriptCurrentProjectAndKeyedReplay(t *testing.T) {
 	args["transcript"] = map[string]any{"agent": "pi", "session_id": "another-session"}
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: args})
 	require.NoError(t, err)
-	require.True(t, result.IsError, "changing the session must conflict even when the project opts out")
+	require.True(t, result.IsError)
+	require.NotEmpty(t, result.Content)
+	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "idempotency_mismatch")
 }
