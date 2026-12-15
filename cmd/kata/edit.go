@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/textsafe"
@@ -253,7 +254,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 }
 
 func blockingCycleHints(cmd *cobra.Command, project string, edited *generated.EditIssueResponseBody) []cliHint {
-	if edited == nil {
+	if edited == nil || (cmd.Flags().Changed("as") && strings.IndexFunc(flags.As, unicode.IsControl) >= 0) {
 		return nil
 	}
 	var hints []cliHint

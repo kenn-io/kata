@@ -51,7 +51,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--workspace <path>` | Resolve project context from a specific workspace. |
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
-| `--as <actor>` | Override the actor for this command. The value must be non-empty and contain no control characters. Actor fallback applies only when the flag is absent. |
+| `--as <actor>` | Override the actor for this command. The value must be non-empty. Actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
@@ -1093,10 +1093,12 @@ A mounted host can require access to all projects to remove a link.
 
 `--quiet` hides the hint and still prints the issue ref. Even with `--quiet`,
 `--json` includes `blocking_cycles` and a `blocking_cycle` entry in `hints`
-for each reported path. If a follow-up `--comment` fails, the edit remains
-committed. Kata reports only the error, with the cycle and undo command in
-the error hint. If the comment response was interrupted, check the issue
-for the comment before retrying it.
+for each reported path. If an explicit `--as` value contains a control
+character, Kata skips the hint but still returns `blocking_cycles` in JSON.
+
+If a follow-up `--comment` fails, the edit remains committed. Kata reports
+only the error and includes the cycle hint when available. If the comment
+response was interrupted, check the issue for the comment before retrying it.
 
 MCP's `kata_edit` returns `blocking_cycles` only for paths entirely within
 the server's startup scope. The web UI and TUI do not show this hint.

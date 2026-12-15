@@ -110,6 +110,17 @@ func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
 	assert.Contains(t, runCLI(t, env, other, "ready", "--agent"), b.ShortID)
 }
 
+func TestEditBlockingCycleSkipsHintForTabInActor(t *testing.T) {
+	env, dir, pid, a := setupWorkspaceWithIssue(t, "First")
+	b := createIssue(t, env, pid, "Second")
+	createLinkViaHTTP(t, env, pid, a, "blocks", b)
+
+	out, stderr, err := runCLIWithErr(t, env, dir, "edit", b, "--blocks", a, "--as", "test\tactor", "--agent")
+	require.NoError(t, err)
+	assert.Contains(t, out, "changed=true")
+	assert.Empty(t, stderr)
+}
+
 func TestEditBlockingCycleOutput(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	a := createIssue(t, env, pid, "First")

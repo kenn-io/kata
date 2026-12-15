@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/gctune"
@@ -86,13 +85,8 @@ func newRootCmd() *cobra.Command {
 			if _, err := resolveTeammate(cmd); err != nil && cmd.Flags().Changed("teammate") {
 				return err
 			}
-			if cmd.Flags().Changed("as") {
-				if flags.As == "" {
-					return &cliError{Message: "--as must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
-				}
-				if strings.ContainsFunc(flags.As, unicode.IsControl) {
-					return &cliError{Message: "--as must not contain control characters", Kind: kindValidation, ExitCode: ExitValidation}
-				}
+			if cmd.Flags().Changed("as") && flags.As == "" {
+				return &cliError{Message: "--as must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
 			return nil
 		},
