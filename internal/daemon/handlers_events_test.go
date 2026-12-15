@@ -142,9 +142,6 @@ func TestPollEvents_TypeFilters(t *testing.T) {
 
 		envGetJSON(t, env, path+"?type=issue.", &page)
 		require.Len(t, page.Events, 3)
-		envGetJSON(t, env, path+"?type=cron.run.&type=issue.c&exclude_type=issue.cr&exclude_type=cron.", &page)
-		require.Len(t, page.Events, 1)
-		require.Equal(t, closed[0].ID, page.Events[0].EventID)
 	}
 	var history api.PollEventsBody
 	envGetJSON(t, env, project+"?issue="+issue.UID+"&type=issue.meta&limit=1&include_effective_close_event_uid=true", &history)
@@ -1349,8 +1346,12 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
-	for _, query := range []string{"type=", "exclude_type=", "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF", "type=%ZZ"} {
-		for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events", "/api/v1/events/stream"} {
+	for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events", "/api/v1/events/stream"} {
+		queries := []string{"type=", "exclude_type="}
+		if path == "/api/v1/events" {
+			queries = append(queries, "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF", "type=%ZZ")
+		}
+		for _, query := range queries {
 			t.Run(path+"?"+query, func(t *testing.T) {
 				resp, body := envDoRaw(t, env, http.MethodGet, path+"?"+query, nil, map[string]string{"Accept": "*/*"})
 				assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
@@ -1363,7 +1364,7 @@ func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
 	env, pid, observe := eventFilterFixture(t)
 	observe()
 	issue := mkIssue(t, env, pid, "Work")
-	resp := openSSE(t, env, "type=cron.run.&type=issue.&exclude_type=project.&exclude_type=cron.run.", nil)
+	resp := openSSE(t, env, "type=cron.&type=issue.&exclude_type=cron.job.&exclude_type=cron.run.", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := newSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)

@@ -817,7 +817,7 @@ func TestEventsPollTypeFiltersRequireSupport(t *testing.T) {
 	require.ErrorContains(t, err, "requires daemon API")
 }
 
-func TestEventsRejectsInvalidTypePrefixes(t *testing.T) {
+func TestEventsRejectsEmptyTypePrefixesAndPositionalArgs(t *testing.T) {
 	for _, flag := range []string{"--type=", "--exclude-type="} {
 		_, _, err := executeRootCapture(t, t.Context(), "events", "--all", flag)
 		require.ErrorContains(t, err, "nonempty")

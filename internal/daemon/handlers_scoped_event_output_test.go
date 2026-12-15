@@ -326,7 +326,7 @@ func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
 // Claim 1 + 3: catch-up and live scoped event output must both carry the
 // typed safe projection — no content_hash, no origin_instance_uid, and a
 // payload restricted to the event type's allowlist.
-func TestIssueScopedPollAndLiveSSEProjectionAndFilteredPollCursor(t *testing.T) {
+func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -379,15 +379,17 @@ func TestIssueScopedPollAndLiveSSEProjectionAndFilteredPollCursor(t *testing.T) 
 	}
 	require.NotContains(t, string(body), "origin_instance_uid\":\"0")
 
-	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/events?type=issue.&exclude_type=issue.com", nil, workerHeaders)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	var page api.PollEventsBody
-	require.NoError(t, json.Unmarshal(body, &page))
-	require.NotEmpty(t, page.Events)
-	for _, event := range page.Events {
-		require.Equal(t, "issue.created", event.Type)
-	}
-	require.Equal(t, liveEnvelope.EventID, page.NextAfterID)
+	t.Run("filtered poll advances past excluded comment", func(t *testing.T) {
+		resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?type=issue.&exclude_type=issue.com", nil, workerHeaders)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var page api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.NotEmpty(t, page.Events)
+		for _, event := range page.Events {
+			require.Equal(t, "issue.created", event.Type)
+		}
+		require.Equal(t, liveEnvelope.EventID, page.NextAfterID)
+	})
 }
 
 // Claim 1 (tail): an in-scope event whose payload cannot be safely projected

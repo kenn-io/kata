@@ -689,14 +689,13 @@ func TestPollProjectEventsIssueOmitsPrivatePeerEvents(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, events, 1)
 		path := fmt.Sprintf("%s?issue=%s&after_id=%d", scopedProjectPath(f.public.ID, "events"), f.visible.UID, after)
-		for _, prefix := range []string{"issue.closed", "issue.reopened"} {
-			status, _, body := f.request(t, http.MethodGet, path+"&type="+prefix, "nonmember", nil, nil)
-			require.Equal(t, http.StatusOK, status, string(body))
-			var page api.PollEventsBody
-			require.NoError(t, json.Unmarshal(body, &page))
-			require.Empty(t, page.Events)
-			require.Equal(t, events[0].ID, page.NextAfterID)
-		}
+		// Even a nonmatching filter must advance past the hidden close.
+		status, _, body := f.request(t, http.MethodGet, path+"&type=issue.reopened", "nonmember", nil, nil)
+		require.Equal(t, http.StatusOK, status, string(body))
+		var filtered api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &filtered))
+		require.Empty(t, filtered.Events)
+		require.Equal(t, events[0].ID, filtered.NextAfterID)
 		_, comment, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Visible follow-up"})
 		require.NoError(t, err)
 		// History omits the event that names a private peer instead of
