@@ -73,6 +73,9 @@ type Options struct {
 
 	// ResolveCreateProject resolves the local repository for issue creation.
 	ResolveCreateProject func(context.Context) (int64, error)
+	// LinkCreateProject records the repository link after the scope accepts
+	// the resolved project.
+	LinkCreateProject func(context.Context) error
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup lists kata_close and kata_projects at startup, plus
@@ -184,6 +187,16 @@ var optionalProjectTools = []string{
 	"kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid",
 }
 
+// hasLinkedCreateProject reports whether kata_create can omit project now.
+func hasLinkedCreateProject(ctx context.Context, options Options) bool {
+	if options.ResolveCreateProject == nil {
+		return false
+	}
+	id, err := options.ResolveCreateProject(ctx)
+	return err == nil && (options.Scope.mode == ScopeAll ||
+		slices.ContainsFunc(options.Scope.projects, func(p ProjectIdentity) bool { return p.ID == id }))
+}
+
 func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
@@ -199,7 +212,7 @@ func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 			copyResult.Tools = slices.Clone(listed.Tools)
 			for i, tool := range listed.Tools {
 				schema, ok := tool.InputSchema.(*jsonschema.Schema)
-				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && options.ResolveCreateProject != nil) {
+				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && hasLinkedCreateProject(ctx, options)) {
 					continue
 				}
 				copyTool := *tool

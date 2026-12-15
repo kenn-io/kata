@@ -1135,10 +1135,17 @@ func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (P
 			return ProjectIdentity{}, err
 		}
 		if i := slices.IndexFunc(projects, func(p ProjectIdentity) bool { return p.ID == id }); i >= 0 {
-			return projects[i], nil
+			return projects[i], h.linkCreateProject(ctx)
 		}
 	}
 	return h.createTarget(ctx, selector)
+}
+
+func (h toolHandlers) linkCreateProject(ctx context.Context) error {
+	if h.options.LinkCreateProject == nil {
+		return nil
+	}
+	return h.options.LinkCreateProject(ctx)
 }
 
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

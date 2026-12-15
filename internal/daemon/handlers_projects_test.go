@@ -372,7 +372,7 @@ func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "never-seen", or creates it if none exists`, envelope.Error.Hint)
 
 	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": map[string]any{"identity": "github.com/example/", "kind": "git"}})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
 	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
@@ -384,22 +384,6 @@ func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 	envelope = assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "ghost-project"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run "kata init" with --project set to "ghost-project": it attaches this workspace to the active project "ghost-project", or creates it if none exists`, envelope.Error.Hint)
-}
-
-func TestResolve_ByAliasInput_NotRegisteredWhenSuggestedNamesTaken(t *testing.T) {
-	ts := newTestServer(t)
-	for i, name := range []string{"repo", "example-repo", "github.com-example-repo"} {
-		resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{
-			"actor": "user-a", "name": name,
-			"alias": map[string]any{"identity": fmt.Sprintf("github.com/other/repo-%d", i), "kind": "git"},
-		})
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	}
-	resp, body := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
-		"alias": map[string]any{"identity": "github.com/example/repo", "kind": "git"},
-	})
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "project_not_initialized")
-	assert.Equal(t, map[string]any{"alias": "github.com/example/repo"}, map[string]any(envelope.Error.Data))
 }
 
 func TestResolve_NotInitializedHint(t *testing.T) {

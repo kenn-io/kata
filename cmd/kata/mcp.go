@@ -147,15 +147,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
-			var resolveCreateProject func(context.Context) (int64, error)
-			if scope.Mode() != mcpserver.ScopeBound && strings.TrimSpace(httpAddress) == "" {
-				start, startErr := resolveStartPath("")
-				if startErr == nil {
-					resolveCreateProject = func(callCtx context.Context) (int64, error) {
-						return resolveScopedCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
-					}
-				}
-			}
+			resolveCreate, linkCreate := mcpCreateProjectHooks(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -180,7 +172,8 @@ func newMCPServeCmd() *cobra.Command {
 					StorageAdmin:      storage,
 					EnableTokenAdmin:  enableTokenAdmin,
 
-					ResolveCreateProject: resolveCreateProject,
+					ResolveCreateProject: resolveCreate,
+					LinkCreateProject:    linkCreate,
 				})
 			}
 			server, err := newServer(true)
@@ -393,6 +386,41 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 	return io.NopCloser(reader)
 }
 
+// mcpCreateProjectHooks returns how a local stdio server finds the linked
+// project for a create, and how it records the repository link once the scope
+// has accepted that project. Both are nil when there is no local repository.
+func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonAPI) (func(context.Context) (int64, error), func(context.Context) error) {
+	start, err := resolveStartPath("")
+	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
+		return nil, nil
+	}
+	resolve := func(ctx context.Context) (int64, error) {
+		return resolveScopedCreateProjectID(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
+	}
+	link := func(ctx context.Context) error {
+		return linkCreateProjectAlias(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
+	}
+	return resolve, link
+}
+
+// linkCreateProjectAlias attaches an unknown repository alias to the
+// .kata.toml project, so a later rename keeps it. It never rewrites .kata.toml.
+func linkCreateProjectAlias(a daemonAPI, start string) error {
+	body, _, err := buildResolveRequest(a.ctx, start)
+	if err != nil {
+		return err
+	}
+	name, _ := body["name"].(string)
+	alias, _ := body["alias"].(map[string]any)
+	if name == "" || alias == nil {
+		return nil
+	}
+	identity, _ := alias["identity"].(string)
+	kind, _ := alias["kind"].(string)
+	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
+	return err
+}
+
 // resolveScopedCreateProjectID resolves an existing alias or project without
 // attaching an unknown alias before the create's scope check.
 func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
@@ -409,7 +437,7 @@ func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
 	kind, _ := alias["kind"].(string)
 	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
 	var cliErr *cliError
-	if err != nil && (!errors.As(err, &cliErr) || (cliErr.HTTPStatus != http.StatusNotFound && !(cliErr.HTTPStatus == http.StatusBadRequest && cliErr.Code == "validation" && strings.HasPrefix(cliErr.Message, "every project name derived from ")))) {
+	if err != nil && (!errors.As(err, &cliErr) || (cliErr.HTTPStatus != http.StatusNotFound && (cliErr.HTTPStatus != http.StatusBadRequest || cliErr.Code != "validation" || !strings.HasPrefix(cliErr.Message, "every project name derived from ")))) {
 		return 0, err
 	}
 	if err == nil {
