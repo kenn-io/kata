@@ -54,7 +54,7 @@ func TestMCPAllowlistRenameDuringResolutionDoesNotLinkExcludedProject(t *testing
 	_, resolveErr := hook(t.Context())
 	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
-	requireCLIError(t, resolveErr, ExitNotFound)
+	_ = requireCLIError(t, resolveErr, ExitNotFound)
 }
 
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
