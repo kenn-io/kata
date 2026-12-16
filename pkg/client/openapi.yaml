@@ -16506,6 +16506,13 @@ paths:
               format: int64
               type: integer
             type: array
+        - description: Unsupported; use project_ids instead
+          explode: false
+          in: query
+          name: project_id
+          schema:
+            description: Unsupported; use project_ids instead
+            type: string
         - explode: false
           in: query
           name: cursor

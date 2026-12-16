@@ -337,7 +337,8 @@ In all-project or allowlist scope, call `kata_search` with
 `{"query":"Retry-After","mode":"lexical","all":true}` to page through all
 visible active projects in scope in one oldest-first order. Omit `project`.
 Set `include_deleted: true` on an `all: true` search to include deleted issues;
-archived projects remain excluded.
+archived projects remain excluded. Unrestricted global searches omit project-scope
+metadata because the project catalog can change while the search runs.
 Pass the returned `next_cursor` as `cursor` on the next call. This requires
 daemon API `0.139.0` or newer. A bound server, an older daemon, or an
 issue-scoped token returns an error.

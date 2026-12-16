@@ -12085,6 +12085,7 @@ func (c *Client) SearchAllIssues(ctx context.Context, options *SearchAllIssuesRe
 		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":           {Style: "form", Explode: &[]bool{false}[0]},
 		"mode":            {Style: "form", Explode: &[]bool{false}[0]},
+		"project_id":      {Style: "form", Explode: &[]bool{false}[0]},
 		"q":               {Style: "form", Explode: &[]bool{false}[0]},
 		"status":          {Style: "form", Explode: &[]bool{false}[0]},
 	}

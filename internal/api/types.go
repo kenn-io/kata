@@ -1576,6 +1576,7 @@ type SearchAllRequest struct {
 	Query          string   `query:"q" required:"true"`
 	Mode           string   `query:"mode" required:"true" enum:"lexical"`
 	ProjectIDs     []int64  `query:"project_ids,explode" doc:"Restrict to these positive project IDs"`
+	ProjectID      string   `query:"project_id,omitempty" doc:"Unsupported; use project_ids instead"`
 	Cursor         string   `query:"cursor,omitempty"`
 	Limit          int      `query:"limit,omitempty" doc:"Maximum results per page, default 20"`
 	Status         string   `query:"status,omitempty" enum:"open,closed"`

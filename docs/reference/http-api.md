@@ -1014,6 +1014,7 @@ Starting with API `0.139.0`, `GET /api/v1/search?q=Retry-After&mode=lexical`
 returns one oldest-first page across all visible active projects. It requires
 `mode=lexical` and accepts `status`, `include_deleted`, `limit` (default 20),
 `cursor`, and repeated `label`, `exclude_label`, and `project_ids` parameters.
+The singular `project_id` is rejected; use `project_ids` to restrict the scope.
 Each hit includes `project_name`, `qualified_id` (`project#ref`), and
 `issue.project_uid`. Use `next_cursor` with the same query, filters, and
 scope. Archived projects stay excluded even with `include_deleted=true`.

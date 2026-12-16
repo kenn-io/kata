@@ -811,7 +811,10 @@ type SearchAllIssuesQuery struct {
 
 	// ProjectIds Restrict to these positive project IDs
 	ProjectIds []int64 `json:"project_ids,omitempty"`
-	Cursor     *string `json:"cursor,omitempty"`
+
+	// ProjectID Unsupported; use project_ids instead
+	ProjectID *string `json:"project_id,omitempty"`
+	Cursor    *string `json:"cursor,omitempty"`
 
 	// Limit Maximum results per page, default 20
 	Limit          *int64                      `json:"limit,omitempty"`

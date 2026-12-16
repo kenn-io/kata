@@ -185,6 +185,9 @@ per match.`,
 			if err != nil {
 				return err
 			}
+			if project != nil && !page.parsed {
+				return printSearchResults(cmd, page.body, projectName)
+			}
 			bs := page.body
 			hints, err := defaultStatusHint(ctx, cmd, apiClient, project, *params, defaulted, page.count == 0 && cursor == "")
 			if err != nil {
@@ -235,6 +238,7 @@ type searchPage struct {
 	mode          string
 	count         int
 	embeddingsOff bool
+	parsed        bool
 }
 
 func fetchSearchPage(ctx context.Context, client *kataclient.Client, project *generated.SearchIssuesPath, params *generated.SearchIssuesQuery) (searchPage, error) {
@@ -268,10 +272,10 @@ func fetchSearchPage(ctx context.Context, client *kataclient.Client, project *ge
 		return searchPage{}, err
 	}
 	if resp.JSON200 == nil {
-		return searchPage{}, errors.New("search: empty response")
+		return searchPage{body: resp.Body}, nil
 	}
 	return searchPage{
-		body: resp.Body, mode: resp.JSON200.Mode, count: len(resp.JSON200.Results),
+		body: resp.Body, mode: resp.JSON200.Mode, count: len(resp.JSON200.Results), parsed: true,
 		embeddingsOff: resp.Headers200 != nil && resp.Headers200.XKataEmbeddingsConfigured == "false",
 	}, nil
 }

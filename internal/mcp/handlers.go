@@ -114,9 +114,6 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			params.Status = new(generated.SearchAllIssuesQueryStatus(*status))
 		}
 		if h.options.Scope.Mode() == ScopeAllowlist {
-			if len(projects) == 0 {
-				return successResult(), SearchOutput{Query: query, Mode: "lexical", Results: []SearchHit{}, Complete: true}, nil
-			}
 			for _, project := range projects {
 				params.ProjectIds = append(params.ProjectIds, project.ID)
 			}
@@ -131,7 +128,11 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			summary.WebURL = hit.WebURL
 			results = append(results, SearchHit{Issue: summary, Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn)})
 		}
-		project, outputProjects := outputProjectScope(projects)
+		var project *ProjectIdentity
+		var outputProjects []ProjectIdentity
+		if h.options.Scope.Mode() == ScopeAllowlist {
+			project, outputProjects = outputProjectScope(projects)
+		}
 		return successResult(), SearchOutput{
 			Project: project, Projects: outputProjects, Query: query, Mode: page.Mode, Results: results,
 			Complete: page.Complete, Truncated: !page.Complete, NextCursor: page.NextCursor,

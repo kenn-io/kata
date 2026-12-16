@@ -172,7 +172,7 @@ func TestMCPSearchAllCatalogChangesAndDeleted(t *testing.T) {
 		case "/api/v1/health":
 			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.139.0"})
 		case "/api/v1/projects":
-			writeJSON(w, map[string]any{"projects": []any{}})
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "old-project")}})
 		case "/api/v1/search":
 			searches.Add(1)
 			results := []any{map[string]any{"issue": issueJSON(3, "new-project", "new1"), "project_name": "new-project"}}
@@ -190,12 +190,14 @@ func TestMCPSearchAllCatalogChangesAndDeleted(t *testing.T) {
 	out := callWorkflowTool(t, session, "kata_search", args)
 	require.Len(t, out["results"], 1)
 	assert.Equal(t, true, out["complete"])
+	assert.NotContains(t, out, "project")
+	assert.NotContains(t, out, "projects")
 	args["include_deleted"] = true
 	out = callWorkflowTool(t, session, "kata_search", args)
 	require.Len(t, out["results"], 2)
 	assert.EqualValues(t, 2, searches.Load())
 
-	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "missing-project"}})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "missing-project"}})
 	require.NoError(t, err)
 	limited := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "tester", Version: "test"})
 	callToolError(t, limited, "kata_search", args)

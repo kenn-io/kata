@@ -279,6 +279,18 @@ func TestSearchAllValidation(t *testing.T) {
 		resp, _ := envGetRaw(t, env, "/api/v1/search?q=history"+suffix)
 		assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, resp.StatusCode, suffix)
 	}
+	for _, tc := range []struct{ suffix, message string }{
+		{"&project_ids=", "project_ids must contain positive integers"},
+		{"&status=", "status must be open or closed"},
+		{"&project_id=123", "project_id is unsupported; use project_ids"},
+		{"&project_id=", "project_id is unsupported; use project_ids"},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			resp, body := envGetRaw(t, env, "/api/v1/search?q=history&mode=lexical"+tc.suffix)
+			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+			assert.Contains(t, string(body), tc.message)
+		})
+	}
 }
 
 func TestSearchAllArchivedProjectFilter(t *testing.T) {
