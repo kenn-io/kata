@@ -510,7 +510,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		if input.LookalikeBody != "ignore" {
 			return nil, MutationOutput{}, errors.New("lookalike_body must be ignore")
 		}
-		if err := h.requireLookalikeOptionsAPI(ctx); err != nil {
+		if err := h.requireDaemonAPI(ctx, "0.133.0", "lookalike_body"); err != nil {
 			return nil, MutationOutput{}, err
 		}
 	}
@@ -1833,21 +1833,6 @@ func (h toolHandlers) requireCommentLinksAPI(ctx context.Context) error {
 	}
 	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v0.28.0") < 0 {
 		return fmt.Errorf("typed comment links require daemon API 0.28.0 or newer; daemon reports %q; upgrade the daemon", reported)
-	}
-	return nil
-}
-
-func (h toolHandlers) requireLookalikeOptionsAPI(ctx context.Context) error {
-	health, err := h.options.Client.Health(ctx)
-	if err != nil {
-		return err
-	}
-	reported := ""
-	if health.APISchemaVersion != nil {
-		reported = *health.APISchemaVersion
-	}
-	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v0.133.0") < 0 {
-		return fmt.Errorf("lookalike_body requires daemon API 0.133.0 or newer; daemon reports %q; upgrade the daemon", reported)
 	}
 	return nil
 }
