@@ -231,6 +231,14 @@ func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, mat
 		}
 		return db.ClaimResult{}, err
 	}
+	// The same actor may have acquired a new assignment since this receipt.
+	changed, err := store.AssignmentChangedAfter(ctx, current.UID, match.Event.Actor, match.Event.ID)
+	if err != nil {
+		return db.ClaimResult{}, internalAPIError(err)
+	}
+	if changed {
+		return db.ClaimResult{}, claimNextUnavailable()
+	}
 	if match.Fingerprint != fingerprint {
 		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}

@@ -224,6 +224,7 @@ var alreadyImplemented = map[string]bool{
 	"ClaimIssueSyncBinding":                true, // issue_sync.go
 	"ClaimExternalRootBinding":             true, // external_roots.go
 	"ClaimNextReady":                       true, // claim_next_ready.go
+	"AssignmentChangedAfter":               true, // claim_next_ready.go
 	"ClaimOwner":                           true, // issue_lifecycle.go
 	"ClaimStatus":                          true, // claims_core.go
 	"ClaimStatusReadOnly":                  true, // claims_core.go

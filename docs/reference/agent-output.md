@@ -277,8 +277,16 @@ OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:
 
 Fields appear in the order shown. Kata omits absent `priority`, `owner` and
 `assignment-expires-on` values. A keyed replay prints the issue only while
-it remains open in the same project and you still hold the assignment.
-If the claim has lapsed, Kata returns `idempotency_unavailable`.
+it remains open in the same project and you still hold the original
+assignment. Renewals keep the key valid. If you lose the assignment, even
+if you later reclaim the issue, `--agent` prints this line without the daemon
+error code.
+
+```text
+ERR next conflict: the previously claimed issue is unavailable
+```
+
+Use `--json` to check whether `error.code` is `idempotency_unavailable`.
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
 pass `--ttl` and `--idempotency-key`. The spoke and hub need API `0.134.0` or

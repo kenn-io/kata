@@ -272,6 +272,47 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage, b Backend) error {
 	return nil
 }
 
+func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "continuity", "work", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL = time.Hour
+	first, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	check := func(after int64, owner string, want bool) {
+		t.Helper()
+		changed, err := store.AssignmentChangedAfter(ctx, f.Issue.UID, owner, after)
+		require.NoError(t, err)
+		require.Equal(t, want, changed)
+	}
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: f.Issue.ID, Title: new("edited"), Actor: "author"})
+	require.NoError(t, err)
+	renewal, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: f.Issue.ID, Actor: p.Actor, TTL: p.TTL, Now: p.Now.Add(time.Minute)})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewal.Event.Type)
+	check(first.Event.ID, p.Actor, false)
+	_, release, _, err := store.UpdateOwner(ctx, f.Issue.ID, nil, p.Actor)
+	require.NoError(t, err)
+	check(first.Event.ID, p.Actor, true)
+	second, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	check(release.ID, p.Actor, true)
+	check(second.Event.ID, p.Actor, false)
+	_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: f.Issue.ID, Owner: new("other"), Actor: "author"})
+	require.NoError(t, err)
+	check(second.Event.ID, p.Actor, true)
+	// A hub can also replace the owner when it accepts a repeated import.
+	for i, payload := range []string{`{"owner":"other"}`, `{"owner":null}`} {
+		event := newRemoteEvent(t, f.Project, &f.Issue.UID, db.RepeatedImportEventType, "author",
+			mustUID(t), edit.HLCPhysicalMS+int64(i)+1, IssueDocument(t, f.Issue.UID, jsontext.Value(payload)))
+		_, err = store.InsertRemoteEvent(ctx, f.Project.ID, event)
+		require.NoError(t, err)
+		check(edit.ID, "other", i == 1)
+	}
+	return nil
+}
+
 func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	target, err := createIssueFixture(ctx, store, "target-project", "original", "author", nil)
