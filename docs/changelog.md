@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -10,6 +10,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+
+- A `project_not_initialized` error for an unregistered Git alias now carries
+  the project `kata init` would attach to or create in `error.data.project`.
+  Since 0.27.0 that name can differ from the remote's last segment
+  (`work-co-api` when another remote holds `api`), so clients that named the
+  project from the alias could join another repository's project. See
+  [HTTP API errors](reference/http-api.md#errors).
 
 ## 0.27.0
 <small>2026-12-14</small>

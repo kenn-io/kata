@@ -355,7 +355,7 @@ func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 		},
 	})
 	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
-	assert.Equal(t, map[string]any{"alias": "github.com/wesm/never-seen"}, map[string]any(envelope.Error.Data), string(bs))
+	assert.Equal(t, map[string]any{"alias": "github.com/wesm/never-seen", "project": "never-seen"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "never-seen", or creates it if none exists`, envelope.Error.Hint)
 
 	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": map[string]any{"identity": "github.com/example/", "kind": "git"}})
@@ -1941,6 +1941,26 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 	})
 }
 
+func TestResolve_UnregisteredAliasDataNamesInitProject(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	resolveData := func(alias map[string]any) map[string]any {
+		t.Helper()
+		resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": alias})
+		envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+		return envelope.Error.Data
+	}
+	workAPI := map[string]any{"identity": "github.com/work-co/api", "kind": "git"}
+	initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/personal-co/api.git"),
+	})
+	assert.Equal(t, map[string]any{"alias": "github.com/work-co/api", "project": "work-co-api"}, resolveData(workAPI))
+	_, created := initForProject(t, ts, map[string]any{"alias": workAPI})
+	assert.Equal(t, "work-co-api", created)
+
+	local := "local://" + filepath.ToSlash(t.TempDir())
+	assert.Equal(t, map[string]any{"alias": local}, resolveData(map[string]any{"identity": local, "kind": "local"}))
+}
+
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)
@@ -1950,6 +1970,7 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 		map[string]any{"alias": alias}, nil)
 	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
+	assert.Equal(t, "work-co-restricted-project", envelope.Error.Data["project"])
 
 	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
 		map[string]any{"alias": alias}, nil)
