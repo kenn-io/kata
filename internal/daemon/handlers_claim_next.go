@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -15,21 +16,42 @@ import (
 
 func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 	return func(ctx context.Context, in *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
-		// Ordinary middleware authenticates this route. A keyless daemon cannot
-		// treat an explicit enrollment credential as an anonymous local claim.
-		if _, ok := PrincipalFromContext(ctx); !ok && in.Authorization != "" {
-			return nil, api.NewError(403, "auth_invalid", "a local credential is required for this operation", "", nil)
+		operation := federationTransportOperation("claimNextReadyIssue")
+		if in.Authorization != "" && !hasBearerHeader(in.Authorization) {
+			return nil, api.NewError(403, "auth_invalid", "invalid authorization header", "", nil)
 		}
-		ctx, principal, err := resolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization,
-			api.ClaimActionBody{Holder: in.Body.Actor}, HostFederationOperation{}, false)
+		ctx, principal, err := resolveClaimPrincipalWithFallback(ctx, cfg, in.ProjectID, in.Authorization,
+			api.ClaimActionBody{Holder: in.Body.Actor}, operation, true, false)
 		if err != nil {
 			return nil, err
+		}
+		if principal.Enrollment {
+			// Signing capabilities are alternatives. Require a second positive
+			// decision, including host policy and the pull transaction fence.
+			var read federationPrincipal
+			ctx, read, err = authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
+			if err != nil {
+				return nil, err
+			}
+			if read.EnrollmentID != principal.Federation.EnrollmentID || read.SpokeInstanceUID != principal.HolderInstanceUID || read.Actor != principal.Holder {
+				return nil, federationCredentialDenied()
+			}
+			if err := requireHubClaimBinding(ctx, cfg.DB, in.ProjectID); err != nil {
+				return nil, err
+			}
+			if err := validateForwardedNext(in); err != nil {
+				return nil, err
+			}
+			if (ctx.Value(federationSigningAdmissionContextKey{}) != nil || in.Body.IdempotencyKeyDigest != "") && in.Body.IdempotencyKeyDigest != db.ClaimNextReadyKeyDigest(in.IdempotencyKey) {
+				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
+			}
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
 			return nil, err
 		}
 		actor, err := attributedActor(ctx, principal.Holder)
@@ -44,12 +66,21 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if in.Body.TTLSeconds != nil {
 			params.TTL = time.Duration(*in.Body.TTLSeconds) * time.Second
 		}
-		result, err := claimNextReady(ctx, cfg, in.ProjectID, params, in.IdempotencyKey)
+		var namespace string
+		if principal.Enrollment {
+			// HTTP header values cannot contain NUL. Keep local key space
+			// distinct even for two enrollments with the same bound actor.
+			namespace = "claimNextReadyIssue\x00" + project.UID + "\x00" + principal.HolderInstanceUID + "\x00"
+		}
+		result, err := claimNextReady(ctx, cfg, in.ProjectID, params, in.IdempotencyKey, namespace)
 		if err != nil {
 			return nil, err
 		}
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
+		}
+		if principal.Enrollment {
+			return enrollmentNextResponse(ctx, cfg.DB, in.ProjectID, result)
 		}
 		events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
@@ -73,15 +104,16 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 	}
 }
 
-func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
+func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db.ClaimNextReadyParams, key, namespace string) (db.ClaimResult, error) {
 	if key != "" {
+		key = namespace + key
 		release, err := cfg.DB.AcquireIdempotencyLock(ctx, projectID, "issue.assigned\x00"+key)
 		if err != nil {
 			return db.ClaimResult{}, internalAPIError(err)
 		}
 		defer func() { _ = release() }()
 		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(key)
-		p.IdempotencyFingerprint = claimNextFingerprint(p)
+		p.IdempotencyFingerprint = claimNextFingerprint(p, namespace)
 		match, err := cfg.DB.LookupIssueMutationIdempotency(ctx, projectID, "issue.assigned", p.IdempotencyKeyDigest, time.Now().Add(-idempotencyWindow))
 		if errors.Is(err, db.ErrNotFound) {
 			return db.ClaimResult{}, claimNextUnavailable()
@@ -159,10 +191,10 @@ func replayNextClaim(ctx context.Context, store db.Storage, match *db.Idempotenc
 	if match.Fingerprint != fingerprint {
 		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current}, nil
+	return db.ClaimResult{Issue: current, Event: &match.Event}, nil
 }
 
-func claimNextFingerprint(p db.ClaimNextReadyParams) string {
+func claimNextFingerprint(p db.ClaimNextReadyParams, namespace string) string {
 	normalize := func(labels []string) []string {
 		normalized := lowerAll(labels)
 		slices.Sort(normalized)
@@ -171,9 +203,50 @@ func claimNextFingerprint(p db.ClaimNextReadyParams) string {
 	encoded, _ := json.Marshal(struct {
 		Version               int
 		Actor, Holder         string
+		Namespace             string `json:",omitempty"`
 		TTLSeconds            int64
 		Labels, ExcludeLabels []string
-	}{1, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+	}{1, p.Actor, p.Principal.Holder, namespace, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {
+	if in.Body.TTLSeconds == nil || strings.TrimSpace(in.IdempotencyKey) == "" {
+		return api.NewError(400, "validation", "forwarded claim-next requires a TTL and an idempotency key", "Supply --ttl and --idempotency-key. Retry with the same key.", nil)
+	}
+	return nil
+}
+
+func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
+	out := &api.ClaimNextReadyIssueResponse{}
+	out.Body.Events = []db.Event{}
+	out.Body.Changed = result.Changed
+	issue := result.Issue
+	if issue.ID == 0 {
+		return out, nil
+	}
+	if issue.ProjectID != projectID || result.Event == nil {
+		return nil, claimNextUnavailable()
+	}
+	position := *result.Event
+	// A receipt predates any later renewals or reassignment. Advance to the
+	// newest assignment in ingestion order, the order used by normal pull.
+	if !result.Changed {
+		const pageSize = 100
+		for {
+			page, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: projectID, IssueUID: issue.UID, AfterID: position.ID, Types: assignmentReplayEventTypes, Limit: pageSize})
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			if len(page) > 0 {
+				position = page[len(page)-1]
+			}
+			if len(page) < pageSize {
+				break
+			}
+		}
+	}
+	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: position.UID}
+	return out, nil
 }

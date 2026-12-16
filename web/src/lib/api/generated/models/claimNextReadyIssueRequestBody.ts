@@ -5,6 +5,8 @@
 export interface ClaimNextReadyIssueRequestBody {
   actor?: string
   exclude_labels?: string[]
+  /** Federation signature binding for Idempotency-Key. */
+  idempotency_key_digest?: string
   labels?: string[]
   /**
    * @minimum 60

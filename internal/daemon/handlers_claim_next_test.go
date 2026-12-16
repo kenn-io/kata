@@ -177,11 +177,43 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	hub, spoke, hp, sp, issue, token := createClaimForwardingPair(t, "claim,pull,push")
 	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
 	path := projectPath(hp.ID) + "/ready/actions/claim"
-	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + token})
-	require.Equal(t, 403, resp.StatusCode, string(raw))
-	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, nil)
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), issue.UID)
+	headers := map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "same"}
+	body["actor"] = "spoof"
+	for _, caps := range []string{"claim", "pull", "invalid"} {
+		bad := "invalid"
+		if caps != "invalid" {
+			bad = createClaimEnrollment(t, hub, hp.ID, testenv.New(t).DB.InstanceUID(), caps).Token
+		}
+		resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + bad, "Idempotency-Key": "same"})
+		assertAPIError(t, resp.StatusCode, raw, 403, "auth_invalid")
+	}
+	resp, raw := envDoRaw(t, hub, http.MethodPost, path, map[string]string{"actor": "tester"}, headers)
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	var position string
+	for _, changed := range []bool{true, false} {
+		resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
+		require.Equal(t, 200, resp.StatusCode, string(raw))
+		var out struct {
+			Assignment map[string]any
+			Changed    bool
+			Issue      any
+			Events     []any
+		}
+		require.NoError(t, json.Unmarshal(raw, &out))
+		require.Nil(t, out.Issue)
+		require.Empty(t, out.Events)
+		require.Equal(t, changed, out.Changed)
+		require.Len(t, out.Assignment, 5)
+		require.Equal(t, issue.UID, out.Assignment["issue_uid"])
+		require.Equal(t, hp.UID, out.Assignment["project_uid"])
+		require.Equal(t, "tester", out.Assignment["owner"])
+		require.NotEmpty(t, out.Assignment["assignment_expires_on"])
+		require.NotEmpty(t, out.Assignment["event_uid"])
+		if changed {
+			position = out.Assignment["event_uid"].(string)
+		}
+		require.Equal(t, position, out.Assignment["event_uid"])
+	}
 	path = projectPath(sp.ID) + "/ready/actions/claim"
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	assertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")

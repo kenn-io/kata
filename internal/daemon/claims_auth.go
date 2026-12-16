@@ -35,7 +35,13 @@ func resolveClaimPrincipal(
 	operation HostFederationOperation,
 	allowEnrollment bool,
 ) (context.Context, claimPrincipal, error) {
-	ctx, principal, err := resolveCapabilityPrincipal(ctx, cfg, projectID, authz, body, operation, allowEnrollment, "claim", true)
+	return resolveClaimPrincipalWithFallback(ctx, cfg, projectID, authz, body, operation, allowEnrollment, true)
+}
+
+func resolveClaimPrincipalWithFallback(ctx context.Context, cfg ServerConfig, projectID int64, authz string,
+	body api.ClaimActionBody, operation HostFederationOperation, allowEnrollment, keylessFallback bool,
+) (context.Context, claimPrincipal, error) {
+	ctx, principal, err := resolveCapabilityPrincipal(ctx, cfg, projectID, authz, body, operation, allowEnrollment, "claim", keylessFallback)
 	if err != nil {
 		return ctx, principal, err
 	}

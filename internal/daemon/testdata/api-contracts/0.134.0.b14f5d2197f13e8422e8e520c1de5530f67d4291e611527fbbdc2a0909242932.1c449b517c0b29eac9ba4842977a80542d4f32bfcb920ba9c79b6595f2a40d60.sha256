@@ -1,0 +1,1 @@
+Allow federation enrollments to claim the next ready issue with a signed retry key and an assignment-only response.

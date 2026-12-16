@@ -1361,10 +1361,11 @@ type ClaimNextReadyIssueRequest struct {
 
 // ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
 type ClaimNextReadyIssueRequestBody struct {
-	Actor         string   `json:"actor,omitempty"`
-	TTLSeconds    *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
-	Labels        []string `json:"labels,omitempty"`
-	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" doc:"Federation signature binding for Idempotency-Key."`
+	Actor                string   `json:"actor,omitempty"`
+	TTLSeconds           *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
+	Labels               []string `json:"labels,omitempty"`
+	ExcludeLabels        []string `json:"exclude_labels,omitempty"`
 }
 
 // ClaimNextReadyIssueResponse contains the selected issue or an empty result.
@@ -1372,12 +1373,23 @@ type ClaimNextReadyIssueResponse struct {
 	Body ClaimNextReadyIssueResponseBody
 }
 
+// ClaimNextAssignment is the complete enrollment projection. EventUID is
+// the assignment position the replica must pull before answering locally.
+type ClaimNextAssignment struct {
+	IssueUID            string     `json:"issue_uid"`
+	ProjectUID          string     `json:"project_uid"`
+	Owner               *string    `json:"owner"`
+	AssignmentExpiresOn *time.Time `json:"assignment_expires_on"`
+	EventUID            string     `json:"event_uid"`
+}
+
 // ClaimNextReadyIssueResponseBody reports only events committed by this call.
 type ClaimNextReadyIssueResponseBody struct {
-	Issue   *IssueOut  `json:"issue"`
-	Event   *db.Event  `json:"event,omitempty"`
-	Events  []db.Event `json:"events"`
-	Changed bool       `json:"changed"`
+	Assignment *ClaimNextAssignment `json:"assignment,omitempty" doc:"Enrollment only. Replaces the hydrated issue and event payloads."`
+	Issue      *IssueOut            `json:"issue"`
+	Event      *db.Event            `json:"event,omitempty"`
+	Events     []db.Event           `json:"events"`
+	Changed    bool                 `json:"changed"`
 }
 
 // TransformSchema preserves the required null value for an empty queue.

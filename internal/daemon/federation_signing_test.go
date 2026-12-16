@@ -248,6 +248,24 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		resp, raw = envDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.Project.ID, mirrored.ShortID), map[string]any{"actor": "enrolled-actor", "ttl_seconds": 300}, spokeAuth)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		// Idempotency-Key is not covered by the signature. The body binds it.
+		for _, key := range []string{"substituted", "signed"} {
+			payload := fmt.Sprintf(`{"ttl_seconds":300,"idempotency_key_digest":%q}`, db.ClaimNextReadyKeyDigest("signed"))
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(payload))
+			require.NoError(t, err)
+			r.Header.Set("Authorization", "Bearer "+enrollment.Token)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Idempotency-Key", key)
+			require.NoError(t, federationsigning.Sign(r, source))
+			res, err := public.Client().Do(r)
+			require.NoError(t, err)
+			_ = res.Body.Close()
+			if key == "signed" {
+				require.Equal(t, http.StatusOK, res.StatusCode)
+			} else {
+				require.Equal(t, http.StatusBadRequest, res.StatusCode)
+			}
+		}
 		// Valid MACs cannot widen the bearer capability or global project scope.
 		globalClient, err := federation.NewClient(t.Context(), base, globalEnrollment.Token, clientpkg.Opts{FederationSigning: &globalSource})
 		require.NoError(t, err)
@@ -259,7 +277,6 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Error(t, err)
 		for _, p := range []string{
 			"", "/api/v1/ui/snapshot", "/api/v1/tokens", "/api/v1/projects",
-			fmt.Sprintf("/api/v1/projects/%d/ready/actions/claim", project.ID),
 			fmt.Sprintf("/api/v1/projects/%d/federation/enrollments", project.ID),
 			fmt.Sprintf("/api/v1/federation/replicas/%s/actions/configure-signing", project.UID),
 		} {
