@@ -20,7 +20,7 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	f.Issue = edited.Issue
 	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
-	at := f.Issue.CreatedAt.Add(time.Minute)
+	at := f.Issue.CreatedAt.Add(-5 * time.Minute)
 	remote := db.IssuePublicationRemote{ExternalID: "remote", Status: "open", RawStatus: new("open"), Version: at, Locator: "42"}
 	in := db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote}
 	m, events, err := s.ChangeIssueStatusLink(ctx, in)
@@ -114,6 +114,21 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, f.Issue.Title, current.Title)
 	require.Equal(t, f.Issue.Body, current.Body)
+	// An unchanged remote version cannot undo a later local close.
+	_, _, _, err = s.CloseIssue(ctx, f.Issue.ID, "done", "worker", "Completed locally", nil)
+	require.NoError(t, err)
+	_, _, err = s.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	current, err = s.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
+	_, _, _, err = s.ReopenIssue(ctx, f.Issue.ID, "worker")
+	require.NoError(t, err)
+	// A local comment after the remote update does not suppress the newer remote status.
+	_, _, err = s.CreateComment(ctx, db.CreateCommentParams{IssueID: f.Issue.ID, Author: "worker", Body: "Local comment"})
+	require.NoError(t, err)
+	commented, err := s.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
 	// A newer upstream close changes only status, and older replay must not undo it.
 	closedAt := at.Add(2 * time.Minute)
 	batch.Items[0].Status = "closed"
@@ -128,7 +143,7 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	require.Equal(t, "closed", current.Status)
 	require.Equal(t, f.Issue.Title, current.Title)
 	require.Equal(t, f.Issue.Body, current.Body)
-	require.True(t, f.Issue.UpdatedAt.Equal(current.UpdatedAt))
+	require.True(t, commented.UpdatedAt.Equal(current.UpdatedAt))
 	// An equal-state newer version also fences an older opposite-state replay.
 	batch.Items[0].UpdatedAt = closedAt.Add(time.Minute)
 	_, _, err = s.ImportBatch(ctx, batch)

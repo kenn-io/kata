@@ -255,14 +255,12 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 }
 
 func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time, eventFork activity.Admission) (result RunResult, runErr error) {
+	if binding.LinkOnly() {
+		return r.runLinkOnly(ctx, binding, syncStartedAt, eventFork)
+	}
 	statusUpdated := 0
 	defer func() { result.StatusUpdated = statusUpdated }()
 	binding, separateStatus, statusErr := r.runStatuses(ctx, binding, syncStartedAt, eventFork, &statusUpdated)
-	if binding.LinkOnly() {
-		successCtx, cancel := r.cleanupContext(ctx)
-		defer cancel()
-		return r.finishRun(ctx, successCtx, binding, syncStartedAt, statusErr, db.ImportBatchResult{Source: binding.SourceKey})
-	}
 	prepared, err := r.config.Adapter.Prepare(ctx, binding, syncStartedAt)
 	if err != nil {
 		// A provider may have refreshed mutable metadata before a later read failed.
@@ -327,6 +325,31 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 		}
 	}
 	return r.finishRun(ctx, successCtx, binding, syncStartedAt, statusErr, importResult)
+}
+
+// A provider may refresh identity-checked metadata without preparing content.
+type linkOnlyPreparer interface {
+	PrepareLinkOnly(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error)
+}
+
+func (r *Runner) runLinkOnly(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time, fork activity.Admission) (result RunResult, runErr error) {
+	if preparer, ok := r.config.Adapter.(linkOnlyPreparer); ok {
+		prepared, err := preparer.PrepareLinkOnly(ctx, binding, startedAt)
+		if sameBindingIdentity(binding, prepared.Binding) {
+			binding = prepared.Binding
+		} else if err == nil {
+			err = fmt.Errorf("issue sync adapter returned a different binding identity")
+		}
+		if err != nil {
+			return r.recordError(ctx, binding, startedAt, err, db.ImportBatchResult{})
+		}
+	}
+	statusUpdated := 0
+	defer func() { result.StatusUpdated = statusUpdated }()
+	binding, _, statusErr := r.runStatuses(ctx, binding, startedAt, fork, &statusUpdated)
+	successCtx, cancel := r.cleanupContext(ctx)
+	defer cancel()
+	return r.finishRun(ctx, successCtx, binding, startedAt, statusErr, db.ImportBatchResult{Source: binding.SourceKey})
 }
 
 func (r *Runner) finishRun(ctx, successCtx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time, statusErr error, importResult db.ImportBatchResult) (RunResult, error) {

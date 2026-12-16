@@ -327,6 +327,30 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
+func (d *Store) importStatusOnlyIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, mapping db.ImportMapping, hasStatusObservation bool, projectName string) (*importIssueState, *db.Event, error) {
+	state := &importIssueState{issue: existing, item: item, statusOnly: true}
+	if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
+		return state, nil, nil
+	}
+	sourceNew := mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
+	applyStatus := existing.Status != item.Status && (hasStatusObservation || sourceNew || (mapping.SourceUpdatedAt == nil && item.UpdatedAt.After(existing.UpdatedAt)))
+	if mapping.SourceUpdatedAt == nil || sourceNew {
+		_, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &item.UpdatedAt})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if !applyStatus {
+		return state, nil, nil
+	}
+	updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
+	if err != nil {
+		return nil, nil, err
+	}
+	state.issue, state.presentationUpdated, state.revisionBumped = updated, true, updated.Revision != existing.Revision
+	return state, &evt, nil
+}
+
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMapping(ctx, tx, p.ProjectID, p.Source, "issue", item.ExternalID, item.LegacyExternalIDs)
 	if err != nil {
@@ -370,25 +394,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 	}
 	if mapping.StatusOnly {
-		state := &importIssueState{issue: existing, item: item, statusOnly: true}
-		if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
-			return state, nil, nil
-		}
-		if mapping.SourceUpdatedAt == nil || item.UpdatedAt.After(*mapping.SourceUpdatedAt) {
-			_, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &item.UpdatedAt})
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		if existing.Status == item.Status || (!hasStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt)) {
-			return state, nil, nil
-		}
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
-		if err != nil {
-			return nil, nil, err
-		}
-		state.issue, state.presentationUpdated, state.revisionBumped = updated, true, updated.Revision != existing.Revision
-		return state, &evt, nil
+		return d.importStatusOnlyIssue(ctx, tx, p, item, existing, mapping, hasStatusObservation, projectName)
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))

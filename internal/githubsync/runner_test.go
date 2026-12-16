@@ -677,6 +677,29 @@ func TestRunnerRepositoryMetadataRefreshUpdatesMutableFieldsWhenNodeMatches(t *t
 	assert.Equal(t, int64(2020), refreshedConfig.RepoID)
 }
 
+func TestRunnerLinkOnlyRefreshesRepositoryWithoutContent(t *testing.T) {
+	h := newRunnerHarness(t)
+	cfg, err := DecodeConfig(h.binding.Config)
+	require.NoError(t, err)
+	cfg.StatusSync = "one-way"
+	raw, err := EncodeConfig(cfg)
+	require.NoError(t, err)
+	raw, err = db.WithLinkOnly(raw)
+	require.NoError(t, err)
+	b, err := h.db.UpsertIssueSyncBinding(h.ctx, db.UpsertIssueSyncBindingParams{ProjectID: h.binding.ProjectID, Provider: "github", SourceKey: h.binding.SourceKey, RemoteID: h.binding.RemoteID, DisplayName: h.binding.DisplayName, Config: raw, IntervalSeconds: 300})
+	require.NoError(t, err)
+	h.fetcher.repo = Repository{NodeID: b.RemoteID, ID: 2020, FullName: "example-owner/renamed-repo"}
+	h.runner.config.Fetcher = &statusRunnerFetcher{fakeRunnerFetcher: h.fetcher}
+	h.runner.config.Store = h.db
+	result, err := h.runner.RunOnce(h.ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "example-owner/renamed-repo", result.Binding.DisplayName)
+	require.True(t, result.Binding.LinkOnly())
+	require.Empty(t, h.fetcher.issueCalls)
+	require.Empty(t, h.fetcher.parentRequests)
+	require.Empty(t, h.fetcher.commentCalls)
+}
+
 func TestRunnerRepositoryNodeMismatchRecordsErrorAndImportsNothing(t *testing.T) {
 	h := newRunnerHarness(t)
 	h.fetcher.repo = Repository{NodeID: "R_other_repo", ID: 2020, FullName: "example-owner/example-repo"}

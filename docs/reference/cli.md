@@ -1922,7 +1922,9 @@ kata sync github unlink abc4
 
 GitHub takes the issue number. For Notion, Plane, Linear, Twenty, Todoist and
 TickTick use the same ID as [publish with `--adopt`](#publish-a-native-issue).
-Use `--source-key` to choose among several sources of one provider.
+Use `--source-key` to choose among several sources of one provider. GitLab does not yet support
+link, unlink, or linked-only mode because it lacks the `PublishSession` adapter
+provided by these seven providers.
 
 Kata reads the selected task before every link, including a repeat: IDs can be
 aliases, so verification requires provider access. If the open or closed states
