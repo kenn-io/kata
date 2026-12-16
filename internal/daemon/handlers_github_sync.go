@@ -404,6 +404,12 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 			return db.UpsertIssueSyncBindingParams{}, internalAPIError(err)
 		}
 	}
+	if in.ImportMode == "all" {
+		params.Config, err = db.WithoutLinkOnly(params.Config)
+		if err != nil {
+			return db.UpsertIssueSyncBindingParams{}, internalAPIError(err)
+		}
+	}
 	if in.SourceKey != "" && params.SourceKey != in.SourceKey {
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",
 			fmt.Sprintf("these settings resolve to source %s, not the selected %s", params.SourceKey, in.SourceKey), "", nil)

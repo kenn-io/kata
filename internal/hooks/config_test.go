@@ -462,7 +462,7 @@ func TestMatch_ExternalAndPublicationEventsRecognized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicationEvents := []string{"issue.published", "issue.publication_resolved"}
+	publicationEvents := []string{"issue.published", "issue.publication_resolved", "issue.status_linked", "issue.status_unlinked"}
 	for _, eventType := range append(eventTypes, publicationEvents...) {
 		t.Run(eventType, func(t *testing.T) {
 			_, exact, err := compileEventMatcher(eventType)

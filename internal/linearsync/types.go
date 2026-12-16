@@ -1,10 +1,14 @@
 // Package linearsync imports scoped Linear issues and synchronizes binary status.
 package linearsync
 
-import "time"
+import (
+	"go.kenn.io/kata/internal/db"
+	"time"
+)
 
 // Config is the immutable source scope and non-secret presentation policy.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	WorkspaceID   string `json:"workspace_id"`
 	TeamID        string `json:"team_id"`
 	ProjectID     string `json:"project_id,omitempty"`

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -104,6 +105,57 @@ func TestIssueStatusLinkRemoteErrors(t *testing.T) {
 			require.Equal(t, tc.status, resp.StatusCode, string(raw))
 			require.Contains(t, string(raw), tc.code)
 			require.NotContains(t, string(raw), "secret provider body")
+		})
+	}
+}
+
+func TestIssuePublishRetryAfterStatusLink(t *testing.T) {
+	fake := &linkSession{status: "open"}
+	h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{publishAdapter: fake})
+	first, second := enableTwoGitHubSources(t, h)
+	issue, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	publish := func(key string) (*http.Response, []byte) {
+		return postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "publish", url.Values{"source_key": {key}}), map[string]any{"issue_ref": issue.ShortID, "actor": "worker"})
+	}
+	resp, body := publish(first.SourceKey)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "issues/"+issue.ShortID+"/link", url.Values{"source_key": {second.SourceKey}}), map[string]any{"actor": "worker", "remote_id": "42"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = publish(first.SourceKey)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "already_published")
+	resp, body = publish(second.SourceKey)
+	require.NotEqual(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, 1, fake.creates)
+}
+
+func TestLinkOnlyReenableAllRestoresImports(t *testing.T) {
+	for _, provider := range []string{"todoist", "twenty"} {
+		t.Run(provider, func(t *testing.T) {
+			d := openTestDB(t)
+			p, err := d.db.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			server := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: &lifecycleTodoist{}, TwentySyncFetcher: newLifecycleTwentyFetcher()})
+			body := map[string]any{}
+			if provider == "todoist" {
+				body["config"] = map[string]any{"project_id": "project123"}
+			}
+			for _, mode := range []string{"linked", "", "all"} {
+				endpoint := issueSyncEndpoint(p.ID, provider, "enable")
+				if mode != "" {
+					endpoint += "?import_mode=" + mode
+				}
+				resp, raw := postJSON(t, server, endpoint, body)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+				var out issueSyncResponseBody
+				decodeJSON(t, raw, &out)
+				if mode == "all" {
+					require.NotContains(t, out.Binding.Config, "link_only")
+				} else {
+					require.Equal(t, true, out.Binding.Config["link_only"])
+				}
+			}
 		})
 	}
 }

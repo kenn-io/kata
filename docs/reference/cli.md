@@ -2234,8 +2234,7 @@ keeps your saved choice, and an explicit true restores prefixing. Presentation
 refreshes keep local title edits and local labels, retain upstream labels, and
 deduplicate matching normalized `github` labels. `--since` imports only issues
 updated after a UTC date or an RFC 3339 time with whole seconds; omitting it on
-re-enable keeps the saved cutoff, and `--since=` clears it. One-way status links
-are also subject to this cutoff; see [status-only links](#link-an-existing-task-for-status-only). See
+re-enable keeps the saved cutoff, and `--since=` clears it. See
 [Limit imported history](../operations/github-sync.md#limit-imported-history).
 
 GitHub sync runs in the daemon. The daemon resolves credentials from a matching

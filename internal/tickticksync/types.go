@@ -9,6 +9,7 @@ import (
 
 // Config contains only operator-selected non-secret settings.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	ProjectID   string `json:"project_id"`
 	StatusSync  string `json:"status_sync,omitempty"`
 	TitlePrefix *bool  `json:"title_prefix"`

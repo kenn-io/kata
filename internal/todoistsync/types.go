@@ -1,10 +1,14 @@
 // Package todoistsync imports scoped Todoist tasks and delivers verified status intent.
 package todoistsync
 
-import "time"
+import (
+	"go.kenn.io/kata/internal/db"
+	"time"
+)
 
 // Config pins the non-secret account, project, history floor and presentation policy.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	APIOrigin    string `json:"api_origin"`
 	AccountID    string `json:"account_id"`
 	ProjectID    string `json:"project_id"`

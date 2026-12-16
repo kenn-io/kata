@@ -348,6 +348,15 @@ func (s *Store) importIssue(
 	}
 	if mapping.StatusOnly {
 		state := &importIssueState{issue: existing, item: item, statusOnly: true}
+		if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
+			return state, nil, nil
+		}
+		if mapping.SourceUpdatedAt == nil || item.UpdatedAt.After(*mapping.SourceUpdatedAt) {
+			_, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: params.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &item.UpdatedAt})
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		if existing.Status == item.Status || (!hasStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt)) {
 			return state, nil, nil
 		}

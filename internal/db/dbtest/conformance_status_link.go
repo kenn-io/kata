@@ -14,6 +14,10 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	ctx := t.Context()
 	f, err := createIssueFixture(ctx, s, "example-project", "Native title", "worker", nil)
 	require.NoError(t, err)
+	body := "Native body"
+	edited, err := s.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: f.Issue.ID, Actor: "worker", Body: &body})
+	require.NoError(t, err)
+	f.Issue = edited.Issue
 	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	at := f.Issue.CreatedAt.Add(time.Minute)
@@ -28,6 +32,24 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, m.ID, same.ID)
 	require.Empty(t, events)
+	// A status-only link under another source does not own publication content.
+	contentBinding, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = s.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: f.Project.ID, Source: contentBinding.SourceKey, ExternalID: "page:example", ObjectType: "issue", IssueID: &f.Issue.ID})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	pub := s.(db.IssuePublicationStore)
+	again, err := pub.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.NoError(t, err)
+	require.NotNil(t, again.Mapping)
+	_, err = pub.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.ErrorIs(t, err, db.ErrImportValidation)
+	contentOwned, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.Project.ID, Title: "Content owned", Author: "worker"})
+	require.NoError(t, err)
+	_, err = s.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: f.Project.ID, Source: contentBinding.SourceKey, ExternalID: "page:other", ObjectType: "issue", IssueID: &contentOwned.ID})
+	require.NoError(t, err)
+	_, err = pub.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: contentOwned.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.ErrorIs(t, err, db.ErrImportValidation)
 	claimAt := time.Now().UTC().Truncate(time.Millisecond)
 	_, claimed, err := s.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, claimAt, claimAt.Add(-time.Hour))
 	require.NoError(t, err)
@@ -92,6 +114,36 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, f.Issue.Title, current.Title)
 	require.Equal(t, f.Issue.Body, current.Body)
+	// A newer upstream close changes only status, and older replay must not undo it.
+	closedAt := at.Add(2 * time.Minute)
+	batch.Items[0].Status = "closed"
+	batch.Items[0].ClosedReason = new("done")
+	batch.Items[0].ClosedAt = &closedAt
+	batch.Items[0].UpdatedAt = closedAt
+	result, _, err = s.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Updated)
+	current, err = s.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
+	require.Equal(t, f.Issue.Title, current.Title)
+	require.Equal(t, f.Issue.Body, current.Body)
+	require.True(t, f.Issue.UpdatedAt.Equal(current.UpdatedAt))
+	// An equal-state newer version also fences an older opposite-state replay.
+	batch.Items[0].UpdatedAt = closedAt.Add(time.Minute)
+	_, _, err = s.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	batch.Items[0].Status = "open"
+	batch.Items[0].ClosedReason = nil
+	batch.Items[0].ClosedAt = nil
+	batch.Items[0].UpdatedAt = closedAt.Add(30 * time.Second)
+	_, _, err = s.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	current, err = s.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
+	_, _, _, err = s.ReopenIssue(ctx, f.Issue.ID, "worker")
+	require.NoError(t, err)
 	_, _, _, err = s.CloseIssue(ctx, f.Issue.ID, "done", "worker", "Finished the example task", nil)
 	require.NoError(t, err)
 	var found bool

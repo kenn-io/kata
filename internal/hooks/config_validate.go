@@ -23,6 +23,8 @@ var knownEventTypes = map[string]struct{}{
 	"issue.links_changed":             {},
 	"issue.publication_resolved":      {},
 	"issue.published":                 {},
+	"issue.status_linked":             {},
+	"issue.status_unlinked":           {},
 	"issue.metadata_updated":          {},
 	"issue.scheduled_reached":         {},
 	"issue.external_root_bound":       {},

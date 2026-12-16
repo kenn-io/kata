@@ -97,8 +97,8 @@ func issuePublishError(err error, provider, attempt string) error {
 		if publication.Code == "restore_adoption_requires_disabled_binding" {
 			return api.NewError(http.StatusConflict, publication.Code, "Disable sync before adopting a restored issue with --adopt.", "", nil)
 		}
-		if validation := issuesync.PublicationValidationError(err, provider); validation != nil {
-			return publicationValidationResponse(validation)
+		if message, hint, known := publication.ValidationDetails(); known {
+			return api.NewError(http.StatusBadRequest, publication.Code, message, hint, nil)
 		}
 		status := http.StatusConflict
 		if publication.Code == "invalid_publish_request" {
