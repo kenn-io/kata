@@ -1374,6 +1374,20 @@ tokens, hashes, headers, URLs, project names, actors, or raw remote response
 bodies. Reconciliation is fail-open: `ok` stays `true` while mappings are
 pending or conflicted, so hub availability does not control spoke readiness.
 
+### Forwarding a ready claim
+
+Starting with API `0.134.0`, a hub advertises `claim_next_ready` in project
+federation metadata. An enrollment with both `claim` and `pull` can call
+`POST /api/v1/projects/{project_id}/ready/actions/claim` with `ttl_seconds`
+and `Idempotency-Key`. Signed requests also include `idempotency_key_digest`,
+the lowercase hex SHA-256 of `claimNextReadyIssue`, a NUL byte and the key.
+
+The hub returns `issue: null` and an empty `events` array to enrollments.
+A hit includes `assignment` with `issue_uid`, `project_uid`, `owner`,
+`assignment_expires_on` and `event_uid`. The spoke pulls through that event
+and returns the local issue. On `claim_pending` with `sent: true`, retry
+with the same key and filters. See [federated selection](../operations/federation.md#claim-the-next-ready-issue).
+
 ## Comment Endpoints
 
 Append a comment with

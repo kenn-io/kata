@@ -2546,6 +2546,34 @@ If a response is lost after the hub commits, retrying the same batch is safe.
 Permanent validation failures or hash conflicts record a quarantine on the
 spoke instead of retrying forever.
 
+## Claim the next ready issue
+
+On a writable spoke, give each selection a unique key and a TTL.
+
+```bash
+kata next --claim --ttl 2h --idempotency-key run-42 --json
+```
+
+Direct spokes push pending changes for the whole project first. A spoke
+connected to the root through the relay protocol syncs before selection.
+The hub selects from the project visible to the enrollment and assigns
+the issue to its bound actor. Only visible blockers count. Unsent changes
+on other spokes cannot affect the decision. The spoke syncs again to
+return the issue from its own database.
+
+Both daemons need API `0.134.0` or newer and the enrollment needs `claim`,
+`pull` and `push`. Spokes reject subtree credentials before forwarding.
+Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
+There is no local fallback or offline queue.
+
+A connection failure before sending returns `federation_offline` with
+`sent: false`. If the reply or catch-up fails after sending, the hub may
+have assigned an issue. On `claim_pending` with `sent: true`, **retry the
+same command with the same key** from the same spoke. The hub remembers
+a successful selection for seven days while the assignment event survives.
+A hard purge removes that protection. A retry returns the current issue
+even if its owner changed. An empty result leaves the key available.
+
 ## Leases and write gates
 
 Lease commands authenticate to the local daemon first through its ordinary API.
