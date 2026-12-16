@@ -2389,7 +2389,7 @@ kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
 kata daemon restart [--listen <host:port>] [--insecure-readonly]
 kata daemon reload
-kata daemon local-embeddings [--yes]
+kata daemon local-embeddings [--server <url> --model <name> --dimension <n>] [--yes]
 kata daemon logs --hooks [--tail]
 kata health
 kata doctor [--json | --agent] [--workspace <path>] [--project <name>] [--daemon <name>]
@@ -2549,6 +2549,13 @@ built-in server, run the command again. Otherwise, it shows the missing download
 size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
+To switch to a named Kit embedding server, pass `--server`, `--model`, and
+`--dimension` together. The command asks for confirmation, or accepts `--yes`,
+then restarts running daemons. It removes the previous provider's credentials and
+reports the selected model. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment
+overrides before switching; service environment settings can still override the
+saved configuration after restart.
+
 The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
@@ -2565,7 +2572,8 @@ below it, uncomment the copies, and run `kata daemon restart`.
 
 The result includes `index`, which is `new`, `kept`, or `rebuilt`, and
 `progress`, which gives the `kata health --json` command for watching indexing
-progress. JSON and agent output use those field names.
+progress. A named server switch also reports `model`. JSON and agent output use
+those field names.
 
 `daemon start` and `daemon restart` keep waiting while a SQLite upgrade or a
 PostgreSQL migration in `bootstrap` schema mode runs, and report progress on

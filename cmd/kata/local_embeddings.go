@@ -47,7 +47,12 @@ func installLocalEmbeddings(ctx context.Context, model string, confirm func(cont
 
 func daemonLocalEmbeddingsCmd() *cobra.Command {
 	var yes bool
+	var server, model string
+	var dimension int
 	cmd := &cobra.Command{Use: "local-embeddings", Short: "enable search by meaning with a local server", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("server") && (strings.TrimSpace(server) == "" || strings.TrimSpace(model) == "" || dimension <= 0) {
+			return errors.New("server and model must be nonempty and dimension must be positive")
+		}
 		if err := requireCurrentHomeDaemonCommand(); err != nil {
 			return err
 		}
@@ -58,7 +63,11 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 				}
 			}
 			if !yes {
-				if err := resolveYesNo(cmd, "Enable built-in embeddings? [y/N] "); err != nil {
+				prompt := "Enable built-in embeddings? [y/N] "
+				if cmd.Flags().Changed("server") {
+					prompt = fmt.Sprintf("Switch search by meaning to %s at %s? [y/N] ", model, server)
+				}
+				if err := resolveYesNo(cmd, prompt); err != nil {
 					if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
 						cli.Message = "local embeddings setup cancelled"
 					}
@@ -71,7 +80,12 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		var named *embedlocal.Server
+		if cmd.Flags().Changed("server") {
+			named = &embedlocal.Server{URL: server, Model: model, Dimensions: dimension}
+		}
 		index, err := enableLocalEmbeddings(cmd.Context(), localEmbeddingsRun{
+			server:  named,
 			dsn:     dsn,
 			confirm: confirm,
 			notice:  func(message string) error { _, err := fmt.Fprintln(cmd.ErrOrStderr(), message); return err },
@@ -107,19 +121,33 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			return emitJSON(cmd.OutOrStdout(), struct {
 				Index    string `json:"index"`
 				Progress string `json:"progress"`
-			}{index, "kata health --json"})
+				Model    string `json:"model,omitempty"`
+			}{index, "kata health --json", model})
 		case outputAgent:
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
+			if named != nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, agentValue("kata health --json"), agentValue(model))
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
+			}
 		case outputHuman:
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+			if named != nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", model, index)
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+			}
 		}
 		return err
 	}}
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve the download and configuration change")
+	cmd.Flags().StringVar(&server, "server", "", "named embedding server URL")
+	cmd.Flags().StringVar(&model, "model", "", "embedding model name")
+	cmd.Flags().IntVar(&dimension, "dimension", 0, "embedding vector dimensions")
+	cmd.MarkFlagsRequiredTogether("server", "model", "dimension")
 	return cmd
 }
 
 type localEmbeddingsRun struct {
+	server   *embedlocal.Server
 	dsn      string
 	confirm  func(context.Context, int64) (bool, error)
 	progress func(int64, int64)
@@ -181,6 +209,9 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, utf8BOM))
 	if err != nil {
 		return "", err
+	}
+	if run.server != nil {
+		return switchNamedEmbeddings(ctx, run, path, data, exists, saved.Embeddings)
 	}
 	if saved.Embeddings.Off {
 		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
@@ -252,6 +283,90 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	return index, nil
 }
 
+func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool, saved config.EmbeddingsConfig) (string, error) {
+	for _, name := range []string{"API", "BASE_URL", "MODEL", "DIMS", "API_KEY_FILE", "DOCUMENT_PREFIX", "DOCUMENT_SUFFIX", "QUERY_PREFIX", "QUERY_SUFFIX", "REQUEST_DIMENSIONS"} {
+		key := "KATA_SEARCH_EMBEDDINGS_" + name
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return "", fmt.Errorf("unset %s, then rerun to switch embedding servers", key)
+		}
+	}
+	current, err := config.ReadSearchConfig()
+	if err != nil {
+		return "", searchConfigError{err}
+	}
+	active, err := applySharedEmbeddingChoice(ctx, current.Embeddings, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	saved.DocumentPrefix, saved.DocumentSuffix = "", ""
+	saved.QueryPrefix, saved.QuerySuffix = "", ""
+	saved.FingerprintSalt = ""
+	next, err := namedServerEmbeddings(*run.server, saved)
+	if err != nil {
+		return "", err
+	}
+	proposed, err := namedServerConfig(data, next)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := config.ParseSearchConfig(proposed)
+	if err != nil {
+		return "", searchConfigError{err}
+	}
+	index, err := localEmbeddingsIndex(active, parsed.Embeddings)
+	if err != nil {
+		return "", err
+	}
+	if index != "new" {
+		if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
+			return "", err
+		}
+		if index == "rebuilt" {
+			if err := run.notice("Daemons sharing embeddings need the same model and settings before reusing them."); err != nil {
+				return "", err
+			}
+		}
+	}
+	confirmed, err := run.confirm(ctx, 0)
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		return "", errors.New("embedding server switch cancelled")
+	}
+	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
+		return "", err
+	}
+	return index, nil
+}
+
+func namedServerConfig(data []byte, next config.EmbeddingsConfig) ([]byte, error) {
+	parsed, err := parseEmbeddingsFields(data)
+	if err != nil {
+		return nil, err
+	}
+	fields := parsed.fields
+	previous := maps.Clone(fields)
+	for _, key := range []string{"off", "local", "api_key", "api_key_file", "api_key_env", "fingerprint_salt", "request_dimensions", "document_prefix", "document_suffix", "query_prefix", "query_suffix"} {
+		delete(fields, key)
+	}
+	delete(previous, "api_key")
+	fields["api"], fields["base_url"], fields["model"], fields["dims"] = string(next.API), next.BaseURL, next.Model, next.Dims
+	if next.DocumentPrefix != "" {
+		fields["document_prefix"] = next.DocumentPrefix
+	}
+	if next.QueryPrefix != "" {
+		fields["query_prefix"] = next.QueryPrefix
+	}
+	if next.BatchSize > 0 {
+		fields["batch_size"] = next.BatchSize
+	}
+	if next.TimeoutSeconds > 0 {
+		fields["timeout_seconds"] = next.TimeoutSeconds
+	}
+	return writeEmbeddingsFields(parsed.data, parsed.document, parsed.search, fields, previous, parsed.hasBOM)
+}
+
 func restoreEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
 	proposed, err := embeddingsOffConfig(data, false)
 	if err != nil {
@@ -317,20 +432,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
-		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
-		// Keep other named models on their existing unprefixed generations.
-		if server.Model == embedlocal.Nemotron35Embed8BModel {
-			info, _ := embedlocal.TextInfoFor(server.Model)
-			if server.Dimensions != info.Dimensions {
-				return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
-			}
-			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
-			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
-			next.FingerprintSalt = current.FingerprintSalt
-			next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
-			next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))
-		}
-		return next, nil
+		return namedServerEmbeddings(server, current)
 	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {
@@ -347,6 +449,23 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		next.RequestDimensions = false
 	}
 	return next, serverErr
+}
+
+func namedServerEmbeddings(server embedlocal.Server, current config.EmbeddingsConfig) (config.EmbeddingsConfig, error) {
+	next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+	// Keep other named models on their existing unprefixed generations.
+	if server.Model == embedlocal.Nemotron35Embed8BModel {
+		info, _ := embedlocal.TextInfoFor(server.Model)
+		if server.Dimensions != info.Dimensions {
+			return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
+		}
+		next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
+		next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
+		next.FingerprintSalt = current.FingerprintSalt
+		next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
+		next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))
+	}
+	return next, nil
 }
 
 func localEmbeddingRecipeNeedsReset(written, current config.EmbeddingsConfig) bool {

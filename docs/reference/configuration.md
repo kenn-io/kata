@@ -1400,7 +1400,7 @@ model:
 
 ```toml
 [search.embeddings]
-# api = "openai"              # openai (default) or vertex
+# api = "openai"              # openai (default), vertex, or kit
 base_url = "http://localhost:11434/v1"  # any OpenAI-compatible /embeddings
 model    = "nomic-embed-text"
 # api_key = "..."               # only for providers that require a key
