@@ -516,6 +516,9 @@ components:
           items:
             type: string
           type: array
+        forwarded_client_kind:
+          description: Lease client kind derived by the forwarding spoke. Ignored on local requests.
+          type: string
         idempotency_key_digest:
           description: Federation signature binding for Idempotency-Key.
           type: string

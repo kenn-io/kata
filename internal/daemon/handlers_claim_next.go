@@ -22,7 +22,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			return nil, api.NewError(403, "auth_invalid", "invalid authorization header", "", nil)
 		}
 		ctx, principal, err := resolveClaimPrincipalWithFallback(ctx, cfg, in.ProjectID, in.Authorization,
-			api.ClaimActionBody{Holder: in.Body.Actor}, operation, true, false)
+			api.ClaimActionBody{Holder: in.Body.Actor, ClientKind: "cli"}, operation, true, false)
 		if err != nil {
 			return nil, err
 		}
@@ -40,9 +40,11 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err
 			}
-			// Match a direct spoke's CLI lease. A relay's downstream leases
-			// share its instance and actor but have distinct bound client kinds.
-			principal.ClientKind = "cli"
+			// Only the enrolled spoke supplies a bound lease identity. Older
+			// direct spokes omit it and keep the CLI default.
+			if kind := strings.TrimSpace(in.Body.ForwardedClientKind); kind != "" {
+				principal.ClientKind = kind
+			}
 			principal.RequireExactClientKind = true
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
@@ -100,7 +102,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 				return nil, internalAPIError(err)
 			}
 			if binding.Enabled && binding.Role == db.FederationRoleSpoke {
-				out, err := forwardNextClaim(budgetCtx, cfg, project, binding, in, finish)
+				out, err := forwardNextClaim(budgetCtx, cfg, project, binding, principal.ClaimPrincipal, in, finish)
 				if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 					return nil, claimNextUnsupported(project.Name, params.Filter)
 				}

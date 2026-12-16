@@ -714,6 +714,9 @@ type ClaimNextReadyIssueRequestBody struct {
 	Actor         *string  `json:"actor,omitempty"`
 	ExcludeLabels []string `json:"exclude_labels,omitempty"`
 
+	// ForwardedClientKind Lease client kind derived by the forwarding spoke. Ignored on local requests.
+	ForwardedClientKind *string `json:"forwarded_client_kind,omitempty"`
+
 	// IdempotencyKeyDigest Federation signature binding for Idempotency-Key.
 	IdempotencyKeyDigest *string  `json:"idempotency_key_digest,omitempty"`
 	Labels               []string `json:"labels,omitempty"`

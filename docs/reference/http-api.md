@@ -1423,6 +1423,12 @@ the key joined by NUL bytes. The hub also scopes the stored receipt to
 the authenticated spoke instance. Two spokes can use the same key
 independently, even when they share an actor.
 
+The spoke sets `forwarded_client_kind` to the same value it uses to acquire
+a lease. The hub matches it alongside the enrollment's actor and instance,
+so a relay can claim its own reserved work while skipping downstream leases.
+The field defaults to `cli` for direct enrollments that omit it. Local
+requests cannot override the spoke's choice.
+
 The hub returns `issue: null` and an empty `events` array to enrollments.
 A hit includes `assignment` with `issue_uid`, `project_uid`, `owner`,
 `assignment_expires_on` and `event_uid`. The spoke pulls through that event

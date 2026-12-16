@@ -36,7 +36,7 @@ func nextCredential(ctx context.Context, cfg ServerConfig, p db.Project, b db.Fe
 	return c, nil
 }
 
-func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding, in *api.ClaimNextReadyIssueRequest, finish func()) (*api.ClaimNextReadyIssueResponse, error) {
+func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding, principal db.ClaimPrincipal, in *api.ClaimNextReadyIssueRequest, finish func()) (*api.ClaimNextReadyIssueResponse, error) {
 	defer func() {
 		if finish != nil {
 			finish()
@@ -130,6 +130,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	progress("hub_claim")
 	body := in.Body
 	body.Actor = cred.Actor
+	body.ForwardedClientKind = boundSpokeClaimPrincipal(b, principal, cfg.DB.InstanceUID()).ClientKind
 	body.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(p.UID, in.IdempotencyKey)
 	trace, sent := traceClaimSend(ctx)
 	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)

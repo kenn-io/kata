@@ -1362,6 +1362,7 @@ type ClaimNextReadyIssueRequest struct {
 // ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
 type ClaimNextReadyIssueRequestBody struct {
 	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" doc:"Federation signature binding for Idempotency-Key."`
+	ForwardedClientKind  string   `json:"forwarded_client_kind,omitempty" doc:"Lease client kind derived by the forwarding spoke. Ignored on local requests."`
 	Actor                string   `json:"actor,omitempty"`
 	TTLSeconds           *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
 	Labels               []string `json:"labels,omitempty"`

@@ -310,12 +310,57 @@ func TestForwardNextDirectCLILease(t *testing.T) {
 	require.Equal(t, issue.UID, nextHit(t, spoke, true))
 }
 
+func TestForwardNextRelayCLILease(t *testing.T) {
+	_, relay, _, issue := newRelayClaimChain(t)
+	status, acquired := relayClaimAction(t, relay, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, acquired.Granted)
+	require.Equal(t, issue.UID, nextHit(t, relay, true))
+}
+
+type nextHostAccess struct{}
+
+func (nextHostAccess) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+	return daemon.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
+}
+
+func TestForwardNextHostLease(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	spoke := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		cfg.Auth = config.AuthConfig{}
+		cfg.HostAccess = nextHostAccess{}
+	})
+	syncRelayMatrixNode(t, spoke)
+	server := *spoke.handler.Load()
+	asSubject := func(subject string) {
+		var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: subject, Actor: spoke.account})
+			server.ServeHTTP(w, r.WithContext(ctx))
+		})
+		spoke.handler.Store(&handler)
+	}
+	asSubject("first")
+	status, acquired := relayClaimAction(t, spoke, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, acquired.Granted)
+	asSubject("second")
+	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, spoke, "other", http.StatusOK)))
+	asSubject("first")
+	require.Equal(t, issue.UID, nextHit(t, spoke, true))
+}
+
 func TestForwardNextRelaySkipsLeafLease(t *testing.T) {
-	_, relay, leaf, issue := newRelayClaimChain(t)
+	root, relay, leaf, issue := newRelayClaimChain(t)
 	status, acquired := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, acquired.Granted)
 	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, relay, "key", http.StatusOK)))
+	// A local caller cannot supply the downstream holder's bound identity.
+	lease, err := root.store.ClaimStatus(t.Context(), root.project.ID, issue.UID, time.Now())
+	require.NoError(t, err)
+	require.NotEmpty(t, lease.Holder.ClientKind)
+	body := fmt.Sprintf(`{"ttl_seconds":300,"forwarded_client_kind":%q}`, lease.Holder.ClientKind)
+	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNextBody(t, relay, "spoof", http.StatusOK, body)))
 }
 
 func TestForwardNextBlocker(t *testing.T) {
