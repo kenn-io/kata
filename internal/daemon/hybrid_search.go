@@ -186,8 +186,8 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 		res.Degraded = true
 		res.DegradedReason = scopedSemanticUnavailableReason
 	}
-	// Even a full page may have an uncertain order when a dense thread
-	// crowds a better comment match out of the candidate window.
+	// Even a full page may have an uncertain order when either source
+	// has more matches beyond its candidate window.
 	if vecBounded {
 		res.Degraded = true
 		res.DegradedReason = filterCeilingReason
@@ -210,9 +210,8 @@ func (p hybridParams) retrievalLimit() int {
 // hydrating against kata.db (not the sidecar) preserves the guarantee that
 // soft-deleted or purged issues never leak, whatever the sidecar holds.
 //
-// The second return reports that search filters consumed the deep candidate
-// ceiling, so the leg's short result is a limit of the retrieval depth rather
-// than of the corpus.
+// The second return reports that the deep candidate ceiling may have
+// affected the number or order of the results.
 func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	project, err := store.ProjectByID(ctx, p.ProjectID)
 	if err != nil {
@@ -345,35 +344,40 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	if err != nil {
 		return nil, false, err
 	}
-	// A dense thread can fill the raw window with one parent. Even if
-	// the other source filled the page, unseen hits may outrank its tail.
+	// Preserve the issue-only retry when a full raw window filters short.
+	// With two sources, even a full page may hide a better or tied match.
 	full := func(w vector.QueryWindow) bool { return len(w.Hits) == fetchCap || w.HasProbe }
 	retry := len(out) < fetch && (full(issues) || full(comments))
-	if len(out) == fetch && fetch > 0 && len(comments.Hits) > 0 {
-		tail := out[fetch-1].Score
-		retry = issues.HasProbe && float64(issues.ProbeScore) > tail || comments.HasProbe && float64(comments.ProbeScore) >= tail
-	}
-	if !retry {
+	if !retry && !mergedProbeCanChange(issues, comments, out, fetch) {
 		return out, false, nil
 	}
 	issues, comments, out, err = read(knnDeepLimit)
 	if err != nil {
 		return nil, false, err
 	}
-	relevant := func(w vector.QueryWindow) bool { return w.HasProbe && w.ProbeScore >= cosineFloor }
 	limit := p.retrievalLimit()
-	bounded := (p.Status != "" || !labels.empty()) && relevant(issues) && len(out) < limit
-	if relevant(comments) {
-		// Hybrid fusion can promote a lexical match anywhere in the vector
-		// leg. Semantic search only needs the requested page and lookahead.
-		if p.Requested != "semantic" {
-			limit = fetch
-		}
-		if len(out) < limit || (limit > 0 && float64(comments.ProbeScore) >= out[limit-1].Score) {
-			bounded = true
-		}
+	if (p.Status != "" || !labels.empty()) && len(out) < limit && issues.HasProbe && issues.ProbeScore >= cosineFloor {
+		return out, true, nil
 	}
-	return out, bounded, nil
+	// Hybrid fusion can promote a lexical match anywhere in the vector
+	// leg. Semantic search only needs the requested page and lookahead.
+	if p.Requested != "semantic" {
+		limit = fetch
+	}
+	return out, mergedProbeCanChange(issues, comments, out, limit), nil
+}
+
+// A probe bounds the unseen scores in its own window. Both bounds must
+// fall strictly below the merged cutoff because tied parents can reorder.
+func mergedProbeCanChange(issues, comments vector.QueryWindow, out []db.SearchCandidate, limit int) bool {
+	if len(comments.Hits) == 0 || limit <= 0 {
+		return false
+	}
+	canChange := func(w vector.QueryWindow) bool {
+		return w.HasProbe && w.ProbeScore >= cosineFloor &&
+			(len(out) < limit || float64(w.ProbeScore) >= out[limit-1].Score)
+	}
+	return canChange(issues) || canChange(comments)
 }
 
 // hydrateVectorHits rolls chunk hits up to issues and hydrates them against

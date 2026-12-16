@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-16
 ---
 
 # Semantic search technical notes
@@ -143,6 +143,13 @@ searchable by word. With `comments = true`, each live comment body is also a
 separate document with the same chunking and its own mirror, stamps, chunks
 and generations. The mirror increments a comment's revision when its stored
 body or parent changes. A project move alone keeps the vector usable.
+
+Each enabled refresh scans all live comment bodies in pages and reads the
+corresponding mirrored bodies for comparison, even after an unrelated
+event. Read cost scales with the full text of both copies. Comparing the
+text directly catches edits that share a millisecond timestamp on SQLite.
+Unchanged comments keep their vectors.
+
 Spoke bindings, including relays, are excluded from the comment feed.
 Before dispatch the worker checks live content and project authority again.
 Kit passes the encoder only chunk text. If identical text in a prepared page
@@ -437,13 +444,13 @@ cost.
 The vector leg reuses one query embedding for the issue and optional comment
 windows. Both windows use the same depth, project scope and revision checks.
 Kata maps comment hits to issue UIDs and keeps the highest similarity for
-each issue across both windows. A dense thread can consume a full window, so the
-deep retry considers probes from both sources. After 1,000 chunks a
-relevant comment probe can still hide another parent, even without filters.
-Kata flags a short or potentially misordered result as degraded. Semantic
-search checks the page and its lookahead, while hybrid fusion can use the
-entire vector leg. If the requested page itself is short, explicit modes
-return 503.
+each issue across both windows. With both sources in play, the next chunk
+in either window can tie or outrank the last result, even when the other
+window supplies a full page. Kata retries at 1,000 chunks per source and
+flags the result as degraded if either probe could still change the ranking.
+Semantic search checks the page and its lookahead. Hybrid fusion can use
+the entire vector leg. If the ceiling leaves the requested page short,
+explicit modes return 503.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg

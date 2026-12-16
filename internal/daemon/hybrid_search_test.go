@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
 )
@@ -1610,41 +1611,74 @@ func TestUISnapshotSearchByCommentMeaning(t *testing.T) {
 	require.Contains(t, snapshot.titles, issue.Title)
 }
 
-func TestDenseCommentThreadSignalsHiddenParent(t *testing.T) {
+// CheckCombinedVectorCeiling runs against the same backends as embedding status.
+func CheckCombinedVectorCeiling(t *testing.T, store db.Storage) {
+	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
-	project, err := store.CreateProject(ctx, "example")
-	require.NoError(t, err)
-	create := func(title string) db.Issue {
-		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "tester"})
+	var idx *vector.Index
+	if pg, ok := store.(*pgstore.Store); ok {
+		var err error
+		idx, err = vector.OpenPostgres(ctx, pg.DB)
 		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, idx.Close()) })
+		release, err := idx.AcquireReconcilerLease(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, release()) })
+	} else {
+		idx = openTestVectorIndex(t)
+	}
+	idx.SetCommentEmbeddings(true)
+	for _, source := range []string{"issue", "comment"} {
+		t.Run(source, func(t *testing.T) {
+			checkHiddenParent(t, store, idx, source)
+		})
+	}
+}
+
+func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source string) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, source)
+	require.NoError(t, err)
+	create := func(body, comment string, closed bool) db.Issue {
+		t.Helper()
+		// Swap the two sources to exercise the same cutoff in both directions.
+		if source == "comment" {
+			body, comment = comment, body
+		}
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "discussion", Body: body, Author: "tester"})
+		require.NoError(t, err)
+		if comment != "" {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: comment})
+			require.NoError(t, err)
+		}
+		if closed {
+			_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "tester", "", nil)
+			require.NoError(t, err)
+		}
 		return issue
 	}
-	dense, hidden := create("discussion"), create("decision")
-	create("weaker")
-	// Fill the deep window exactly with multi-chunk comments from one
-	// parent. The next best comment then lands in the probe slot.
-	const chunksPerComment = 10
+	// One document occupies exactly the deep window. The other source
+	// supplies both a page and a lookahead after filtering out this parent.
 	const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
-	body := strings.Repeat("x", chunksPerComment*stride+embedding.RecipeSplitOverlap)
-	for range knnDeepLimit / chunksPerComment {
-		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: dense.ID, Author: "tester", Body: body})
-		require.NoError(t, err)
-	}
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: hidden.ID, Author: "tester", Body: "second"})
+	dense := create(strings.Repeat("x", knnDeepLimit*stride), "", true)
+	_, err = store.AddLabel(ctx, dense.ID, "skip", "tester")
 	require.NoError(t, err)
+	create("query answer", "", false)
+	create("", "tied", true)
+	create("", "weaker", false)
+	create("", "weaker", false)
 	emb := mappedVectorEmbedClient(t, "example", 4, func(text string) []float32 {
-		switch text {
-		case "query", body[:embedding.RecipeSplitMaxRunes]:
-			return []float32{1, 0, 0, 0}
-		case "second":
+		switch strings.TrimPrefix(text, embedding.EmbedText("discussion", "")) {
+		case "query answer", "tied":
 			return []float32{.8, .6, 0, 0}
-		case embedding.EmbedText("weaker", ""):
+		case "weaker":
 			return []float32{.6, .8, 0, 0}
+		case "":
+			return []float32{0, 1, 0, 0}
+		default:
+			return []float32{1, 0, 0, 0}
 		}
-		return []float32{0, 1, 0, 0}
 	})
-	idx.SetCommentEmbeddings(true)
 	fillGeneration(ctx, t, store, idx, emb)
 	p := hybridParams{ProjectID: project.ID, Query: "query", Requested: "semantic", Limit: 1}
 	res, err := hybridSearch(ctx, store, idx, emb, p)
@@ -1652,16 +1686,35 @@ func TestDenseCommentThreadSignalsHiddenParent(t *testing.T) {
 	require.False(t, res.Degraded)
 	require.Len(t, res.Hits, 1)
 	require.Equal(t, dense.UID, res.Hits[0].Issue.UID)
+	for _, tc := range []struct {
+		name   string
+		params hybridParams
+	}{
+		{"status", hybridParams{Requested: "semantic", Status: "open", ProbeLimit: 2}},
+		{"label tie", hybridParams{Requested: "semantic", ExcludeLabels: []string{"skip"}}},
+		{"lookahead tie", hybridParams{Requested: "semantic", ProbeLimit: 2}},
+		{"fusion", hybridParams{Requested: "hybrid"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := tc.params
+			q.ProjectID, q.Query, q.Limit = p.ProjectID, p.Query, p.Limit
+			res, err := hybridSearch(t.Context(), store, idx, emb, q)
+			require.NoError(t, err)
+			require.Len(t, res.Hits, q.retrievalLimit())
+			require.True(t, res.Degraded)
+			require.Equal(t, filterCeilingReason, res.DegradedReason)
+		})
+	}
 	for _, mode := range []string{"semantic", "hybrid", "auto"} {
 		t.Run(mode, func(t *testing.T) {
-			p.Requested, p.Limit = mode, 2
-			res, err := hybridSearch(ctx, store, idx, emb, p)
+			p.Requested, p.Limit, p.Status = mode, 2, "open"
+			res, err := hybridSearch(t.Context(), store, idx, emb, p)
 			require.NoError(t, err)
 			require.Len(t, res.Hits, 2)
-			require.True(t, res.Degraded, "a weaker issue fills the page ahead of a hidden parent")
+			require.True(t, res.Degraded, "two weaker matches fill the page ahead of a hidden parent")
 			require.Equal(t, filterCeilingReason, res.DegradedReason)
 			p.Limit = 3
-			res, err = hybridSearch(ctx, store, idx, emb, p)
+			res, err = hybridSearch(t.Context(), store, idx, emb, p)
 			if mode == "auto" {
 				require.NoError(t, err)
 				require.True(t, res.Degraded)

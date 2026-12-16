@@ -214,3 +214,7 @@ func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
 		assert.NotContains(t, string(bs), "internal")
 	}
 }
+
+func TestCombinedVectorCeiling(t *testing.T) {
+	embeddingStatusBackends(t, daemon.CheckCombinedVectorCeiling)
+}

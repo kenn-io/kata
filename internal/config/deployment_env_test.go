@@ -205,6 +205,7 @@ func TestDeploymentDocbankPrivateNetworkEnvironment(t *testing.T) {
 }
 
 func TestCommentEmbeddingConsent(t *testing.T) {
+	clearEmbeddingEnv(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	const name = "KATA_SEARCH_EMBEDDINGS_COMMENTS"
 	for _, tc := range []struct {

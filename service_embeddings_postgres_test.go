@@ -166,15 +166,8 @@ func TestServicePostgresCommentSearch(t *testing.T) {
 	t.Cleanup(server.Close)
 	projectID := createProject(t, server.URL, "example").Project.ID
 	issue := createAccessIssue(t, server, projectID, "worker pool")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", server.URL, projectID, issue.Issue.UID), strings.NewReader(`{"actor":"tester","body":"use bounded concurrency"}`))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := server.Client().Do(req)
-	require.NoError(t, err)
-	body, err := io.ReadAll(response.Body)
-	require.NoError(t, response.Body.Close())
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+	postJSON(t, server.Client(), fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", server.URL, projectID, issue.Issue.UID),
+		`{"actor":"tester","body":"use bounded concurrency"}`, nil)
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- service.RunSemanticIndex(runCtx) }()

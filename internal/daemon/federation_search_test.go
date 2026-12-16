@@ -165,10 +165,7 @@ func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.En
 		cfg.EmbeddingUnavailableReason = "local vector index unavailable"
 		cfg.WebSessions = manager
 	})
-	replica, err := spoke.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
-	require.NoError(t, err)
-	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true, PushEnabled: true})
-	require.NoError(t, err)
+	replica := bindSearchSpoke(t, hub, spoke, project, true)
 	events, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, IssueUID: issue.UID, Types: []string{"issue.created"}, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
@@ -176,9 +173,19 @@ func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.En
 	_, err = spoke.DB.InsertRemoteEvent(ctx, replica.ID, db.RemoteEvent{EventUID: e.UID, OriginInstanceUID: e.OriginInstanceUID, ProjectUID: e.ProjectUID, ProjectName: e.ProjectName, IssueUID: e.IssueUID, RelatedIssueUID: e.RelatedIssueUID, Type: e.Type, Actor: e.Actor, HLCPhysicalMS: e.HLCPhysicalMS, HLCCounter: e.HLCCounter, ContentHash: e.ContentHash, Payload: jsontext.Value(e.Payload), CreatedAt: e.CreatedAt})
 	require.NoError(t, err)
 	require.NoError(t, spoke.DB.MaterializeFederatedProject(ctx, replica.ID))
+	return hub, spoke, replica, issue, unpulled
+}
+
+func bindSearchSpoke(t *testing.T, hub, spoke *testenv.Env, project db.Project, push bool) db.Project {
+	t.Helper()
+	ctx := t.Context()
+	replica, err := spoke.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true, PushEnabled: push})
+	require.NoError(t, err)
 	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
-	return hub, spoke, replica, issue, unpulled
+	return replica
 }
 
 func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
@@ -699,12 +706,7 @@ func TestDirectSpokeSearchUsesHubComment(t *testing.T) {
 	err = idx.FillComments(ctx, key, gen, hub.DB, emb.EncodeFunc(), 64, nil, nil)
 	require.NoError(t, err)
 	spoke := testenv.New(t)
-	replica, err := spoke.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
-	require.NoError(t, err)
-	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
-	require.NoError(t, err)
-	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
-	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
+	replica := bindSearchSpoke(t, hub, spoke, project, false)
 	for _, mode := range []string{"semantic", "hybrid"} {
 		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
