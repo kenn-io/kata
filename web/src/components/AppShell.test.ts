@@ -2085,6 +2085,37 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
 
+  test('hides Turn off from a read-only credential on the local daemon', async () => {
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json({
+          provider: 'built_in',
+          download_bytes: 0,
+          ollama_available: false,
+          can_change: false,
+          can_turn_off: true,
+        }),
+      ),
+    )
+    const readOnly = snapshot()
+    readOnly.capabilities.writable = false
+    render(AppShell, {
+      props: {
+        route: settingsRoute(),
+        snapshot: readOnly,
+        loading: false,
+        canAdministerDaemon: true,
+        ...mutationProps({ canMutate: false }),
+        readOnly: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    expect(await screen.findByText('Built-in')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+  })
+
   test.each([
     {
       name: 'a local daemon in the roster',
