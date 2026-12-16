@@ -202,7 +202,13 @@
       | ((issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>)
       | undefined
     /** Creates an issue in a project from the board's Open column. */
-    onCreateBoardIssue?: ((projectID: number, title: string) => Promise<boolean>) | undefined
+    onCreateBoardIssue?:
+      | ((
+          projectID: number,
+          title: string,
+          forceNew?: boolean,
+        ) => Promise<boolean | { candidates: { uid: string; short_id: string; title: string }[] }>)
+      | undefined
     /** Loads the next page of the board's closed issues from the server. */
     onShowMoreBoardDone?: (() => void) | undefined
   }
@@ -1738,7 +1744,8 @@
         !readOnly &&
         snapshot.capabilities.writable &&
         !scopedAuthority
-          ? (title: string) => onCreateBoardIssue(selectedProject.id, title)
+          ? (title: string, forceNew = false) =>
+              onCreateBoardIssue(selectedProject.id, title, forceNew)
           : undefined}
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}

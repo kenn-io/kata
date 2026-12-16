@@ -111,7 +111,12 @@
     /** Collapses or expands a column; collapse is offered for Closed and empty columns. */
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
     /** Creates an issue from the Open column. */
-    onAddCard?: ((title: string) => Promise<boolean>) | undefined
+    onAddCard?:
+      | ((
+          title: string,
+          forceNew?: boolean,
+        ) => Promise<boolean | { candidates: { uid: string; short_id: string; title: string }[] }>)
+      | undefined
     /** Flash cards that someone else moved or added while the board is open. */
     highlightRemoteChanges?: boolean | undefined
     /** Identifies what the board shows (project, filters); a change resets remote tracking. */
@@ -708,7 +713,7 @@
     ownTitles.add(title)
     setTimeout(() => ownTitles.delete(title), 10_000)
     try {
-      if (await onAddCard(title)) {
+      if ((await onAddCard(title)) === true) {
         // Stay open so several cards can be added in a row.
         addDraft = ''
         hiddenAdd = newCardHidden?.(title) ? title : null

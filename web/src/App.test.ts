@@ -3700,6 +3700,50 @@ describe('App', () => {
     expect(create.headers.get('Idempotency-Key')).toBeTruthy()
   })
 
+  it('keeps a board draft when the daemon finds a matching task', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    let refused = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          refused = true
+          return Response.json(
+            {
+              error: {
+                code: 'duplicate_candidates',
+                detail: '1 existing issue matches',
+                data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
+              },
+            },
+            { status: 409 },
+          )
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"snapshot"' },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add card to Open' }))
+    const input = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(refused).toBe(true))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add' }).hasAttribute('disabled')).toBe(false),
+    )
+    expect(screen.queryByText(/duplicate_candidates/)).toBeNull()
+    expect(screen.getByDisplayValue('Buy milk')).toBe(input)
+  })
+
   it('retries a refused duplicate with force_new under the same key', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
