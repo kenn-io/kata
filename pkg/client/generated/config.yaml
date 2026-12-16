@@ -25,3 +25,4 @@ overlay:
     - cron_staleness_overlay.yaml
     - cron_usage_overlay.yaml
     - cron_runtime_overlay.yaml
+    - claim_next_overlay.yaml

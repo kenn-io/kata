@@ -259,6 +259,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Error(t, err)
 		for _, p := range []string{
 			"", "/api/v1/ui/snapshot", "/api/v1/tokens", "/api/v1/projects",
+			fmt.Sprintf("/api/v1/projects/%d/ready/actions/claim", project.ID),
 			fmt.Sprintf("/api/v1/projects/%d/federation/enrollments", project.ID),
 			fmt.Sprintf("/api/v1/federation/replicas/%s/actions/configure-signing", project.UID),
 		} {

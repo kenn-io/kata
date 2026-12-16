@@ -178,6 +178,8 @@ type MergeProjectBody = MergeProjectRequestBody
 
 type PatchProjectMetadataBody = PatchProjectMetadataRequestBody
 
+type ClaimNextReadyIssueBody = ClaimNextReadyIssueRequestBody
+
 type CreateRecurrenceBody = CreateRecurrenceRequestBody
 
 type PatchRecurrenceBody = PatchRecurrenceRequestBody

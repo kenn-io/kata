@@ -1,0 +1,1 @@
+Adds POST /api/v1/projects/{project_id}/ready/actions/claim to atomically select and claim the next ready issue.
