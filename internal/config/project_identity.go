@@ -99,7 +99,7 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 func LocalNameCandidates(root string) []string {
 	var parts, candidates []string
 	for dir := filepath.Clean(root); filepath.Dir(dir) != dir || len(candidates) == 0; dir = filepath.Dir(dir) {
-		parts = append([]string{strings.TrimSpace(filepath.Base(dir))}, parts...)
+		parts = append([]string{printablePathComponent(filepath.Base(dir))}, parts...)
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
 	if volume := filepath.VolumeName(root); volume != "" && filepath.Dir(filepath.Clean(root)) != filepath.Clean(root) {
@@ -107,6 +107,15 @@ func LocalNameCandidates(root string) []string {
 		candidates = append(candidates, strings.Join(append([]string{volume}, parts...), "-"))
 	}
 	return candidates
+}
+
+func printablePathComponent(component string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(component))
 }
 
 // WriteDestination returns the directory where .kata.toml should be
