@@ -4638,9 +4638,6 @@ components:
         alias:
           $ref: "#/components/schemas/AliasInput"
           description: client-derived alias metadata; only honored when start_path is empty
-        explicit_name:
-          description: set when name was chosen by the user, not inferred; a local alias with an inferred name cannot join a project another repository holds
-          type: boolean
         name:
           description: project name; when start_path is empty it may be omitted only if alias metadata is supplied
           type: string

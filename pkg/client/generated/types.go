@@ -4922,9 +4922,6 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// ExplicitName set when name was chosen by the user, not inferred; a local alias with an inferred name cannot join a project another repository holds
-	ExplicitName *bool `json:"explicit_name,omitempty"`
-
 	// Name project name; when start_path is empty it may be omitted only if alias metadata is supplied
 	Name *string `json:"name,omitempty"`
 

@@ -434,8 +434,6 @@ func nameInitFields(ctx context.Context, baseURL string, in localInit, opts call
 		in.Alias != nil
 	if !auto {
 		fields["name"] = in.Choice.Name
-	}
-	if in.Alias == nil || (!auto && in.Alias.Kind != "local") {
 		return fields, nil
 	}
 	client, err := httpClientFor(ctx, baseURL)
@@ -452,12 +450,9 @@ func nameInitFields(ctx context.Context, baseURL string, in localInit, opts call
 	switch {
 	case isTooOld && in.Alias.Kind == "git":
 		fields["name"] = in.Choice.Name
-	case isTooOld && !auto:
 	case err != nil:
 		return nil, err
-	case !auto:
-		fields["explicit_name"] = true
-	default:
+	case in.Alias.Kind == "local":
 		// Only this machine knows its path rules, so it lists the names.
 		fields["name_candidates"] = config.LocalNameCandidates(strings.TrimPrefix(in.Alias.Identity, "local://"))
 	}

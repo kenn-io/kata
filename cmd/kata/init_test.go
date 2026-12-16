@@ -169,11 +169,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			f.onRequest()
 		}
 		if f.apiVersion == apiVersionBeforeLocalName {
-			for _, field := range []string{"explicit_name", "name_candidates"} {
-				if _, ok := body[field]; ok {
-					http.Error(w, `{"error":{"code":"validation","message":"unexpected property"}}`, http.StatusBadRequest)
-					return
-				}
+			if _, ok := body["name_candidates"]; ok {
+				http.Error(w, `{"error":{"code":"validation","message":"unexpected property"}}`, http.StatusBadRequest)
+				return
 			}
 		}
 		name, _ := body["name"].(string)
@@ -556,6 +554,10 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	_, req = initClone("0.127.0")
 	assert.Equal(t, "kata", req["name"])
 
+	_, req = initClone(apiVersionBeforeLocalName)
+	assert.NotContains(t, req, "name")
+	assert.NotContains(t, req, "name_candidates")
+
 	initLocal := func(version string) (string, *fakeDaemon) {
 		dir := filepath.Join(t.TempDir(), "api")
 		require.NoError(t, os.MkdirAll(dir, 0o750))
@@ -589,7 +591,6 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
 	require.NoError(t, err)
 	assert.Equal(t, "chosen", stub.request()["name"])
-	assert.Equal(t, true, stub.request()["explicit_name"])
 
 	dir, stub = initLocal(apiVersionBeforeLocalName)
 	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
@@ -603,7 +604,6 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
 	require.NoError(t, err)
 	assert.Equal(t, "chosen", stub.request()["name"])
-	assert.NotContains(t, stub.request(), "explicit_name")
 	assert.NotContains(t, stub.request(), "name_candidates")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
 }
