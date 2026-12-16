@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// InstalledRelayReset reads the project's installed root checkpoint.
 func (d *Store) InstalledRelayReset(ctx context.Context, projectUID string) (db.RelayResetCheckpoint, error) {
 	var checkpoint db.RelayResetCheckpoint
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
