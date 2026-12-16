@@ -50,9 +50,6 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 	var server, model string
 	var dimension int
 	cmd := &cobra.Command{Use: "local-embeddings", Short: "enable search by meaning with a local server", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if cmd.Flags().Changed("server") && (strings.TrimSpace(server) == "" || strings.TrimSpace(model) == "" || dimension <= 0) {
-			return errors.New("server and model must be nonempty and dimension must be positive")
-		}
 		if err := requireCurrentHomeDaemonCommand(); err != nil {
 			return err
 		}
@@ -116,9 +113,6 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			return err
 		}
 
-		if named != nil {
-			model = named.Model
-		}
 		switch currentOutputMode() {
 		case outputJSON:
 			return emitJSON(cmd.OutOrStdout(), struct {
@@ -364,7 +358,6 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
 		return "", err
 	}
-	run.server.Model = resolved.Model
 	return index, nil
 }
 
@@ -446,7 +439,20 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
-		return namedServerEmbeddings(server, current)
+		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+		// Keep other named models on their existing unprefixed generations.
+		if server.Model == embedlocal.Nemotron35Embed8BModel {
+			info, _ := embedlocal.TextInfoFor(server.Model)
+			if server.Dimensions != info.Dimensions {
+				return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
+			}
+			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
+			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
+			next.FingerprintSalt = current.FingerprintSalt
+			next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
+			next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))
+		}
+		return next, nil
 	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {
@@ -463,23 +469,6 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		next.RequestDimensions = false
 	}
 	return next, serverErr
-}
-
-func namedServerEmbeddings(server embedlocal.Server, current config.EmbeddingsConfig) (config.EmbeddingsConfig, error) {
-	next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
-	// Keep other named models on their existing unprefixed generations.
-	if server.Model == embedlocal.Nemotron35Embed8BModel {
-		info, _ := embedlocal.TextInfoFor(server.Model)
-		if server.Dimensions != info.Dimensions {
-			return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
-		}
-		next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
-		next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
-		next.FingerprintSalt = current.FingerprintSalt
-		next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
-		next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))
-	}
-	return next, nil
 }
 
 func localEmbeddingRecipeNeedsReset(written, current config.EmbeddingsConfig) bool {
