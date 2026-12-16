@@ -330,17 +330,23 @@ func printShowHuman(
 			}
 		}
 	}
-	items, md := splitShowMetadata(b.Issue.Metadata)
+	md := b.Issue.Metadata
+	items := showChecklist(md)
+	if items != nil {
+		// Human output replaces the raw row only when the checklist is valid.
+		md = maps.Clone(md)
+		delete(md, "checklist")
+	}
 	if len(items) > 0 {
 		if _, err := fmt.Fprintln(out, "\n--- checklist ---"); err != nil {
 			return err
 		}
 		for _, item := range items {
 			mark := " "
-			if *item.Done {
+			if item.Done {
 				mark = "x"
 			}
-			if _, err := fmt.Fprintf(out, "[%s] %s %s\n", mark, item.ID, textsafe.Line(*item.Text)); err != nil {
+			if _, err := fmt.Fprintf(out, "[%s] %s %s\n", mark, item.ID, textsafe.Line(item.Text)); err != nil {
 				return err
 			}
 		}
@@ -376,19 +382,14 @@ func writeRenderedPrefixedLines(w io.Writer, prefix string, lines []string) erro
 	return nil
 }
 
-// splitShowMetadata keeps malformed checklists visible as raw metadata.
-func splitShowMetadata(md map[string]jsontext.Value) ([]metadata.ChecklistItem, map[string]jsontext.Value) {
+// Malformed checklists stay visible as raw metadata.
+func showChecklist(md map[string]jsontext.Value) []metadata.ChecklistItem {
 	raw, ok := md["checklist"]
 	if !ok {
-		return nil, md
+		return nil
 	}
-	items, err := metadata.ParseChecklist(raw)
-	if err != nil {
-		return nil, md
-	}
-	rest := maps.Clone(md)
-	delete(rest, "checklist")
-	return items, rest
+	items, _ := metadata.ParseChecklist(raw)
+	return items
 }
 
 // metadataKV is one rendered metadata entry: the flat key and its value as
@@ -682,21 +683,8 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 			return err
 		}
 	}
-	items, md := splitShowMetadata(b.Issue.Metadata)
-	if len(items) > 0 {
-		if _, err := fmt.Fprintln(w, "Checklist:"); err != nil {
-			return err
-		}
-		for _, item := range items {
-			if err := writeAgentKVRow(w,
-				agentRowField("id", item.ID),
-				agentRowField("done", strconv.FormatBool(*item.Done)),
-				agentRowField("text", *item.Text),
-			); err != nil {
-				return err
-			}
-		}
-	}
+	// Agent format v1 keeps the raw metadata row, even for an empty checklist.
+	md := b.Issue.Metadata
 	if len(md) > 0 {
 		if _, err := fmt.Fprintln(w, "Metadata:"); err != nil {
 			return err
@@ -705,6 +693,20 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 			if err := writeAgentKVRow(w,
 				agentRowField("key", kv.key),
 				agentRowField("value", kv.value),
+			); err != nil {
+				return err
+			}
+		}
+	}
+	if items := showChecklist(md); len(items) > 0 {
+		if _, err := fmt.Fprintln(w, "Checklist:"); err != nil {
+			return err
+		}
+		for _, item := range items {
+			if err := writeAgentKVRow(w,
+				agentRowField("id", item.ID),
+				agentRowField("done", strconv.FormatBool(item.Done)),
+				agentRowField("text", item.Text),
 			); err != nil {
 				return err
 			}

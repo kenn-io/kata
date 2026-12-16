@@ -1281,6 +1281,7 @@ func TestToolValidationStopsBeforeDaemonRequest(t *testing.T) {
 		{name: "conflicting deadline mutation", tool: "kata_set_deadline", arguments: map[string]any{"ref": "abc1", "deadline": "2026-09-01", "clear_deadline": true}},
 		{name: "missing schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1"}},
 		{name: "conflicting schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1", "schedule": "2026-09-01", "clear_schedule": true}},
+		{name: "null checklist revision", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "text": "Read", "revision": nil}},
 		{name: "add with supplied item ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "item_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "text": "Read"}},
 		{name: "rename without text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "rename", "item_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}},
 		{name: "remove without ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "remove"}},

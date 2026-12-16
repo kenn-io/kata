@@ -19,14 +19,8 @@ func EditChecklist(raw jsontext.Value, action, id, text string) (jsontext.Value,
 		if text == "" {
 			return nil, "", errors.New("checklist text must not be blank")
 		}
-	} else if text != "" {
-		return nil, "", errors.New("only add and rename accept checklist text")
 	}
-	if action == "add" {
-		if id != "" {
-			return nil, "", errors.New("add generates its own checklist item ID")
-		}
-	} else if !reULID.MatchString(id) {
+	if action != "add" && !reULID.MatchString(id) {
 		return nil, "", errors.New("expected a 26-character checklist item ID")
 	}
 
@@ -43,7 +37,7 @@ func EditChecklist(raw jsontext.Value, action, id, text string) (jsontext.Value,
 		if err != nil {
 			return nil, "", err
 		}
-		items = append(items, ChecklistItem{ID: id, Text: &text, Done: new(false)})
+		items = append(items, ChecklistItem{ID: id, Text: text})
 	} else {
 		index := -1
 		for i, item := range items {
@@ -59,9 +53,9 @@ func EditChecklist(raw jsontext.Value, action, id, text string) (jsontext.Value,
 		}
 		switch action {
 		case "done", "undone":
-			items[index].Done = new(action == "done")
+			items[index].Done = action == "done"
 		case "rename":
-			items[index].Text = &text
+			items[index].Text = text
 		case "remove":
 			items = slices.Delete(items, index, index+1)
 		default:

@@ -1,14 +1,15 @@
 package main
 
 import (
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func newChecklistCmd() *cobra.Command {
@@ -34,10 +35,8 @@ revision it read. On conflict, review the issue before trying again.`,
 		}
 		cmd.Flags().StringVar(&ifMatch, "if-match", "", "also require this issue revision (N or rev-N)")
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("if-match") {
-				if _, err := normalizeMetaIfMatch(ifMatch); err != nil {
-					return err
-				}
+			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+				return err
 			}
 			switch cmd.Name() {
 			case "add":
@@ -73,36 +72,30 @@ func runChecklist(cmd *cobra.Command, rawRef, id, text, ifMatch string) error {
 	if err != nil {
 		return refError(err)
 	}
-	etag := fmt.Sprintf(`"rev-%d"`, issue.Revision)
-	body, err := sendMetaPatch(ctx, client, baseURL, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: pid, Ref: ref.RefForAPI},
-		Header:     &generated.PatchIssueMetadataHeaders{IfMatch: &etag},
-		Body:       &generated.PatchIssueMetadataBody{Patch: map[string]any{"checklist": value}},
-	})
+	opts := metadataclient.PatchOptions(pid, ref.RefForAPI, map[string]any{"checklist": value}, recurrenceclient.ETag(issue.Revision))
+	body, err := sendMetaPatch(ctx, client, baseURL, opts)
 	if err != nil {
 		return err
 	}
 	if currentOutputMode() == outputJSON {
-		return printMetaPatch(cmd, body, "set", "checklist", ref.ProjectName)
+		return emitJSON(cmd.OutOrStdout(), struct {
+			ItemID string         `json:"item_id"`
+			Patch  jsontext.Value `json:",embed"`
+		}{id, body})
 	}
 	if flags.Quiet {
 		return nil
 	}
-	var out metaPatchResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		return err
-	}
-	display, err := mutationIssueRefForOutput(cmd, body, ref.ProjectName)
+	display, rev, changed, err := metaPatchForOutput(cmd, body, ref.ProjectName)
 	if err != nil {
 		return err
 	}
-	rev := fmt.Sprintf("rev-%d", out.Issue.Revision)
 	if currentOutputMode() == outputAgent {
 		return writeAgentOKLine(cmd.OutOrStdout(), "checklist "+cmd.Name(),
 			agentRowField("ref", display),
 			agentRowField("item_id", id),
 			agentRowField("revision", rev),
-			agentRowField("changed", strconv.FormatBool(out.Changed)),
+			agentRowField("changed", strconv.FormatBool(changed)),
 		)
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "checklist %s %s %s %s\n", cmd.Name(), textsafe.Line(display), id, rev)

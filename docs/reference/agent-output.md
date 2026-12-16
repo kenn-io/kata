@@ -236,8 +236,9 @@ daemon without `[search.embeddings]` reports `mode=lexical`, omits
 
 #### Checklist items
 
-`kata show --agent` lists checklist items in order under `Checklist:`.
-Other keys remain under `Metadata:`.
+`kata show --agent` and `kata next --full --agent` keep the raw
+`key=checklist` row under `Metadata:`, including an empty array. When the
+checklist has items, both commands also list them in order under `Checklist:`.
 
 ```text
 Checklist:

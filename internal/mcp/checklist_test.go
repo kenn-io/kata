@@ -3,14 +3,12 @@ package mcpserver
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestChecklistRoundTrip(t *testing.T) {
@@ -23,7 +21,12 @@ func TestChecklistRoundTrip(t *testing.T) {
 	require.NotEmpty(t, id)
 	second := callAdministrationTool(t, session, "kata_checklist", add)
 	require.NotEqual(t, id, second["item_id"])
-	callToolError(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "remove", "item_id": id, "revision": first["issue"].(map[string]any)["revision"]})
+	stale, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{
+		"ref": ref, "action": "remove", "item_id": id, "revision": first["issue"].(map[string]any)["revision"],
+	}})
+	require.NoError(t, err)
+	require.True(t, stale.IsError)
+	assert.Contains(t, string(mustJSON(t, stale.Content)), "revision_conflict")
 	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "done", "item_id": id})
 	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "rename", "item_id": id, "text": "Review logs"})
 	items := func() []any {
@@ -43,7 +46,7 @@ func TestChecklistRoundTrip(t *testing.T) {
 
 func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
 	var writes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/projects/42/issues/abc1/metadata", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
@@ -58,14 +61,13 @@ func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
 			assert.Contains(t, string(body.Patch["checklist"]), "9007199254740993")
 			assert.JSONEq(t, `[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","text":"Read","done":true,"extra":{"n":9007199254740993}}]`, string(body.Patch["checklist"]))
 		}
-		http.Error(w, `{"error":"revision conflict"}`, http.StatusPreconditionFailed)
-	}))
-	t.Cleanup(server.Close)
-	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
-	require.NoError(t, err)
+		w.WriteHeader(http.StatusPreconditionFailed)
+		_, _ = w.Write([]byte(`{"status":412,"error":{"code":"revision_conflict","message":"issue revision is 8"}}`))
+	})
 	session := connectTestServerWithClient(t, client)
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
+	require.Contains(t, string(mustJSON(t, result.Content)), "revision_conflict")
 	require.Equal(t, int32(1), writes.Load())
 }

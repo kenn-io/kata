@@ -23,18 +23,20 @@ Use --priority, not p0-p4 or priority: labels.
 Reuse look-alikes unless the work differs (--force-new).
 Link related work with --related <ref> or its parent with --parent <ref>.
 
-` + checklistRules + `
+` + ChecklistRules + `
 ` + ClaimRules + `When asked only to record something, create the issue and stop.
 
 ` + CommentRules + `
 ` + CloseRules + `
 Run kata delete or kata purge only when the user asks for that exact action.
 
-Run kata quickstart for scheduling, links and coordination.
+For subagents, inboxes, attention signals, scheduling, and relationship rules,
+run kata quickstart.
 `
 
-const checklistRules = `Use a checklist for small steps inside one issue. Make a child issue for
-work that needs its own owner, claim or close evidence.
+// ChecklistRules is shared by the quickstarts and both 2,000-byte contracts.
+const ChecklistRules = `Use a checklist for small steps in one issue. For an owner, claim or
+close evidence, use a child issue.
 `
 
 // CloseRules describes the evidence needed to close verified work.
@@ -221,7 +223,7 @@ const fragSearchCreateUpdate = `3. Search before creating:
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
-` + checklistRules + `
+` + ChecklistRules + `
    kata checklist add abc4 "Review logs"
    kata show abc4 --agent
    kata checklist done abc4 <item-id>

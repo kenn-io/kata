@@ -29,7 +29,7 @@ Search with kata_search; reuse open work or call kata_create with a stable
 idempotency_key. Link related work or a parent. Reuse look-alikes; use force_new
 for different work. Create only requested work.
 Use priority, not p0-p4 or priority: labels.
-` + checklistRules + `Use kata_checklist for item edits.
+` + ChecklistRules + `Use kata_checklist for item edits.
 
 ` + MCPClaimRules + `Keep work.attention and work.attention_msg current with
 kata_set_metadata. Set a dedicated work.branch once. Write only your work.* on

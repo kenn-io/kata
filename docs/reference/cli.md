@@ -1553,15 +1553,18 @@ kata checklist remove <ref> <item-id>
 ```
 
 Each add generates a new 26-character item ID, even when the text matches an
-existing item. Copy the full ID from `kata show`, which lists each step with
-`[ ]` or `[x]`. In JSON output, read `issue.metadata.checklist`. If two items
-share an ID, repair the array with a guarded `kata meta set` before editing
-that ID.
+existing item. If you lose the response, check `kata show <ref>` before
+retrying to avoid adding the same step twice.
+
+With `--json`, each action returns the affected `item_id` and the updated
+`issue.metadata.checklist`. You can also copy the full ID from `kata show`,
+which lists each step with `[ ]` or `[x]`. If two items share an ID, repair
+the array with a guarded `kata meta set` before editing that ID.
 
 Each checklist command reads the current array and writes only `checklist`
 at the issue revision it read. Add `--if-match <rev>` to require a revision
-you saw earlier. On conflict, run `kata show <ref>` and review the changes
-before retrying.
+you saw earlier. On `revision_conflict`, run `kata show <ref>` and review
+the changes before retrying.
 
 ## Issue metadata
 

@@ -2,14 +2,14 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"net/http"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -59,20 +59,15 @@ func (h toolHandlers) checklist(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
-	// Decoding the generated map[string]any through float64 would round
-	// large numbers in unknown checklist fields on the way back to the daemon.
-	var snapshot struct {
-		Issue struct {
-			Metadata map[string]jsontext.Value `json:"metadata"`
-			Revision int64                     `json:"revision"`
-		} `json:"issue"`
-	}
-	if err := json.Unmarshal(response.Body, &snapshot); err != nil {
+	issue, err := metadataclient.DecodeSnapshot(response.Body)
+	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
-	issue := snapshot.Issue
 	if input.Revision != nil && *input.Revision != issue.Revision {
-		return nil, ChecklistOutput{}, fmt.Errorf("revision conflict: expected %d, got %d", *input.Revision, issue.Revision)
+		return nil, ChecklistOutput{}, generated.ErrorEnvelope{
+			Status:    http.StatusPreconditionFailed,
+			ErrorData: generated.ErrorBody{Code: "revision_conflict", Message: fmt.Sprintf("issue revision is %d", issue.Revision)},
+		}
 	}
 	value, id, err := metadata.EditChecklist(issue.Metadata["checklist"], input.Action, input.ItemID, input.Text)
 	if err != nil {

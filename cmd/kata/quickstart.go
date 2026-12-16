@@ -33,8 +33,7 @@ Launch each child with KATA_TEAMMATE=teammate-1 and KATA_INBOX_USER=coordinator/
 Comments store teammate; new issues store metadata.teammate while author remains accountable.
 
 ` + agentguide.CommentRules + `
-When a comment-sized task needs ownership or tracked completion, make it a child issue:
-
+` + agentguide.ChecklistRules + `
     kata create "fix retry handling" --parent <ref>
     kata claim <child> --ttl 2h
 

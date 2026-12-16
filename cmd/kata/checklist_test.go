@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -17,13 +17,17 @@ func TestChecklistActionsAndShow(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "Prepare export")
 	runCLI(t, env, dir, "meta", "set", ref, "context", "keep")
 	out := runCLI(t, env, dir, "--json", "checklist", "add", ref, "Review output", "--if-match", "rev-2")
-	var patch metaPatchResponse
+	var patch struct {
+		metaPatchResponse
+		ItemID string `json:"item_id"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(out), &patch))
 	var items []struct{ ID, Text string }
 	require.NoError(t, json.Unmarshal(patch.Issue.Metadata["checklist"], &items))
 	require.Len(t, items, 1)
 	id := items[0].ID
 	require.True(t, uid.Valid(id))
+	assert.Equal(t, id, patch.ItemID)
 	assert.Equal(t, "Review output", items[0].Text)
 	assert.Contains(t, runCLI(t, env, dir, "show", ref), "[ ] "+id+" Review output")
 
@@ -34,18 +38,25 @@ func TestChecklistActionsAndShow(t *testing.T) {
 	assert.Contains(t, shown, "[x] "+id+" Review logs")
 	assert.Contains(t, shown, "context = \"keep\"")
 	assert.NotContains(t, shown, "checklist =")
-	agent := runCLI(t, env, dir, "--agent", "show", ref)
-	assert.Contains(t, agent, "id="+id)
-	assert.Contains(t, agent, "done=true")
-	assert.NotContains(t, agent, "key=checklist")
+	raw := runCLI(t, env, dir, "meta", "get", ref, "checklist")
+	for _, agent := range []string{
+		runCLI(t, env, dir, "--agent", "show", ref),
+		runCLI(t, env, dir, "--agent", "next", "--full"),
+	} {
+		assert.Contains(t, agent, "Checklist:\n- id="+id+` done=true text="Review logs"`)
+		assert.Contains(t, agent, "- key=checklist value="+agentValue(raw))
+	}
 	_, stderr, err := runCLIWithErr(t, env, dir, "checklist", "remove", ref, id, "--if-match", "2")
-	requireCLIError(t, err, ExitConfirm)
+	assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
 	assert.Contains(t, stderr, "revision conflict")
 
 	runCLI(t, env, dir, "checklist", "undone", ref, id)
 	assert.Contains(t, runCLI(t, env, dir, "show", ref), "[ ] "+id+" Review logs")
 	runCLI(t, env, dir, "checklist", "remove", ref, id)
 	assert.JSONEq(t, "[]", runCLI(t, env, dir, "meta", "get", ref, "checklist"))
+	empty := runCLI(t, env, dir, "--agent", "show", ref)
+	assert.Contains(t, empty, "- key=checklist value=[]")
+	assert.NotContains(t, empty, "Checklist:")
 }
 
 func TestChecklistRejectsAmbiguousItemAndBlankText(t *testing.T) {
@@ -58,31 +69,28 @@ func TestChecklistRejectsAmbiguousItemAndBlankText(t *testing.T) {
 	assert.Contains(t, stderr, "duplicate")
 	_, _, err = runCLIWithErr(t, env, dir, "checklist", "add", ref, "  ")
 	requireCLIError(t, err, ExitValidation)
+	_, _, err = runCLIWithErr(t, env, dir, "checklist", "add", ref, "New", "--if-match", " ")
+	requireCLIError(t, err, ExitValidation)
 	assert.JSONEq(t, raw, runCLI(t, env, dir, "meta", "get", ref, "checklist"))
 }
 
 func TestChecklistGuardsSnapshotWithoutExplicitRevision(t *testing.T) {
+	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Review export")
+	const competing = `[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","text":"Keep me","done":false}]`
 	var writes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/projects/resolve":
-			_, _ = fmt.Fprint(w, `{"project":{"id":7,"name":"example-project"}}`)
-		case "/api/v1/projects/7/issues/abc4/metadata":
-			if r.Method == http.MethodGet {
-				_, _ = fmt.Fprint(w, `{"issue":{"short_id":"abc4","revision":6,"metadata":{}}}`)
-				return
-			}
-			writes.Add(1)
-			assert.Equal(t, `"rev-6"`, r.Header.Get("If-Match"))
-			http.Error(w, `{"error":"stale revision"}`, http.StatusPreconditionFailed)
-		default:
-			http.NotFound(w, r)
+	proxy := proxyBefore(t, env, func(r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/metadata") {
+			return false
 		}
-	}))
-	t.Cleanup(server.Close)
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
-		"--project", "example-project", "checklist", "add", "abc4", "Read report")
-	requireCLIError(t, err, ExitConfirm)
+		writes.Add(1)
+		assert.Equal(t, `"rev-1"`, r.Header.Get("If-Match"))
+		return true
+	}, func() {
+		assert.NoError(t, postJSONExpectOK(t.Context(), fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, pid, ref),
+			map[string]any{"actor": "peer", "patch": map[string]any{"checklist": json.RawMessage(competing)}}, `"rev-1"`))
+	})
+	_, _, err := runCLIAgainst(t, proxy, dir, "checklist", "add", ref, "Read report")
+	assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
 	assert.Equal(t, int32(1), writes.Load())
+	assert.JSONEq(t, competing, runCLI(t, env, dir, "meta", "get", ref, "checklist"))
 }

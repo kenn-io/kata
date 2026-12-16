@@ -551,7 +551,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setEnum("action", "add", "done", "undone", "rename", "remove")
 		setStringBounds("item_id", 26, 26)
 		setStringBounds("text", 1, 0)
-		property("revision").Minimum = new(0.0)
+		revision := property("revision")
+		revision.Type, revision.Types = "integer", nil
+		revision.Minimum = new(0.0)
 		setCondition(checklistCondition())
 	case "kata.set_metadata":
 		setStringBounds("ref", 1, 256)

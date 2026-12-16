@@ -828,8 +828,9 @@ claim, or close evidence.
 The result includes `item_id`. Each `add` generates a fresh ID. If the
 response is lost, inspect `issue.metadata.checklist` in `kata_show` before
 adding again. Every action guards the write with the revision it read.
-Supply `revision` to also require an earlier observation to still be current.
-On conflict, review the latest issue before retrying.
+To guard an earlier read too, pass its integer `revision`. Omit the field
+if you have no earlier revision. On `revision_conflict`, review the latest
+issue before retrying.
 
 ## Scheduling and someday
 
