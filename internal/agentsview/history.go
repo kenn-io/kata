@@ -21,23 +21,17 @@ func (s *Service) RewriteClosePayload(payload string) string {
 	if cfg.BrowserURL == "" || len(cfg.FormerURLs) == 0 {
 		return payload
 	}
-	var object map[string]jsontext.Value
-	if json.Unmarshal([]byte(payload), &object) != nil {
+	var object struct {
+		Transcript struct {
+			transcript.Transcript `json:",embed"`
+			Extra                 jsontext.Value `json:",embed"`
+		} `json:"transcript"`
+		Extra jsontext.Value `json:",embed"`
+	}
+	if json.Unmarshal([]byte(payload), &object) != nil || object.Transcript.URL == "" {
 		return payload
 	}
-	var t transcript.Transcript
-	if json.Unmarshal(object["transcript"], &t) != nil || t.URL == "" {
-		return payload
-	}
-	parsed, err := url.Parse(t.URL)
-	if err != nil {
-		return payload
-	}
-	for _, segment := range strings.Split(parsed.Path, "/") {
-		if segment == "." || segment == ".." {
-			return payload
-		}
-	}
+	t := object.Transcript.Transcript
 	recorded, err := httpurl.CanonicalHTTPBaseURL(t.URL)
 	if err != nil {
 		return payload
@@ -45,7 +39,21 @@ func (s *Service) RewriteClosePayload(payload string) string {
 	matched := false
 	for _, base := range cfg.FormerURLs {
 		prefix := strings.TrimRight(base, "/")
-		if recorded == prefix || strings.HasPrefix(recorded, prefix+"/") {
+		if recorded != prefix && !strings.HasPrefix(recorded, prefix+"/") {
+			continue
+		}
+		remainder, err := url.PathUnescape(recorded[len(prefix):])
+		if err != nil {
+			continue
+		}
+		safe := true
+		for _, segment := range strings.Split(remainder, "/") {
+			if segment == "." || segment == ".." {
+				safe = false
+				break
+			}
+		}
+		if safe {
 			matched = true
 			break
 		}
@@ -57,12 +65,7 @@ func (s *Service) RewriteClosePayload(payload string) string {
 	if err != nil {
 		return payload
 	}
-	var fields map[string]jsontext.Value
-	if json.Unmarshal(object["transcript"], &fields) != nil {
-		return payload
-	}
-	fields["url"], _ = json.Marshal(link)
-	object["transcript"], _ = json.Marshal(fields)
+	object.Transcript.URL = link
 	result, err := json.Marshal(object)
 	if err != nil {
 		return payload

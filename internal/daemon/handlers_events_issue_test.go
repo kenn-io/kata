@@ -867,11 +867,27 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	payload := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`
 	insertRemoteIssueHistoryEvent(t, env, project, issue, "00000000000000000000000001", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", "issue.closed", closed[0].HLCPhysicalMS+1, 0, payload, closed[0].CreatedAt)
 	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
+	var etag string
 	for range 2 {
 		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "https://new.example/sessions/pi/session-1")
+		etag = resp.Header.Get("ETag")
 	}
+	unchanged, _ := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
+	require.Equal(t, http.StatusNotModified, unchanged.StatusCode)
+	// A restarted daemon with changed link targets must reject the old validator.
+	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: changed})
+	t.Cleanup(func() { _ = server.Close() })
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	req.Header.Set("If-None-Match", etag)
+	out := httptest.NewRecorder()
+	server.Handler().ServeHTTP(out, req)
+	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
+	require.Contains(t, out.Body.String(), "https://next.example/sessions/pi/session-1")
+	require.NotEqual(t, etag, out.Header().Get("ETag"))
 	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
 	var found bool

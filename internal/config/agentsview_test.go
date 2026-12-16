@@ -81,3 +81,10 @@ func TestAgentsViewFormerURLsWithoutUsage(t *testing.T) {
 	require.Equal(t, "https://new.example", got.BrowserURL)
 	require.Equal(t, []string{"https://old.example/base"}, got.FormerURLs)
 }
+
+func TestAgentsViewFormerURLValidation(t *testing.T) {
+	_, err := (AgentsViewConfig{FormerURLs: []string{"https://old.example"}}).Resolve(t.Context(), false)
+	require.EqualError(t, err, "[agentsview] former_urls requires browser_url or url")
+	_, err = (AgentsViewConfig{BrowserURL: "https://new.example", FormerURLs: []string{"not a URL"}}).Resolve(t.Context(), false)
+	require.EqualError(t, err, "[agentsview] invalid former URL")
+}

@@ -52,6 +52,9 @@ func (c AgentsViewConfig) Resolve(ctx context.Context, trustPrivate bool) (Resol
 	if browser == "" {
 		browser = base
 	}
+	if browser == "" {
+		return ResolvedAgentsView{}, errors.New("[agentsview] former_urls requires browser_url or url")
+	}
 	browser, err := httpurl.CanonicalHTTPBaseURL(browser)
 	if err != nil {
 		return ResolvedAgentsView{}, errors.New("[agentsview] invalid browser URL")
