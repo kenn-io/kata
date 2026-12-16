@@ -58,6 +58,15 @@ func TestIssueSyncSourceFlagsRejectEmptySourceKey(t *testing.T) {
 	assert.Contains(t, ce.Message, "--source-key")
 }
 
+func TestGitHubAddSourceRequiresExplicitRepo(t *testing.T) {
+	f := newGitHubSyncCLIFixture(t)
+	_, err := f.env.DB.AttachAlias(t.Context(), f.projectID, "github.com/example-owner/api", "git")
+	require.NoError(t, err)
+	_, _, err = runCLIWithErr(t, f.env, f.dir, "sync", "github", "enable", "--add-source")
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "--add-source requires --repo")
+}
+
 func TestGitHubEnableSelectedSourceIgnoresWorkspaceAlias(t *testing.T) {
 	f := newGitHubSyncCLIFixture(t)
 	_, err := f.env.DB.AttachAlias(t.Context(), f.projectID, "github.com/example-owner/api", "git")
@@ -132,6 +141,7 @@ func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 		{"sync", "github", "status", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "disable", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "once", "--source-key", "github:R_exampleNode"},
+		{"sync", "github", "publish", "abc4", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "enable", "--repo", "example-owner/example-repo", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "enable", "--repo", "example-owner/other", "--add-source"},
 		{"sync", "notion", "status", "--source-key", "notion:example"},

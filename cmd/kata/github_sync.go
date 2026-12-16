@@ -142,6 +142,9 @@ or keeps the selected source when --source-key is supplied.
 					return err
 				}
 			}
+			if source.addSource && strings.TrimSpace(opts.repo) == "" {
+				return &cliError{Message: "--add-source requires --repo", Kind: kindValidation, ExitCode: ExitValidation}
+			}
 			body := &generated.EnableIssueSyncBody{StatusSync: mode, Config: map[string]any{}}
 			if source.key != "" && strings.TrimSpace(opts.repo) == "" {
 				if strings.TrimSpace(opts.host) != "" {

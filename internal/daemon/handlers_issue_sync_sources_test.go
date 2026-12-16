@@ -168,3 +168,50 @@ func TestIssueSyncSources_SoleSourceAndFirstEnable(t *testing.T) {
 	require.NotNil(t, status.Binding)
 	assert.Equal(t, "github:R_web", status.Binding.SourceKey)
 }
+
+// Explicit invalid selectors must never fall back to the sole source.
+func TestIssueSyncSources_InvalidSelectorHasNoSideEffects(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_api", ID: 1, FullName: "example-org/api"}
+	config := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "api"}}
+	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), config)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", body)
+	var enabled issueSyncResponseBody
+	decodeJSON(t, body, &enabled)
+	issue, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	before, err := h.store.IssueSyncBindingByID(t.Context(), enabled.Binding.ID)
+	require.NoError(t, err)
+	wakes := h.wakeCount()
+	for _, query := range []string{"source_key=", "source_key=github%3AR_api&source_key=github%3AR_api", "source_key=&source_key=github%3AR_api"} {
+		for _, action := range []string{"enable", "disable", "status", "once", "publish"} {
+			t.Run(action+"/"+query, func(t *testing.T) {
+				endpoint := githubSyncEndpoint(h.project.ID, action) + "?" + query
+				var response *http.Response
+				var raw []byte
+				switch action {
+				case "status":
+					response, raw = getStatusBody(t, h.server, endpoint)
+				case "enable":
+					response, raw = postJSON(t, h.server, endpoint, config)
+				case "publish":
+					response, raw = postJSON(t, h.server, endpoint, map[string]any{"issue_ref": issue.ShortID, "actor": "worker"})
+				default:
+					response, raw = postJSON(t, h.server, endpoint, map[string]any{})
+				}
+				assertAPIError(t, response.StatusCode, raw, http.StatusBadRequest, "validation")
+			})
+		}
+	}
+	after, err := h.store.IssueSyncBindingByID(t.Context(), before.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	status, err := h.store.IssueSyncStatusByBinding(t.Context(), before.ID)
+	require.NoError(t, err)
+	assert.Nil(t, status.SyncStartedAt)
+	pending, err := h.store.(db.IssuePublicationStore).PendingIssuePublication(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	assert.Nil(t, pending)
+	assert.Equal(t, wakes, h.wakeCount())
+	assert.Zero(t, h.runnerRunCount())
+}

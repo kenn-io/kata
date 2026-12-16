@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -158,3 +160,19 @@ type IssueSyncProgressOut struct {
 	StartedAt time.Time `json:"started_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// validateSourceKeyQuery rejects explicit empty and repeated selectors before
+// Huma's query binding can treat them as omitted or discard values.
+func validateSourceKeyQuery(ctx huma.Context) []error {
+	u := ctx.URL()
+	values, present := u.Query()["source_key"]
+	if present && (len(values) != 1 || values[0] == "") {
+		return []error{NewError(400, "validation", "source_key must be specified once and must not be empty", "", nil)}
+	}
+	return nil
+}
+
+func (*EnableIssueSyncRequest) Resolve(ctx huma.Context) []error  { return validateSourceKeyQuery(ctx) }
+func (*DisableIssueSyncRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+func (*IssueSyncStatusRequest) Resolve(ctx huma.Context) []error  { return validateSourceKeyQuery(ctx) }
+func (*RunIssueSyncOnceRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }

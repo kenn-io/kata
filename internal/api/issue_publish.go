@@ -1,5 +1,7 @@
 package api
 
+import "github.com/danielgtaylor/huma/v2"
+
 // PublishIssueRequest authorizes one foreground publication or recovery.
 type PublishIssueRequest struct {
 	ProjectID int64  `path:"project_id"`
@@ -40,3 +42,5 @@ type PendingIssuePublicationOut struct {
 	IssueUID   string `json:"issue_uid"`
 	Phase      string `json:"phase"`
 }
+
+func (*PublishIssueRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }

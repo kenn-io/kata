@@ -1033,6 +1033,14 @@ func checkIssueSyncAddSource(t *testing.T, store db.Storage) error {
 	request := db.IssuePublicationClaimParams{ProjectID: project.ID, IssueID: issue.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)}
 	_, err = publisher.ClaimIssuePublication(ctx, request)
 	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	request.SourceKey = "github:R_missing"
+	_, err = publisher.ClaimIssuePublication(ctx, request)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	for _, binding := range []db.IssueSyncBinding{first, second} {
+		status, err := store.IssueSyncStatusByBinding(ctx, binding.ID)
+		require.NoError(t, err)
+		require.Nil(t, status.SyncStartedAt, "refused publication must not take a lease")
+	}
 	request.SourceKey = second.SourceKey
 	claim, err := publisher.ClaimIssuePublication(ctx, request)
 	require.NoError(t, err)

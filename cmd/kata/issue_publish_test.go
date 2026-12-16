@@ -55,6 +55,17 @@ func TestIssuePublishCLI(t *testing.T) {
 	require.Equal(t, 2, calls)
 }
 
+func TestIssuePublishCLISourceKeyQuery(t *testing.T) {
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		require.Equal(t, "notion:second", r.URL.Query().Get("source_key"))
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": "notion", "issue_ref": "abc4", "source_key": "notion:second", "result": "created"}))
+	})
+	runCLI(t, env, dir, "sync", "notion", "publish", "abc4", "--source-key", "notion:second")
+	require.Equal(t, 1, calls)
+}
+
 func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		result, human, externalID, url string

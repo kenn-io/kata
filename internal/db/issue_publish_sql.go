@@ -181,6 +181,8 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 	var out IssuePublicationClaim
 	err := a.Transact(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		out = IssuePublicationClaim{}
+		// An empty key is supported for direct publisher and recovery callers;
+		// refuse ambiguity before acquiring a lease.
 		var bindingID sql.NullInt64
 		var matches int
 		err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM issue_sync_bindings

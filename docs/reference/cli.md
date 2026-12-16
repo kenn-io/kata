@@ -1891,11 +1891,11 @@ from `enable` or `status` output rather than writing it yourself.
    settings change on `enable`:
    `kata sync github status --source-key github:R_web`.
 
-With one source per provider, every command works as before and needs no flag.
+With one source per provider, every command works as before and needs no new flags.
 With two or more, a command without `--source-key` fails with
 `issue_sync_source_ambiguous` and lists each key and source name. A disabled
-source still counts. Every provider supports source selection. GitLab requires
-`--repo` with `--add-source` and does not support publication.
+source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
+support publication.
 
 Imported GitHub titles carry only the issue number, so same-numbered issues
 from different repositories look alike in lists; the `Imported from …` URL in

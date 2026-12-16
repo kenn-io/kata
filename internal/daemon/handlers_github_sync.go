@@ -79,6 +79,9 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		} else if !errors.Is(err, db.ErrNotFound) {
+			if ambiguous, ok := errors.AsType[*api.APIError](err); ok && ambiguous.Code == "issue_sync_source_ambiguous" {
+				return nil, api.NewError(http.StatusConflict, ambiguous.Code, "This project has multiple GitHub sources. Use the CLI or HTTP API to select a source.", "", ambiguous.Data)
+			}
 			return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
 		} else {
 			binding, err := upsertIssueSync(ctx, cfg, issueSyncProviderGitHub, params)
@@ -300,6 +303,12 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
+		if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) && params.ExpectedBinding != nil && params.ExpectedBinding.ID != 0 {
+			existing, lookupErr := cfg.DB.IssueSyncBindingByID(ctx, params.ExpectedBinding.ID)
+			if lookupErr == nil && existing.SourceKey != params.SourceKey {
+				return db.IssueSyncBinding{}, api.NewError(http.StatusBadRequest, "validation", err.Error()+"; pass --add-source to bind another source", "", nil)
+			}
+		}
 		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
 	}
 	return binding, nil
@@ -623,7 +632,7 @@ func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID in
 	}
 	// Older clients print only the message, so it names every source.
 	return db.IssueSyncBinding{}, api.NewError(http.StatusConflict, "issue_sync_source_ambiguous",
-		fmt.Sprintf("project has %d %s sync sources: %s; pass --source-key to select one (upgrade kata if this client has no --source-key)", len(bindings), name, strings.Join(labels, ", ")),
+		fmt.Sprintf("project has %d %s sync sources: %s; select one with source_key (CLI: --source-key; upgrade kata if unavailable)", len(bindings), name, strings.Join(labels, ", ")),
 		"", map[string]any{"source_keys": keys})
 }
 
@@ -667,7 +676,7 @@ func issueSyncStorageError(err error, provider string) error {
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) {
-		return api.NewError(http.StatusBadRequest, "validation", err.Error()+"; pass --add-source to bind another source", "", nil)
+		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
 	if errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)

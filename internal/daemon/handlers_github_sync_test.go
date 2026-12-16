@@ -53,6 +53,20 @@ func TestGitHubImportAlreadyRunning(t *testing.T) {
 	}
 }
 
+func TestGitHubImportAmbiguityExplainsBrowserLimitation(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	for i, key := range []string{"github:R_one", "github:R_two"} {
+		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: key, RemoteID: key, DisplayName: key, Config: []byte(`{}`), IntervalSeconds: 300, AddSource: i > 0})
+		require.NoError(t, err)
+	}
+	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_source_ambiguous")
+	require.Contains(t, envelope.Error.Message, "CLI or HTTP API")
+	require.NotContains(t, envelope.Error.Message, "upgrade")
+}
+
 func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	wakes := 0
@@ -629,8 +643,9 @@ type gitHubSyncHandlerHarness struct {
 }
 
 type gitHubSyncHarnessOpts struct {
-	progress   *githubsync.ProgressTracker
-	fakeRunner bool
+	publishAdapter issuesync.PublishAdapter
+	progress       *githubsync.ProgressTracker
+	fakeRunner     bool
 	// trustedActorHeader, when set, runs the server in trusted-proxy mode on
 	// an allowlisted loopback listener so tests can exercise the
 	// write-attribution guard by omitting the actor header.
@@ -668,6 +683,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		FullName: "example-owner/example-repo",
 	}
 	cfg := daemon.ServerConfig{
+		IssuePublishAdapter:      opts.publishAdapter,
 		GitHubSyncProgress:       opts.progress,
 		DB:                       d.db,
 		StartedAt:                d.now,
