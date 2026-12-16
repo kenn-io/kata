@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shellquote"
 )
 
 func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
@@ -39,8 +40,9 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err
 			}
-			// A relay and its leaves share the upstream instance and actor.
-			// Only the lease's client kind distinguishes a downstream holder.
+			// Match a direct spoke's CLI lease. A relay's downstream leases
+			// share its instance and actor but have distinct bound client kinds.
+			principal.ClientKind = "cli"
 			principal.RequireExactClientKind = true
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
@@ -98,11 +100,15 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 				return nil, internalAPIError(err)
 			}
 			if binding.Enabled && binding.Role == db.FederationRoleSpoke {
-				return forwardNextClaim(budgetCtx, cfg, project, binding, in, finish)
+				out, err := forwardNextClaim(budgetCtx, cfg, project, binding, in, finish)
+				if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+					return nil, claimNextUnsupported(project.Name, params.Filter)
+				}
+				return out, err
 			}
 			defer finish()
 			if binding.Enabled && binding.Role != db.FederationRoleHub {
-				return nil, claimNextUnsupported()
+				return nil, claimNextUnsupported(project.Name, params.Filter)
 			}
 		}
 
@@ -169,7 +175,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 				if !binding.PushEnabled {
 					return db.ClaimResult{}, federationReadOnlyError(db.ErrFederatedReadOnly)
 				}
-				return db.ClaimResult{}, claimNextUnsupported()
+				return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
 			}
 			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint, namespace != "")
 		}
@@ -181,7 +187,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		return err
 	})
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
-		return db.ClaimResult{}, claimNextUnsupported()
+		return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
 	}
 	if err != nil {
 		if apiErr := federationReadOnlyError(err); apiErr != nil {
@@ -192,10 +198,22 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 	return result, nil
 }
 
-func claimNextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "this federation route does not support claim-next",
+const claimNextUnsupportedCode = "federated_claim_next_unsupported"
+
+func claimNextUnsupported(project string, filter db.ReadyIssuesFilter) error {
+	scope := " --project " + shellquote.Quote(project)
+	var preview strings.Builder
+	preview.WriteString("kata next --unowned" + scope)
+	for _, label := range filter.Labels {
+		preview.WriteString(" --label " + shellquote.Quote(label))
+	}
+	for _, label := range filter.ExcludeLabels {
+		preview.WriteString(" --no-label " + shellquote.Quote(label))
+	}
+	return api.NewError(409, claimNextUnsupportedCode, "this federation route does not support claim-next",
 		"Use a current hub and a direct or one-hop connection with project-wide authority. "+
-			"To claim by reference, run kata next --unowned, then kata claim <ref> --if-unowned --ttl <duration>. Use the same duration you requested.", nil)
+			"To claim by reference, keep the same daemon and workspace. Run "+preview.String()+
+			", then kata claim <ref> --if-unowned --ttl <duration>"+scope+". Use the same duration you requested.", nil)
 }
 
 func claimNextUnavailable() error {

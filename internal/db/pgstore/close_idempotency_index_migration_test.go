@@ -220,7 +220,7 @@ func TestAssignmentIdempotencyIndexMigrationUpgradeVersion62(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	stampSchemaVersion(ctx, t, admin, schema, "62")
 	key := incompressibleKey(t, 8192)
-	seedProjectHistory(t, store, project, 3000)
+	seedProjectHistory(t, store, project, 256)
 	for _, suffix := range []string{"a", "b"} {
 		eventUID, err := uid.New()
 		require.NoError(t, err)

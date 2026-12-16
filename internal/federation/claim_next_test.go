@@ -44,8 +44,13 @@ func directNextSpoke(t *testing.T, root *relayMatrixNode, setup func(*daemon.Ser
 
 func requestNext(t *testing.T, n *relayMatrixNode, key string, status int) []byte {
 	t.Helper()
+	return requestNextBody(t, n, key, status, `{"ttl_seconds":300,"actor":"spoof"}`)
+}
+
+func requestNextBody(t *testing.T, n *relayMatrixNode, key string, status int, body string) []byte {
+	t.Helper()
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/ready/actions/claim", n.http.URL, n.project.ID)
-	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(`{"ttl_seconds":300,"actor":"spoof"}`))
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(body))
 	require.NoError(t, err)
 	r.Header.Set("Authorization", "Bearer "+n.userToken)
 	r.Header.Set("Idempotency-Key", key)
@@ -295,6 +300,16 @@ func TestForwardNextRelay(t *testing.T) {
 	require.NotEqual(t, relay.account, root.account)
 }
 
+func TestForwardNextDirectCLILease(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	spoke := directNextSpoke(t, root, nil)
+	syncRelayMatrixNode(t, spoke)
+	status, acquired := relayClaimAction(t, spoke, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, acquired.Granted)
+	require.Equal(t, issue.UID, nextHit(t, spoke, true))
+}
+
 func TestForwardNextRelaySkipsLeafLease(t *testing.T) {
 	_, relay, leaf, issue := newRelayClaimChain(t)
 	status, acquired := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
@@ -318,7 +333,7 @@ func TestForwardNextBlocker(t *testing.T) {
 }
 
 func TestForwardNextFailure(t *testing.T) {
-	for _, scenario := range []string{"old", "outage", "route", "lost", "pull", "grant", "credential", "blank-token"} {
+	for _, scenario := range []string{"old", "unsupported", "outage", "route", "lost", "pull", "grant", "credential", "blank-token"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, _, _, issue := newRelayClaimChain(t)
 			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
@@ -339,6 +354,11 @@ func TestForwardNextFailure(t *testing.T) {
 			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {
 					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, root.project.ID, root.project.UID)
+					return
+				}
+				if scenario == "unsupported" && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = io.WriteString(w, `{"error":{"code":"federated_claim_next_unsupported","hint":"kata next --project hub-project"}}`)
 					return
 				}
 				if scenario == "lost" && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
@@ -369,21 +389,23 @@ func TestForwardNextFailure(t *testing.T) {
 				require.NoError(t, n.credentials.StoreFederationCredential(t.Context(), n.project.UID, c))
 			}
 			status, code := 503, "federation_offline"
+			body := `{"ttl_seconds":300,"actor":"spoof"}`
 			switch scenario {
-			case "old":
+			case "old", "unsupported":
+				body = `{"ttl_seconds":300,"labels":["queue","bug"],"exclude_labels":["blocked","waiting"]}`
 				status, code = 409, "federated_claim_next_unsupported"
 			case "grant":
 				status, code = 403, "auth_invalid"
 			case "lost", "pull":
 				status, code = 504, "claim_pending"
 			}
-			raw := requestNext(t, n, "shared", status)
+			raw := requestNextBody(t, n, "shared", status, body)
 			var envelope api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &envelope))
 			require.Equal(t, code, envelope.Error.Code, string(raw))
-			if scenario == "old" {
-				require.Contains(t, envelope.Error.Hint, "kata next --unowned")
-				require.Contains(t, envelope.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration>")
+			if scenario == "old" || scenario == "unsupported" {
+				require.Contains(t, envelope.Error.Hint, "kata next --unowned --project direct-project --label queue --label bug --no-label blocked --no-label waiting")
+				require.Contains(t, envelope.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration> --project direct-project")
 				require.Contains(t, envelope.Error.Hint, "the same duration")
 			}
 			current, err := root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)

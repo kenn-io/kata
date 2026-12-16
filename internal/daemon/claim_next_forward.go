@@ -47,7 +47,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	}
 	relay := b.RelayConfig
 	if issueScopeFromContext(ctx) != nil || (relay != nil && (relay.Validate(cfg.DB.InstanceUID()) != nil || len(relay.HubPath) != 2 || relay.UpstreamRevoked)) {
-		return nil, claimNextUnsupported()
+		return nil, db.ErrFederatedSpokeUnsupported
 	}
 	if err := validateForwardedNext(in); err != nil {
 		return nil, err
@@ -226,7 +226,12 @@ func nextHubError(err error, sent bool) error {
 	if isTransportClaimError(err) {
 		return nextOffline("cannot reach the claim hub")
 	}
-	return assignmentClaimForwardError(err)
+	err = assignmentClaimForwardError(err)
+	if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Code == claimNextUnsupportedCode {
+		// Rebuild the hint with the spoke's local project name.
+		return db.ErrFederatedSpokeUnsupported
+	}
+	return err
 }
 
 func verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationBinding) error {
@@ -237,7 +242,7 @@ func verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationB
 		return nextHubError(err, false)
 	}
 	if !meta.ClaimNextReady {
-		return claimNextUnsupported()
+		return db.ErrFederatedSpokeUnsupported
 	}
 	if meta.ProjectID != b.HubProjectID || meta.ProjectUID != b.HubProjectUID || (relay == nil) != (meta.Relay == nil) {
 		return nextOffline("unexpected hub project or relay route")
