@@ -131,7 +131,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 }
 
 func TestClaimNextReadyLostClaim(t *testing.T) {
-	for _, state := range []string{"reassigned", "released", "expired", "closed", "moved", "deleted", "released and reclaimed"} {
+	for _, state := range []string{"reassigned", "released", "expired", "closed", "closed and reopened", "moved", "deleted", "released and reclaimed"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
@@ -158,8 +158,12 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 				_, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
 					IssueID: issue.ID, Actor: "alice", TTL: time.Minute, Now: time.Now().Add(-time.Hour),
 				})
-			case "closed":
+			case "closed", "closed and reopened":
 				_, _, _, err = env.DB.CloseIssue(ctx, issue.ID, "done", "alice", "", nil)
+				if state == "closed and reopened" {
+					require.NoError(t, err)
+					_, _, _, err = env.DB.ReopenIssue(ctx, issue.ID, "alice")
+				}
 			case "deleted":
 				_, _, _, err = env.DB.SoftDeleteIssue(ctx, issue.ID, "alice", "removed")
 			case "moved":
@@ -241,9 +245,10 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	require.Contains(t, string(raw), issue.UID)
 	path = projectPath(sp.ID) + "/ready/actions/claim"
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
-	assertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
-	require.Contains(t, string(raw), "kata next")
-	require.Contains(t, string(raw), "kata claim")
+	failure := assertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
+	require.Contains(t, failure.Error.Hint, "kata next --unowned")
+	require.Contains(t, failure.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration>")
+	require.Contains(t, failure.Error.Hint, "the same duration")
 	binding, err := spoke.DB.FederationBindingByProject(t.Context(), sp.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = false

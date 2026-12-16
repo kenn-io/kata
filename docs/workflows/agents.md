@@ -1033,7 +1033,8 @@ for `idempotency_unavailable`. A hard purge frees the key, and an empty
 queue leaves it unused. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
 
 On a writable spoke, or when you want to inspect the candidate first, use
-two commands. Substitute the reference from the preview for `abc4`.
+two commands. Substitute the reference from the preview for `abc4` and
+keep the same duration you requested with `--ttl`.
 
 ```sh
 kata next --unowned --agent

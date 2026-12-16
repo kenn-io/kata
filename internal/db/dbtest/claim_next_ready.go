@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
@@ -308,6 +309,42 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		check(edit.ID, "other", i == 1)
 	}
+	return nil
+}
+
+func checkClaimNextLifecycle(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "lifecycle", "work", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL = time.Hour
+	claim, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	check := func(after int64, action string) {
+		t.Helper()
+		changed, err := store.AssignmentChangedAfter(ctx, f.Issue.UID, p.Actor, after)
+		require.NoError(t, err)
+		assert.True(t, changed, "%s must interrupt the claim", action)
+	}
+	_, closed, _, err := store.CloseIssue(ctx, f.Issue.ID, "done", p.Actor, "", nil)
+	require.NoError(t, err)
+	check(claim.Event.ID, "close")
+	issue, reopened, _, err := store.ReopenIssue(ctx, f.Issue.ID, p.Actor)
+	require.NoError(t, err)
+	check(closed.ID, "reopen")
+
+	// Moving away and back must count even without an explicit owner write.
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	for _, target := range []int64{other.ID, f.Project.ID} {
+		moved, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: issue.ID, FromProjectID: issue.ProjectID, ToProjectID: target,
+			IfMatchRev: issue.Revision, Actor: p.Actor,
+		})
+		require.NoError(t, err)
+		issue = moved.Issue
+	}
+	check(reopened.ID, "round trip between projects")
 	return nil
 }
 

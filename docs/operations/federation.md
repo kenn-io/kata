@@ -2465,9 +2465,9 @@ In this release, `kata next --claim` makes a local decision on a hub or an
 unfederated project. A writable spoke returns
 `federated_claim_next_unsupported` even with the `claim` capability. It
 neither forwards nor queues the selection. Run `kata next --unowned --agent`
-there, then `kata claim <ref> --if-unowned --ttl 2h` with the returned
-reference. If another worker wins, preview again. Pull-only spokes return
-`federated_read_only`.
+there, then `kata claim <ref> --if-unowned --ttl <duration>` with the returned
+reference and the same duration you requested. If another worker wins,
+preview again. Pull-only spokes return `federated_read_only`.
 
 ## Sync model
 

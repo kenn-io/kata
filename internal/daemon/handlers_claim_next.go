@@ -130,7 +130,8 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 }
 
 func claimNextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "cannot select and claim a ready issue on a spoke", "Use kata next --unowned, then kata claim <ref> --if-unowned.", nil)
+	return api.NewError(409, "federated_claim_next_unsupported", "cannot select and claim a ready issue on a spoke",
+		"Run kata next --unowned, then kata claim <ref> --if-unowned --ttl <duration>. Use the same duration you requested.", nil)
 }
 
 func claimNextUnavailable() error {

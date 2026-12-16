@@ -885,10 +885,10 @@ only if it remains open in the requested project, accessible to the caller
 and assigned to the original actor with no expiry or a future expiry.
 Otherwise replay returns `409 idempotency_unavailable`.
 
-The replay check is conservative. After the claim, any new ownership record
-for the issue (except a renewal) or any author rewrite in the project makes
-the key unavailable, even if the same actor still owns the issue. This
-includes older federated events that the daemon records after the claim.
+The replay check is conservative. Closing, reopening or moving the issue
+makes the key unavailable even if the same actor still owns it. So does any
+ownership event except a renewal, or any author rewrite in the project.
+This includes older federated events that the daemon records after the claim.
 The check leaves the claim untouched. Use `kata show <ref>` to check the
 current assignment.
 

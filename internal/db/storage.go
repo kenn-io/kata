@@ -253,7 +253,7 @@ type Storage interface {
 	ClaimOwner(ctx context.Context, p ClaimOwnerParams) (ClaimResult, error)
 	// ClaimNextReady selects and assigns one ready issue, or returns a zero result.
 	ClaimNextReady(ctx context.Context, projectID int64, p ClaimNextReadyParams) (ClaimResult, error)
-	// AssignmentChangedAfter reports ownership changes since an event, excluding renewals.
+	// AssignmentChangedAfter reports interruptions to a claim since an event, excluding renewals.
 	AssignmentChangedAfter(ctx context.Context, issueUID, owner string, eventID int64) (bool, error)
 	ExpireAssignments(ctx context.Context, p ExpireAssignmentsParams) ([]Event, error)
 	UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (Issue, *Event, bool, error)
