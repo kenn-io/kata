@@ -304,11 +304,15 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), issue.UID)
 	path = projectPath(sp.ID) + "/ready/actions/claim"
+	body["labels"] = []string{"x"}
+	body["exclude_labels"] = []string{"paused"}
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	failure := assertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
 	require.Contains(t, failure.Error.Hint, "kata next --unowned")
 	require.Contains(t, failure.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration>")
 	require.Contains(t, failure.Error.Hint, "the same duration")
+	require.Contains(t, failure.Error.Hint, "--project "+sp.Name)
+	require.Contains(t, failure.Error.Hint, "--label x --no-label paused")
 	binding, err := spoke.DB.FederationBindingByProject(t.Context(), sp.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = false
@@ -405,7 +409,9 @@ func TestClaimNextReadyPublishesBeforeHydration(t *testing.T) {
 	require.NoError(t, err)
 	for range 2 {
 		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]any{"actor": "alice", "ttl_seconds": 300}, map[string]string{"Idempotency-Key": "retry"})
-		assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+		failure := assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+		require.Contains(t, failure.Error.Hint, "kata show "+issue.UID)
+		require.Equal(t, issue.UID, failure.Error.Data["issue_uid"])
 	}
 	events := sink.snapshot()
 	require.Len(t, events, 2)
@@ -433,4 +439,24 @@ func TestClaimNextReadyRequiresTTL(t *testing.T) {
 	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]string{"actor": "worker"}, nil)
 	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
 	require.Contains(t, string(raw), "ttl_seconds")
+}
+
+func TestClaimNextReadyHostActor(t *testing.T) {
+	h := openTestDB(t)
+	project, err := h.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue, _, err := h.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "work", Author: "tester"})
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now, HostAccess: allowAllHostAccess{}})
+	t.Cleanup(func() { _ = server.Close() })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent-a"})
+		server.Handler().ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	response := postWithHeader(t, ts, projectPath(project.ID)+"/ready/actions/claim", nil, map[string]any{"actor": "agent-a", "ttl_seconds": 300})
+	require.Equal(t, http.StatusOK, response.status, string(response.body))
+	current, err := h.db.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, new("agent-a"), current.Owner)
 }

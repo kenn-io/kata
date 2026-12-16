@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shellquote"
 )
 
 func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
@@ -34,8 +35,14 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if err != nil {
 			return nil, err
 		}
-		actor, err := attributedActor(ctx, principal.Holder)
-		if err != nil {
+		actor := strings.TrimSpace(principal.Holder)
+		if principal.AuthenticatedHost {
+			actor, err = attributedActor(ctx, in.Body.Actor)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := validateActor(actor); err != nil {
 			return nil, err
 		}
 		invalidLabel := func(label string) bool { return !db.ValidLabel(strings.ToLower(label)) }
@@ -44,10 +51,10 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		params := db.ClaimNextReadyParams{
 			Actor: actor, Principal: principal.ClaimPrincipal,
+			TTL: time.Duration(in.Body.TTLSeconds) * time.Second,
 			Filter: db.ReadyIssuesFilter{Labels: in.Body.Labels, ExcludeLabels: in.Body.ExcludeLabels,
 				DefaultTimezone: cfg.defaultTimezone(), IssueScope: issueScopeFromContext(ctx)},
 		}
-		params.TTL = time.Duration(in.Body.TTLSeconds) * time.Second
 		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
 		if err != nil {
 			return nil, err
@@ -67,9 +74,16 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			out.Body.Event = &events[len(events)-1]
 		}
 		if result.Issue.ID != 0 {
-			issues, err := hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
+			var issues []api.IssueOut
+			err := cfg.DB.RetryTransient(ctx, func() error {
+				var err error
+				issues, err = hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
+				return err
+			})
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
+					"Check the current assignment with kata show "+result.Issue.UID+" before requesting more work.",
+					map[string]any{"issue_uid": result.Issue.UID})
 			}
 			addIssueWebURLs(cfg, issues)
 			out.Body.Issue = &issues[0]
@@ -85,7 +99,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
-		return db.ClaimResult{}, claimNextUnsupported()
+		return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
 	}
 	if err != nil {
 		if apiErr := federationReadOnlyError(err); apiErr != nil {
@@ -104,9 +118,18 @@ func nextClaimHeld(issue db.Issue, actor string, now time.Time) bool {
 		issue.AssignmentExpiresOn != nil && issue.AssignmentExpiresOn.After(now)
 }
 
-func claimNextUnsupported() error {
+func claimNextUnsupported(project string, filter db.ReadyIssuesFilter) error {
+	scope := " --project " + shellquote.Quote(project)
+	var preview strings.Builder
+	preview.WriteString("kata next --unowned" + scope)
+	for _, label := range filter.Labels {
+		preview.WriteString(" --label " + shellquote.Quote(label))
+	}
+	for _, label := range filter.ExcludeLabels {
+		preview.WriteString(" --no-label " + shellquote.Quote(label))
+	}
 	return api.NewError(409, "federated_claim_next_unsupported", "cannot select and claim a ready issue on a spoke",
-		"Run kata next --unowned, then kata claim <ref> --if-unowned --ttl <duration>. Use the same duration you requested.", nil)
+		"Run "+preview.String()+", then kata claim <ref> --if-unowned --ttl <duration>"+scope+". Use the same duration you requested.", nil)
 }
 
 func claimNextUnavailable() error {

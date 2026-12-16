@@ -882,6 +882,10 @@ A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
 `events`, and the final assignment `event`. An empty queue returns HTTP 200
 with `issue: null`, `changed: false`, `held: false` and `events: []`.
 
+If the assignment commits but issue details cannot be loaded, the daemon
+returns `500 internal` with `error.data.issue_uid` and a `kata show` command.
+Check the assignment before requesting more work.
+
 Send a fresh `Idempotency-Key` per selection. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
 label sets. Keys have no time limit. Replay never selects another issue or

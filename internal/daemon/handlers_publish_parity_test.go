@@ -77,7 +77,7 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 	require.Equalf(t, 200, resp.StatusCode, "edit issue: %s", string(body))
 
 	resp, body = postJSON(t, ts, projectPath(pid)+"/ready/actions/claim",
-		map[string]any{"actor": "agent-1"})
+		map[string]any{"actor": "agent-1", "ttl_seconds": 300})
 	require.Equalf(t, 200, resp.StatusCode, "claim next: %s", body)
 
 	broadcastIDs := drainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)

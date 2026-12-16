@@ -31,36 +31,67 @@ func checkClaimNextConcurrent(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		want = append(want, issue.ID)
 	}
-	type attempt struct {
-		result db.ClaimResult
-		err    error
-	}
-	var attempts [7]attempt
-	var workers sync.WaitGroup
-	start := make(chan struct{})
-	for i := range attempts {
-		workers.Go(func() {
-			p := nextClaim(store, fmt.Sprintf("worker-%d", i))
-			<-start
-			attempts[i].result, attempts[i].err = store.ClaimNextReady(ctx, project.ID, p)
-		})
-	}
-	close(start)
-	workers.Wait()
-	var got []int64
-	for i, a := range attempts {
-		require.NoError(t, a.err)
-		if !a.result.Changed {
-			require.Zero(t, a.result)
-			continue
+	run := func(keyed bool) {
+		type attempt struct {
+			result db.ClaimResult
+			err    error
 		}
-		require.NotNil(t, a.result.Issue.Owner)
-		require.Equal(t, fmt.Sprintf("worker-%d", i), *a.result.Issue.Owner)
-		require.Len(t, a.result.Events, 1)
-		require.NotContains(t, a.result.Event.Payload, "idempotency_key")
-		got = append(got, a.result.Issue.ID)
+		var attempts [7]attempt
+		var workers sync.WaitGroup
+		start := make(chan struct{})
+		for i := range attempts {
+			workers.Go(func() {
+				p := nextClaim(store, fmt.Sprintf("worker-%d", i))
+				if keyed {
+					p = nextClaim(store, "shared-worker")
+					p.IdempotencyKey = "shared"
+					p.IdempotencyFingerprint = "same-request"
+					p.TTL = time.Hour
+				}
+				<-start
+				attempts[i].result, attempts[i].err = store.ClaimNextReady(ctx, project.ID, p)
+			})
+		}
+		close(start)
+		workers.Wait()
+		if keyed {
+			var claimed []int64
+			var uid string
+			for _, a := range attempts {
+				require.NoError(t, a.err)
+				if a.result.Changed {
+					claimed = append(claimed, a.result.Issue.ID)
+					uid = a.result.Issue.UID
+				}
+			}
+			require.Len(t, claimed, 1)
+			for _, a := range attempts {
+				if !a.result.Changed {
+					require.NotNil(t, a.result.Receipt)
+					require.Equal(t, uid, a.result.Receipt.IssueUID)
+				}
+			}
+			_, _, _, err = store.UpdateOwner(ctx, claimed[0], nil, "shared-worker")
+			require.NoError(t, err)
+			return
+		}
+		var got []int64
+		for i, a := range attempts {
+			require.NoError(t, a.err)
+			if !a.result.Changed {
+				require.Zero(t, a.result)
+				continue
+			}
+			require.NotNil(t, a.result.Issue.Owner)
+			require.Equal(t, fmt.Sprintf("worker-%d", i), *a.result.Issue.Owner)
+			require.Len(t, a.result.Events, 1)
+			require.NotContains(t, a.result.Event.Payload, "idempotency_key")
+			got = append(got, a.result.Issue.ID)
+		}
+		require.ElementsMatch(t, want, got)
 	}
-	require.ElementsMatch(t, want, got)
+	run(true)
+	run(false)
 	return nil
 }
 
