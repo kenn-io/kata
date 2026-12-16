@@ -106,7 +106,10 @@ type OfferRelayDeliveriesHeaders struct {
 
 type GetRelayResetHeaders struct {
 	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
-	Authorization      *string `json:"Authorization,omitempty"`
+
+	// XKataInstalledSnapshot Identity of the checkpoint already installed by this relay.
+	XKataInstalledSnapshot *string `json:"X-Kata-Installed-Snapshot,omitempty"`
+	Authorization          *string `json:"Authorization,omitempty"`
 }
 
 type RelayRootKeyTransitionsHeaders struct {

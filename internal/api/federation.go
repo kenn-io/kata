@@ -315,10 +315,11 @@ type RelayOfferRequest struct {
 
 // RelayResetRequest requests a checkpoint for the presented project transport grant.
 type RelayResetRequest struct {
-	EventFeatures string `header:"X-Kata-Event-Features"`
-	ProjectID     int64  `path:"project_id"`
-	Authorization string `header:"Authorization"`
-	Epoch         int64  `query:"epoch" minimum:"0"`
+	EventFeatures     string `header:"X-Kata-Event-Features"`
+	InstalledSnapshot string `header:"X-Kata-Installed-Snapshot" doc:"Identity of the checkpoint already installed by this relay."`
+	ProjectID         int64  `path:"project_id"`
+	Authorization     string `header:"Authorization"`
+	Epoch             int64  `query:"epoch" minimum:"0"`
 }
 
 // RelayResetResponse returns the retained signed checkpoint and its hop translation.

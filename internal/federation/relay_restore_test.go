@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1546,6 +1547,21 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.store = restored
 			root.serve(t)
+			var sawIntermediate, intermediateIdentity, sawInstalledIdentity atomic.Bool
+			inner := *root.handler.Load()
+			var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") && r.URL.Query().Get("epoch") == strconv.FormatInt(initialEpoch+1, 10) {
+					sawIntermediate.Store(true)
+					if r.Header.Get("X-Kata-Installed-Snapshot") != "" {
+						intermediateIdentity.Store(true)
+					}
+				}
+				if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") && r.URL.Query().Get("epoch") == strconv.FormatInt(initialEpoch+2, 10) && r.Header.Get("X-Kata-Installed-Snapshot") != "" {
+					sawInstalledIdentity.Store(true)
+				}
+				inner.ServeHTTP(w, r)
+			})
+			root.handler.Store(&handler)
 			if !scenario.interrupt {
 				queued, event, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
 				require.NoError(t, err)
@@ -1556,7 +1572,7 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				_, _, err = relay.store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.account, Body: "Dependent comment"})
 				require.NoError(t, err)
 			}
-			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), RelayInstalledResetStore: relay.store.(db.RelayInstalledResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
 			for range 8 {
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -1571,6 +1587,9 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				}
 			}
 			require.Equal(t, scenario.interrupt, interrupted.failed)
+			require.True(t, sawIntermediate.Load())
+			require.False(t, intermediateIdentity.Load(), "an intermediate epoch must not claim the installed checkpoint")
+			require.True(t, sawInstalledIdentity.Load(), "the installed epoch identifies its checkpoint")
 			for i, issue := range issues {
 				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
@@ -1700,6 +1719,7 @@ type failRelayRewind struct {
 	db.Storage
 	db.RelayArtifactStorage
 	db.RelayResetStore
+	db.RelayInstalledResetStore
 	epoch   int64
 	enabled bool
 	failed  bool

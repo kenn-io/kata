@@ -2,16 +2,123 @@ package federation_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 )
+
+func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, scenario := range []string{"match", "wrong-id", "wrong-digest", "boundary", "interrupt"} {
+			t.Run(backend+"/"+scenario, func(t *testing.T) {
+				ctx := t.Context()
+				const capacity = 16384
+				root := newRelayMatrixNodeFromStore(t, openRelayMatrixStore(t, backend, false, db.WithRelayCheckpointCapacity(capacity)), "root-member")
+				project, err := root.store.CreateProject(ctx, "shared-project")
+				require.NoError(t, err)
+				root.project = project
+				_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+				require.NoError(t, err)
+				public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
+				require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+				relay := newRelayMatrixNode(t, backend, "relay-member")
+				enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+				syncRelayMatrixNode(t, relay)
+				_, _, err = root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing issue", Author: root.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				records := collectPreparedRelayBackupRecords(t, root.store)
+				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				acknowledged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				restored := openRelayMatrixStore(t, backend, false, db.WithRelayCheckpointCapacity(capacity))
+				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+				root.store = restored
+				root.serve(t)
+				var identitySent atomic.Bool
+				{
+					inner := *root.handler.Load()
+					interrupted := false
+					var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") {
+							if r.Header.Get("X-Kata-Installed-Snapshot") == db.RelaySnapshotIdentity(checkpoint) {
+								identitySent.Store(true)
+							}
+							identity := strings.SplitN(r.Header.Get("X-Kata-Installed-Snapshot"), ":", 2)
+							if len(identity) == 2 && scenario == "wrong-id" {
+								r.Header.Set("X-Kata-Installed-Snapshot", "00000000000000000000000001:"+identity[1])
+							}
+							if len(identity) == 2 && scenario == "wrong-digest" {
+								r.Header.Set("X-Kata-Installed-Snapshot", identity[0]+":"+strings.Repeat("0", 64))
+							}
+						}
+						if scenario == "interrupt" && !interrupted && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.Method == http.MethodGet && r.URL.Query().Get("epoch") == strconv.FormatInt(checkpoint.Translation.Authority.Epoch, 10) {
+							interrupted = true
+							http.Error(w, "interrupted before activation", http.StatusServiceUnavailable)
+							return
+						}
+						inner.ServeHTTP(w, r)
+					})
+					root.handler.Store(&handler)
+				}
+				grown, growth, err := restored.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Growth", Body: strings.Repeat("x", 20000), Author: root.account})
+				require.NoError(t, err)
+				if scenario == "boundary" {
+					require.NoError(t, db.RecordProjectStreamResets(ctx, restored.(db.Transaction), []string{project.UID}, growth.ID))
+				}
+				queued, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
+				require.NoError(t, err)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+				require.True(t, identitySent.Load(), "the installed checkpoint identity reaches the root")
+				if scenario == "wrong-id" || scenario == "wrong-digest" || scenario == "boundary" {
+					require.ErrorContains(t, err, "relay_project_too_large")
+					grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, project.ID, "pull")
+					require.NoError(t, err)
+					require.Less(t, grant.RelayResetEpoch, checkpoint.Translation.Authority.Epoch)
+					return
+				}
+				if scenario == "interrupt" {
+					require.ErrorContains(t, err, "interrupted before activation")
+					grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, project.ID, "pull")
+					require.NoError(t, err)
+					require.Less(t, grant.RelayResetEpoch, checkpoint.Translation.Authority.Epoch)
+				} else {
+					require.ErrorContains(t, err, "root hub lost")
+				}
+				for range 3 {
+					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					if err := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential); err != nil {
+						require.ErrorContains(t, err, "root hub lost")
+					}
+				}
+				_, err = restored.IssueByUID(ctx, acknowledged.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				_, err = restored.IssueByUID(ctx, queued.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				_, err = relay.store.IssueByUID(ctx, grown.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			})
+		}
+	}
+}
 
 func relayMatrixRequest(t *testing.T, node *relayMatrixNode, method, path, token string, payload any) (int, []byte) {
 	t.Helper()

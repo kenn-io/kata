@@ -13583,6 +13583,12 @@ paths:
           name: X-Kata-Event-Features
           schema:
             type: string
+        - description: Identity of the checkpoint already installed by this relay.
+          in: header
+          name: X-Kata-Installed-Snapshot
+          schema:
+            description: Identity of the checkpoint already installed by this relay.
+            type: string
         - in: path
           name: project_id
           required: true
