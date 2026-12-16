@@ -191,6 +191,31 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
 				require.NoError(t, err)
 			}
+			offerAccepted := false
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+					offerAccepted = true
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if offerAccepted {
+					http.Error(w, "grant revoked after offer", http.StatusForbidden)
+					return
+				}
+				originalHandler.ServeHTTP(w, r)
+			})
+			var postOfferHandler http.Handler = h
+			root.handler.Store(&postOfferHandler)
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.True(t, offerAccepted)
+			require.ErrorContains(t, err, "grant revoked after offer")
+			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, current.RelayConfig.UpstreamRevoked)
+			relayConfig := *current.RelayConfig
+			relayConfig.UpstreamRevoked = false
+			_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
+			require.NoError(t, err)
 			root.handler.Store(&originalHandler)
 			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
 			syncRelayMatrixNode(t, secondRelay)
@@ -215,7 +240,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			require.NotZero(t, relayGrantID)
 			authenticatedHandler := *root.handler.Load()
 			offerSeen := false
-			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
 					offerSeen = true
 					if err := restored.RevokeFederationEnrollment(r.Context(), relayGrantID); err != nil {
@@ -232,7 +257,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
 			require.ErrorContains(t, err, "root_signing_key_conflict")
 			require.True(t, offerSeen)
-			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			current, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.True(t, current.RelayConfig.UpstreamRevoked)
 			_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
