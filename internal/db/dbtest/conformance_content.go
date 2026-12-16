@@ -1286,6 +1286,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.Len(t, andMatches, 1)
 	assert.Equal(t, primary.Issue.ID, andMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "body"}, andMatches[0].MatchedIn)
+	assert.Nil(t, andMatches[0].MatchedComment)
 	commentMatches, err := store.SearchFTS(ctx, db.SearchFTSParams{
 		ProjectID: primary.Project.ID, Query: "watermelon", Limit: 20,
 	})
@@ -1294,6 +1295,9 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, commentMatches, 1)
 	assert.Equal(t, []string{"comments"}, commentMatches[0].MatchedIn)
+	require.NotNil(t, commentMatches[0].MatchedComment)
+	assert.Equal(t, comment.UID, commentMatches[0].MatchedComment.UID)
+	assert.Equal(t, "watermelon note", commentMatches[0].MatchedComment.Excerpt)
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: primary.Issue.ID, Author: "discovery-author", Body: "safari timeout",
 	})
@@ -1309,6 +1313,17 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.Len(t, splitMatches, 1)
 	assert.Equal(t, primary.Issue.ID, splitMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "comments"}, splitMatches[0].MatchedIn)
+	assert.Nil(t, splitMatches[0].MatchedComment)
+	t.Run("split comment match", func(t *testing.T) {
+		for range 2 {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.NotNil(t, hits[0].MatchedComment)
+			assert.Equal(t, comment.UID, hits[0].MatchedComment.UID)
+			assert.Equal(t, "watermelon note", hits[0].MatchedComment.Excerpt)
+		}
+	})
 	var distinctTerms []string
 	for n := range 500 {
 		distinctTerms = append(distinctTerms, fmt.Sprintf("searchterm%d", n))
@@ -1560,6 +1575,28 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	plain, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "login", Author: "tester"})
 	require.NoError(t, err)
+	t.Run("comment excerpt", func(t *testing.T) {
+		body := strings.Repeat("context ", 60) + strings.Repeat("界", 210) + " (CAFÉ!)\nStraße " + strings.Repeat("tail ", 60)
+		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: body})
+		require.NoError(t, err)
+		queries := map[string]string{"cafe": "CAFÉ"}
+		if backend.Name == "postgres" {
+			queries["strasse"] = "Straße"
+		}
+		for query, spelling := range queries {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			match := hits[0].MatchedComment
+			require.NotNil(t, match)
+			assert.Equal(t, comment.UID, match.UID)
+			assert.Contains(t, match.SuffixPeerUIDs, comment.UID)
+			assert.Contains(t, match.Excerpt, spelling)
+			assert.NotContains(t, match.Excerpt, "<b>")
+			assert.False(t, strings.ContainsAny(match.Excerpt, "\n\r\t\x01\x02"))
+			assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
+		}
+	})
 	var emojiIDs []int64
 	mixedIDs := []int64{tagged.ID, plain.ID}
 	if backend.SearchIndexesEmoji {

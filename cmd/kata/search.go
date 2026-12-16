@@ -292,10 +292,11 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				Revision     int64   `json:"revision"`
 				ClosedReason *string `json:"closed_reason"`
 			} `json:"issue"`
-			Successor *successorForCLI `json:"successor"`
-			Score     float64          `json:"score"`
-			MatchedIn []string         `json:"matched_in"`
-			WebURL    string           `json:"web_url"`
+			Successor      *successorForCLI        `json:"successor"`
+			Score          float64                 `json:"score"`
+			MatchedIn      []string                `json:"matched_in"`
+			MatchedComment generated.SearchComment `json:"matched_comment"`
+			WebURL         string                  `json:"web_url"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
@@ -337,6 +338,8 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				agentRowIntField("priority", r.Issue.Priority),
 				agentRowField("revision", fmt.Sprint(r.Issue.Revision)),
 				agentOptionalRowField("excerpt", &excerpt),
+				agentOptionalRowField("comment", &r.MatchedComment.Handle),
+				agentOptionalRowField("comment_excerpt", &r.MatchedComment.Excerpt),
 				agentOptionalRowField("web_url", &r.WebURL),
 			}
 			if err := writeAgentKVRow(out, fields...); err != nil {

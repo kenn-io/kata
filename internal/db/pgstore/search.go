@@ -78,7 +78,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	if !request.any {
 		commentHits = fmt.Sprintf(`
  UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true
+ SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), c.id
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
  WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %s`, rowFilter.String())
 	}
@@ -97,26 +97,34 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 ), terms AS (
  SELECT word, quote_literal(word)::tsquery AS q FROM words
 ), hits AS (
- SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
+ SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, NULL::bigint AS comment_id
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s%s
 ), word_hits AS (
- SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id, word, max(score) AS score, min(comment_id) AS comment_id
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
- SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, min(comment_id) AS comment_id
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
 )
 SELECT `+issueColumns+`,
        candidates.score,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.title) @@ terms.q) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.body) @@ terms.q) AS in_body,
-       candidates.in_comments
+       flags.in_title, flags.in_body, candidates.comment_id IS NOT NULL,
+       coalesce(c.id, 0), coalesce(c.uid, ''),
+       CASE WHEN c.id IS NULL THEN '' ELSE ts_headline('kata_simple_unaccent', c.body,
+         (SELECT string_agg(quote_literal(word), ' | ')::tsquery FROM terms),
+         'StartSel=`+db.SearchMatchStart+`, StopSel=`+db.SearchMatchEnd+`, MaxFragments=1, MinWords=8, MaxWords=16') END
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
+ CROSS JOIN LATERAL (
+   SELECT EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.title) @@ terms.q) AS in_title,
+          EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.body) @@ terms.q) AS in_body
+   OFFSET 0
+ ) flags
+ LEFT JOIN comments c ON c.id = candidates.comment_id AND NOT flags.in_title AND NOT flags.in_body
  ORDER BY %s`, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
 	args := predicateArgs
 
@@ -132,8 +140,9 @@ SELECT `+issueColumns+`,
 		var assignmentExpiresOn, closedAt, deletedAt storedNullTime
 		var score float64
 		var inTitle, inBody, inComments bool
+		var match db.SearchCommentMatch
 		destinations := append(issueDestinations(&issue, &assignmentExpiresOn, &closedAt, &deletedAt),
-			&score, &inTitle, &inBody, &inComments)
+			&score, &inTitle, &inBody, &inComments, &match.ID, &match.UID, &match.Excerpt)
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, fmt.Errorf("scan search candidate: %w", mapSQLError(err, nil))
 		}
@@ -153,12 +162,26 @@ SELECT `+issueColumns+`,
 		if inComments {
 			matchedIn = append(matchedIn, "comments")
 		}
-		candidates = append(candidates, db.SearchCandidate{
-			Issue: issue, Score: score, MatchedIn: matchedIn,
-		})
+		hit := db.SearchCandidate{Issue: issue, Score: score, MatchedIn: matchedIn}
+		if match.UID != "" {
+			match.Excerpt = db.SearchCommentExcerpt(match.Excerpt)
+			hit.MatchedComment = &match
+		}
+		candidates = append(candidates, hit)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate search candidates: %w", mapSQLError(err, nil))
+	}
+	for _, hit := range candidates {
+		if match := hit.MatchedComment; match != nil {
+			match.SuffixPeerUIDs, err = db.SearchCommentPeers(ctx, s, hit.Issue, match.UID, func(where *strings.Builder, args *[]any) {
+				appendAllowedIssueIDsPostgresBuilder(where, args, request.params.AllowedIssueIDs)
+				appendIssueScopePostgres(where, args, request.params.IssueScope)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("search comment handles: %w", mapSQLError(err, nil))
+			}
+		}
 	}
 	return candidates, nil
 }

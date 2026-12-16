@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Agent output format
@@ -225,8 +225,19 @@ OK search count=1 query="auth redirect duplicates" mode=hybrid
 ```
 
 Search rows append owner, priority, revision, and a body excerpt when present.
-Each excerpt is at most 160 characters and centers the first query match when
+The body `excerpt` is at most 160 characters and centers the first query match when
 possible, folding case and diacritics the same way lexical search does.
+
+When a local lexical hit has `matched=comments` alone, the row also gives
+the same comment handle as `kata show` and up to 160 characters of plain
+text around a matched term. Even if the terms span several comments, the
+issue keeps one row with one matching comment and its original body excerpt.
+
+```text
+OK search count=1 query=zephyr mode=lexical complete=true
+- issue=abc4 score=1.20 status=open matched=comments title="Packing list" revision=2 excerpt="Order blue boxes" comment=c:7xk2qd comment_excerpt="Use amber crates for the zephyr batch"
+```
+
 `kata show <ref> --agent` remains the complete record and prints `Revision:`
 after `Priority:`, while list rows append revision after title. Existing fields
 keep their names, positions, and meanings, so `agent_format` stays `1`. A

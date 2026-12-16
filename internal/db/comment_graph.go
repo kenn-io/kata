@@ -301,13 +301,41 @@ func commentGraphSuffixScope(where string, args []any, issueID int64, closure bo
  UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + next() + `)`, args
 }
 
+// SearchCommentPeers uses the same six-character suffix index and visibility
+// as show, including the source issue when searching deleted issues.
+func SearchCommentPeers(ctx context.Context, q commentUIDQuerier, issue Issue, uid string, appendScope func(*strings.Builder, *[]any)) ([]string, error) {
+	args := []any{uid, issue.ProjectID, issue.ID}
+	var where strings.Builder
+	where.WriteString(` FROM comments c CROSS JOIN issues i CROSS JOIN projects p
+ WHERE lower(substr(c.uid,21))=lower(substr($1,21))
+ AND i.id=c.issue_id AND p.id=i.project_id AND i.project_id=$2
+ AND p.deleted_at IS NULL AND (i.id=$3 OR (i.deleted_at IS NULL`)
+	// The search already admitted the source issue. Check other issues
+	// against the caller's scope, independent of search filters and paging.
+	appendScope(&where, &args)
+	where.WriteString(")) AND ")
+	where.WriteString(AuthorizedProjectPredicate(ctx, "p.uid", func(value any) string {
+		args = append(args, value)
+		return fmt.Sprintf("$%d", len(args))
+	}))
+	return queryCommentUIDs(ctx, q, where.String(), args)
+}
+
+type commentUIDQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, closure bool, bind func(int) string) ([]string, error) {
 	from := commentGraphFrom
 	if selectedIssueID > 0 {
 		from = ` FROM comments c CROSS JOIN issues i CROSS JOIN projects p`
 		where, args = commentGraphSuffixScope(where, slices.Clone(args), selectedIssueID, closure, bind)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.uid`+from+where, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
+	return queryCommentUIDs(ctx, tx, from+where, args)
+}
+
+func queryCommentUIDs(ctx context.Context, q commentUIDQuerier, fromWhere string, args []any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT c.uid`+fromWhere, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
 	if err != nil {
 		return nil, err
 	}

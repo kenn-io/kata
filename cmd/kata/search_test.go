@@ -147,6 +147,40 @@ func TestSearch_ReturnsMatchedIssues(t *testing.T) {
 	assert.NotContains(t, out, "unrelated issue")
 }
 
+func TestSearchMatchingComment(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	var created struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+	}
+	out := runCLI(t, env, dir, "create", "Packing list", "--body", "Order blue boxes", "--json")
+	require.NoError(t, json.Unmarshal([]byte(out), &created))
+	ref := created.Issue.ShortID
+	const decision = "Use amber crates for the zephyr batch"
+	runCLI(t, env, dir, "comment", ref, "-m", decision)
+	show := runCLI(t, env, dir, "show", ref, "--agent")
+
+	var got struct {
+		Results []struct {
+			Comment *struct{ Handle, Excerpt string } `json:"matched_comment"`
+		} `json:"results"`
+	}
+	out, _, err := runCLIWithErr(t, env, dir, "search", "zephyr", "--lexical", "--json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Len(t, got.Results, 1)
+	comment := got.Results[0].Comment
+	require.NotNil(t, comment)
+	assert.Regexp(t, "^c:[a-z0-9]{6,26}$", comment.Handle)
+	assert.Contains(t, show, " handle="+comment.Handle+" ")
+	assert.Equal(t, decision, comment.Excerpt)
+	out = runCLI(t, env, dir, "search", "zephyr", "--lexical", "--agent")
+	assert.Contains(t, out, `excerpt="Order blue boxes" comment=`+comment.Handle+` comment_excerpt="`+decision+`"`)
+	out = runCLI(t, env, dir, "search", "boxes zephyr", "--lexical", "--json")
+	assert.NotContains(t, out, "matched_comment")
+}
+
 func TestSearch_AgentOutputEmptyEmitsOnlyHeader(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 

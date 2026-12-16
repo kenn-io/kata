@@ -587,12 +587,21 @@ type IssueRelationships struct {
 // where the query matched. MatchedIn is the basis for the wire response's
 // matched_in.
 type SearchCandidate struct {
-	Issue     Issue    `json:"issue"`
-	Score     float64  `json:"score"` // Backend-native lexical relevance; higher is better.
-	MatchedIn []string `json:"matched_in"`
+	Issue          Issue               `json:"issue"`
+	Score          float64             `json:"score"` // Backend-native lexical relevance; higher is better.
+	MatchedIn      []string            `json:"matched_in"`
+	MatchedComment *SearchCommentMatch `json:"-"`
 	// Remote marks a row whose Issue came from a shared server rather than the
 	// local database; its status can differ from local history.
 	Remote bool `json:"-"`
+}
+
+// SearchCommentMatch carries a comment-only hit and its visible handle collisions.
+type SearchCommentMatch struct {
+	ID             int64
+	UID            string
+	Excerpt        string
+	SuffixPeerUIDs []string
 }
 
 // IdempotencyMatch is a previously committed issue mutation matched through

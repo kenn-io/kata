@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Agent workflows
@@ -989,7 +989,10 @@ kata create "fix login race" \
 ```
 
 Search results include owner, priority, revision, and a short body excerpt when
-present. Run `kata show <ref> --agent` for the full record. Both `list` and
+present. For a local lexical hit found only in comments, read `comment_excerpt`
+and use the `comment=c:…` handle to locate the matching comment. In JSON,
+look for `matched_comment.handle` and `matched_comment.excerpt`.
+Run `kata show <ref> --agent` for the full record. Both `list` and
 `show` also report the revision needed for guarded writes.
 
 If creation reports `create_outcome_unknown`, check whether the issue exists

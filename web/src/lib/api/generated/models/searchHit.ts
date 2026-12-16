@@ -3,9 +3,12 @@
  */
 import type { Issue } from './issue.ts'
 import type { IssueRef } from './issueRef.ts'
+import type { SearchComment } from './searchComment.ts'
 
 export interface SearchHit {
   issue: Issue
+  /** One matching comment for a local lexical hit found only in comments. */
+  matched_comment?: SearchComment
   matched_in: string[]
   score: number
   /** For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it. */

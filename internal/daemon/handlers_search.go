@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/pagination"
 )
@@ -195,13 +197,20 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 					}
 				}
 			}
-			out.Body.Results = append(out.Body.Results, api.SearchHit{
+			hit := api.SearchHit{
 				Issue:     c.Issue,
 				Successor: successor,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
-			})
+			}
+			if m := c.MatchedComment; res.Mode == modeLexical && !c.Remote && c.Issue.ID != 0 &&
+				slices.Equal(c.MatchedIn, []string{"comments"}) && m != nil && m.UID != "" && m.Excerpt != "" {
+				if suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]; suffix != "" {
+					hit.MatchedComment = &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
+				}
+			}
+			out.Body.Results = append(out.Body.Results, hit)
 		}
 		return out, nil
 	})
