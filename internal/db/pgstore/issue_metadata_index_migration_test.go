@@ -210,6 +210,13 @@ func TestIssueSyncBindingMigrationUpgradesVersion62(t *testing.T) {
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })
+	var projectOnlyConstraints int
+	err = admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint
+WHERE conrelid='issue_sync_binding_upgrade.issue_sync_bindings'::regclass
+  AND contype='u' AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+    WHERE attrelid=conrelid AND attname='project_id')]::smallint[]`).Scan(&projectOnlyConstraints)
+	require.NoError(t, err)
+	require.Zero(t, projectOnlyConstraints)
 	retained, err := upgraded.IssueSyncBindingByID(ctx, first.ID)
 	require.NoError(t, err)
 	require.Equal(t, first.SourceKey, retained.SourceKey)

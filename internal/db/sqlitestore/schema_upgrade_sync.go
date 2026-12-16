@@ -20,7 +20,8 @@ const issueSyncBindingColumns = `id, project_id, provider, source_key, remote_id
 // with the canonical one, keeping every row and id. The upgrade connection
 // leaves foreign keys off, so dropping the parent neither cascades into
 // issue_sync_status nor rewrites its reference. The caller's transaction rolls
-// all of it back on error.
+// all of it back on error. The generic rebuildTable renames the old table and
+// refuses referenced tables because renaming would rewrite those references.
 func rebuildIssueSyncBindings(ctx context.Context, tx *sql.Tx, tables, schema map[string]string) error {
 	var foreignKeys int
 	if err := tx.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&foreignKeys); err != nil {

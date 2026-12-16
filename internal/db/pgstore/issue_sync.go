@@ -43,6 +43,13 @@ func (s *Store) UpsertIssueSyncBinding(
 		if err := rejectFederationSpokeIssueSyncProject(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
+		var bindingCount int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, params.ProjectID, params.Provider).Scan(&bindingCount); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if bindingCount > 1 {
+			return db.ErrIssueSyncProjectAlreadyBound
+		}
 		if err := rejectExternalRootIssueSyncSourceTx(ctx, tx, params.ProjectID, params.SourceKey); err != nil {
 			return err
 		}

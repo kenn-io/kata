@@ -47,6 +47,26 @@ func checkIssuePublishProviderAmbiguity(t *testing.T, store db.Storage) error {
 		records = append(records, &record)
 	}
 	require.NoError(t, store.ImportReplay(t.Context(), records, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+	bindings, err := store.IssueSyncBindingsByProjectProvider(t.Context(), claim.Issue.ProjectID, "notion")
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+	for _, binding := range bindings {
+		for _, expected := range []*db.IssueSyncBindingPrecondition{
+			nil,
+			{},
+			{ID: binding.ID, Config: binding.Config, IntervalSeconds: binding.IntervalSeconds},
+		} {
+			_, err := store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+				ProjectID: claim.Issue.ProjectID, Provider: "notion", SourceKey: binding.SourceKey,
+				RemoteID: binding.RemoteID, DisplayName: "Changed", Config: []byte(`{}`),
+				IntervalSeconds: 120, ExpectedBinding: expected,
+			})
+			require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+		}
+	}
+	after, err := store.IssueSyncBindingsByProjectProvider(t.Context(), claim.Issue.ProjectID, "notion")
+	require.NoError(t, err)
+	require.Equal(t, bindings, after)
 	_, err = tryClaimPublication(t, p, claim.Issue.ProjectID, claim.Issue.ID, false)
 	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
 	status, err := store.IssueSyncStatusByBinding(t.Context(), claim.Binding.ID)

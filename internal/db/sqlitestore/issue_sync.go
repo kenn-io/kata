@@ -31,10 +31,20 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if err := rejectFederationSpokeIssueSyncProject(ctx, tx, p.ProjectID); err != nil {
 			return db.IssueSyncBinding{}, err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, p.ProjectID); err != nil {
+			return db.IssueSyncBinding{}, fmt.Errorf("lock issue sync project: %w", err)
+		}
+
+		var bindingCount int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_sync_bindings WHERE project_id=? AND provider=?`, p.ProjectID, p.Provider).Scan(&bindingCount); err != nil {
+			return db.IssueSyncBinding{}, fmt.Errorf("count issue sync bindings: %w", err)
+		}
+		if bindingCount > 1 {
+			return db.IssueSyncBinding{}, db.ErrIssueSyncProjectAlreadyBound
+		}
 		if err := rejectExternalRootIssueSyncSourceTx(ctx, tx, p.ProjectID, p.SourceKey); err != nil {
 			return db.IssueSyncBinding{}, err
 		}
-
 		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=?`, p.ProjectID, p.Provider))
 		if expected := p.ExpectedBinding; expected != nil && (err == nil || errors.Is(err, db.ErrNotFound)) {
 			matches := false
@@ -158,9 +168,6 @@ func rejectExternalRootIssueSyncSourceTx(
 	projectID int64,
 	sourceKey string,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, projectID); err != nil {
-		return fmt.Errorf("lock issue sync project: %w", err)
-	}
 	var bindingID int64
 	err := tx.QueryRowContext(ctx, `SELECT b.id
 		FROM import_mappings m
