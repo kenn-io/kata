@@ -1,1 +1,0 @@
-Index keyed issue.assigned events for project-scoped claim receipts.

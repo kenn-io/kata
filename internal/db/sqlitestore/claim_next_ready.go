@@ -9,26 +9,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// AssignmentChangedAfter checks for interruptions to the claim or any project author rewrite.
-func (d *Store) AssignmentChangedAfter(ctx context.Context, issueUID, owner string, eventID int64) (bool, error) {
-	var changed bool
-	err := d.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM events WHERE issue_uid = $1 AND id > $2
-		  AND (type IN ('issue.assigned', 'issue.unassigned', 'issue.assignment_expired',
-		                'issue.closed', 'issue.reopened', 'issue.moved')
-		    OR (type = 'issue.updated' AND (json_type(payload, '$.owner') IS NOT NULL
-		                               OR json_type(payload, '$.status') IS NOT NULL))
-		    OR (type IN ('issue.snapshot', '`+db.RepeatedImportEventType+`')
-		        AND (json_extract(payload, '$.owner') IS DISTINCT FROM $3
-		             OR json_extract(payload, '$.status') = 'closed')))
-	) OR EXISTS (
-		SELECT 1 FROM events
-		WHERE project_id = (SELECT project_id FROM issues WHERE uid = $1)
-		  AND id > $2 AND type = 'project.author_rewritten'
-	)`, issueUID, eventID, owner).Scan(&changed)
-	return changed, err
-}
-
 // ClaimNextReady selects and assigns one issue under the same write lock.
 func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
 	if p.TTL < 0 {
@@ -82,6 +62,28 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		}
 	}
 
+	if p.IdempotencyKey != "" {
+		receipt, err := db.ScanNextClaimReceipt(tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey))
+		if err != nil || receipt != nil {
+			return db.ClaimResult{Receipt: receipt}, err
+		}
+	}
+	result, err := d.selectAndClaimTx(ctx, tx, projectID, p, binding.Enabled)
+	if err != nil || p.IdempotencyKey == "" {
+		return result, err
+	}
+	payload, err := db.NextClaimPayload(p, result)
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	_, err = d.insertEventTx(ctx, tx, eventInsert{
+		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+		Type: db.NextClaimResolved, Actor: p.Actor, Payload: payload,
+	})
+	return result, err
+}
+
+func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams, hub bool) (db.ClaimResult, error) {
 	p.Now = db.ClaimNow(p.Now)
 	p.Filter.At = p.Now
 	p.Filter.PriorityFirst, p.Filter.Unowned, p.Filter.Owner = true, true, ""
@@ -98,7 +100,7 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 			if err != nil {
 				return db.ClaimResult{}, err
 			}
-			if binding.Enabled {
+			if hub {
 				err := checkClaimGateTx(ctx, tx, issue.UID, p.Principal, p.Now)
 				if errors.Is(err, db.ErrClaimDenied) {
 					continue
@@ -110,7 +112,7 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 			// Once writing starts, any failure must roll back the whole batch.
 			return d.claimOwnerTx(ctx, tx, db.ClaimOwnerParams{
 				IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL, Now: p.Now,
-			}, issue, name, &p)
+			}, issue, name)
 		}
 		if len(candidates) < limit {
 			return db.ClaimResult{}, nil

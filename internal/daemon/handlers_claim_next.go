@@ -64,6 +64,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		out := &api.ClaimNextReadyIssueResponse{}
 		out.Body.Events = nonNilEvents(events)
 		out.Body.Changed = result.Changed
+		out.Body.Held = result.Changed || nextClaimHeld(result.Issue, actor, time.Now())
 		if len(events) > 0 {
 			out.Body.Event = &events[len(events)-1]
 		}
@@ -81,42 +82,10 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 
 func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
 	if key != "" {
-		release, err := cfg.DB.AcquireIdempotencyLock(ctx, project.ID, "issue.assigned\x00"+key)
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		defer func() { _ = release() }()
-		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(project.UID, key)
-		p.IdempotencyFingerprint = claimNextFingerprint(p)
-		match, err := cfg.DB.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", p.IdempotencyKeyDigest, time.Now().Add(-idempotencyWindow))
-		if errors.Is(err, db.ErrNotFound) {
-			return db.ClaimResult{}, claimNextUnavailable()
-		}
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		if match != nil {
-			// A receipt can predate a switch to a spoke. Misses check authority
-			// inside the selection transaction, but replay never enters it.
-			binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return db.ClaimResult{}, internalAPIError(err)
-			}
-			if binding.Enabled && binding.Role != db.FederationRoleHub {
-				if !binding.PushEnabled {
-					return db.ClaimResult{}, federationReadOnlyError(db.ErrFederatedReadOnly)
-				}
-				return db.ClaimResult{}, claimNextUnsupported()
-			}
-			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint)
-		}
+		p.IdempotencyKey = key
+		p.IdempotencyFingerprint = claimNextFingerprint(project.UID, p)
 	}
-	var result db.ClaimResult
-	err := cfg.DB.RetryTransient(ctx, func() error {
-		var err error
-		result, err = cfg.DB.ClaimNextReady(ctx, project.ID, p)
-		return err
-	})
+	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 		return db.ClaimResult{}, claimNextUnsupported()
 	}
@@ -126,7 +95,15 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		}
 		return db.ClaimResult{}, internalAPIError(err)
 	}
+	if result.Receipt != nil {
+		return replayNextClaim(ctx, cfg.DB, project.ID, result.Receipt, p.IdempotencyFingerprint)
+	}
 	return result, nil
+}
+
+func nextClaimHeld(issue db.Issue, actor string, now time.Time) bool {
+	return issue.Status == "open" && issue.Owner != nil && *issue.Owner == actor &&
+		issue.AssignmentExpiresOn != nil && issue.AssignmentExpiresOn.After(now)
 }
 
 func claimNextUnsupported() error {
@@ -138,62 +115,53 @@ func claimNextUnavailable() error {
 	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
 }
 
-func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.IdempotencyMatch, fingerprint string) (db.ClaimResult, error) {
-	current, err := store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
-	if errors.Is(err, db.ErrNotFound) {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	if err != nil {
-		return db.ClaimResult{}, internalAPIError(err)
-	}
-	if match.Event.IssueUID == nil || *match.Event.IssueUID != current.UID || current.ID != match.IssueID {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	if current.ProjectID != projectID || current.Status != "open" ||
-		current.Owner == nil || *current.Owner != match.Event.Actor ||
-		(current.AssignmentExpiresOn != nil && !current.AssignmentExpiresOn.After(time.Now())) {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	// Reauthorize the current issue before even revealing a mismatch.
-	ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
-	if err == nil {
-		_, err = activeProjectByID(ctx, store, current.ProjectID)
-	}
-	if err == nil {
-		err = authorizeIssueScopedIssue(ctx, store, current)
-	}
-	if err != nil {
-		if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
+func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.NextClaimReceipt, fingerprint string) (db.ClaimResult, error) {
+	var current db.Issue
+	if match.IssueUID != "" {
+		var err error
+		current, err = store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
 			return db.ClaimResult{}, claimNextUnavailable()
 		}
-		return db.ClaimResult{}, err
-	}
-	// The same actor may have acquired a new assignment since this receipt.
-	changed, err := store.AssignmentChangedAfter(ctx, current.UID, match.Event.Actor, match.Event.ID)
-	if err != nil {
-		return db.ClaimResult{}, internalAPIError(err)
-	}
-	if changed {
-		return db.ClaimResult{}, claimNextUnavailable()
+		if err != nil {
+			return db.ClaimResult{}, internalAPIError(err)
+		}
+		if current.ProjectID != projectID {
+			return db.ClaimResult{}, claimNextUnavailable()
+		}
+		// Reauthorize the current issue before even revealing a mismatch.
+		ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
+		if err == nil {
+			_, err = activeProjectByID(ctx, store, current.ProjectID)
+		}
+		if err == nil {
+			err = authorizeIssueScopedIssue(ctx, store, current)
+		}
+		if err != nil {
+			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
+				return db.ClaimResult{}, claimNextUnavailable()
+			}
+			return db.ClaimResult{}, err
+		}
 	}
 	if match.Fingerprint != fingerprint {
 		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current}, nil
+	return db.ClaimResult{Issue: current, Receipt: match}, nil
 }
 
-func claimNextFingerprint(p db.ClaimNextReadyParams) string {
+func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {
 	normalize := func(labels []string) []string {
 		normalized := lowerAll(labels)
 		slices.Sort(normalized)
 		return slices.Compact(normalized)
 	}
 	encoded, _ := json.Marshal(struct {
-		Version               int
-		Actor, Holder         string
-		TTLSeconds            int64
-		Labels, ExcludeLabels []string
-	}{1, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+		Version                                      int
+		ProjectUID, Actor, Holder, HolderInstanceUID string
+		TTLSeconds                                   int64
+		Labels, ExcludeLabels                        []string
+	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

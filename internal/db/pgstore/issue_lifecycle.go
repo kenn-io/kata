@@ -240,7 +240,7 @@ func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		if err != nil {
 			return err
 		}
-		result, err = s.claimOwnerTx(ctx, tx, p, current, project, nil)
+		result, err = s.claimOwnerTx(ctx, tx, p, current, project)
 		return err
 	})
 	return result, err
@@ -249,7 +249,7 @@ func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 // claimOwnerTx writes the assignment and its events from the locked issue.
 func (s *Store) claimOwnerTx(
 	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
-	current db.Issue, project db.Project, next *db.ClaimNextReadyParams,
+	current db.Issue, project db.Project,
 ) (db.ClaimResult, error) {
 	p.Actor = strings.TrimSpace(p.Actor)
 	now := p.Now
@@ -314,10 +314,6 @@ func (s *Store) claimOwnerTx(
 
 	eventType := "issue.assigned"
 	payload := map[string]any{"owner": p.Actor, "updated_at": updatedAt}
-	if next != nil && next.IdempotencyKeyDigest != "" {
-		payload["idempotency_key"] = next.IdempotencyKeyDigest
-		payload["idempotency_fingerprint"] = next.IdempotencyFingerprint
-	}
 	if newExpiry != nil {
 		payload["assignment_expires_on"] = formatStoredTime(*newExpiry)
 	}

@@ -28,7 +28,7 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	body := map[string]any{"actor": "alice", "ttl_seconds": 300, "labels": []string{"Queue", "api"}, "exclude_labels": []string{"paused"}}
 	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.JSONEq(t, `{"issue":null,"events":[],"changed":false}`, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
 
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "ready", Author: "tester", Labels: []string{"api", "queue"}})
 	require.NoError(t, err)
@@ -39,6 +39,11 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	require.NoError(t, err)
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
+	headers["Idempotency-Key"] = "run-2"
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"held":true`)
 	var out api.ClaimNextReadyIssueResponseBody
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.True(t, out.Changed)
@@ -101,6 +106,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &out))
 		require.NotNil(t, out.Issue)
 		require.Equal(t, issue.UID, out.Issue.UID)
+		require.Contains(t, string(raw), `"held":true`)
 		if !out.Changed {
 			require.Nil(t, out.Event)
 			require.Equal(t, []db.Event{}, out.Events)
@@ -121,6 +127,10 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	retry = claim()
 	require.False(t, retry.Changed)
 	require.Equal(t, renewed.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)
+	rewrite, err := env.DB.RewriteAuthorIdentity(t.Context(), db.RewriteAuthorIdentityParams{ProjectID: pid, Actor: "operator", From: "tester", To: "editor"})
+	require.NoError(t, err)
+	require.True(t, rewrite.Changed)
+	require.False(t, claim().Changed)
 	for field, value := range map[string]any{"actor": "bob", "ttl_seconds": 301, "labels": []string{}, "exclude_labels": []string{"paused"}} {
 		old := body[field]
 		body[field] = value
@@ -207,20 +217,36 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
-			assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
-			if state == "moved" {
+			if state == "moved" || state == "deleted" {
+				assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
 				require.NotContains(t, string(raw), issue.UID)
+			} else {
+				require.Equal(t, 200, resp.StatusCode, string(raw))
+				var out api.ClaimNextReadyIssueResponseBody
+				require.NoError(t, json.Unmarshal(raw, &out))
+				require.NotNil(t, out.Issue)
+				require.Equal(t, issue.UID, out.Issue.UID)
+				require.False(t, out.Changed)
+				require.Empty(t, out.Events)
+				require.Nil(t, out.Event)
+				if state == "released and reclaimed" {
+					require.Contains(t, string(raw), `"held":true`)
+				} else {
+					require.Contains(t, string(raw), `"held":false`)
+				}
 			}
 			after, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			if state == "deleted" {
-				t.Run("hard purge frees the key", func(t *testing.T) {
+				t.Run("hard purge preserves the key", func(t *testing.T) {
 					_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "alice", nil)
 					require.NoError(t, err)
 					resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
-					require.Equal(t, 200, resp.StatusCode, string(raw))
-					require.Contains(t, string(raw), next.UID)
+					assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
+					current, err := env.DB.IssueByID(ctx, next.ID)
+					require.NoError(t, err)
+					require.Nil(t, current.Owner)
 				})
 			}
 		})
@@ -349,7 +375,7 @@ func TestClaimNextReadyConcurrent(t *testing.T) {
 func TestClaimNextReadySchema(t *testing.T) {
 	schema := daemon.OpenAPIDocument().Components.Schemas.Map()["ClaimNextReadyIssueResponseBody"]
 	require.NotNil(t, schema)
-	require.ElementsMatch(t, []string{"issue", "events", "changed"}, schema.Required)
+	require.ElementsMatch(t, []string{"issue", "events", "changed", "held"}, schema.Required)
 	require.True(t, schema.Properties["issue"].Nullable)
 	require.Contains(t, schema.Properties["issue"].Properties, "qualified_id")
 	require.False(t, schema.Properties["events"].Nullable)

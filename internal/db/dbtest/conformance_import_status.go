@@ -86,9 +86,6 @@ func checkImportStatusCloseClearsAssignmentExpiry(t *testing.T, store db.Storage
 	require.Equal(t, "open", reopened.Status)
 	require.Equal(t, claim.Issue.Owner, reopened.Owner)
 	require.Nil(t, reopened.AssignmentExpiresOn)
-	changed, err := store.AssignmentChangedAfter(ctx, reopened.UID, "worker", claim.Event.ID)
-	require.NoError(t, err)
-	require.True(t, changed, "an imported close and reopen must interrupt the claim")
 	return nil
 }
 

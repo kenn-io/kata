@@ -277,21 +277,21 @@ type ClaimOwnerParams struct {
 }
 
 // ClaimNextReadyParams selects unowned work in priority order at Now.
-// The caller holds the idempotency lock and checks for a receipt before
-// selection. Only the operation-specific digest may enter the event log.
+// The store resolves keyed requests in the same transaction as selection.
 type ClaimNextReadyParams struct {
 	Actor                  string
 	Principal              ClaimPrincipal
 	TTL                    time.Duration
 	Now                    time.Time
 	Filter                 ReadyIssuesFilter
-	IdempotencyKeyDigest   string
+	IdempotencyKey         string
 	IdempotencyFingerprint string
 }
 
 // ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
+	Receipt       *NextClaimReceipt // Set only on replay, including a previously empty queue.
 	Issue         Issue
 	Event         *Event
 	Events        []Event

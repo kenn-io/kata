@@ -2447,7 +2447,7 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{}, err
 	}
 
-	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName, nil)
+	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName)
 	if err != nil {
 		return result, err
 	}
@@ -2461,7 +2461,7 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 // The caller commits only after the entire batch succeeds.
 func (d *Store) claimOwnerTx(
 	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
-	issue db.Issue, projectName string, next *db.ClaimNextReadyParams,
+	issue db.Issue, projectName string,
 ) (db.ClaimResult, error) {
 	p.Actor = strings.TrimSpace(p.Actor)
 	now := p.Now
@@ -2541,10 +2541,6 @@ func (d *Store) claimOwnerTx(
 
 	eventType := "issue.assigned"
 	payload := map[string]any{"owner": p.Actor, "updated_at": nowText}
-	if next != nil && next.IdempotencyKeyDigest != "" {
-		payload["idempotency_key"] = next.IdempotencyKeyDigest
-		payload["idempotency_fingerprint"] = next.IdempotencyFingerprint
-	}
 	if newExpiry != nil {
 		payload["assignment_expires_on"] = newExpiry.UTC().Format(sqliteTimeFormat)
 	}

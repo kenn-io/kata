@@ -1377,6 +1377,7 @@ type ClaimNextReadyIssueResponse struct {
 
 // ClaimNextReadyIssueResponseBody reports only events committed by this call.
 type ClaimNextReadyIssueResponseBody struct {
+	Held    bool       `json:"held"`
 	Issue   *IssueOut  `json:"issue"`
 	Event   *db.Event  `json:"event,omitempty"`
 	Events  []db.Event `json:"events"`
