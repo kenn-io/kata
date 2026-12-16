@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-05
+last_edited: 2026-12-14
 ---
 
 # Agent output format
@@ -95,6 +95,10 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
   read its findings for the setup problems and suggested fixes.
 - When present, an optional second line, `Hint: <next step>`, suggests a
   command or flag that can resolve the error. It is always a single line.
+- When open children block `kata close`, the hint lists up to 10 open child
+  refs in shell-quoted `project#short_id` form. If more remain,
+  the hint gives the remaining count and a `kata show` command for all child
+  links. Scoped credentials receive only the general refusal.
 - If a top-level parse error happens before any subcommand runs, the command
   token is `kata`, as in `ERR kata usage: unknown command "cretae"`.
 - In `--format json`, errors include daemon-provided details in `error.data`
