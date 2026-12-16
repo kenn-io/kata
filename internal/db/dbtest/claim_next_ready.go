@@ -313,6 +313,46 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkClaimNextAuthorRewrite(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "rewrite-project", "work", "author", nil)
+	require.NoError(t, err)
+	other, err := createIssueFixture(ctx, store, "other-project", "work", "author", nil)
+	require.NoError(t, err)
+	rewrite := func(projectID int64, from, to string) {
+		t.Helper()
+		result, err := store.RewriteAuthorIdentity(ctx, db.RewriteAuthorIdentityParams{
+			ProjectID: projectID, Actor: "operator", From: from, To: to,
+		})
+		require.NoError(t, err)
+		require.True(t, result.Changed)
+	}
+	p := nextClaim(store, "alice")
+	claim, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	check := func(want bool) {
+		t.Helper()
+		changed, err := store.AssignmentChangedAfter(ctx, f.Issue.UID, p.Actor, claim.Event.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, changed)
+	}
+	rewrite(other.Project.ID, "author", "editor")
+	check(false)
+	rewrite(f.Project.ID, "alice", "bob")
+	rewrite(f.Project.ID, "bob", "alice")
+	check(true)
+
+	// A new claim survives earlier rewrites, but any later project rewrite counts.
+	_, _, _, err = store.UpdateOwner(ctx, f.Issue.ID, nil, p.Actor)
+	require.NoError(t, err)
+	claim, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	check(false)
+	rewrite(f.Project.ID, "author", "editor")
+	check(true)
+	return nil
+}
+
 func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	target, err := createIssueFixture(ctx, store, "target-project", "original", "author", nil)

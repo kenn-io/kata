@@ -850,6 +850,7 @@ var storageScenarios = []scenario{
 	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
 	{name: "claim next ready receipts", methods: []string{"ClaimNextReady", "LookupIssueMutationIdempotency"}, runWithBackend: checkClaimNextReceipts},
 	{name: "claim next ready continuity", methods: []string{"ClaimNextReady", "AssignmentChangedAfter"}, run: checkClaimNextContinuity},
+	{name: "claim next ready author rewrite", methods: []string{"ClaimNextReady", "AssignmentChangedAfter", "RewriteAuthorIdentity"}, run: checkClaimNextAuthorRewrite},
 	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects", "LookupIssueMutationIdempotency"}, run: checkClaimNextMergedReceipts},
 	{name: "claim next ready authority", methods: []string{"ClaimNextReady"}, run: checkClaimNextAuthority},
 	{

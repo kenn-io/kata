@@ -1846,8 +1846,14 @@ retry is the same key and options against the same project within seven days
 of the claim. Replay returns the issue only while it remains open in that
 project and you still hold the assignment. If the assignment expires or you
 lose the claim or access to the issue, replay fails with
-`idempotency_unavailable`. It never renews the assignment or selects another
-issue while the receipt exists. A hard purge frees the key early.
+`idempotency_unavailable`.
+
+The daemon also rejects replay if it later records an ownership event for
+the issue (except a renewal) or any author rewrite in the project. This
+includes older federated events that arrive after the claim. This conservative
+check leaves the claim untouched. Run `kata show <ref>` to check the current owner.
+Replay never renews the assignment or selects another issue while the
+receipt exists. A hard purge frees the key early.
 An empty queue records nothing, so a later retry can take work.
 Without a key, repeating the command can claim another issue.
 
