@@ -35,13 +35,6 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			return db.IssueSyncBinding{}, fmt.Errorf("lock issue sync project: %w", err)
 		}
 
-		var bindingCount int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_sync_bindings WHERE project_id=? AND provider=?`, p.ProjectID, p.Provider).Scan(&bindingCount); err != nil {
-			return db.IssueSyncBinding{}, fmt.Errorf("count issue sync bindings: %w", err)
-		}
-		if bindingCount > 1 {
-			return db.IssueSyncBinding{}, db.ErrIssueSyncProjectAlreadyBound
-		}
 		var sourceOwned bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings WHERE project_id=? AND source_key=? AND provider<>?)`, p.ProjectID, p.SourceKey, p.Provider).Scan(&sourceOwned); err != nil {
 			return db.IssueSyncBinding{}, fmt.Errorf("check issue sync source ownership: %w", err)
@@ -52,32 +45,41 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if err := rejectExternalRootIssueSyncSourceTx(ctx, tx, p.ProjectID, p.SourceKey); err != nil {
 			return db.IssueSyncBinding{}, err
 		}
-		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=?`, p.ProjectID, p.Provider))
-		if expected := p.ExpectedBinding; expected != nil && (err == nil || errors.Is(err, db.ErrNotFound)) {
-			matches := false
-			if err == nil && expected.ID != 0 {
-				var matchErr error
-				matches, matchErr = db.IssueSyncConfigMatches(existing.Config, expected.Config)
-				if matchErr != nil {
-					return db.IssueSyncBinding{}, matchErr
+
+		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=? AND b.source_key=?`, p.ProjectID, p.Provider, p.SourceKey))
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return db.IssueSyncBinding{}, err
+		}
+		if expected := p.ExpectedBinding; expected != nil {
+			// A precondition naming another source of this provider still
+			// guards it, so a stale read is reported before the source clash.
+			observed, observedErr := existing, err
+			if expected.ID != 0 && errors.Is(err, db.ErrNotFound) {
+				observed, observedErr = scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id=? AND b.project_id=? AND b.provider=?`, expected.ID, p.ProjectID, p.Provider))
+				if observedErr != nil && !errors.Is(observedErr, db.ErrNotFound) {
+					return db.IssueSyncBinding{}, observedErr
 				}
 			}
-			if (expected.ID == 0 && err == nil) || (expected.ID != 0 && (err != nil || existing.ID != expected.ID || !matches || existing.IntervalSeconds != expected.IntervalSeconds)) {
+			changed, matchErr := db.IssueSyncPreconditionChanged(expected, observed, observedErr == nil)
+			if matchErr != nil {
+				return db.IssueSyncBinding{}, matchErr
+			}
+			if changed {
 				return db.IssueSyncBinding{}, db.ErrIssueSyncBindingChanged
 			}
 		}
+		if errors.Is(err, db.ErrNotFound) && !p.AddSource {
+			var other bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings WHERE project_id=? AND provider=?)`, p.ProjectID, p.Provider).Scan(&other); err != nil {
+				return db.IssueSyncBinding{}, fmt.Errorf("check issue sync sources: %w", err)
+			}
+			if other {
+				return db.IssueSyncBinding{}, publications.BindingConflict(ctx, tx, p.ProjectID, p.Provider, 0)
+			}
+		}
 		if err == nil {
-			if existing.SourceKey != p.SourceKey || existing.RemoteID != p.RemoteID {
-				pending, err := publications.Pending(ctx, tx, p.ProjectID, true)
-				if err != nil {
-					return db.IssueSyncBinding{}, err
-				}
-				if pending != nil && pending.BindingID == existing.ID {
-					if err := publications.EnsureNoPending(ctx, tx, p.ProjectID, 0); err != nil {
-						return db.IssueSyncBinding{}, err
-					}
-				}
-				return db.IssueSyncBinding{}, db.ErrIssueSyncProjectAlreadyBound
+			if existing.RemoteID != p.RemoteID {
+				return db.IssueSyncBinding{}, publications.BindingConflict(ctx, tx, p.ProjectID, p.Provider, existing.ID)
 			}
 			oldMode, err := db.IssueStatusMode(existing.Config)
 			if err != nil {
@@ -131,9 +133,6 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			}
 			return updated, nil
 		}
-		if !errors.Is(err, db.ErrNotFound) {
-			return db.IssueSyncBinding{}, err
-		}
 
 		insertConfig, err := db.PublicIssueSyncConfig(p.Config)
 		if err != nil {
@@ -175,6 +174,9 @@ func rejectExternalRootIssueSyncSourceTx(
 	projectID int64,
 	sourceKey string,
 ) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, projectID); err != nil {
+		return fmt.Errorf("lock issue sync project: %w", err)
+	}
 	var bindingID int64
 	err := tx.QueryRowContext(ctx, `SELECT b.id
 		FROM import_mappings m

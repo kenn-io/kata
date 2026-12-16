@@ -100,8 +100,8 @@ kata sync ticktick disable
 Use Kata's global `--project` flag to select the native Kata project.
 Re-enabling without options keeps your source, title presentation, interval,
 mode, and private content checkpoint. A Kata project can bind different providers.
-Each provider can have one source per project, including a disabled binding;
-use another Kata project for a second TickTick source. Federation spokes receive imports through their hub, and you
+To sync a second TickTick project into the same Kata project, [add another source](../reference/cli.md#several-sources-of-one-provider)
+with `--add-source`. Federation spokes receive imports through their hub, and you
 enable sync on the hub. Disabling sync pauses polling while keeping your
 mappings and pending intent.
 

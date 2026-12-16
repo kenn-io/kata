@@ -115,7 +115,6 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishKnownRemoteMappingFence", runWithBackend: checkIssuePublishKnownRemoteMappingFence},
 
 	{name: "IssuePublishLifecycleFence", runWithBackend: checkIssuePublishLifecycleFence},
-	{name: "IssuePublishProviderAmbiguity", run: checkIssuePublishProviderAmbiguity},
 	{name: "IssuePublishCrossProviderPending", run: checkIssuePublishCrossProviderPending},
 	{name: "IssuePublishLifecycleRace", runWithBackend: checkIssuePublishLifecycleRace},
 	{name: "IssuePublishLifecycleAllowsRecovery", runWithBackend: checkIssuePublishLifecycleAllowsRecovery},
@@ -995,6 +994,11 @@ var storageScenarios = []scenario{
 		name:    "issue_sync_expected_binding",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding"},
 		run:     checkIssueSyncExpectedBinding,
+	},
+	{
+		name:    "issue_sync_add_source",
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
+		run:     checkIssueSyncAddSource,
 	},
 	{
 		name:    "issue_status_content_warning",

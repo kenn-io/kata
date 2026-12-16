@@ -101,6 +101,7 @@ func newGitHubSyncCmd() *cobra.Command {
 }
 
 func newGitHubSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var opts githubSyncOptions
 	cmd := &cobra.Command{
 		Use:   "enable",
@@ -132,6 +133,9 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if err != nil {
 				return err
 			}
+			if err := source.check(cmd, a); err != nil {
+				return err
+			}
 			if mode != nil {
 				if err := requireIssueStatusSync(a); err != nil {
 					return err
@@ -159,7 +163,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})
+			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Query: source.enableQuery(), Body: body})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
@@ -176,6 +180,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 	cmd.Flags().StringVar(&opts.interval, "interval", "", "sync interval duration, such as 5m")
 	cmd.Flags().StringVar(&opts.since, "since", "", "only import issues updated after YYYY-MM-DD (UTC) or RFC3339 with whole seconds; omit to keep the cutoff, use --since= to clear it")
 	cmd.Flags().BoolVar(&opts.titlePrefix, "title-prefix", true, "prefix titles with [GitHub #N]; false keeps source titles and adds the github label (omitted preserves saved choice)")
+	source.register(cmd, true)
 	return cmd
 }
 
@@ -351,7 +356,7 @@ func githubSyncPrintAgent(w io.Writer, action string, status githubSyncStatusOut
 		return err
 	}
 	if binding != nil {
-		if _, err := fmt.Fprintf(w, " repo=%s", agentValue(githubSyncRepoLabel(binding))); err != nil {
+		if _, err := fmt.Fprintf(w, " repo=%s source_key=%s", agentValue(githubSyncRepoLabel(binding)), agentValue(binding.SourceKey)); err != nil {
 			return err
 		}
 	}
@@ -388,7 +393,7 @@ func githubSyncPrintHumanBinding(w io.Writer, action string, body githubSyncBind
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(w); err != nil {
+		if _, err := fmt.Fprintf(w, "\nSource key: %s\n", textsafe.Line(body.Binding.SourceKey)); err != nil {
 			return err
 		}
 	case "disabled":

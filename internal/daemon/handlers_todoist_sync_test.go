@@ -117,3 +117,45 @@ func TestIssueSyncProvidersRemainIndependent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, still.Enabled)
 }
+
+type accountTodoist struct {
+	lifecycleTodoist
+	account atomic.Value
+}
+
+func (f *accountTodoist) Account(context.Context) (string, error) {
+	return f.account.Load().(string), nil
+}
+
+func TestTodoistSyncSelectedSourceKeepsItsOwnIdentity(t *testing.T) {
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	f := &accountTodoist{}
+	f.account.Store("1234567")
+	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f})
+	enable := func(query string, body map[string]any, want int) issueSyncResponseBody {
+		t.Helper()
+		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable")+query, body)
+		require.Equal(t, want, resp.StatusCode, string(raw))
+		var out issueSyncResponseBody
+		if want == 200 {
+			decodeJSON(t, raw, &out)
+		}
+		return out
+	}
+	first := enable("", map[string]any{"config": map[string]any{"project_id": "project123", "history_since": "2026-09-01"}}, 200)
+	second := enable("?add_source=true", map[string]any{"config": map[string]any{"project_id": "project456", "history_since": "2026-09-01"}, "interval": "7m"}, 200)
+	require.Equal(t, "todoist:https://api.todoist.com/1234567/project456", second.Binding.SourceKey)
+
+	selected := enable("?source_key="+second.Binding.SourceKey, map[string]any{}, 200)
+	require.Equal(t, second.Binding.ID, selected.Binding.ID, "an empty selected enable keeps the selected source's saved project")
+	require.Equal(t, 420, selected.Binding.IntervalSeconds)
+
+	f.account.Store("7654321")
+	enable("?source_key="+second.Binding.SourceKey, map[string]any{}, 400)
+	stored, err := d.db.IssueSyncBindingByID(t.Context(), second.Binding.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(stored.Config), `"account_id":"1234567"`, "another account's credential writes nothing")
+	require.NotEqual(t, first.Binding.ID, stored.ID)
+}

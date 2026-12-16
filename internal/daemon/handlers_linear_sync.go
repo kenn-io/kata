@@ -105,7 +105,7 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return empty, linearSyncValidation(err.Error())
 	}
 	if expected.ID != 0 && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, linearSyncValidation("Linear source identity is immutable; use another Kata project")
+		return empty, linearSyncValidation("Linear source identity is immutable; pass --add-source to bind another source")
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderLinear); err != nil {
 		return empty, err

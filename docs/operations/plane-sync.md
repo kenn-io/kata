@@ -120,8 +120,8 @@ cutoff locally, so workflow schema changes and items missed during concurrent
 pagination can arrive on a later pass. This is eventual polling rather than an
 atomic Plane snapshot.
 
-A native project can have one binding per provider, so Plane can sync alongside
-GitHub and Notion. A Plane binding's API origin, workspace, and project identity
+Plane can sync alongside GitHub and Notion, and one native project can sync
+more than one Plane project; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`. A Plane binding's API origin, workspace, and project identity
 stay fixed, even after you disable it. Changing
 the daemon's API origin causes existing bindings to fail before credentials are
 resolved; use a separate Kata project for another source. Re-enabling can

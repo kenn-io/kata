@@ -1,0 +1,170 @@
+package daemon_test
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/githubsync"
+)
+
+func issueSyncSourceEndpoint(projectID int64, action string, query url.Values) string {
+	return githubSyncEndpoint(projectID, action) + "?" + query.Encode()
+}
+
+func enableTwoGitHubSources(t *testing.T, h *gitHubSyncHandlerHarness) (issueSyncBindingOut, issueSyncBindingOut) {
+	t.Helper()
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_api", ID: 1, FullName: "example-org/api"}
+	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+		"config":   map[string]any{"owner": "example-org", "repo": "api", "title_prefix": false},
+		"interval": "2m",
+	})
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "first enable: %s", body)
+	var first issueSyncResponseBody
+	decodeJSON(t, body, &first)
+
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-org/web"}
+	webConfig := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "web"}}
+	resp, body = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), webConfig)
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, "--add-source")
+
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), webConfig)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "add source: %s", body)
+	var second issueSyncResponseBody
+	decodeJSON(t, body, &second)
+	require.NotNil(t, second.Binding)
+	assert.Equal(t, "github:R_web", second.Binding.SourceKey)
+	assert.NotEqual(t, first.Binding.ID, second.Binding.ID)
+	assert.Equal(t, 300, second.Binding.IntervalSeconds, "a new source starts from defaults, not the other source's settings")
+	assert.Equal(t, true, second.Binding.Config["title_prefix"])
+	return *first.Binding, *second.Binding
+}
+
+func TestIssueSyncSources_UnselectedRequestsAreAmbiguousWithTwoSources(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	enableTwoGitHubSources(t, h)
+
+	check := func(resp *http.Response, body []byte) {
+		t.Helper()
+		envelope := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_source_ambiguous")
+		assert.Contains(t, envelope.Error.Message, "github:R_api (example-org/api)")
+		assert.Contains(t, envelope.Error.Message, "github:R_web (example-org/web)")
+		assert.Equal(t, []any{"github:R_api", "github:R_web"}, envelope.Error.Data["source_keys"])
+	}
+	issue, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	check(postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "publish"), map[string]any{"issue_ref": issue.ShortID, "actor": "worker"}))
+	check(getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status")))
+	check(postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{}))
+	check(postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-org", "repo": "web"}}))
+	check(postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{}))
+	assert.Equal(t, 0, h.runnerRunCount())
+
+	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "disable", url.Values{"source_key": {"github:R_web"}}), map[string]any{})
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "disable: %s", body)
+	check(getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status")))
+}
+
+func TestIssueSyncSources_SourceKeySelectsOneSource(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	api, web := enableTwoGitHubSources(t, h)
+	selectWeb := url.Values{"source_key": {web.SourceKey}}
+
+	resp, body := getStatusBody(t, h.server, issueSyncSourceEndpoint(h.project.ID, "status", selectWeb))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "status: %s", body)
+	var status issueSyncResponseBody
+	decodeJSON(t, body, &status)
+	require.NotNil(t, status.Binding)
+	assert.Equal(t, web.ID, status.Binding.ID)
+	assert.Equal(t, web.ID, status.Status.BindingID)
+
+	missing := url.Values{"source_key": {"github:R_missing"}}
+	resp, body = getStatusBody(t, h.server, issueSyncSourceEndpoint(h.project.ID, "status", missing))
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+	assert.Contains(t, envelope.Error.Message, "github:R_api")
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "disable", missing), map[string]any{})
+	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "once", missing), map[string]any{})
+	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+
+	webBinding, err := h.store.IssueSyncBindingByID(t.Context(), web.ID)
+	require.NoError(t, err)
+	h.runnerResult = githubsync.RunResult{Binding: webBinding}
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "once", selectWeb), map[string]any{})
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "once: %s", body)
+	assert.Equal(t, []int64{web.ID}, h.runnerBindingIDs())
+
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "disable", selectWeb), map[string]any{})
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "disable: %s", body)
+	var disabled issueSyncResponseBody
+	decodeJSON(t, body, &disabled)
+	assert.Equal(t, web.ID, disabled.Binding.ID)
+	assert.False(t, disabled.Binding.Enabled)
+	stored, err := h.store.IssueSyncBindingByID(t.Context(), api.ID)
+	require.NoError(t, err)
+	assert.True(t, stored.Enabled, "disabling one source leaves the other running")
+
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-org/web"}
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", selectWeb), map[string]any{
+		"config": map[string]any{"owner": "example-org", "repo": "web"}, "interval": "10m",
+	})
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "selected enable: %s", body)
+	var reenabled issueSyncResponseBody
+	decodeJSON(t, body, &reenabled)
+	assert.Equal(t, web.ID, reenabled.Binding.ID)
+	assert.True(t, reenabled.Binding.Enabled)
+	assert.Equal(t, 600, reenabled.Binding.IntervalSeconds)
+	stored, err = h.store.IssueSyncBindingByID(t.Context(), api.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 120, stored.IntervalSeconds)
+}
+
+func TestIssueSyncSources_EnableSelectorErrors(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	api, web := enableTwoGitHubSources(t, h)
+	apiConfig := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "api"}}
+
+	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}, "source_key": {web.SourceKey}}), apiConfig)
+	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_api", ID: 1, FullName: "example-org/api"}
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), apiConfig)
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, "already enabled")
+
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {web.SourceKey}}), apiConfig)
+	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, api.SourceKey)
+	stored, err := h.store.IssueSyncBindingByID(t.Context(), web.ID)
+	require.NoError(t, err)
+	assert.Equal(t, web.RemoteID, stored.RemoteID)
+	assert.Equal(t, web.IntervalSeconds, stored.IntervalSeconds)
+	stored, err = h.store.IssueSyncBindingByID(t.Context(), api.ID)
+	require.NoError(t, err)
+	assert.Equal(t, api.IntervalSeconds, stored.IntervalSeconds, "a mismatched selector writes nothing")
+}
+
+func TestIssueSyncSources_SoleSourceAndFirstEnable(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	webConfig := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "web"}}
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-org/web"}
+
+	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {"github:R_web"}}), webConfig)
+	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+	resp, body = getStatusBody(t, h.server, issueSyncSourceEndpoint(h.project.ID, "status", url.Values{"source_key": {"github:R_web"}}))
+	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), webConfig)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "add first source: %s", body)
+	resp, body = getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "sole status: %s", body)
+	var status issueSyncResponseBody
+	decodeJSON(t, body, &status)
+	require.NotNil(t, status.Binding)
+	assert.Equal(t, "github:R_web", status.Binding.SourceKey)
+}

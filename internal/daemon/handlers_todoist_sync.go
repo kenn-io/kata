@@ -143,7 +143,7 @@ func todoistSyncConfig(origin string, r todoistSyncRequest, previous *todoistsyn
 	}
 	c.HistorySince = cutoff.Format(time.RFC3339)
 	if previous != nil && (c.APIOrigin != previous.APIOrigin || c.ProjectID != previous.ProjectID || c.HistorySince != previous.HistorySince) {
-		return c, todoistSyncValidation("Todoist source identity and history floor are immutable; use another Kata project")
+		return c, todoistSyncValidation("Todoist source identity and history floor are immutable; pass --add-source to bind another source")
 	}
 	if err := todoistsync.ValidateID(c.ProjectID); err != nil {
 		return c, todoistSyncValidation(err.Error())

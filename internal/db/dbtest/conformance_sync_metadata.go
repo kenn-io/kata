@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -997,5 +998,112 @@ func checkIssueSyncExpectedBinding(t *testing.T, store db.Storage) error {
 	p.ExpectedBinding = nil
 	_, err = store.UpsertIssueSyncBinding(ctx, p)
 	require.NoError(t, err)
+	return nil
+}
+
+// A second source of one provider is added only on request, and each source
+// keeps its own configuration, cursor, status and precondition.
+func checkIssueSyncAddSource(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "add-source-project")
+	require.NoError(t, err)
+	api := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R_api", RemoteID: "R_api", DisplayName: "example/api", Config: jsontext.Value(`{"since":"first"}`), IntervalSeconds: 300}
+	first, err := store.UpsertIssueSyncBinding(ctx, api)
+	require.NoError(t, err)
+	web := api
+	web.SourceKey, web.RemoteID, web.DisplayName = "github:R_web", "R_web", "example/web"
+	_, err = store.UpsertIssueSyncBinding(ctx, web)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound, "an unrequested second source is refused")
+
+	web.AddSource = true
+	web.ExpectedBinding = &db.IssueSyncBindingPrecondition{}
+	second, err := store.UpsertIssueSyncBinding(ctx, web)
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
+	_, err = store.UpsertIssueSyncBinding(ctx, web)
+	require.ErrorIs(t, err, db.ErrIssueSyncBindingChanged, "adding an existing source fails its absent precondition")
+	bindings, err := store.IssueSyncBindingsByProjectProvider(ctx, project.ID, "github")
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Publish to web", Author: "worker"})
+	require.NoError(t, err)
+	publisher := store.(db.IssuePublicationStore)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	request := db.IssuePublicationClaimParams{ProjectID: project.ID, IssueID: issue.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)}
+	_, err = publisher.ClaimIssuePublication(ctx, request)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	request.SourceKey = second.SourceKey
+	claim, err := publisher.ClaimIssuePublication(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, claim.Binding.ID)
+	require.NoError(t, publisher.ReleaseIssuePublication(ctx, claim.Guard))
+
+	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	_, ok, err := store.ClaimIssueSyncBinding(ctx, second.ID, "github", at, at.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = store.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: second.ID, StartedAt: at, At: at, CursorAt: at, LastCreated: 3})
+	require.NoError(t, err)
+	secondBefore, err := store.IssueSyncBindingByID(ctx, second.ID)
+	require.NoError(t, err)
+	statusBefore, err := store.IssueSyncStatusByBinding(ctx, second.ID)
+	require.NoError(t, err)
+
+	api.ExpectedBinding = &db.IssueSyncBindingPrecondition{ID: first.ID, Config: first.Config, IntervalSeconds: first.IntervalSeconds}
+	api.Config = jsontext.Value(`{"since":"changed"}`)
+	updated, err := store.UpsertIssueSyncBinding(ctx, api)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, updated.ID)
+	secondAfter, err := store.IssueSyncBindingByID(ctx, second.ID)
+	require.NoError(t, err)
+	statusAfter, err := store.IssueSyncStatusByBinding(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, secondBefore, secondAfter, "updating one source leaves the other untouched")
+	require.Equal(t, statusBefore, statusAfter)
+
+	web.AddSource = false
+	web.Config = jsontext.Value(`{"since":"stale write"}`)
+	web.ExpectedBinding = &db.IssueSyncBindingPrecondition{ID: second.ID, Config: jsontext.Value(`{"since":"stale"}`), IntervalSeconds: 300}
+	_, err = store.UpsertIssueSyncBinding(ctx, web)
+	require.ErrorIs(t, err, db.ErrIssueSyncBindingChanged)
+	secondAfter, err = store.IssueSyncBindingByID(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, secondBefore, secondAfter, "a stale selected precondition writes nothing")
+	web.ExpectedBinding = &db.IssueSyncBindingPrecondition{ID: second.ID, Config: secondBefore.Config, IntervalSeconds: 300}
+	selected, err := store.UpsertIssueSyncBinding(ctx, web)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, selected.ID, "a current selected precondition updates its own source")
+
+	_, err = store.DisableIssueSyncBindingByID(ctx, second.ID)
+	require.NoError(t, err)
+	third := api
+	third.ExpectedBinding = nil
+	third.SourceKey, third.RemoteID = "github:R_docs", "R_docs"
+	_, err = store.UpsertIssueSyncBinding(ctx, third)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound, "disabled sources still count")
+
+	race, err := store.CreateProject(ctx, "add-source-race")
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, key := range []string{"api", "web"} {
+		wg.Go(func() {
+			_, errs[i] = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: race.ID, Provider: "github", SourceKey: "github:R_" + key, RemoteID: "R_" + key, DisplayName: "example/" + key, Config: jsontext.Value(`{}`), IntervalSeconds: 300})
+		})
+	}
+	wg.Wait()
+	succeeded := 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	}
+	require.Equal(t, 1, succeeded, "concurrent unrequested enables create one source")
+	bindings, err = store.IssueSyncBindingsByProjectProvider(ctx, race.ID, "github")
+	require.NoError(t, err)
+	require.Len(t, bindings, 1)
 	return nil
 }

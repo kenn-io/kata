@@ -68,9 +68,9 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if binding != nil {
 		if agent {
-			fmt.Fprintf(&out, " source=%s interval_seconds=%d", agentValue(binding.DisplayName), binding.IntervalSeconds)
+			fmt.Fprintf(&out, " source=%s source_key=%s interval_seconds=%d", agentValue(binding.DisplayName), agentValue(binding.SourceKey), binding.IntervalSeconds)
 		} else {
-			fmt.Fprintf(&out, "Source: %s\nInterval: %ds\n", textsafe.Line(binding.DisplayName), binding.IntervalSeconds)
+			fmt.Fprintf(&out, "Source: %s\nSource key: %s\nInterval: %ds\n", textsafe.Line(binding.DisplayName), textsafe.Line(binding.SourceKey), binding.IntervalSeconds)
 		}
 		fields := []struct{ key, label string }{{"data_source_id", "Data source"}, {"database_id", "Database"}, {"title_property_id", "Title property"}, {"status_property_id", "Status property"}, {"assignee_property_id", "Assignee property"}, {"done_status_ids", "Completed options"}, {"complete_group_id", "Complete group"}, {"todo_group_id", "To-do group"}, {"closed_status_id", "Closed target"}, {"open_status_id", "Open target"}, {"since", "Since"}, {"title_prefix", "Title prefix"}}
 		if provider == "plane" {

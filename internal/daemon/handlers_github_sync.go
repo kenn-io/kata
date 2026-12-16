@@ -52,7 +52,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		params.ProjectID = out.Project.ID
-		existing, err := resolveIssueSyncBinding(ctx, cfg.DB, params.ProjectID, issueSyncProviderGitHub)
+		existing, err := resolveIssueSyncBinding(ctx, cfg.DB, params.ProjectID, issueSyncProviderGitHub, "")
 		if err == nil {
 			if existing.SourceKey != params.SourceKey {
 				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
@@ -147,7 +147,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
@@ -181,7 +181,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
 		if errors.Is(err, db.ErrNotFound) {
 			return &api.IssueSyncResponse{Body: api.IssueSyncBody{
 				Status: api.IssueSyncStatusOut{
@@ -247,7 +247,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "issue sync is not enabled for this project", "", nil)
 		}
@@ -344,31 +344,62 @@ func validateIssueSyncProvider(provider string) (string, error) {
 	return provider, nil
 }
 
+// issueSyncEnableParams validates an enable against the source it updates: the
+// selected source, the sole source, or none when add_source binds another.
 func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider string, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
-	existing, existingErr := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
-	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
-		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
+	if in.AddSource && in.SourceKey != "" {
+		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "add_source cannot be combined with source_key", "", nil)
 	}
+	existing, existingErr := db.IssueSyncBinding{}, error(db.ErrNotFound)
+	if !in.AddSource {
+		existing, existingErr = resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
+		if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
+			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
+		}
+	}
+	var params db.UpsertIssueSyncBindingParams
+	var err error
 	switch provider {
 	case issueSyncProviderGitHub:
-		return githubSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = githubSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderNotion:
-		return notionSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = notionSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTodoist:
-		return todoistSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = todoistSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderPlane:
-		return planeSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = planeSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderLinear:
-		return linearSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = linearSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTwenty:
-		return twentySyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = twentySyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTickTick:
-		return tickTickSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = tickTickSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderGitLab:
-		return gitlabSyncEnableParams(ctx, cfg, in, existing, existingErr)
+		params, err = gitlabSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	default:
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
+	if err != nil {
+		return db.UpsertIssueSyncBindingParams{}, err
+	}
+	if in.SourceKey != "" && params.SourceKey != in.SourceKey {
+		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",
+			fmt.Sprintf("these settings resolve to source %s, not the selected %s", params.SourceKey, in.SourceKey), "", nil)
+	}
+	if in.AddSource {
+		bindings, err := cfg.DB.IssueSyncBindingsByProjectProvider(ctx, in.ProjectID, provider)
+		if err != nil {
+			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(err, provider)
+		}
+		for _, binding := range bindings {
+			if binding.SourceKey == params.SourceKey {
+				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",
+					fmt.Sprintf("source %s is already enabled; omit --add-source to update it, or pass --source-key %s", params.SourceKey, params.SourceKey), "", nil)
+			}
+		}
+		params.AddSource = true
+	}
+	return params, nil
 }
 
 func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
@@ -554,18 +585,61 @@ func githubSyncEventSink(cfg ServerConfig) func(context.Context, int64, []db.Eve
 	}
 }
 
-func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64, provider string) (db.IssueSyncBinding, error) {
+// resolveIssueSyncBinding picks the source a provider request addresses. A
+// source key must match exactly; without one the project's sole source is
+// used, and several sources are ambiguous. Disabled sources count.
+func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64, provider, sourceKey string) (db.IssueSyncBinding, error) {
 	bindings, err := store.IssueSyncBindingsByProjectProvider(ctx, projectID, provider)
 	if err != nil {
 		return db.IssueSyncBinding{}, err
 	}
-	if len(bindings) == 0 {
+	keys := make([]string, 0, len(bindings))
+	labels := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		if sourceKey != "" && binding.SourceKey == sourceKey {
+			return binding, nil
+		}
+		keys = append(keys, binding.SourceKey)
+		labels = append(labels, fmt.Sprintf("%s (%s)", binding.SourceKey, binding.DisplayName))
+	}
+	name := issueSyncProviderName(provider)
+	switch {
+	case sourceKey != "":
+		message := fmt.Sprintf("no %s sync source %s in this project", name, sourceKey)
+		if len(labels) > 0 {
+			message += "; sources: " + strings.Join(labels, ", ")
+		}
+		return db.IssueSyncBinding{}, api.NewError(http.StatusNotFound, "issue_sync_not_found", message, "", nil)
+	case len(bindings) == 0:
 		return db.IssueSyncBinding{}, db.ErrNotFound
+	case len(bindings) == 1:
+		return bindings[0], nil
 	}
-	if len(bindings) != 1 {
-		return db.IssueSyncBinding{}, fmt.Errorf("%w: multiple issue sync bindings for provider %s", db.ErrIssueSyncProjectAlreadyBound, provider)
+	// Older clients print only the message, so it names every source.
+	return db.IssueSyncBinding{}, api.NewError(http.StatusConflict, "issue_sync_source_ambiguous",
+		fmt.Sprintf("project has %d %s sync sources: %s; pass --source-key to select one (upgrade kata if this client has no --source-key)", len(bindings), name, strings.Join(labels, ", ")),
+		"", map[string]any{"source_keys": keys})
+}
+
+func issueSyncProviderName(provider string) string {
+	switch provider {
+	case issueSyncProviderNotion:
+		return "Notion"
+	case issueSyncProviderTodoist:
+		return "Todoist"
+	case issueSyncProviderPlane:
+		return "Plane"
+	case issueSyncProviderLinear:
+		return "Linear"
+	case issueSyncProviderTwenty:
+		return "Twenty"
+	case issueSyncProviderGitLab:
+		return "GitLab"
+	case issueSyncProviderTickTick:
+		return "TickTick"
+	default:
+		return "GitHub"
 	}
-	return bindings[0], nil
 }
 
 func issueSyncStorageError(err error, provider string) error {
@@ -582,28 +656,12 @@ func issueSyncStorageError(err error, provider string) error {
 		return api.NewError(http.StatusBadRequest, "validation", "issue sync is not enabled for this project", "", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncFederationBinding) {
-		name := "GitHub"
-		switch provider {
-		case issueSyncProviderNotion:
-			name = "Notion"
-		case issueSyncProviderTodoist:
-			name = "Todoist"
-		case issueSyncProviderPlane:
-			name = "Plane"
-		case issueSyncProviderLinear:
-			name = "Linear"
-		case issueSyncProviderTwenty:
-			name = "Twenty"
-		case issueSyncProviderTickTick:
-			name = "TickTick"
-		case issueSyncProviderGitLab:
-			name = "GitLab"
-		}
+		name := issueSyncProviderName(provider)
 		return api.NewError(http.StatusConflict, "issue_sync_federation_conflict",
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) {
-		return api.NewError(http.StatusConflict, "issue_sync_project_bound", err.Error(), "", nil)
+		return api.NewError(http.StatusBadRequest, "validation", err.Error()+"; pass --add-source to bind another source", "", nil)
 	}
 	if errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)

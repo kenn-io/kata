@@ -182,16 +182,17 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 	err := a.Transact(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		out = IssuePublicationClaim{}
 		var bindingID sql.NullInt64
-		var count int
-		err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, in.ProjectID, in.Provider).Scan(&bindingID, &count)
+		var matches int
+		err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM issue_sync_bindings
+ WHERE project_id=$1 AND provider=$2 AND ($3='' OR source_key=$3)`, in.ProjectID, in.Provider, in.SourceKey).Scan(&bindingID, &matches)
 		if err != nil {
 			return err
 		}
-		if count == 0 {
+		if matches == 0 {
 			return ErrNotFound
 		}
-		if count != 1 {
-			return fmt.Errorf("%w: multiple issue sync bindings for provider %s", ErrIssueSyncProjectAlreadyBound, in.Provider)
+		if matches > 1 {
+			return ErrIssueSyncProjectAlreadyBound
 		}
 		b, err := a.Binding(ctx, tx, bindingID.Int64)
 		if err != nil {
@@ -514,6 +515,19 @@ func (a IssuePublicationSQL) ReleaseIssuePublication(ctx context.Context, g Issu
 		_, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=NULL WHERE binding_id=$1 AND sync_started_at=$2`, g.BindingID, a.Time(g.StartedAt))
 		return err
 	})
+}
+
+// BindingConflict reports a pending attempt when the conflicting binding
+// needs recovery. A zero binding ID means a provider-only retarget.
+func (a IssuePublicationSQL) BindingConflict(ctx context.Context, tx Transaction, projectID int64, provider string, bindingID int64) error {
+	p, err := a.Pending(ctx, tx, projectID, true)
+	if err != nil {
+		return err
+	}
+	if p != nil && p.Provider == provider && (bindingID == 0 || p.BindingID == bindingID) {
+		return a.pendingError(ctx, tx, p)
+	}
+	return ErrIssueSyncProjectAlreadyBound
 }
 
 // EnsureNoPending rejects a change that would strand an unfinished

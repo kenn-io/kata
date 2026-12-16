@@ -89,7 +89,7 @@ func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Ena
 		return empty, tickTickSyncValidation(err.Error())
 	}
 	if expected.ID != 0 && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, tickTickSyncValidation("TickTick source identity is immutable; use another Kata project")
+		return empty, tickTickSyncValidation("TickTick source identity is immutable; pass --add-source to bind another source")
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderTickTick); err != nil {
 		return empty, err

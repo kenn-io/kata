@@ -56,6 +56,7 @@ type IssuePublicationRemote struct {
 type IssuePublicationClaimParams struct {
 	ProjectID, IssueID int64
 	Provider           string
+	SourceKey          string
 	Now, StaleBefore   time.Time
 	Recovery           bool
 }

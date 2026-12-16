@@ -43,13 +43,6 @@ func (s *Store) UpsertIssueSyncBinding(
 		if err := rejectFederationSpokeIssueSyncProject(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
-		var bindingCount int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, params.ProjectID, params.Provider).Scan(&bindingCount); err != nil {
-			return mapSQLError(err, nil)
-		}
-		if bindingCount > 1 {
-			return db.ErrIssueSyncProjectAlreadyBound
-		}
 		var sourceOwned bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings WHERE project_id=$1 AND source_key=$2 AND provider<>$3)`, params.ProjectID, params.SourceKey, params.Provider).Scan(&sourceOwned); err != nil {
 			return mapSQLError(err, nil)
@@ -61,32 +54,43 @@ func (s *Store) UpsertIssueSyncBinding(
 			return err
 		}
 		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx,
-			issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2 FOR UPDATE`, params.ProjectID, params.Provider))
-		if expected := params.ExpectedBinding; expected != nil && (err == nil || errors.Is(err, db.ErrNotFound)) {
-			matches := false
-			if err == nil && expected.ID != 0 {
-				var matchErr error
-				matches, matchErr = db.IssueSyncConfigMatches(existing.Config, expected.Config)
-				if matchErr != nil {
-					return matchErr
+			issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2 AND b.source_key=$3 FOR UPDATE`, params.ProjectID, params.Provider, params.SourceKey))
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return err
+		}
+		if expected := params.ExpectedBinding; expected != nil {
+			// A precondition naming another source of this provider still
+			// guards it, so a stale read is reported before the source clash.
+			observed, observedErr := existing, err
+			if expected.ID != 0 && errors.Is(err, db.ErrNotFound) {
+				observed, observedErr = scanIssueSyncBinding(tx.QueryRowContext(ctx,
+					issueSyncBindingSelect+` WHERE b.id=$1 AND b.project_id=$2 AND b.provider=$3`, expected.ID, params.ProjectID, params.Provider))
+				if observedErr != nil && !errors.Is(observedErr, db.ErrNotFound) {
+					return observedErr
 				}
 			}
-			if (expected.ID == 0 && err == nil) || (expected.ID != 0 && (err != nil || existing.ID != expected.ID || !matches || existing.IntervalSeconds != expected.IntervalSeconds)) {
+			changed, matchErr := db.IssueSyncPreconditionChanged(expected, observed, observedErr == nil)
+			if matchErr != nil {
+				return matchErr
+			}
+			if changed {
 				return db.ErrIssueSyncBindingChanged
 			}
 		}
+		if errors.Is(err, db.ErrNotFound) && !params.AddSource {
+			// The project advisory lock serializes this check with every
+			// other enable for the project.
+			var other bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2)`, params.ProjectID, params.Provider).Scan(&other); err != nil {
+				return mapSQLError(err, nil)
+			}
+			if other {
+				return publications.BindingConflict(ctx, tx, params.ProjectID, params.Provider, 0)
+			}
+		}
 		if err == nil {
-			if existing.SourceKey != params.SourceKey || existing.RemoteID != params.RemoteID {
-				pending, err := publications.Pending(ctx, tx, params.ProjectID, true)
-				if err != nil {
-					return err
-				}
-				if pending != nil && pending.BindingID == existing.ID {
-					if err := publications.EnsureNoPending(ctx, tx, params.ProjectID, 0); err != nil {
-						return err
-					}
-				}
-				return db.ErrIssueSyncProjectAlreadyBound
+			if existing.RemoteID != params.RemoteID {
+				return publications.BindingConflict(ctx, tx, params.ProjectID, params.Provider, existing.ID)
 			}
 			oldMode, err := db.IssueStatusMode(existing.Config)
 			if err != nil {
@@ -128,9 +132,6 @@ VALUES($1,$2) ON CONFLICT(binding_id) DO NOTHING`, existing.ID, existing.Project
 
 			binding, err = scanIssueSyncBinding(tx.QueryRowContext(ctx,
 				issueSyncBindingSelect+` WHERE b.id=$1`, existing.ID))
-			return err
-		}
-		if !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
 

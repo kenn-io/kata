@@ -18,8 +18,8 @@ Use GitHub sync when GitHub Issues is your public or upstream tracker and you
 want Kata issues for agent planning, local triage, offline review, or a
 federation hub that distributes GitHub-origin work to spokes.
 
-A Kata project can have one GitHub binding alongside bindings for other
-providers.
+A Kata project can sync GitHub alongside other providers, and can sync more
+than one GitHub repository; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`.
 
 ## Publish a native issue
 

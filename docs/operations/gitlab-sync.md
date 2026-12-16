@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-16
 ---
 
 # GitLab sync
@@ -71,6 +71,10 @@ gitlab enable`, but validation and polling succeed only when the daemon host has
 a credential for the binding host.
 
 ## Enable sync
+
+To add another GitLab project, pass `--add-source` with an explicit `--repo`.
+Use [`--source-key`](../reference/cli.md#several-sources-of-one-provider)
+to select a saved source for settings changes, status, manual sync, or disable.
 
 From a workspace bound to your Kata project, enable sync with a project path:
 

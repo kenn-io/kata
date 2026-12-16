@@ -90,9 +90,10 @@ is the source. Once saved, a binding's API origin and workspace UUID cannot
 change. If you rotate the key to a different workspace, sync fails before any
 import or status write, even if both workspaces share the same origin.
 
-A native Kata project can have one binding per provider. Twenty can sync
-alongside Plane, Notion, and GitHub. To sync another Twenty source, use another
-Kata project, even if the original binding is disabled. If you use
+Twenty can sync alongside Plane, Notion, and GitHub. The daemon's Twenty
+credential decides the workspace, so a Kata project syncs one Twenty source
+unless that credential changes; see
+[several sources of one provider](../reference/cli.md#several-sources-of-one-provider). If you use
 federation spokes, they receive imports from their hub, and you enable Twenty
 sync on the hub.
 

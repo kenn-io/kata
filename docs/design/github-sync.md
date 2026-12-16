@@ -7,9 +7,11 @@ actions to GitHub. See the [status sync design](issue-status-sync.md).
 
 ## Scope
 
-A Kata project can bind to one source per provider. GitHub sync binds one
-GitHub repository and can coexist with other providers on the same project.
-The daemon periodically fetches issues and issue comments from that repository,
+A Kata project binds each source at most once per provider, and can bind
+several sources of one provider. Each GitHub binding names one GitHub
+repository and can coexist with other bindings on the same project; see
+[several sources of one provider](../reference/cli.md#several-sources-of-one-provider).
+The daemon periodically fetches issues and issue comments from each repository,
 converts them through the
 existing import path, and stores them as native kata issues, comments, and
 events.

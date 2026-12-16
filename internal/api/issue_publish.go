@@ -4,6 +4,7 @@ package api
 type PublishIssueRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      PublishIssueRequestBody
 }
 

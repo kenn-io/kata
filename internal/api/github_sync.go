@@ -12,6 +12,8 @@ import (
 type EnableIssueSyncRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
+	AddSource bool   `query:"add_source" doc:"Bind the requested source as another source of this provider. Fails if that source is already bound; cannot be combined with source_key."`
 	Body      EnableIssueSyncRequestBody
 }
 
@@ -46,6 +48,7 @@ func (b *EnableIssueSyncRequestBody) UnmarshalJSON(data []byte) error {
 type DisableIssueSyncRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      DisableIssueSyncRequestBody
 }
 
@@ -56,12 +59,14 @@ type DisableIssueSyncRequestBody struct{}
 type IssueSyncStatusRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 }
 
 // RunIssueSyncOnceRequest runs one immediate daemon-side issue sync.
 type RunIssueSyncOnceRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      RunIssueSyncOnceRequestBody
 }
 

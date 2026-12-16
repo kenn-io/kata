@@ -47,7 +47,7 @@ func twentySyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		resolved.APIOrigin = daemonConfig.APIOrigin
 		resolved.WebOrigin = daemonConfig.WebOrigin
 		if resolved.SourceKey() != existing.SourceKey || resolved.RemoteID() != existing.RemoteID {
-			return empty, twentySyncValidation("Twenty source identity is immutable; use another Kata project")
+			return empty, twentySyncValidation("Twenty source identity is immutable; pass --add-source to bind another source")
 		}
 		interval = existing.IntervalSeconds
 		expected = &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}
