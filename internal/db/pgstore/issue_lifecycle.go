@@ -229,15 +229,30 @@ func (s *Store) updateIssueAttribute(
 // ClaimOwner atomically acquires or renews an assignment. Expired assignments
 // are cleared and recorded before the new assignment is written.
 func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
-	p.Actor = strings.TrimSpace(p.Actor)
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
+	p.Now = db.ClaimNow(p.Now)
+	var result db.ClaimResult
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		result = db.ClaimResult{}
+		current, project, err := lockedIssueTx(ctx, tx, p.IssueID, false)
+		if err != nil {
+			return err
+		}
+		result, err = s.claimOwnerTx(ctx, tx, p, current, project, nil)
+		return err
+	})
+	return result, err
+}
+
+// claimOwnerTx writes the assignment and its events from the locked issue.
+func (s *Store) claimOwnerTx(
+	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
+	current db.Issue, project db.Project, next *db.ClaimNextReadyParams,
+) (db.ClaimResult, error) {
+	p.Actor = strings.TrimSpace(p.Actor)
 	now := p.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
 	updatedAt := formatStoredTime(now)
 	var newExpiry *time.Time
 	var newExpiryText any
@@ -247,88 +262,84 @@ func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		newExpiryText = formatStoredTime(expiresOn)
 	}
 
-	var result db.ClaimResult
-	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		result = db.ClaimResult{}
-		current, project, err := lockedIssueTx(ctx, tx, p.IssueID, false)
-		if err != nil {
-			return err
+	result := db.ClaimResult{Issue: current}
+	var previousOwner *string
+	if current.Owner != nil {
+		owner := *current.Owner
+		previousOwner = &owner
+	}
+	appendEvent := func(eventType, eventActor string, payload map[string]any) error {
+		body, marshalErr := json.Marshal(payload)
+		if marshalErr != nil {
+			return marshalErr
 		}
+		created, insertErr := s.insertEventTx(ctx, tx,
+			issueEventInput(current, project, eventType, eventActor, string(body)))
+		if insertErr == nil {
+			result.Events = append(result.Events, created)
+		}
+		return insertErr
+	}
+
+	if current.Owner != nil && current.AssignmentExpiresOn != nil && !current.AssignmentExpiresOn.After(now) {
+		oldOwner := *current.Owner
+		oldExpiry := formatStoredTime(*current.AssignmentExpiresOn)
+		if _, err := tx.ExecContext(ctx, `UPDATE issues
+			SET owner = NULL, assignment_expires_on = NULL, revision = revision + 1, updated_at = $1
+			WHERE id = $2`, updatedAt, current.ID); err != nil {
+			return result, mapSQLError(err, nil)
+		}
+		if err := appendEvent("issue.assignment_expired", "system", map[string]any{
+			"previous_owner": oldOwner, "owner": nil,
+			"assignment_expires_on": oldExpiry, "updated_at": updatedAt,
+		}); err != nil {
+			return result, err
+		}
+		current.Owner = nil
+		current.AssignmentExpiresOn = nil
+	}
+
+	if p.IfUnowned && current.Owner != nil {
+		result.CurrentOwner = current.Owner
+		return result, db.ErrAlreadyAssigned
+	}
+	if current.Owner != nil && *current.Owner == p.Actor && p.TTL == 0 {
 		result.Issue = current
-		var previousOwner *string
-		if current.Owner != nil {
-			owner := *current.Owner
-			previousOwner = &owner
-		}
-		appendEvent := func(eventType, eventActor string, payload map[string]any) error {
-			body, marshalErr := json.Marshal(payload)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			created, insertErr := s.insertEventTx(ctx, tx,
-				issueEventInput(current, project, eventType, eventActor, string(body)))
-			if insertErr == nil {
-				result.Events = append(result.Events, created)
-			}
-			return insertErr
-		}
+		return result, nil
+	}
+	if current.Owner != nil && *current.Owner != p.Actor && !p.Force {
+		result.CurrentOwner = current.Owner
+		return result, db.ErrAlreadyAssigned
+	}
 
-		if current.Owner != nil && current.AssignmentExpiresOn != nil && !current.AssignmentExpiresOn.After(now) {
-			oldOwner := *current.Owner
-			oldExpiry := formatStoredTime(*current.AssignmentExpiresOn)
-			if _, err := tx.ExecContext(ctx, `UPDATE issues
-				SET owner = NULL, assignment_expires_on = NULL, revision = revision + 1, updated_at = $1
-				WHERE id = $2`, updatedAt, current.ID); err != nil {
-				return mapSQLError(err, nil)
-			}
-			if err := appendEvent("issue.assignment_expired", "system", map[string]any{
-				"previous_owner": oldOwner, "owner": nil,
-				"assignment_expires_on": oldExpiry, "updated_at": updatedAt,
-			}); err != nil {
-				return err
-			}
-			current.Owner = nil
-			current.AssignmentExpiresOn = nil
-		}
-
-		if p.IfUnowned && current.Owner != nil {
-			result.CurrentOwner = current.Owner
-			return db.ErrAlreadyAssigned
-		}
-		if current.Owner != nil && *current.Owner == p.Actor && p.TTL == 0 {
-			result.Issue = current
-			return nil
-		}
-		if current.Owner != nil && *current.Owner != p.Actor && !p.Force {
-			result.CurrentOwner = current.Owner
-			return db.ErrAlreadyAssigned
-		}
-
-		eventType := "issue.assigned"
-		payload := map[string]any{"owner": p.Actor, "updated_at": updatedAt}
-		if newExpiry != nil {
-			payload["assignment_expires_on"] = formatStoredTime(*newExpiry)
-		}
-		if current.Owner != nil && *current.Owner == p.Actor && current.AssignmentExpiresOn != nil {
-			eventType = "issue.assignment_renewed"
-			payload["old_assignment_expires_on"] = formatStoredTime(*current.AssignmentExpiresOn)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE issues SET owner = $1, assignment_expires_on = $2, revision = revision + 1, updated_at = $3 WHERE id = $4`,
-			p.Actor, newExpiryText, updatedAt, current.ID); err != nil {
-			return mapSQLError(err, nil)
-		}
-		if err := appendEvent(eventType, p.Actor, payload); err != nil {
-			return err
-		}
-		result.Changed = true
-		result.PreviousOwner = previousOwner
-		result.Issue, err = scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, current.ID))
-		if err == nil {
-			result.Event = &result.Events[len(result.Events)-1]
-		}
-		return err
-	})
+	eventType := "issue.assigned"
+	payload := map[string]any{"owner": p.Actor, "updated_at": updatedAt}
+	if next != nil && next.IdempotencyKeyDigest != "" {
+		payload["idempotency_key"] = next.IdempotencyKeyDigest
+		payload["idempotency_fingerprint"] = next.IdempotencyFingerprint
+	}
+	if newExpiry != nil {
+		payload["assignment_expires_on"] = formatStoredTime(*newExpiry)
+	}
+	if current.Owner != nil && *current.Owner == p.Actor && current.AssignmentExpiresOn != nil {
+		eventType = "issue.assignment_renewed"
+		payload["old_assignment_expires_on"] = formatStoredTime(*current.AssignmentExpiresOn)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE issues SET owner = $1, assignment_expires_on = $2, revision = revision + 1, updated_at = $3 WHERE id = $4`,
+		p.Actor, newExpiryText, updatedAt, current.ID); err != nil {
+		return result, mapSQLError(err, nil)
+	}
+	if err := appendEvent(eventType, p.Actor, payload); err != nil {
+		return result, err
+	}
+	result.Changed = true
+	result.PreviousOwner = previousOwner
+	var err error
+	result.Issue, err = scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, current.ID))
+	if err == nil {
+		result.Event = &result.Events[len(result.Events)-1]
+	}
 	return result, err
 }
 
