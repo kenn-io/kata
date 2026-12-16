@@ -503,6 +503,10 @@ type ProjectNameHeader struct {
 // SetProjectName records the canonical project selected by the daemon.
 func (p *ProjectNameHeader) SetProjectName(name string) { p.ProjectName = name }
 
+// LookalikeOptionsAPIVersion is the first daemon API whose issue create
+// accepts lookalike_body, lookalike_exclude_labels and lookalikes.
+const LookalikeOptionsAPIVersion = "0.133.0"
+
 // CreateIssueRequest is POST /api/v1/projects/{id}/issues.
 //
 // IdempotencyKey is read from the Idempotency-Key HTTP header (spec §4.4).

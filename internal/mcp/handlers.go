@@ -17,6 +17,7 @@ import (
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
@@ -510,7 +511,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		if input.LookalikeBody != "ignore" {
 			return nil, MutationOutput{}, errors.New("lookalike_body must be ignore")
 		}
-		if err := h.requireDaemonAPI(ctx, "0.133.0", "lookalike_body"); err != nil {
+		if err := h.requireDaemonAPI(ctx, api.LookalikeOptionsAPIVersion, "lookalike_body"); err != nil {
 			return nil, MutationOutput{}, err
 		}
 	}
