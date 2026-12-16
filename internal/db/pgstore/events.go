@@ -470,7 +470,8 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 	if err != nil {
 		return db.Event{}, err
 	}
-	if input.Type != db.ProjectScopeResetEventType {
+	// Project receipts carry no shared change that needs an attribution delivery.
+	if input.Type != db.ProjectScopeResetEventType && input.Type != db.NextClaimResolved {
 		if input.ContentHash == "" {
 			if err := s.recordNativeRootAttributionTx(ctx, tx, event); err != nil {
 				return db.Event{}, err
