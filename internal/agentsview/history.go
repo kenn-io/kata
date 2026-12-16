@@ -47,7 +47,7 @@ func (s *Service) RewriteClosePayload(payload string) string {
 			continue
 		}
 		safe := true
-		for _, segment := range strings.Split(remainder, "/") {
+		for segment := range strings.SplitSeq(remainder, "/") {
 			if segment == "." || segment == ".." {
 				safe = false
 				break
