@@ -236,7 +236,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		params := db.SearchFTSParams{
 			Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted,
 			Labels: normalizePageStrings(in.Labels, true), ExcludeLabels: normalizePageStrings(in.ExcludeLabels, true),
-			AllowedProjectIDs: ids, IssueScope: issueScopeFromContext(ctx), StableOrder: true,
+			AllowedProjectIDs: ids, StableOrder: true,
 		}
 		authorized, _ := db.AuthorizedProjects(ctx)
 		slices.Sort(authorized)
