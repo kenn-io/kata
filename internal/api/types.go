@@ -335,9 +335,8 @@ type ProjectOut struct {
 	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
 
 	// Federation is populated only when the request carries
-	// ?include=federation. When requested every returned project gets a
-	// summary, so an absent field means it was not requested, the daemon is
-	// older, or the credential is issue-scoped.
+	// ?include=federation. Issue scope and mounted host permissions can
+	// restrict a response to the basic project fields.
 	Federation *ProjectFederationSummaryOut `json:"federation,omitempty"`
 }
 

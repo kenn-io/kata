@@ -133,7 +133,7 @@ func runConcurrentFederationRotations(
 func checkFederationBatchSyncStatuses(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	empty, err := store.BatchFederationSyncStatuses(ctx)
+	empty, err := store.BatchFederationSyncStatuses(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("empty batch federation sync statuses: %w", err)
 	}
@@ -174,7 +174,17 @@ func checkFederationBatchSyncStatuses(t *testing.T, store db.Storage) error {
 	}
 	// spokes[2] has a binding and no sync row.
 
-	got, err := store.BatchFederationSyncStatuses(ctx)
+	ids := []int64{spokes[0].ID, spokes[1].ID, spokes[2].ID, hub.ID}
+	bindings, err := store.BatchFederationBindings(ctx, ids[1:])
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+	assert.Equal(t, spokes[1].ID, bindings[0].ProjectID)
+	assert.Equal(t, spokes[2].ID, bindings[1].ProjectID)
+	subset, err := store.BatchFederationSyncStatuses(ctx, ids[1:])
+	require.NoError(t, err)
+	require.Len(t, subset, 1)
+	assert.Contains(t, subset, spokes[1].ID)
+	got, err := store.BatchFederationSyncStatuses(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("batch federation sync statuses: %w", err)
 	}
@@ -753,6 +763,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
+	lastSync := spokeBinding.LastSyncAt
 	skipped, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{
 		ID: pushQuarantine.ID, ProjectID: spoke.ID, Actor: "operator", Reason: "discard", Now: quarantineAt.Add(4 * time.Minute),
 	})
@@ -766,6 +777,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Equal(t, int64(44), spokeBinding.PushCursorEventID)
+	assert.Equal(t, lastSync, spokeBinding.LastSyncAt, "skipping a quarantine is not a successful sync")
 	pullQuarantine, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID: spoke.ID, Direction: db.FederationQuarantineDirectionPull,
 		FirstEventID: 60, LastEventID: 61, Error: "bad pull", CreatedAt: quarantineAt.Add(5 * time.Minute),

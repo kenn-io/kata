@@ -148,15 +148,12 @@ func projectsListCmd() *cobra.Command {
 			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
-			if err != nil || emitted {
+			if _, emitted, err := emitPassthrough(cmd, response.Body); err != nil || emitted {
 				return err
 			}
-			var b struct {
-				Projects []projectListRow `json:"projects"`
-			}
-			if err := json.Unmarshal(bs, &b); err != nil {
-				return err
+			b := response.JSON200
+			if b == nil {
+				return fmt.Errorf("projects list: empty response")
 			}
 			if mode == outputAgent {
 				out := cmd.OutOrStdout()
@@ -164,7 +161,7 @@ func projectsListCmd() *cobra.Command {
 					return err
 				}
 				for _, p := range b.Projects {
-					open, closed := 0, 0
+					var open, closed int64
 					if p.Stats != nil {
 						open = p.Stats.Open
 						closed = p.Stats.Closed
@@ -176,7 +173,7 @@ func projectsListCmd() *cobra.Command {
 						agentRowField("closed", fmt.Sprint(closed)),
 					}
 					if federation {
-						fields = append(fields, p.agentFields()...)
+						fields = append(fields, projectFederationAgentFields(p)...)
 					}
 					if err := writeAgentKVRow(out, fields...); err != nil {
 						return err

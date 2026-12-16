@@ -34,11 +34,10 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 					"cannot read the bridge credential status", "", nil,
 				)
 			}
-			pending := found && credential.RelayEnrollmentPending && credential.SpokeProjectName == project.Name
+			record := credential.Record()
+			pending := found && pendingRelayEnrollment(project, record)
 			if err == nil {
-				pending = pending && binding.Role == db.FederationRoleSpoke &&
-					credential.HubURL == binding.HubURL && credential.HubProjectID == binding.HubProjectID &&
-					credential.Actor == binding.Actor
+				pending = found && pendingNativeEnrollment(project, binding, record)
 			}
 			if pending {
 				metadata := credential.Metadata()
@@ -65,15 +64,17 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		failing := syncFailing(status.LastSuccessfulSyncAt, status.LastErrorAt)
+		record := credential.Record()
+		if !found || !matchesBinding(record, binding) {
+			record = config.FederationCredentialRecord{}
+			metadata.HubCatalog = ""
+		}
 		state := bridgeConnectionState(bridgeStateFacts{
 			Revoked:         binding.RelayConfig.UpstreamRevoked,
 			Paused:          !binding.Enabled,
 			Failing:         failing,
 			SigningRejected: syncSigningRejected(failing, status.LastError),
-			Credential: &bridgeCredentialFacts{
-				EnrollmentPending: credential.RelayEnrollmentPending,
-				Usable:            found && credential.Token != "" && !credential.LeavePending,
-			},
+			Credential:      &record,
 		})
 		retryStatuses := []api.FederationProjectStatus{status}
 		addFederationSyncRetryStatus(ctx, cfg, retryStatuses)

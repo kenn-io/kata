@@ -473,6 +473,9 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			store, project, originalBinding := prepareFederationRebind(t, bindingURL)
 			credentials := newReplicaCredentialStore()
 			credential := rebindCredential(credentialURL, tc.credentialTarget, tc.managed)
+			if !tc.managed {
+				credential.HubCatalog = "old-hub"
+			}
 			credentials.put(project.UID, credential)
 			fetchCalls := 0
 
@@ -509,6 +512,7 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			require.NoError(t, readErr)
 			require.True(t, found)
 			wantCredential := credential
+			wantCredential.HubCatalog = "primary-hub"
 			wantCredential.HubURL = rebindTargetURL
 			wantCredential.AllowInsecure = false
 			assert.Equal(t, wantCredential, storedCredential)

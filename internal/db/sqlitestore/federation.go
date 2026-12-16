@@ -23,7 +23,15 @@ import (
 // local project id. A fresh non-federated database returns an empty non-nil
 // slice.
 func (d *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	rows, err := d.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`)
+	return scanFederationBindings(d.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`))
+}
+
+// BatchFederationBindings returns bindings for the selected local projects in ID order.
+func (d *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
+	return scanFederationBindings(d.QueryContext(ctx, federationBindingSelect+` WHERE project_id IN (SELECT value FROM json_each(?)) ORDER BY project_id ASC`, encodeFederationProjectIDArray(projectIDs)))
+}
+
+func scanFederationBindings(rows *sql.Rows, err error) ([]db.FederationBinding, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list federation bindings: %w", err)
 	}
@@ -135,10 +143,9 @@ func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 	return scanFederationSyncStatus(d.QueryRowContext(ctx, federationSyncStatusSelect+` WHERE project_id = ?`, projectID))
 }
 
-// BatchFederationSyncStatuses returns every stored sync-status row keyed by
-// local project ID.
-func (d *Store) BatchFederationSyncStatuses(ctx context.Context) (map[int64]db.FederationSyncStatus, error) {
-	rows, err := d.QueryContext(ctx, federationSyncStatusSelect)
+// BatchFederationSyncStatuses returns sync rows for the selected local projects.
+func (d *Store) BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := d.QueryContext(ctx, federationSyncStatusSelect+` WHERE project_id IN (SELECT value FROM json_each(?))`, encodeFederationProjectIDArray(projectIDs))
 	if err != nil {
 		return nil, fmt.Errorf("batch federation sync statuses: %w", err)
 	}
@@ -412,7 +419,6 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			         WHEN push_cursor_event_id < ? THEN ?
 			         ELSE push_cursor_event_id
 			       END,
-			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE project_id = ?`,
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {

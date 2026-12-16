@@ -290,7 +290,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if includeContains(in.Include, "federation") {
+		if includeContains(in.Include, "federation") && hostAllowsFederationStatus(ctx) {
 			summaries, err := projectFederationSummaries(ctx, cfg, ps)
 			if err != nil {
 				return nil, internalAPIError(err)

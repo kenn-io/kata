@@ -1211,7 +1211,7 @@ var storageScenarios = []scenario{
 	{
 		name: "federation batch sync statuses",
 		methods: []string{
-			"BatchFederationSyncStatuses", "CreateProject", "FederationSyncStatusByProject",
+			"BatchFederationBindings", "BatchFederationSyncStatuses", "CreateProject", "FederationSyncStatusByProject",
 			"RecordFederationSyncError", "RecordFederationSyncPullSuccess", "RecordFederationSyncPushSuccess",
 			"UpsertFederationBinding",
 		},

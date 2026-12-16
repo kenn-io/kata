@@ -2260,8 +2260,10 @@ kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 `projects list --federation` groups projects by the immediate upstream
 catalog and shows the local name and UID, role, recorded connection state,
 last successful sync, upstream identity and root authority where known.
-Only daemon owners see catalog names. Projects with no upstream, unconfigured,
-unknown or withheld catalogs, and unavailable summaries appear separately.
+Only daemon owners see upstream names and instance UIDs. Quoted headings
+identify catalog names, including a literal `"unknown"`. Separate groups
+show projects with no upstream, unconfigured, unknown or withheld catalogs,
+and unavailable summaries.
 
 This view covers the selected daemon's local records. It makes no live checks.
 Use `--json` for the [HTTP response](http-api.md#project-federation-summary)

@@ -47,8 +47,8 @@ type ProjectFederationSummaryOut struct {
 	Role string `json:"role" enum:"standalone,root,relay,leaf"`
 	// ConnectionState is the locally recorded state of the binding.
 	ConnectionState string `json:"connection_state" enum:"unconfigured,enabled,connected,paused,enrollment_pending,revoked,signing_rejected,offline,unknown"`
-	// Upstream describes the immediate upstream of a spoke binding. It is
-	// omitted for standalone and root projects.
+	// Upstream describes the immediate upstream of a spoke binding or
+	// a retained enrollment visible to the owner.
 	Upstream *ProjectFederationUpstreamOut `json:"upstream,omitempty"`
 	// RootAuthorityUID is the instance UID of the root authority when this
 	// daemon knows it. It is omitted when unknown, such as for a native

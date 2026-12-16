@@ -161,6 +161,10 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
+		pending := params.Credential
+		pending.Provider = &config.FederationProviderCredential{Status: "approval_required"}
+		credentials.put(result.Project.UID, pending)
+		read("offline")
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false

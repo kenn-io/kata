@@ -18,17 +18,9 @@ type bridgeStateFacts struct {
 	Revoked         bool
 	Paused          bool
 	Failing         bool
+	Succeeded       bool
 	SigningRejected bool
-	Credential      *bridgeCredentialFacts
-}
-
-// bridgeCredentialFacts are the credential facts the bridge state needs. It
-// carries no token, URL or account.
-type bridgeCredentialFacts struct {
-	EnrollmentPending bool
-	// Usable is true when a credential with a token exists and is not being
-	// left.
-	Usable bool
+	Credential      *config.FederationCredentialRecord
 }
 
 // syncFailing reports whether the newest recorded error is newer than the
@@ -58,9 +50,9 @@ func bridgeConnectionState(f bridgeStateFacts) string {
 		return api.ProjectFederationStatePaused
 	case f.SigningRejected:
 		return api.ProjectFederationStateSigningRejected
-	case f.Failing || (f.Credential != nil && !f.Credential.Usable):
+	case f.Failing || (f.Credential != nil && (!f.Credential.TokenPresent || f.Credential.LeavePending || f.Credential.ProviderAuthorizationPending)):
 		return api.ProjectFederationStateOffline
-	case f.Credential == nil:
+	case f.Credential == nil && !f.Succeeded:
 		return api.ProjectFederationStateUnknown
 	default:
 		return api.ProjectFederationStateConnected
@@ -69,9 +61,8 @@ func bridgeConnectionState(f bridgeStateFacts) string {
 
 // projectFederationSummaries builds the federation summary for exactly the
 // projects given, which the caller already selected under the request's
-// project authorization. Bindings and sync rows for any other project are
-// dropped before anything is derived. It reads only local state: no upstream
-// call, no helper execution and no writes.
+// project authorization. Both database queries use the selected local IDs.
+// No upstream call, helper execution or write is needed.
 //
 // Credential-derived fields (the catalog name and upstream project name, and a
 // retained pending enrollment) need a diagnostic owner and are withheld under a
@@ -83,11 +74,15 @@ func projectFederationSummaries(
 	if len(projects) == 0 {
 		return nil, nil
 	}
-	bindings, err := cfg.DB.ListFederationBindings(ctx)
+	ids := make([]int64, len(projects))
+	for i, project := range projects {
+		ids[i] = project.ID
+	}
+	bindings, err := cfg.DB.BatchFederationBindings(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	syncStatuses, err := cfg.DB.BatchFederationSyncStatuses(ctx)
+	syncStatuses, err := cfg.DB.BatchFederationSyncStatuses(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +95,20 @@ func projectFederationSummaries(
 		instanceUID:  cfg.DB.InstanceUID(),
 		syncStatuses: syncStatuses,
 	}
+	var fallback config.FederationCredentialStore
 	if builder.owner {
-		builder.credentials, builder.credentialErr = projectCredentialRecords(ctx, cfg.federationCredentialStore(), projects, bindingByProject)
+		store := cfg.federationCredentialStore()
+		if reader, ok := store.(config.FederationCredentialRecordReader); ok {
+			builder.credentials, builder.credentialErr = reader.FederationCredentialRecords(ctx)
+			builder.reservations = make(map[string]config.FederationCredentialRecord)
+			for _, record := range builder.credentials {
+				if record.ProviderEnrollment && record.ProviderLocalProjectUID != "" {
+					builder.reservations[record.ProviderLocalProjectUID] = record
+				}
+			}
+		} else {
+			fallback = store
+		}
 	}
 	out := make(map[int64]api.ProjectFederationSummaryOut, len(projects))
 	for _, project := range projects {
@@ -110,7 +117,16 @@ func projectFederationSummaries(
 			out[project.ID] = builder.unbound(project)
 			continue
 		}
-		out[project.ID] = builder.bound(project, binding)
+		// Embedded stores without snapshots can only look up bound spokes.
+		row := builder
+		if fallback != nil && binding.Role == db.FederationRoleSpoke {
+			credential, found, err := fallback.FederationCredential(ctx, project.UID)
+			row.credentialErr = err
+			if err == nil && found {
+				row.credentials = map[string]config.FederationCredentialRecord{project.UID: credential.Record()}
+			}
+		}
+		out[project.ID] = row.bound(project, binding)
 	}
 	return out, nil
 }
@@ -119,28 +135,9 @@ type projectFederationBuilder struct {
 	owner         bool
 	instanceUID   string
 	credentials   map[string]config.FederationCredentialRecord
+	reservations  map[string]config.FederationCredentialRecord
 	credentialErr error
 	syncStatuses  map[int64]db.FederationSyncStatus
-}
-
-// The daemon reads one redacted snapshot, including retained enrollments.
-// Embedded stores without that capability can only supply credentials for
-// bound spokes. A failed lookup leaves just that spoke's catalog unknown.
-func projectCredentialRecords(ctx context.Context, store config.FederationCredentialStore, projects []db.Project, bindings map[int64]db.FederationBinding) (map[string]config.FederationCredentialRecord, error) {
-	if reader, ok := store.(config.FederationCredentialRecordReader); ok {
-		return reader.FederationCredentialRecords(ctx)
-	}
-	records := make(map[string]config.FederationCredentialRecord)
-	for _, project := range projects {
-		if bindings[project.ID].Role != db.FederationRoleSpoke {
-			continue
-		}
-		credential, found, err := store.FederationCredential(ctx, project.UID)
-		if err == nil && found {
-			records[project.UID] = credential.Record()
-		}
-	}
-	return records, nil
 }
 
 // unbound summarizes a project with no federation binding. Only a diagnostic
@@ -150,17 +147,26 @@ func (b projectFederationBuilder) unbound(project db.Project) api.ProjectFederat
 		Role:            api.ProjectFederationRoleStandalone,
 		ConnectionState: api.ProjectFederationStateUnconfigured,
 	}
-	if !b.owner {
+	if !b.owner || b.credentialErr != nil {
 		return summary
 	}
 	credential, found := b.credentials[project.UID]
-	switch {
-	case b.credentialErr != nil:
-		summary.ConnectionState = api.ProjectFederationStateUnknown
-	case found && credential.EnrollmentPending && credential.SpokeProjectName == project.Name:
+	if !found {
+		credential = b.reservations[project.UID]
+	}
+	if credential.ProviderEnrollment || pendingRelayEnrollment(project, credential) {
 		summary.ConnectionState = api.ProjectFederationStateEnrollmentPending
+		summary.Upstream = recordedUpstream(credential)
 	}
 	return summary
+}
+
+func recordedUpstream(credential config.FederationCredentialRecord) *api.ProjectFederationUpstreamOut {
+	catalog := api.ProjectFederationCatalogOut{Status: api.ProjectFederationCatalogUnconfigured}
+	if credential.HubCatalog != "" {
+		catalog.Status, catalog.Name = api.ProjectFederationCatalogKnown, credential.HubCatalog
+	}
+	return &api.ProjectFederationUpstreamOut{Catalog: catalog, ProjectName: credential.HubProjectName}
 }
 
 func (b projectFederationBuilder) bound(project db.Project, binding db.FederationBinding) api.ProjectFederationSummaryOut {
@@ -169,7 +175,9 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	summary := api.ProjectFederationSummaryOut{LastSuccessfulSyncAt: lastSuccess}
 	if binding.Role == db.FederationRoleHub {
 		summary.Role = api.ProjectFederationRoleRoot
-		summary.RootAuthorityUID = b.instanceUID
+		if b.owner {
+			summary.RootAuthorityUID = b.instanceUID
+		}
 		summary.ConnectionState = api.ProjectFederationStateEnabled
 		if !binding.Enabled {
 			summary.ConnectionState = api.ProjectFederationStatePaused
@@ -178,48 +186,46 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	}
 
 	summary.Role = api.ProjectFederationRoleLeaf
-	upstream := api.ProjectFederationUpstreamOut{ProjectUID: binding.HubProjectUID}
+	upstream := &api.ProjectFederationUpstreamOut{Catalog: api.ProjectFederationCatalogOut{Status: api.ProjectFederationCatalogWithheld}}
+	var credential *config.FederationCredentialRecord
+	if b.owner {
+		upstream.Catalog.Status = api.ProjectFederationCatalogUnknown
+		if b.credentialErr == nil {
+			record, found := b.credentials[project.UID]
+			if found && matchesBinding(record, binding) {
+				credential = &record
+				upstream = recordedUpstream(record)
+			} else {
+				// A verified absence is different from a failed or withheld read.
+				credential = &config.FederationCredentialRecord{}
+			}
+		}
+	}
+	// The per-project federation status route exposes this UID for active projects.
+	if b.owner || project.DeletedAt == nil {
+		upstream.ProjectUID = binding.HubProjectUID
+	}
+	summary.Upstream = upstream
 	if relay := binding.RelayConfig; relay != nil {
 		if relay.ServeDownstream {
 			summary.Role = api.ProjectFederationRoleRelay
 		}
-		summary.RootAuthorityUID = relay.AuthorityUID
-		upstream.InstanceUID = relay.UpstreamInstanceUID
-	}
-
-	var credential *config.FederationCredentialRecord
-	upstream.Catalog = api.ProjectFederationCatalogOut{Status: api.ProjectFederationCatalogWithheld}
-	if b.owner {
-		upstream.Catalog = api.ProjectFederationCatalogOut{Status: api.ProjectFederationCatalogUnknown}
-		credential = b.matchingCredential(project, binding)
-		if credential != nil {
-			upstream.ProjectName = credential.HubProjectName
-			if credential.HubCatalog != "" {
-				upstream.Catalog = api.ProjectFederationCatalogOut{
-					Status: api.ProjectFederationCatalogKnown, Name: credential.HubCatalog,
-				}
-			} else {
-				upstream.Catalog = api.ProjectFederationCatalogOut{Status: api.ProjectFederationCatalogUnconfigured}
-			}
+		if b.owner {
+			summary.RootAuthorityUID = relay.AuthorityUID
+			upstream.InstanceUID = relay.UpstreamInstanceUID
 		}
 	}
-	summary.Upstream = &upstream
 
 	failing := syncFailing(lastSuccess, syncStatus.LastErrorAt)
 	if binding.RelayConfig != nil {
-		facts := bridgeStateFacts{
+		summary.ConnectionState = bridgeConnectionState(bridgeStateFacts{
+			Credential:      credential,
+			Succeeded:       !b.owner && lastSuccess != nil,
 			Revoked:         binding.RelayConfig.UpstreamRevoked,
 			Paused:          !binding.Enabled,
 			Failing:         failing,
 			SigningRejected: syncSigningRejected(failing, syncStatus.LastError),
-		}
-		if credential != nil {
-			facts.Credential = &bridgeCredentialFacts{
-				EnrollmentPending: credential.EnrollmentPending,
-				Usable:            credential.TokenPresent && !credential.LeavePending,
-			}
-		}
-		summary.ConnectionState = bridgeConnectionState(facts)
+		})
 		return summary
 	}
 	if credential != nil && pendingNativeEnrollment(project, binding, *credential) {
@@ -228,16 +234,18 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 		summary.ConnectionState = api.ProjectFederationStateEnrollmentPending
 		return summary
 	}
-	summary.ConnectionState = nativeConnectionState(binding, lastSuccess, failing)
+	blocked := credential != nil && (credential.ProviderAuthorizationPending || credential.LeavePending)
+	summary.ConnectionState = nativeConnectionState(binding, lastSuccess, failing || blocked)
 	return summary
 }
 
-// pendingNativeEnrollment mirrors the bridge status route: a retained pending
-// enrollment belongs to a native spoke binding only when it names this project
-// and the binding's hub and bound account.
+func pendingRelayEnrollment(project db.Project, credential config.FederationCredentialRecord) bool {
+	return credential.EnrollmentPending && credential.SpokeProjectName == project.Name
+}
+
 func pendingNativeEnrollment(project db.Project, binding db.FederationBinding, credential config.FederationCredentialRecord) bool {
-	return credential.EnrollmentPending && credential.SpokeProjectName == project.Name &&
-		binding.Role == db.FederationRoleSpoke && credential.Actor == binding.Actor
+	return pendingRelayEnrollment(project, credential) && binding.Role == db.FederationRoleSpoke &&
+		credential.Actor == binding.Actor && matchesBinding(credential, binding)
 }
 
 // nativeConnectionState is the recorded state of a native (non-negotiated)
@@ -256,17 +264,7 @@ func nativeConnectionState(binding db.FederationBinding, lastSuccess *time.Time,
 	}
 }
 
-// matchingCredential returns the project's credential only when it was read
-// and belongs to this binding. A missing, unreadable, conflicting or stale
-// credential yields nil so nothing is inferred from it.
-func (b projectFederationBuilder) matchingCredential(project db.Project, binding db.FederationBinding) *config.FederationCredentialRecord {
-	credential, found := b.credentials[project.UID]
-	if b.credentialErr != nil || !found {
-		return nil
-	}
-	if credential.HubProjectID != binding.HubProjectID ||
-		strings.TrimRight(credential.HubURL, "/") != strings.TrimRight(binding.HubURL, "/") {
-		return nil
-	}
-	return &credential
+func matchesBinding(credential config.FederationCredentialRecord, binding db.FederationBinding) bool {
+	return credential.HubProjectID == binding.HubProjectID &&
+		strings.TrimRight(credential.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
 }

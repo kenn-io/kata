@@ -45,7 +45,8 @@ On daemon API 0.138.0 or newer, `GET /api/v1/projects?include=federation`
 adds a `federation` object to each visible project. Combine it with `stats`,
 `aliases` or `archived` using commas. Archived projects keep their bindings.
 Issue-scoped credentials always receive the restricted project rows without
-this object. Older daemons silently ignore unknown `include` values.
+this object. Mounted hosts must also grant `getFederationStatus` for the object
+to appear. Older daemons silently ignore unknown `include` values.
 
 The selected daemon reads its own records without contacting hubs or running
 credential helpers. The result covers only projects visible here and gives no
@@ -55,7 +56,7 @@ live health guarantee. The top-level `name` and `uid` identify the local project
 | --- | --- |
 | `role` | `standalone` (no binding), `root` (this daemon is the hub), `relay` (a negotiated spoke that serves the project onward) or `leaf` (any other spoke). Pausing or revoking a binding does not change its role. |
 | `connection_state` | One of `unconfigured`, `enabled`, `connected`, `paused`, `enrollment_pending`, `revoked`, `signing_rejected`, `offline` or `unknown`. It is derived from the binding, the recorded sync times and, for owners, credential metadata. It can be stale. |
-| `upstream` | The immediate upstream of a spoke binding. Omitted for standalone and root projects. It is not necessarily the root. |
+| `upstream` | The immediate upstream of a spoke binding or retained enrollment. Omitted for root projects and standalone projects without a known upstream. It is not necessarily the root. |
 | `upstream.catalog` | The upstream catalog name recorded in the project's credential metadata. Look for `{"status": "known", "name": "..."}`, or a `status` of `unconfigured` (a credential without a catalog name, such as a raw URL enrollment), `unknown` (no matching credential could be read) or `withheld` (the caller may not see credential-derived fields). |
 | `upstream.instance_uid` | The immediate upstream's instance UID. Recorded for negotiated relay bindings only. |
 | `upstream.project_uid` | The upstream project's UID. |
@@ -63,15 +64,23 @@ live health guarantee. The top-level `name` and `uid` identify the local project
 | `root_authority_uid` | The root authority's instance UID. For a root project it is this daemon. Omitted when unknown, as for a native spoke binding recorded before relay negotiation. It is never copied from the immediate upstream. |
 | `last_successful_sync_at` | The newest recorded successful sync, or `null` when none is recorded. |
 
-Ordinary project readers can see topology, upstream project UIDs and sync
-facts. Only a local daemon owner or a bootstrap or static-token owner can see
-the catalog alias, upstream project name and retained pending enrollment.
-Database tokens, owner-local browser sessions and requests governed by a
-mounted host controller receive `withheld` for the catalog. The upstream
-project name is omitted for these callers.
+Project readers see the role, recorded state, last successful sync and, for
+active spokes, the upstream project UID available in project status. Only
+local daemon owners and bootstrap or static-token owners see upstream names,
+instance UIDs and pending enrollment details. Database tokens, owner-local
+browser sessions and requests governed by a mounted host receive `withheld`
+for the catalog and no upstream or root instance UIDs.
 
-A pending enrollment can exist before a binding or while replacing a native
-spoke. An unreadable credential store makes the affected fields `unknown`.
+An owner can see `enrollment_pending` before attachment or while a bridge
+replaces a native spoke. Embedded stores without bulk credential records
+only provide metadata for bound spokes. A project without a binding stays
+`unconfigured` unless the daemon can confirm pending enrollment.
+
+For a negotiated bridge, missing or mismatched credentials and pending
+provider approval block the connection even after a successful sync.
+An unreadable credential store leaves credential-dependent fields `unknown`.
+When credentials are withheld, the daemon uses recorded sync results and
+administrative state alone. Skipping a quarantined push does not count as a sync.
 The summary omits URLs, tokens, accounts, helper commands, paths and error
 text. See [federation discovery](../operations/federation.md#find-which-hub-a-project-belongs-to)
 for diagnostic commands.

@@ -30,6 +30,26 @@ const (
 	daemonRequestTimeout = 10 * time.Second
 )
 
+// RequestLog records HTTP paths and queries in arrival order for client tests.
+type RequestLog struct {
+	mu       sync.Mutex
+	requests []string
+}
+
+// Record stores the path and raw query without headers.
+func (l *RequestLog) Record(r *http.Request) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.requests = append(l.requests, r.URL.Path+"?"+r.URL.RawQuery)
+}
+
+// Snapshot returns a copy of all request targets recorded so far.
+func (l *RequestLog) Snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.requests...)
+}
+
 // Env is a per-test daemon + DB + HTTP client bundle.
 type Env struct {
 	URL         string

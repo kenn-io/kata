@@ -20,7 +20,7 @@ type ProjectsInput struct {
 	IncludeFederation bool   `json:"include_federation,omitempty" jsonschema:"Include locally recorded federation role and upstream details"`
 }
 
-const projectFederationViewNote = "This daemon reports locally recorded state. No live checks or global inventory. Use kata_federation_status for details. Owners with --all can also use kata_federation_bridge_status."
+const projectFederationViewNote = "This daemon reports locally recorded state. No live checks or global inventory. Owners can use kata_federation_status for details. With --all they can also use kata_federation_bridge_status."
 
 // ProjectSummary is the compact MCP project representation.
 type ProjectSummary struct {
@@ -166,7 +166,7 @@ func registerProjectCreateTool(server *sdkmcp.Server, handlers toolHandlers) {
 }
 
 func registerProjectsTool(server *sdkmcp.Server, handlers toolHandlers) {
-	addTool(server, "kata.projects", "List projects", "List projects in scope with optional local federation details.", toolHints(true, false, false), handlers.projects)
+	addTool(server, "kata.projects", "List projects", "List projects in scope or select one by name, with optional local federation details.", toolHints(true, false, false), handlers.projects)
 }
 
 func registerSystemTools(server *sdkmcp.Server, handlers toolHandlers) {
@@ -200,7 +200,7 @@ func (h toolHandlers) projects(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		return nil, ProjectsOutput{}, err
 	}
 	name := strings.TrimSpace(input.Project)
-	result := make([]ListedProject, 0, len(response.Projects))
+	output := ProjectsOutput{Projects: make([]ListedProject, 0, len(response.Projects))}
 	for _, project := range response.Projects {
 		if h.options.Scope.Mode() != ScopeAll && !h.projectInFixedScope(project) {
 			continue
@@ -209,12 +209,13 @@ func (h toolHandlers) projects(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 			continue
 		}
 		row := ListedProject{ProjectSummary: projectSummaryOut(project)}
-		if input.IncludeFederation {
+		if input.IncludeFederation && project.Federation != nil {
 			row.Federation = project.Federation
+			output.FederationView = projectFederationViewNote
 		}
-		result = append(result, row)
+		output.Projects = append(output.Projects, row)
 	}
-	if name != "" && len(result) == 0 {
+	if name != "" && len(output.Projects) == 0 {
 		for _, startup := range h.options.Scope.projects {
 			if startup.Name == name {
 				return nil, ProjectsOutput{}, fmt.Errorf("project %q in the MCP startup scope is no longer available", name)
@@ -222,12 +223,8 @@ func (h toolHandlers) projects(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		}
 		return nil, ProjectsOutput{}, fmt.Errorf("project %q is outside the MCP startup scope", name)
 	}
-	if h.options.Scope.Mode() != ScopeAll && name == "" && len(result) == 0 {
+	if h.options.Scope.Mode() != ScopeAll && name == "" && len(output.Projects) == 0 {
 		return nil, ProjectsOutput{}, errors.New("no projects in the MCP startup scope are available")
-	}
-	output := ProjectsOutput{Projects: result}
-	if input.IncludeFederation {
-		output.FederationView = projectFederationViewNote
 	}
 	return successResult(), output, nil
 }

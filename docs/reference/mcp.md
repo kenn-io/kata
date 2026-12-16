@@ -311,11 +311,12 @@ Pass `include_federation: true` to `kata_projects` on daemon API 0.138.0 or
 newer. Projects stay within the startup scope. Each eligible row gains a typed
 [federation summary](http-api.md#project-federation-summary) with role,
 immediate upstream, root authority, connection state and last successful sync.
-Only daemon owners see catalog names. The `federation_view` note explains that
+Only daemon owners see upstream names and instance UIDs. When at least one
+row includes a summary, the `federation_view` note explains that
 the selected daemon reports its local records without checking live health or
 listing projects on other daemons.
 
-For diagnostics use `kata_federation_status`. Owners with `--all` can also use
+Owners can use `kata_federation_status` for diagnostics. With `--all` they can also use
 `kata_federation_bridge_status`. Load `kata_load_federation` first if needed.
 
 ## Exhaustive issue discovery

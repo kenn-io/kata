@@ -266,7 +266,10 @@ OK federation-root-key-repin project=hub-project status=ready method=unsigned_re
 `kata projects list --agent` prints `project`, `id`, `open` and `closed`. With
 `--federation` each row keeps those fields and appends `uid`, `role`, `state`,
 `catalog_status`, `catalog`, `upstream_project_uid`, `upstream_project`,
-`upstream_instance_uid`, `root_authority` and `last_sync`. `last_sync` is an RFC 3339 time or `never`.
+`upstream_instance_uid`, `root_authority` and `last_sync`. The row omits
+`upstream_project` when the name is unavailable, so a present value always
+names a project. `last_sync` is an RFC 3339 time, `never` if no success is
+recorded, or `n/a` for a root without an upstream.
 Values that do not apply are `none`. Values the daemon could not establish are
 `unknown`, values the caller may not see are `withheld`, and federation fields are
 `unavailable` when the daemon returned no summary for the project. The rows are
@@ -275,7 +278,7 @@ the selected daemon’s local records. Discovery does no live checks.
 ```text
 OK projects count=2
 - project=alpha id=1 open=3 closed=0 uid=01HZ... role=leaf state=connected catalog_status=known catalog=team-hub upstream_project_uid=01HY... upstream_project=alpha upstream_instance_uid=01HV... root_authority=01HX... last_sync=2026-11-30T09:00:00Z
-- project=notes id=2 open=0 closed=0 uid=01HW... role=standalone state=unconfigured catalog_status=none catalog=none upstream_project_uid=none upstream_project=none upstream_instance_uid=none root_authority=none last_sync=never
+- project=notes id=2 open=0 closed=0 uid=01HW... role=standalone state=unconfigured catalog_status=none catalog=none upstream_project_uid=none upstream_instance_uid=none root_authority=none last_sync=never
 ```
 
 #### Single-result `next`

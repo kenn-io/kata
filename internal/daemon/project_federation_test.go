@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	katauid "go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/pkg/federationprovider"
 )
 
 // projectFederationCredentials is an in-memory credential store that counts
@@ -46,12 +47,6 @@ func (s *projectFederationCredentials) FederationCredentialRecords(context.Conte
 		records[uid] = credential.Record()
 	}
 	return records, nil
-}
-
-// perProjectCredentials hides the bulk read, like a host-provided store that
-// only implements the base interface.
-type perProjectCredentials struct {
-	config.FederationCredentialStore
 }
 
 func (s *projectFederationCredentials) FederationCredential(_ context.Context, uid string) (config.FederationCredential, bool, error) {
@@ -197,6 +192,11 @@ func TestProjectFederationCatalogStatusMatrix(t *testing.T) {
 				assert.Equal(t, tc.wantStatus, summary.Upstream.Catalog.Status)
 				assert.Equal(t, tc.wantName, summary.Upstream.Catalog.Name)
 				assert.Equal(t, tc.wantUpName, summary.Upstream.ProjectName)
+				if !tc.owner {
+					assert.Empty(t, summary.Upstream.InstanceUID)
+					assert.Equal(t, "00000000000000000000000009", summary.Upstream.ProjectUID)
+					assert.Empty(t, summary.RootAuthorityUID)
+				}
 			}
 			if !tc.owner {
 				assert.Zero(t, credentials.reads.Load(), "a non-owner response never reads credentials")
@@ -227,6 +227,9 @@ func TestProjectFederationConnectionStateTable(t *testing.T) {
 	errorNoSuccess := db.FederationSyncStatus{LastErrorAt: new(t0), LastError: new("generic canary error")}
 	rejected := db.FederationSyncStatus{LastErrorAt: new(t0), LastError: new(federationsigning.ErrHubRejected.Error() + ": canary")}
 	usable := new(pfCredential(nil))
+	pending := new(pfCredential(func(c *config.FederationCredential) {
+		c.Provider = &config.FederationProviderCredential{Status: "approval_required"}
+	}))
 
 	for _, tc := range []struct {
 		name       string
@@ -245,6 +248,8 @@ func TestProjectFederationConnectionStateTable(t *testing.T) {
 		{"native error never succeeded", nil, true, errorNoSuccess, usable, true, "offline"},
 		{"native no success and no error", nil, true, db.FederationSyncStatus{}, usable, true, "unknown"},
 		{"native paused beats error", nil, false, errorAfter, usable, true, "paused"},
+		{"native awaiting approval", nil, true, success, pending, true, "offline"},
+		{"relay awaiting approval", pfRelay(false, false), true, success, pending, true, "offline"},
 		{"relay connected", pfRelay(false, false), true, success, usable, true, "connected"},
 		{"relay offline on error", pfRelay(false, false), true, errorAfter, usable, true, "offline"},
 		{"relay offline without token", pfRelay(false, false), true, success, new(pfCredential(func(c *config.FederationCredential) { c.Token = "" })), true, "offline"},
@@ -253,10 +258,11 @@ func TestProjectFederationConnectionStateTable(t *testing.T) {
 		{"relay paused beats signing rejected", pfRelay(false, false), false, rejected, usable, true, "paused"},
 		{"relay pending beats paused", pfRelay(false, false), false, success, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true })), true, "enrollment_pending"},
 		{"relay revoked beats pending", pfRelay(false, true), false, success, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true })), true, "revoked"},
-		{"relay missing credential is unknown", pfRelay(false, false), true, success, nil, true, "unknown"},
-		{"relay stale credential is unknown", pfRelay(false, false), true, success, new(pfCredential(func(c *config.FederationCredential) { c.HubProjectID = 99 })), true, "unknown"},
+		{"relay missing credential", pfRelay(false, false), true, success, nil, true, "offline"},
+		{"relay stale credential", pfRelay(false, false), true, success, new(pfCredential(func(c *config.FederationCredential) { c.HubProjectID = 99 })), true, "offline"},
 		{"relay unreadable credential is unknown", pfRelay(false, false), true, success, nil, true, "unknown"},
-		{"relay non-owner without sync facts is unknown", pfRelay(false, false), true, success, usable, false, "unknown"},
+		{"relay non-owner without sync facts is unknown", pfRelay(false, false), true, db.FederationSyncStatus{}, usable, false, "unknown"},
+		{"relay non-owner recorded success", pfRelay(false, false), true, success, usable, false, "connected"},
 		{"relay non-owner paused is durable", pfRelay(false, false), false, success, usable, false, "paused"},
 		{"relay non-owner revoked is durable", pfRelay(false, true), true, success, usable, false, "revoked"},
 		{"relay non-owner failing is offline", pfRelay(false, false), true, errorAfter, usable, false, "offline"},
@@ -319,7 +325,7 @@ func TestProjectFederationPendingEnrollmentOverlay(t *testing.T) {
 		{"owner with matching retained enrollment", true, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "enrollment_pending"},
 		{"owner with other project name", true, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "beta" })), nil, "unconfigured"},
 		{"owner with no credential", true, nil, nil, "unconfigured"},
-		{"owner credential read fails", true, nil, errors.New("canary"), "unknown"},
+		{"owner credential read fails", true, nil, errors.New("canary"), "unconfigured"},
 		{"non-owner never sees pending setup", false, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "unconfigured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -341,6 +347,39 @@ func TestProjectFederationPendingEnrollmentOverlay(t *testing.T) {
 	}
 }
 
+func TestProjectFederationRetainedEnrollmentIdentity(t *testing.T) {
+	store := openAuthTestDB(t)
+	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalBootstrap})
+	project, err := store.CreateProject(ctx, "pending")
+	require.NoError(t, err)
+	credentials := newProjectFederationCredentials(t)
+	cfg := ServerConfig{DB: store, FederationCredentials: credentials}
+	credentials.byProject[project.UID] = pfCredential(func(c *config.FederationCredential) {
+		c.RelayEnrollmentPending = true
+		c.SpokeProjectName = project.Name
+		c.HubCatalog = "team-hub"
+	})
+	rows, err := projectFederationSummaries(ctx, cfg, []db.Project{project})
+	require.NoError(t, err)
+	if assert.NotNil(t, rows[project.ID].Upstream) {
+		assert.Equal(t, "team-hub", rows[project.ID].Upstream.Catalog.Name)
+	}
+	delete(credentials.byProject, project.UID)
+	for _, tc := range []struct{ status, want string }{
+		{"approval_required", "enrollment_pending"}, {"ready", "enrollment_pending"},
+		{"released", "unconfigured"}, {"denied", "unconfigured"},
+	} {
+		credentials.byProject[pfRootUID] = config.FederationCredential{
+			ManagedByConfig: true, HubCatalog: "team-hub", Provider: &config.FederationProviderCredential{
+				LocalProjectUID: project.UID, Status: federationprovider.Status(tc.status),
+			},
+		}
+		rows, err = projectFederationSummaries(ctx, cfg, []db.Project{project})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, rows[project.ID].ConnectionState, tc.status)
+	}
+}
+
 func TestProjectFederationSummariesUseOnlyGivenProjects(t *testing.T) {
 	store := openAuthTestDB(t)
 	ctx := t.Context()
@@ -357,6 +396,9 @@ func TestProjectFederationSummariesUseOnlyGivenProjects(t *testing.T) {
 	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, visible.ID, time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, store.RecordFederationSyncError(ctx, hidden.ID, errors.New("hidden canary error"), time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)))
 	credentials := newProjectFederationCredentials(t)
+	// A malformed binding outside this selection must never be decoded.
+	_, err = store.ExecContext(ctx, `UPDATE federation_bindings SET relay_config = 'invalid' WHERE project_id = ?`, hidden.ID)
+	require.NoError(t, err)
 	credentials.byProject[hidden.UID] = pfCredential(func(c *config.FederationCredential) { c.HubCatalog = "hidden-catalog" })
 	cfg := ServerConfig{DB: store, FederationCredentials: credentials}
 
@@ -410,8 +452,8 @@ func TestProjectFederationSummariesAuthority(t *testing.T) {
 				assert.Empty(t, summary.Upstream.ProjectName)
 				assert.Equal(t, before, credentials.reads.Load()+credentials.snapshots.Load(), "withheld callers never trigger a credential read")
 			}
-			// Topology and sync facts stay visible to every caller.
 			assert.Equal(t, api.ProjectFederationRoleLeaf, summary.Role)
+			// Active project status already exposes the upstream project UID.
 			assert.Equal(t, "00000000000000000000000009", summary.Upstream.ProjectUID)
 		})
 	}
@@ -582,7 +624,7 @@ func TestProjectFederationBulkReadFailureDegradesToUnknown(t *testing.T) {
 		ServerConfig{DB: store, FederationCredentials: credentials}, []db.Project{bound, plain})
 	require.NoError(t, err, "a credential read failure never fails the list")
 	assert.Equal(t, api.ProjectFederationCatalogUnknown, summaries[bound.ID].Upstream.Catalog.Status)
-	assert.Equal(t, api.ProjectFederationStateUnknown, summaries[plain.ID].ConnectionState)
+	assert.Equal(t, api.ProjectFederationStateUnconfigured, summaries[plain.ID].ConnectionState)
 	assert.Equal(t, int64(1), credentials.snapshots.Load(), "the failed read is not retried per project")
 	assert.Zero(t, credentials.reads.Load())
 	body, err := json.Marshal(summaries)
@@ -607,7 +649,7 @@ func TestProjectFederationFallsBackToBoundSpokeReads(t *testing.T) {
 			credentials.byProject[project.UID] = pfCredential(func(c *config.FederationCredential) { c.HubCatalog = "team-hub" })
 		}
 	}
-	cfg := ServerConfig{DB: store, FederationCredentials: perProjectCredentials{credentials}}
+	cfg := ServerConfig{DB: store, FederationCredentials: bridgeConnectCredentialStoreWithoutPendingReader{credentials}}
 	summaries, err := projectFederationSummaries(WithPrincipal(ctx, Principal{Kind: PrincipalBootstrap}), cfg, projects)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), credentials.reads.Load(), "one read per bound spoke")

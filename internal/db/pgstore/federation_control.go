@@ -29,7 +29,15 @@ const federationEnrollmentSelect = `SELECT id, token_hash, spoke_instance_uid,
 
 // ListFederationBindings returns every configured binding in project order.
 func (s *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	rows, err := s.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`)
+	return scanFederationBindings(s.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`))
+}
+
+// BatchFederationBindings returns bindings for the selected local projects in ID order.
+func (s *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
+	return scanFederationBindings(s.QueryContext(ctx, federationBindingSelect+` WHERE project_id = ANY($1::bigint[]) ORDER BY project_id ASC`, projectIDs))
+}
+
+func scanFederationBindings(rows *sql.Rows, err error) ([]db.FederationBinding, error) {
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
@@ -581,10 +589,9 @@ func (s *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		federationSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
-// BatchFederationSyncStatuses returns every persisted worker status keyed by
-// local project ID.
-func (s *Store) BatchFederationSyncStatuses(ctx context.Context) (map[int64]db.FederationSyncStatus, error) {
-	rows, err := s.QueryContext(ctx, federationSyncStatusSelect)
+// BatchFederationSyncStatuses returns sync rows for the selected local projects.
+func (s *Store) BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := s.QueryContext(ctx, federationSyncStatusSelect+` WHERE project_id = ANY($1::bigint[])`, projectIDs)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

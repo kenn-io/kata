@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,21 +18,11 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-type federationProjectsBody struct {
-	Projects []struct {
-		ID         int64                            `json:"id"`
-		Name       string                           `json:"name"`
-		Stats      *api.ProjectStatsOut             `json:"stats"`
-		Aliases    []db.ProjectAlias                `json:"aliases"`
-		Federation *api.ProjectFederationSummaryOut `json:"federation"`
-	} `json:"projects"`
-}
-
-func decodeFederationProjects(t *testing.T, raw []byte) federationProjectsBody {
+func decodeFederationProjects(t *testing.T, raw []byte) []api.ProjectOut {
 	t.Helper()
-	var parsed federationProjectsBody
-	require.NoError(t, json.Unmarshal(raw, &parsed), string(raw))
-	return parsed
+	var parsed api.ListProjectsResponse
+	require.NoError(t, json.Unmarshal(raw, &parsed.Body), string(raw))
+	return parsed.Body.Projects
 }
 
 func federationHTTPFixture(t *testing.T) (*httptest.Server, testDBHandle, map[string]db.Project) {
@@ -75,9 +66,9 @@ func TestListProjects_FederationSummaryForEveryProject(t *testing.T) {
 
 	body := getBody(t, ts, "/api/v1/projects?include=federation")
 	parsed := decodeFederationProjects(t, []byte(body))
-	require.Len(t, parsed.Projects, 4)
+	require.Len(t, parsed, 4)
 	byName := map[string]*api.ProjectFederationSummaryOut{}
-	for _, p := range parsed.Projects {
+	for _, p := range parsed {
 		require.NotNil(t, p.Federation, "%s must carry a summary, including standalone", p.Name)
 		byName[p.Name] = p.Federation
 	}
@@ -120,27 +111,31 @@ func TestListProjects_FederationComposesWithOtherIncludes(t *testing.T) {
 	ctx := t.Context()
 	_, err := h.db.AttachAlias(ctx, projects["alpha"].ID, "github.com/example/alpha", "git")
 	require.NoError(t, err)
-	archiveProject(t, &httptestServerHandle{ts: ts, db: h.db}, projects["delta"].ID, true)
+	archiveProject(t, &httptestServerHandle{ts: ts, db: h.db}, projects["gamma"].ID, true)
 
 	for _, include := range []string{"archived,federation", " ARCHIVED , Federation ", "federation,archived"} {
 		parsed := decodeFederationProjects(t, []byte(getBody(t, ts, "/api/v1/projects?include="+url.QueryEscape(include))))
-		require.Len(t, parsed.Projects, 4, include)
-		for _, p := range parsed.Projects {
+		require.Len(t, parsed, 4, include)
+		for _, p := range parsed {
 			require.NotNil(t, p.Federation, "%s under %q: archive is not detach", p.Name, include)
+			if p.Name == "gamma" {
+				assert.Equal(t, "leaf", p.Federation.Role)
+				require.NotNil(t, p.Federation.Upstream)
+			}
 		}
 	}
 	active := decodeFederationProjects(t, []byte(getBody(t, ts, "/api/v1/projects?include=federation")))
-	require.Len(t, active.Projects, 3, "archived rows need include=archived")
+	require.Len(t, active, 3, "archived rows need include=archived")
 
 	parsed := decodeFederationProjects(t, []byte(getBody(t, ts, "/api/v1/projects?include=stats,aliases,federation")))
-	require.Len(t, parsed.Projects, 3)
-	for _, p := range parsed.Projects {
+	require.Len(t, parsed, 3)
+	for _, p := range parsed {
 		require.NotNil(t, p.Federation)
 		require.NotNil(t, p.Stats)
 		require.NotNil(t, p.Aliases, "aliases keep their empty-array semantics")
 	}
-	assert.Len(t, parsed.Projects[0].Aliases, 1)
-	assert.Empty(t, parsed.Projects[1].Aliases)
+	assert.Len(t, parsed[0].Aliases, 1)
+	assert.Empty(t, parsed[1].Aliases)
 }
 
 func TestListProjects_FederationAuthorityAndScope(t *testing.T) {
@@ -165,11 +160,12 @@ func TestListProjects_FederationAuthorityAndScope(t *testing.T) {
 	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=federation", "nonmember", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	parsed := decodeFederationProjects(t, body)
-	require.Len(t, parsed.Projects, 1)
-	assert.Equal(t, f.public.ID, parsed.Projects[0].ID)
-	require.NotNil(t, parsed.Projects[0].Federation)
-	require.NotNil(t, parsed.Projects[0].Federation.Upstream)
-	assert.Equal(t, "withheld", parsed.Projects[0].Federation.Upstream.Catalog.Status)
+	require.Len(t, parsed, 1)
+	assert.Equal(t, f.public.ID, parsed[0].ID)
+	require.NotNil(t, parsed[0].Federation)
+	require.NotNil(t, parsed[0].Federation.Upstream)
+	assert.Equal(t, "withheld", parsed[0].Federation.Upstream.Catalog.Status)
+	assert.Equal(t, "00000000000000000000000091", parsed[0].Federation.Upstream.ProjectUID)
 	assert.NotContains(t, string(body), f.private.UID)
 	assert.NotContains(t, string(body), "00000000000000000000000092")
 
@@ -177,8 +173,8 @@ func TestListProjects_FederationAuthorityAndScope(t *testing.T) {
 	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=federation", "member", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	parsed = decodeFederationProjects(t, body)
-	require.Len(t, parsed.Projects, 2)
-	for _, p := range parsed.Projects {
+	require.Len(t, parsed, 2)
+	for _, p := range parsed {
 		assert.Equal(t, "withheld", p.Federation.Upstream.Catalog.Status)
 	}
 
@@ -186,8 +182,36 @@ func TestListProjects_FederationAuthorityAndScope(t *testing.T) {
 	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=federation", "admin", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	parsed = decodeFederationProjects(t, body)
-	require.Len(t, parsed.Projects, 2)
-	for _, p := range parsed.Projects {
+	require.Len(t, parsed, 2)
+	for _, p := range parsed {
 		assert.Equal(t, "unknown", p.Federation.Upstream.Catalog.Status)
+	}
+}
+
+type discoveryHost struct{ allowStatus bool }
+
+func (h discoveryHost) Authorize(_ context.Context, req daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+	op := req.Operation
+	if op.ID == "listProjects" || (h.allowStatus && op.ID == "getFederationStatus" && op.Path == "/api/v1/federation/status" && op.AllProjects) {
+		return daemon.HostAccessDecision{}, nil
+	}
+	return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+}
+
+func TestListProjects_FederationRequiresHostRead(t *testing.T) {
+	_, h, _ := federationHTTPFixture(t)
+	for _, allow := range []bool{false, true} {
+		server := daemon.NewServer(daemon.ServerConfig{DB: h.db, HostAccess: discoveryHost{allowStatus: allow}})
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		ctx := daemon.WithPrincipal(t.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"})
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/projects?include=federation", nil)
+		w := httptest.NewRecorder()
+		server.Handler().ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		rows := decodeFederationProjects(t, w.Body.Bytes())
+		require.Len(t, rows, 4)
+		for _, row := range rows {
+			assert.Equal(t, allow, row.Federation != nil, row.Name)
+		}
 	}
 }

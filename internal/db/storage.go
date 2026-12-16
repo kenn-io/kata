@@ -455,10 +455,10 @@ type Storage interface {
 	FederationBindingByProject(ctx context.Context, projectID int64) (FederationBinding, error)
 	RebindFederationBinding(ctx context.Context, p RebindFederationBindingParams) (FederationBinding, error)
 	FederationSyncStatusByProject(ctx context.Context, projectID int64) (FederationSyncStatus, error)
-	// BatchFederationSyncStatuses returns every stored sync-status row keyed by
-	// local project ID. Projects with no row are absent. Callers filter the map
-	// to the projects they are authorized to show.
-	BatchFederationSyncStatuses(ctx context.Context) (map[int64]FederationSyncStatus, error)
+	// BatchFederationBindings and BatchFederationSyncStatuses read only the
+	// selected local projects. Missing rows are absent from each result.
+	BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]FederationBinding, error)
+	BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]FederationSyncStatus, error)
 	RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncPullSuccess(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error
