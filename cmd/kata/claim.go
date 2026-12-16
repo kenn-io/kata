@@ -51,10 +51,10 @@ func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error)
 		return nil, nil
 	}
 	if ttl%time.Second != 0 {
-		return nil, fmt.Errorf("ttl must be a whole number of seconds")
+		return nil, externalCLIValidation("ttl must be a whole number of seconds")
 	}
 	if ttl < time.Minute || ttl > 24*time.Hour {
-		return nil, fmt.Errorf("ttl must be between 1m and 24h")
+		return nil, externalCLIValidation("ttl must be between 1m and 24h")
 	}
 	seconds := int64(ttl / time.Second)
 	return &seconds, nil

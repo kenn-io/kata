@@ -1365,7 +1365,7 @@ type ClaimNextReadyIssueRequest struct {
 // ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
 type ClaimNextReadyIssueRequestBody struct {
 	Actor         string   `json:"actor,omitempty"`
-	TTLSeconds    *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
+	TTLSeconds    int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
 	Labels        []string `json:"labels,omitempty"`
 	ExcludeLabels []string `json:"exclude_labels,omitempty"`
 }

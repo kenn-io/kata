@@ -342,7 +342,7 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 					}
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 					assert.Equal(t, int64(86400), body.TTL)
-					_, _ = w.Write([]byte(`{"changed":false,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
+					_, _ = w.Write([]byte(`{"changed":false,"held":true,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 					http.NotFound(w, r)

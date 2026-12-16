@@ -277,23 +277,18 @@ you filter by `--owner`. Only a [claim](cli.md#select-and-claim-in-one-step)
 with a timed assignment includes `assignment-expires-on`.
 
 ```text
-OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z title="Fix callback race"
+OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z changed=true held=true title="Fix callback race"
 ```
 
 Fields appear in the order shown. Kata omits absent `priority` and `owner`
-values. A keyed replay prints the issue only while
-it remains open in the same project and you still hold the original
-assignment. Renewals keep the key valid. If you lose the assignment, even
-if you later reclaim the issue, `--agent` prints this line without the daemon
-error code.
+values. Claims include `changed` and `held`. A keyed replay reports
+`changed=false` and the current issue. Work only when `held=true`.
+If the issue is no longer held, the result precedes a conflict error
+naming the issue and its status. An unavailable issue returns only a
+conflict error. See [replay outcomes](http-api.md#select-and-claim-a-ready-issue).
 
-```text
-ERR next conflict: the previously claimed issue is unavailable
-```
-
-Use `--json` to check whether `error.code` is `idempotency_unavailable`.
-
-An empty ready set is still a successful single record:
+An empty claim prints `OK next found=false changed=false held=false` and
+exits successfully. An empty preview prints the following record.
 
 ```text
 OK next found=false

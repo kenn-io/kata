@@ -500,6 +500,8 @@ components:
           maximum: 86400
           minimum: 60
           type: integer
+      required:
+        - ttl_seconds
       type: object
     ClaimNextReadyIssueResponseBody:
       additionalProperties: true
@@ -512,6 +514,8 @@ components:
           items:
             $ref: "#/components/schemas/Event"
           type: array
+        held:
+          type: boolean
         issue:
           additionalProperties: true
           properties:
@@ -644,6 +648,7 @@ components:
             - "null"
           x-omitempty: false
       required:
+        - held
         - issue
         - events
         - changed

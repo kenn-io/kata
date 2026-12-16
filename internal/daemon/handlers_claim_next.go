@@ -47,9 +47,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			Filter: db.ReadyIssuesFilter{Labels: in.Body.Labels, ExcludeLabels: in.Body.ExcludeLabels,
 				DefaultTimezone: cfg.defaultTimezone(), IssueScope: issueScopeFromContext(ctx)},
 		}
-		if in.Body.TTLSeconds != nil {
-			params.TTL = time.Duration(*in.Body.TTLSeconds) * time.Second
-		}
+		params.TTL = time.Duration(in.Body.TTLSeconds) * time.Second
 		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
 		if err != nil {
 			return nil, err

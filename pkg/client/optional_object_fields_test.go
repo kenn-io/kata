@@ -153,12 +153,12 @@ func TestIssueSyncConfigSupportsOpaqueProviderValues(t *testing.T) {
 
 func TestClaimNextReadyIssuePreservesIssueOutAndRequiredNull(t *testing.T) {
 	var result generated.ClaimNextReadyIssueResponseBody
-	require.NoError(t, json.Unmarshal([]byte(`{"issue":null,"events":[],"changed":false}`), &result))
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":null,"events":[],"changed":false,"held":false}`), &result))
 	require.Nil(t, result.Issue)
 	require.NoError(t, result.Validate())
 	raw, err := json.Marshal(result)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"issue":null,"events":[],"changed":false}`, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
 
 	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"qualified_id":"example#abc4"}}`), &result))
 	require.IsType(t, &generated.IssueOut{}, result.Issue)

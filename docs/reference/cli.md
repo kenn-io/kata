@@ -1792,7 +1792,7 @@ kata ready --all
 kata next [--unowned] [--owner NAME]
 kata next [--label LABEL] [--no-label LABEL]
 kata next [--all] [--full]
-kata next --claim [--ttl D] [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
+kata next --claim --ttl D [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
 ```
 
 `kata ready` returns open issues with no open blocking predecessor. It also
@@ -1839,26 +1839,21 @@ live federation lease. It implies `--unowned` and accepts both label filters.
 You can pass `--unowned` explicitly. You cannot combine `--claim` with
 `--all`, `--owner`, or `--full`.
 
-Only `--claim` accepts `--ttl` and `--idempotency-key`. The assignment is
-permanent unless you pass a duration from `1m` through `24h` in whole seconds.
-The usual compact outputs apply. JSON includes the returned issue with its
-owner and any `assignment_expires_on`. In human mode `--quiet` suppresses output.
+`--claim` requires `--ttl` from `1m` through `24h` in whole seconds.
+Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
+`changed` and `held`. Agent mode includes both flags. In human mode
+`--quiet` suppresses output.
 
-Use a fresh, nonblank key for each job. After a lost reply, the only safe
-retry is the same key and options against the same project within seven days
-of the claim. Replay returns the issue only while it remains open in that
-project and you still hold the assignment. If the assignment expires or you
-lose the claim or access to the issue, replay fails with
-`idempotency_unavailable`.
+Use a fresh, nonblank key for each job. Retry a lost reply with the same
+project, key and options. There is no time limit. A retry returns the same
+issue in its current state with `changed=false` and never renews the lease.
+Work only when `held=true`. If the issue is returned with `held=false`,
+the command prints the result and exits with a conflict. An empty result
+stays empty and exits successfully even if new work arrives.
 
-The daemon also rejects replay if it later records a close, reopen, project
-move or ownership event (except a renewal) for the issue, or any author
-rewrite in the project. This includes older federated events that arrive
-after the claim. This conservative
-check leaves the claim untouched. Run `kata show <ref>` to check the current owner.
-Replay never renews the assignment or selects another issue while the
-receipt exists. A hard purge frees the key early.
-An empty queue records nothing, so a later retry can take work.
+Purge, deletion, a move out of the project or loss of access leaves the key
+reserved and returns `idempotency_unavailable`. Changing the request under
+the same key returns `idempotency_mismatch` for a visible issue.
 Without a key, repeating the command can claim another issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions

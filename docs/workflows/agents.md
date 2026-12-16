@@ -1017,20 +1017,14 @@ unowned ready issue in a single transaction. Give each run its own key.
 kata next --claim --ttl 30m --idempotency-key run-123 --agent
 ```
 
-If the reply is lost, retry with the same key and options within seven days.
-A retry returns the same issue only while it is open in the same project
-and you still hold the original assignment. You can renew it, but reclaiming
-the issue after a release, expiry or reassignment starts a new assignment.
-Stop the run if `--agent` prints the following error. The retry did not claim
-another issue.
+If the reply is lost, retry with the same key and options. The result
+stays tied to the original selection, even after purge. An empty queue
+stays empty for that key. Use a new key for the next poll.
 
-```text
-ERR next conflict: the previously claimed issue is unavailable
-```
-
-For scripts that need the daemon code, use `--json` and check `error.code`
-for `idempotency_unavailable`. A hard purge frees the key, and an empty
-queue leaves it unused. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
+Start work only when the command succeeds and reports `held=true`.
+A replay reports `changed=false`. If the lease has ended, Kata prints the
+current issue and exits with a conflict. An unavailable issue returns
+`idempotency_unavailable`. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
 
 On a writable spoke, or when you want to inspect the candidate first, use
 two commands. Substitute the reference from the preview for `abc4` and

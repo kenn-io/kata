@@ -10,5 +10,5 @@ export interface ClaimNextReadyIssueRequestBody {
    * @minimum 60
    * @maximum 86400
    */
-  ttl_seconds?: number
+  ttl_seconds: number
 }

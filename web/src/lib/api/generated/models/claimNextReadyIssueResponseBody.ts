@@ -8,6 +8,7 @@ export interface ClaimNextReadyIssueResponseBody {
   changed: boolean
   event?: Event
   events: Event[]
+  held: boolean
   /** @nullable */
   issue: ClaimNextReadyIssueResponseBodyIssue
   [key: string]: unknown

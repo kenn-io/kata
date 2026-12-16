@@ -702,7 +702,7 @@ type ClaimNextReadyIssueRequestBody struct {
 	Actor         *string  `json:"actor,omitempty"`
 	ExcludeLabels []string `json:"exclude_labels,omitempty"`
 	Labels        []string `json:"labels,omitempty"`
-	TTLSeconds    *int64   `json:"ttl_seconds,omitempty" validate:"omitempty,gte=60,lte=86400"`
+	TTLSeconds    int64    `json:"ttl_seconds" validate:"gte=60,lte=86400"`
 }
 
 func (c ClaimNextReadyIssueRequestBody) Validate() error {
@@ -713,6 +713,7 @@ type ClaimNextReadyIssueResponseBody struct {
 	Changed bool      `json:"changed"`
 	Event   *Event    `json:"event,omitempty"`
 	Events  []Event   `json:"events" validate:"required"`
+	Held    bool      `json:"held"`
 	Issue   *IssueOut `json:"issue"`
 }
 

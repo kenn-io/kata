@@ -866,8 +866,8 @@ the full queue and selecting on the client. This fallback applies only to reads.
 
 `POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.133.0`,
 `claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
-arrays, and optional integer `ttl_seconds` (60 through 86400, permanent if
-omitted). A hub or unfederated daemon selects the first eligible issue in
+arrays, and required integer `ttl_seconds` (60 through 86400). Missing or
+invalid durations return `400 validation`. A hub or unfederated daemon selects the first eligible issue in
 priority order within the caller's scope and assigns it in one transaction.
 It skips live assignments and other holders' live federation leases.
 Invalid labels in either filter return `400 validation` before selection.
@@ -878,28 +878,23 @@ The project audit event `project.next_claim_resolved` records each new key.
 It stays out of public event polls, streams, hook delivery and relay queues.
 Direct federation pulls include it, so use opaque keys without secrets.
 
-A new assignment returns `changed: true`, the `issue`, ordered `events`, and the
-final assignment `event`. An empty queue returns HTTP 200 with `issue: null`,
-`changed: false` and `events: []`. It records no key.
+A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
+`events`, and the final assignment `event`. An empty queue returns HTTP 200
+with `issue: null`, `changed: false`, `held: false` and `events: []`.
 
-Send `Idempotency-Key` to retry a lost reply safely. For seven days after a
-successful claim, the same project, key, effective actor and holder, TTL and
-normalized label sets return the issue with `changed: false` and no new events
-only if it remains open in the requested project, accessible to the caller
-and assigned to the original actor with no expiry or a future expiry.
-Otherwise replay returns `409 idempotency_unavailable`.
+Send a fresh `Idempotency-Key` per selection. Retry with the same project,
+key, effective actor, holder and holder instance, duration and normalized
+label sets. Keys have no time limit. Replay never selects another issue or
+renews an assignment. A successful replay returns HTTP 200 with
+`changed: false`, `events: []` and no `event`.
 
-The replay check is conservative. Closing, reopening or moving the issue
-makes the key unavailable even if the same actor still owns it. So does any
-ownership event except a renewal, or any author rewrite in the project.
-This includes older federated events that the daemon records after the claim.
-The check leaves the claim untouched. Use `kata show <ref>` to check the
-current assignment.
-
-Replay never renews the assignment or selects another issue. A different
-request under the same key for a live claim returns `409 idempotency_mismatch`.
-A hard purge removes the receipt. After purge or seven days, the key can
-claim a different issue.
+| Original outcome or current state | Replay |
+| --- | --- |
+| Empty queue, even if work has arrived | `issue: null`, `held: false` |
+| Issue open with a live timed assignment to the original actor | Current issue, `held: true` |
+| Issue closed, released, expired or no longer leased to that actor | Current issue, `held: false` |
+| Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
+| Different request under a used key | `409 idempotency_mismatch` after checking issue visibility |
 
 ## Temporary assignments
 

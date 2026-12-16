@@ -65,7 +65,7 @@ func TestClaimNextReadyValidation(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
 	for _, body := range []map[string]any{
-		{"actor": "  "}, {"actor": "alice", "ttl_seconds": 59}, {"actor": "alice", "ttl_seconds": 86401},
+		{"actor": "  ", "ttl_seconds": 300}, {"actor": "alice", "ttl_seconds": 59}, {"actor": "alice", "ttl_seconds": 86401},
 	} {
 		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", body, nil)
 		require.Equal(t, 400, resp.StatusCode, string(raw))
@@ -81,7 +81,7 @@ func TestClaimNextReadyInvalidLabels(t *testing.T) {
 	require.NoError(t, err)
 	for _, field := range []string{"labels", "exclude_labels"} {
 		t.Run(field, func(t *testing.T) {
-			body := map[string]any{"actor": "alice", field: []string{"blocked "}}
+			body := map[string]any{"actor": "alice", "ttl_seconds": 300, field: []string{"blocked "}}
 			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", body, nil)
 			assertAPIError(t, resp.StatusCode, raw, 400, "validation")
 		})
@@ -263,7 +263,7 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	newScopedTokens(t, env, project, root)
 	path := projectPath(project.ID) + "/ready/actions/claim"
 	headers := map[string]string{"Authorization": "Bearer worker-token", "Idempotency-Key": "run"}
-	body := map[string]string{"actor": "spoof"}
+	body := map[string]any{"actor": "spoof", "ttl_seconds": 300}
 	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "idempotency_key")
@@ -314,7 +314,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	binding.PushEnabled = false
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	delete(body, "ttl_seconds")
+
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	assertAPIError(t, resp.StatusCode, raw, 409, "federated_read_only")
 	current, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
@@ -338,7 +338,7 @@ func TestClaimNextReadyConcurrent(t *testing.T) {
 			var results [5]*httptest.ResponseRecorder
 			ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, ts.Listener.Addr())
 			for i := range results {
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(`{"actor":"alice"}`))
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(`{"actor":"alice","ttl_seconds":300}`))
 				req.RemoteAddr = "127.0.0.1:1234"
 				req.Header.Set("Content-Type", "application/json")
 				if key != "" {
@@ -404,7 +404,7 @@ func TestClaimNextReadyPublishesBeforeHydration(t *testing.T) {
 	_, err := env.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "previous", Now: time.Now().Add(-time.Hour), TTL: time.Minute})
 	require.NoError(t, err)
 	for range 2 {
-		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]string{"actor": "alice"}, map[string]string{"Idempotency-Key": "retry"})
+		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]any{"actor": "alice", "ttl_seconds": 300}, map[string]string{"Idempotency-Key": "retry"})
 		assertAPIError(t, resp.StatusCode, raw, 500, "internal")
 	}
 	events := sink.snapshot()
@@ -425,4 +425,12 @@ func TestClaimNextReceiptHiddenFromStream(t *testing.T) {
 	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
 	require.True(t, ok)
 	require.Equal(t, "issue.created", frame.event)
+}
+
+func TestClaimNextReadyRequiresTTL(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]string{"actor": "worker"}, nil)
+	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+	require.Contains(t, string(raw), "ttl_seconds")
 }
