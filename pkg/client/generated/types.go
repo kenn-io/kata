@@ -4973,10 +4973,13 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
-	Name     *string `json:"name,omitempty"`
-	Reassign *bool   `json:"reassign,omitempty"`
-	Replace  *bool   `json:"replace,omitempty"`
+	// Name project name; when start_path is empty it may be omitted only if alias metadata is supplied
+	Name *string `json:"name,omitempty"`
+
+	// NameCandidates client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+	NameCandidates []string `json:"name_candidates,omitempty"`
+	Reassign       *bool    `json:"reassign,omitempty"`
+	Replace        *bool    `json:"replace,omitempty"`
 
 	// StartPath absolute path on the daemon's filesystem; omit for path-free init
 	StartPath *string `json:"start_path,omitempty"`
@@ -7096,9 +7099,11 @@ func (p ProjectEmbeddingProducer) Validate() error {
 }
 
 type ProjectFederationBody struct {
-	BaselineThroughEventID int64 `json:"baseline_through_event_id"`
+	// APISchemaVersion HTTP API version of the responding daemon. Older daemons omit it.
+	APISchemaVersion       *string `json:"api_schema_version,omitempty"`
+	BaselineThroughEventID int64   `json:"baseline_through_event_id"`
 
-	// ClaimNextReady Accepts timed claim-next requests with claim and pull authority.
+	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.135.0 or newer and claim, pull and push authority.
 	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.

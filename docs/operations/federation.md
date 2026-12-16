@@ -2548,7 +2548,7 @@ spoke instead of retrying forever.
 
 ## Claim the next ready issue
 
-A hub or unfederated daemon needs API `0.133.0` or newer to select and claim
+A hub or unfederated daemon needs API `0.134.0` or newer to select and claim
 locally. A writable spoke
 forwards the request to its hub. Pass both `--ttl` and `--idempotency-key`
 on the spoke and give each selection a unique key. Pull-only spokes return
@@ -2565,8 +2565,8 @@ the issue to its bound actor. Only visible blockers count. Unsent changes
 on other spokes cannot affect the decision. The spoke syncs again to
 return the issue from its own database.
 
-Forwarding requires API `0.134.0` or newer on the spoke and hub. A spoke on
-API `0.133.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
+Forwarding requires API `0.135.0` or newer on the spoke and hub. A spoke on
+API `0.134.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
 `pull` and `push`. Spokes reject subtree credentials before forwarding.
 Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
 There is no local fallback or offline queue. If you see that error and

@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kit/agenthook"
 )
@@ -249,7 +250,11 @@ func TestInitAgentHooksOpenCodePinsPreflightSelection(t *testing.T) {
 	executable, marker := installOpenCodeVersionFixture(t, "printf '1.0.154\\n'")
 	dir := t.TempDir()
 	var request map[string]any
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + daemon.APISchemaVersion + `"}`))
+			return
+		}
 		if r.URL.Path != "/api/v1/projects" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
@@ -268,8 +273,8 @@ func TestInitAgentHooksOpenCodePinsPreflightSelection(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"project":{"name":"example-project"},"created":true}`))
 	}))
-	t.Cleanup(daemon.Close)
-	err := executeInitSetup(t, daemon.URL, "--agent-hooks=opencode", "--workspace", dir, "--project", "example-project", "--as", "example-actor")
+	t.Cleanup(server.Close)
+	err := executeInitSetup(t, server.URL, "--agent-hooks=opencode", "--workspace", dir, "--project", "example-project", "--as", "example-actor")
 	require.NoError(t, err)
 	require.Equal(t, "example-project", request["name"])
 	require.NotContains(t, request, "start_path")

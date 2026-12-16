@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -403,5 +404,26 @@ func TestValidateAliasInfo(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.hint)
 		})
+	}
+}
+
+func TestLocalNameCandidates(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "t", "work", "api")
+	assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates(root))
+	filesystemRoot := filepath.VolumeName(root) + string(filepath.Separator)
+	assert.Equal(t, []string{filepath.Base(filepath.Clean(filesystemRoot))}, config.LocalNameCandidates(filesystemRoot))
+
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
+		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
+	}
+
+	controlRoot := filepath.Join(string(filepath.Separator), "work\nspace", "api")
+	candidates := config.LocalNameCandidates(controlRoot)
+	require.GreaterOrEqual(t, len(candidates), 2)
+	assert.Equal(t, "api", candidates[0])
+	assert.Equal(t, "work-space-api", candidates[1])
+	for _, candidate := range candidates {
+		assert.NoError(t, config.ValidateProjectName(candidate))
 	}
 }

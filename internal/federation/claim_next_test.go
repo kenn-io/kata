@@ -419,7 +419,7 @@ func TestForwardNextBlocker(t *testing.T) {
 }
 
 func TestForwardNextFailure(t *testing.T) {
-	for _, scenario := range []string{"old", "unsupported", "outage", "route", "lost", "pull", "grant", "credential", "blank-token"} {
+	for _, scenario := range []string{"old", "local-only", "unsupported", "outage", "route", "lost", "pull", "grant", "credential", "blank-token"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, _, _, issue := newRelayClaimChain(t)
 			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
@@ -438,6 +438,11 @@ func TestForwardNextFailure(t *testing.T) {
 			})
 			original := root.handler.Load()
 			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario == "local-only" && strings.HasSuffix(r.URL.Path, "/metadata") {
+					// A stale capability bit cannot opt a local-only hub into forwarding.
+					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q,"claim_next_ready":true,"api_schema_version":"0.134.0"}`, root.project.ID, root.project.UID)
+					return
+				}
 				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {
 					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, root.project.ID, root.project.UID)
 					return
@@ -477,7 +482,7 @@ func TestForwardNextFailure(t *testing.T) {
 			status, code := 503, "federation_offline"
 			body := `{"ttl_seconds":300,"actor":"spoof"}`
 			switch scenario {
-			case "old", "unsupported":
+			case "old", "local-only", "unsupported":
 				body = `{"ttl_seconds":300,"labels":["queue","bug"],"exclude_labels":["blocked","waiting"]}`
 				status, code = 409, "federated_claim_next_unsupported"
 			case "grant":
@@ -489,7 +494,7 @@ func TestForwardNextFailure(t *testing.T) {
 			var envelope api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &envelope))
 			require.Equal(t, code, envelope.Error.Code, string(raw))
-			if scenario == "old" || scenario == "unsupported" {
+			if code == "federated_claim_next_unsupported" {
 				require.Contains(t, envelope.Error.Hint, "kata next --unowned --project direct-project --label queue --label bug --no-label blocked --no-label waiting")
 				require.Contains(t, envelope.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration> --project direct-project")
 				require.Contains(t, envelope.Error.Hint, "the same duration")

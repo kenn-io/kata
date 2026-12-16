@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
+	"golang.org/x/mod/semver"
 )
 
 // The signature covers the body but not the Idempotency-Key header.
@@ -246,7 +247,7 @@ func verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationB
 	if err := client.assignmentRequest(ctx, endpoint, nil, "", "", &meta); err != nil {
 		return nextHubError(err, false)
 	}
-	if !meta.ClaimNextReady {
+	if !meta.ClaimNextReady || semver.Compare("v"+meta.APISchemaVersion, "v"+api.NextClaimForwardAPIVersion) < 0 {
 		return db.ErrFederatedSpokeUnsupported
 	}
 	if meta.ProjectID != b.HubProjectID || meta.ProjectUID != b.HubProjectUID || (relay == nil) != (meta.Relay == nil) {

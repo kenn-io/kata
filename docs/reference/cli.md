@@ -1866,12 +1866,12 @@ the same key returns `idempotency_mismatch` for a visible issue.
 Without `--idempotency-key`, retrying after a lost reply can claim a second issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions
-before `0.133.0` return `daemon_api_too_old` from the CLI. There is no
+before `0.134.0` return `daemon_api_too_old` from the CLI. There is no
 read-then-claim fallback.
 
 On a writable spoke, supply both `--ttl` and `--idempotency-key`. The
 [spoke and hub](../operations/federation.md#claim-the-next-ready-issue)
-need API `0.134.0` or newer. A spoke on API `0.133.0` or an older hub returns
+need API `0.135.0` or newer. A spoke on API `0.134.0` or an older hub returns
 `federated_claim_next_unsupported`. If the spoke cannot reach the hub
 before sending, it reports `federation_offline`. After `claim_pending`,
 retry the same command as the same user on the same spoke. The hub may

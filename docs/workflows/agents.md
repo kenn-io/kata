@@ -1023,7 +1023,7 @@ poll. See the [claim and retry rules](../reference/cli.md#select-and-claim-in-on
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
 keep both `--ttl` and `--idempotency-key`. The hub makes the selection.
-Both daemons need API `0.134.0` or newer. Check both versions if you see
+Both daemons need API `0.135.0` or newer. Check both versions if you see
 `federated_claim_next_unsupported`. If the spoke reports `federation_offline`,
 restore the connection. On `claim_pending`, retry the same command on the
 same spoke as the same user to recover the result.
