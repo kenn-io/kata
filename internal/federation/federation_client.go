@@ -322,11 +322,8 @@ func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64, i
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
-	if epoch > 0 {
-		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
-	}
-	response, callErr := apiClient.GetRelayResetWithResponse(ctx, options, relayInstalledSnapshotHeader(installed))
+	options := relayResetOptions(projectID, epoch, installed)
+	response, callErr := apiClient.GetRelayResetWithResponse(ctx, options)
 	var checkpoint db.RelayResetCheckpoint
 	if response == nil {
 		return checkpoint, callErr
@@ -335,13 +332,15 @@ func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64, i
 	return checkpoint, err
 }
 
-func relayInstalledSnapshotHeader(installed []string) runtime.RequestEditorFn {
-	return func(_ context.Context, req *http.Request) error {
-		if len(installed) > 0 && installed[0] != "" {
-			req.Header.Set("X-Kata-Installed-Snapshot", installed[0])
-		}
-		return nil
+func relayResetOptions(projectID, epoch int64, installed []string) *generated.GetRelayResetRequestOptions {
+	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
+	if epoch > 0 {
+		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
 	}
+	if len(installed) > 0 && installed[0] != "" {
+		options.Header = &generated.GetRelayResetHeaders{XKataInstalledSnapshot: &installed[0]}
+	}
+	return options
 }
 
 // OfferRelayDeliveries polls the existing enrolled connection. Offers retain
