@@ -124,7 +124,7 @@ func (s *ticktickPublishSession) Create(ctx context.Context, issue db.Issue, adm
 func (s *ticktickPublishSession) observation(task Task) (db.IssuePublicationRemote, error) {
 	var zero db.IssuePublicationRemote
 	if err := validateTaskIdentity(s.session.config, task); err != nil {
-		return zero, err
+		return zero, publicationTaskError(s.session.config, task, err)
 	}
 	obs, err := statusObservation(task, s.session.client.cfg.Now())
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *ticktickPublishSession) ReadCreated(ctx context.Context, identity db.Is
 	var zero db.IssuePublicationRemote
 	id := strings.TrimPrefix(identity.ExternalID, "task:")
 	if ValidateID(id) != nil {
-		return zero, fmt.Errorf("TickTick adoption requires a task ID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	if _, err := s.session.Project(ctx); err != nil {
 		return zero, err
@@ -154,3 +154,10 @@ func (s *ticktickPublishSession) ReadCreated(ctx context.Context, identity db.Is
 
 var _ issuesync.PublishAdapter = (*Adapter)(nil)
 var _ issuesync.PublishSession = (*ticktickPublishSession)(nil)
+
+func publicationTaskError(c Config, task Task, err error) error {
+	if ValidateID(task.ID) != nil || task.ProjectID != c.ProjectID {
+		return issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
+	}
+	return err
+}

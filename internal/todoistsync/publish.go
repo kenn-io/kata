@@ -101,7 +101,7 @@ func (s *todoistPublishSession) ReadCreated(ctx context.Context, identity db.Iss
 	var zero db.IssuePublicationRemote
 	id := strings.TrimPrefix(identity.ExternalID, "task:")
 	if ValidateID(id) != nil || strings.ContainsAny(id, "/:?#\\") {
-		return zero, fmt.Errorf("todoist adoption requires a task ID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	if _, err := s.session.Project(ctx, s.config); err != nil {
 		return zero, err
@@ -111,7 +111,7 @@ func (s *todoistPublishSession) ReadCreated(ctx context.Context, identity db.Iss
 		return zero, err
 	}
 	if row.ID != id || row.ProjectID != s.config.ProjectID || row.Deleted {
-		return zero, fmt.Errorf("todoist task is outside the selected project")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	return todoistPublicationObservation(row), nil
 }

@@ -1924,7 +1924,8 @@ GitHub takes the issue number. For Notion, Plane, Linear, Twenty, Todoist and
 TickTick use the same ID as [publish with `--adopt`](#publish-a-native-issue).
 Use `--source-key` to choose among several sources of one provider.
 
-Kata reads the selected task before linking. If the open or closed states
+Kata reads the selected task before every link, including a repeat: IDs can be
+aliases, so verification requires provider access. If the open or closed states
 differ, reconcile them first. Linking the same pair again leaves it in
 place. An active external root or a conflicting mapping prevents linking.
 The same issue can have a link under another source. Unlink removes only the
@@ -1936,6 +1937,9 @@ One-way sync reads upstream status. Two-way sync also sends local changes.
 Omitting the mode preserves it on re-enable. Use `--import-mode all` to resume
 imports. A linked task still keeps its local content on subsequent imports.
 After unlink, a later import can create an issue for that remote task.
+For one-way bindings that import content, linked status updates follow the same
+`--since` cutoff and arrive only when the upstream update passes it. Use
+`--status-sync two-way` or `--import-mode linked` to poll independently of the cutoff.
 
 ### Publish a native issue
 
@@ -2230,7 +2234,8 @@ keeps your saved choice, and an explicit true restores prefixing. Presentation
 refreshes keep local title edits and local labels, retain upstream labels, and
 deduplicate matching normalized `github` labels. `--since` imports only issues
 updated after a UTC date or an RFC 3339 time with whole seconds; omitting it on
-re-enable keeps the saved cutoff, and `--since=` clears it. See
+re-enable keeps the saved cutoff, and `--since=` clears it. One-way status links
+are also subject to this cutoff; see [status-only links](#link-an-existing-task-for-status-only). See
 [Limit imported history](../operations/github-sync.md#limit-imported-history).
 
 GitHub sync runs in the daemon. The daemon resolves credentials from a matching

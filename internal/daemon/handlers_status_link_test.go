@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -14,7 +15,8 @@ import (
 
 type linkSession struct {
 	sourcePublishFake
-	status string
+	status  string
+	readErr error
 }
 
 func (f *linkSession) OpenPublish(_ context.Context, b db.IssueSyncBinding) (issuesync.PublishSession, error) {
@@ -22,6 +24,9 @@ func (f *linkSession) OpenPublish(_ context.Context, b db.IssueSyncBinding) (iss
 	return f, nil
 }
 func (f *linkSession) ReadCreated(_ context.Context, identity db.IssuePublicationRemote) (db.IssuePublicationRemote, error) {
+	if f.readErr != nil {
+		return db.IssuePublicationRemote{}, f.readErr
+	}
 	return db.IssuePublicationRemote{ExternalID: "remote:" + identity.ExternalID, Status: f.status, RawStatus: &f.status, Version: time.Now().UTC()}, nil
 }
 
@@ -71,5 +76,34 @@ func TestStatusLinkOnlyEnable(t *testing.T) {
 		} else {
 			require.Equal(t, true, out.Binding.Config["link_only"])
 		}
+	}
+}
+
+func TestIssueStatusLinkRemoteErrors(t *testing.T) {
+	f := &linkSession{status: "open"}
+	h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{publishAdapter: f})
+	_, b := enableTwoGitHubSources(t, h)
+	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Local", Author: "worker"})
+	require.NoError(t, err)
+	endpoint := issueSyncSourceEndpoint(h.project.ID, "issues/"+i.ShortID+"/link", url.Values{"source_key": {b.SourceKey}})
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"validation", issuesync.NewPublicationValidationError(issuesync.PublicationGitHubAdoptionInvalid), 400, "publication_github_adoption_invalid"},
+		{"publish validation", &issuesync.PublishError{Code: "publication_github_adoption_invalid"}, 400, "publication_github_adoption_invalid"},
+		{"not found", &issuesync.StatusError{HTTPStatus: 404, Message: "secret provider body"}, 404, "issue_sync_remote_not_found"},
+		{"gone", &issuesync.StatusError{HTTPStatus: 410, Message: "secret provider body"}, 404, "issue_sync_remote_not_found"},
+		{"outage", errors.New("secret provider body"), 502, "issue_sync_remote_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.readErr = tc.err
+			resp, raw := postJSON(t, h.server, endpoint, map[string]any{"actor": "worker", "remote_id": "42"})
+			require.Equal(t, tc.status, resp.StatusCode, string(raw))
+			require.Contains(t, string(raw), tc.code)
+			require.NotContains(t, string(raw), "secret provider body")
+		})
 	}
 }

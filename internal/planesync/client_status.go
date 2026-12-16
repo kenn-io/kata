@@ -74,7 +74,7 @@ func (s *clientSession) readStatusCached(ctx context.Context, c Config, id strin
 	returnedID, idErr := CanonicalID(item.ID)
 	project, projectErr := CanonicalID(item.Project)
 	if idErr != nil || projectErr != nil || returnedID != canonical || project != c.ProjectID || item.ArchivedAt != nil || item.DeletedAt != nil {
-		return zero, schema, blockedStatus("Plane status work item is unavailable or outside the selected project")
+		return zero, schema, &issuesync.StatusError{Message: "Plane status work item is unavailable or outside the selected project", Blocked: true, Cause: issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)}
 	}
 	if item.State == nil || !validSourceTime(item.UpdatedAt) {
 		return zero, schema, blockedStatus("incomplete Plane status response")

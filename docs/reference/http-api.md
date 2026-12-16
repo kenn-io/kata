@@ -1611,7 +1611,11 @@ Use `POST /api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/link`
 with `{"remote_id":"42","actor":"worker"}` to verify and link an existing task.
 Post `{"actor":"worker"}` to the same path ending in `/unlink` to remove the
 link. Both accept `source_key` and return a `mapping` object. A status mismatch
-or mapping conflict returns `409 issue_sync_link_conflict`. See
+or mapping conflict returns `409 issue_sync_link_conflict`. Invalid IDs or tasks
+outside the source return 400, a provider 404 or 410 returns
+`404 issue_sync_remote_not_found`, and provider access or service failures return
+`502 issue_sync_remote_unavailable`. Each link request, including a repeat,
+requires provider access because IDs can be aliases. See
 [status-only links](cli.md#link-an-existing-task-for-status-only) for providers
 and content ownership.
 

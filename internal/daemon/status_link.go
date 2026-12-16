@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/issuesync"
 )
 
 func registerIssueStatusLinks(humaAPI huma.API, cfg ServerConfig) {
@@ -66,7 +67,7 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 		}
 		remote, err := session.ReadCreated(ctx, db.IssuePublicationRemote{ExternalID: remoteID})
 		if err != nil {
-			return nil, api.NewError(http.StatusBadGateway, "issue_sync_remote_unavailable", "cannot verify task in the selected source", "Check the remote ID and provider access.", nil)
+			return nil, issueStatusLinkRemoteError(err, provider)
 		}
 		in.Remote = &remote
 	}
@@ -83,4 +84,19 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 		out.Status = in.Remote.Status
 	}
 	return &api.LinkIssueStatusResponse{Body: api.LinkIssueStatusResponseBody{Mapping: out}}, nil
+}
+
+func issueStatusLinkRemoteError(err error, provider string) error {
+	if validation := issuesync.PublicationValidationError(err, provider); validation != nil {
+		return publicationValidationResponse(validation)
+	}
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && !status.AuthFailure && !status.RateLimited && (status.HTTPStatus == http.StatusNotFound || status.HTTPStatus == http.StatusGone) {
+		return api.NewError(http.StatusNotFound, "issue_sync_remote_not_found", "task not found in the selected source", "Check the remote ID and selected source.", nil)
+	}
+	return api.NewError(http.StatusBadGateway, "issue_sync_remote_unavailable", "cannot verify task in the selected source", "Check the remote ID and provider access.", nil)
+}
+
+func publicationValidationResponse(validation *issuesync.PublishError) error {
+	message, hint, _ := validation.ValidationDetails()
+	return api.NewError(http.StatusBadRequest, validation.Code, message, hint, nil)
 }
