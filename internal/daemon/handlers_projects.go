@@ -1323,7 +1323,7 @@ func initByName(
 		// Preflight before any project mutation, mirroring path-based
 		// init: avoids creating an orphan project row when the alias
 		// would conflict.
-		if err := preflightAliasConflict(ctx, store, *aliasInfo, name, req.Body.Reassign); err != nil {
+		if err := preflightInitByName(ctx, store, req, *aliasInfo, name); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
 	}
@@ -1353,6 +1353,36 @@ func initByName(
 		body.Alias = alias
 	}
 	return body, mutation, created, nil
+}
+
+// preflightInitByName runs the alias preflight for path-free init. A local
+// alias supplied with a name but without explicit_name comes from a client
+// that sends its inferred folder name as name, so it cannot join a project
+// another path already holds; sharing then needs a current client.
+func preflightInitByName(ctx context.Context, store db.Storage, req *api.InitProjectRequest, info config.AliasInfo, name string) error {
+	if info.Kind == "local" && !req.Body.ExplicitName && strings.TrimSpace(req.Body.Name) != "" {
+		_, err := store.AliasByIdentity(ctx, info.Identity)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return internalAPIError(err)
+		}
+		if err != nil {
+			holder, err := store.ProjectByName(ctx, name)
+			if err == nil {
+				aliases, err := store.ProjectAliases(ctx, holder.ID)
+				if err != nil {
+					return internalAPIError(err)
+				}
+				if len(aliases) > 0 {
+					return api.NewError(http.StatusConflict, "project_binding_conflict",
+						"project "+name+" already holds another repository, and this client can't say whether sharing it is intended",
+						"upgrade kata, then run kata init --project "+name+" to share it, or choose another name", nil)
+				}
+			} else if !errors.Is(err, db.ErrNotFound) {
+				return internalAPIError(err)
+			}
+		}
+	}
+	return preflightAliasConflict(ctx, store, info, name, req.Body.Reassign)
 }
 
 // readWorkspaceConfig reads .kata.toml only when a workspace root was actually

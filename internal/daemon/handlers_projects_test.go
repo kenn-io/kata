@@ -1998,6 +1998,13 @@ func TestInit_OldClientLocalNameCollision(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestInit_ExplicitLocalNameSharesProject(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	firstID, _ := initForProject(t, ts, map[string]any{"name": "api", "explicit_name": true, "alias": map[string]any{"identity": "local:///work/api", "kind": "local"}})
+	sharedID, _ := initForProject(t, ts, map[string]any{"name": "api", "explicit_name": true, "alias": map[string]any{"identity": "local:///personal/api", "kind": "local"}})
+	assert.Equal(t, firstID, sharedID)
+}
+
 func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
 	ts, h := startDefaultTestServer(t)
 	root := t.TempDir()

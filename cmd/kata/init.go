@@ -452,7 +452,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 			reqBody["name_candidates"] = config.LocalNameCandidates(strings.TrimPrefix(in.Alias.Identity, "local://"))
 		}
 	} else {
-		reqBody["name"] = in.Choice.Name
+		reqBody["name"], reqBody["explicit_name"] = in.Choice.Name, true
 	}
 	if opts.Actor != "" {
 		reqBody["actor"] = opts.Actor

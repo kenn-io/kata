@@ -393,6 +393,7 @@ type InitProjectRequest struct {
 		Name           string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if alias metadata is supplied"`
 		Replace        bool        `json:"replace,omitempty,omitzero"`
 		Reassign       bool        `json:"reassign,omitempty,omitzero"`
+		ExplicitName   bool        `json:"explicit_name,omitempty,omitzero" doc:"set when name was chosen by the user, not inferred; a local alias with an inferred name cannot join a project another repository holds"`
 		Alias          *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
 		NameCandidates []string    `json:"name_candidates,omitempty" doc:"client-derived project names for a local alias, shortest first; path-free init without name takes the first available one"`
 		Actor          string      `json:"actor,omitempty"`

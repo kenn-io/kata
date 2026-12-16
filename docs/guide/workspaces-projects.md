@@ -24,6 +24,7 @@ such as `work-co-api` instead of `api`.
 A repository without a remote takes its folder name, or a longer name with parent folders, such as `personal-api`, when another repository holds it.
 A repository without a remote is identified by its absolute path, so identical paths from different machines on one daemon share a project.
 This requires daemon API 0.133.0 or newer; an older daemon prompts you to upgrade.
+An older `kata` client can't say whether a name it sends was typed or inferred, so the daemon refuses to attach a new remote-less repository to a project another repository already holds; upgrade the client, then pass `--project` to share on purpose.
 
 To choose the name yourself, pass `--project`:
 
