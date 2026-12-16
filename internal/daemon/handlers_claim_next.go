@@ -111,7 +111,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			cfg.Publish().EventsByProject(result.Events)
 		}
 		if principal.Enrollment {
-			return enrollmentNextResponse(ctx, cfg.DB, in.ProjectID, result)
+			return enrollmentNextResponse(in.ProjectID, result)
 		}
 		return localNextResponse(ctx, cfg, result)
 	}
@@ -168,7 +168,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 				}
 				return db.ClaimResult{}, claimNextUnsupported()
 			}
-			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint)
+			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint, namespace != "")
 		}
 	}
 	var result db.ClaimResult
@@ -203,7 +203,7 @@ func nextClaimHeld(issue db.Issue, projectID int64, actor string) bool {
 		(issue.AssignmentExpiresOn == nil || issue.AssignmentExpiresOn.After(time.Now()))
 }
 
-func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.IdempotencyMatch, fingerprint string) (db.ClaimResult, error) {
+func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.IdempotencyMatch, fingerprint string, forwarded bool) (db.ClaimResult, error) {
 	current, err := store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) {
 		return db.ClaimResult{}, claimNextUnavailable()
@@ -231,7 +231,15 @@ func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, mat
 		}
 		return db.ClaimResult{}, err
 	}
-	// The same actor may have acquired a new assignment since this receipt.
+	// Resolve the spoke's pull position before checking continuity. A reclaim
+	// during that read must invalidate the original receipt, even for the same actor.
+	position := match.Event
+	if forwarded {
+		position, err = nextReplayPosition(ctx, store, projectID, current.UID, position)
+		if err != nil {
+			return db.ClaimResult{}, internalAPIError(err)
+		}
+	}
 	changed, err := store.AssignmentChangedAfter(ctx, current.UID, match.Event.Actor, match.Event.ID)
 	if err != nil {
 		return db.ClaimResult{}, internalAPIError(err)
@@ -242,7 +250,7 @@ func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, mat
 	if match.Fingerprint != fingerprint {
 		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current, Event: &match.Event}, nil
+	return db.ClaimResult{Issue: current, Event: &position}, nil
 }
 
 func claimNextFingerprint(p db.ClaimNextReadyParams, namespace string) string {
@@ -276,7 +284,26 @@ func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {
 	return nil
 }
 
-func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
+func nextReplayPosition(ctx context.Context, store db.Storage, projectID int64, issueUID string, position db.Event) (db.Event, error) {
+	const pageSize = 100
+	for {
+		page, err := store.EventsAfter(ctx, db.EventsAfterParams{
+			ProjectID: projectID, IssueUID: issueUID, AfterID: position.ID,
+			Types: []string{"issue.assignment_renewed"}, Limit: pageSize,
+		})
+		if err != nil {
+			return db.Event{}, err
+		}
+		if len(page) > 0 {
+			position = page[len(page)-1]
+		}
+		if len(page) < pageSize {
+			return position, nil
+		}
+	}
+}
+
+func enrollmentNextResponse(projectID int64, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
 	out := &api.ClaimNextReadyIssueResponse{}
 	out.Body.Events = []db.Event{}
 	out.Body.Changed = result.Changed
@@ -287,24 +314,6 @@ func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int
 	if issue.ProjectID != projectID || result.Event == nil {
 		return nil, claimNextUnavailable()
 	}
-	position := *result.Event
-	// A receipt predates any later renewals or reassignment. Advance to the
-	// newest assignment in ingestion order, the order used by normal pull.
-	if !result.Changed {
-		const pageSize = 100
-		for {
-			page, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: projectID, IssueUID: issue.UID, AfterID: position.ID, Types: assignmentReplayEventTypes, Limit: pageSize})
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-			if len(page) > 0 {
-				position = page[len(page)-1]
-			}
-			if len(page) < pageSize {
-				break
-			}
-		}
-	}
-	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: position.UID}
+	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: result.Event.UID}
 	return out, nil
 }

@@ -337,6 +337,36 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	require.Nil(t, current.Owner)
 }
 
+type reclaimDuringNextReplay struct{ db.Storage }
+
+func (s reclaimDuringNextReplay) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
+	if p.IssueUID != "" && p.AfterID > 0 {
+		issue, err := s.IssueByUID(ctx, p.IssueUID, db.IncludeDeletedNo)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.ClaimOwner(ctx, db.ClaimOwnerParams{
+			IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: *issue.AssignmentExpiresOn,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return s.Storage.EventsAfter(ctx, p)
+}
+
+func TestClaimNextReadyReclaimedWhileResolvingPullPosition(t *testing.T) {
+	hub, _, project, _, _, token := createClaimForwardingPair(t, "claim,pull,push", func(cfg *daemon.ServerConfig) {
+		cfg.DB = reclaimDuringNextReplay{cfg.DB}
+	})
+	path := projectPath(project.ID) + "/ready/actions/claim"
+	headers := map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "retry"}
+	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
+	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, headers)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "idempotency_unavailable")
+}
+
 func TestClaimNextReadyConcurrent(t *testing.T) {
 	for _, key := range []string{"", "shared"} {
 		t.Run("key="+key, func(t *testing.T) {

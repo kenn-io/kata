@@ -158,21 +158,34 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 			if ev.IssueUID == nil || *ev.IssueUID != a.IssueUID || !enrollmentAssignmentEventTypes[ev.Type] {
 				return nil, nextPending()
 			}
-			break
+			return materializeNextResponse(ctx, cfg, p, a, ev.ID, reply.Changed)
 		}
 		if relay != nil || b.PullCursorEventID <= cursor {
 			return nil, nextPending()
 		}
 	}
-	return materializeNextResponse(ctx, cfg, p, a, reply.Changed)
 }
 
-func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, a *api.ClaimNextAssignment, changed bool) (*api.ClaimNextReadyIssueResponse, error) {
+func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, a *api.ClaimNextAssignment, positionID int64, changed bool) (*api.ClaimNextReadyIssueResponse, error) {
 	local, err := cfg.DB.IssueByUID(ctx, a.IssueUID, db.IncludeDeletedNo)
-	if err == nil && !changed && a.Owner != nil && !nextClaimHeld(local, p.ID, *a.Owner) {
-		return nil, claimNextUnavailable()
+	if err != nil {
+		return nil, nextPending()
 	}
-	if err != nil || local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
+	if !changed && a.Owner != nil {
+		if !nextClaimHeld(local, p.ID, *a.Owner) {
+			return nil, claimNextUnavailable()
+		}
+		// Pull may already include a later claim by the same actor. Use the
+		// local ID of the hub's confirmed assignment or renewal as the boundary.
+		replaced, err := cfg.DB.AssignmentChangedAfter(ctx, local.UID, *a.Owner, positionID)
+		if err != nil {
+			return nil, nextPending()
+		}
+		if replaced {
+			return nil, claimNextUnavailable()
+		}
+	}
+	if local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
 		return nil, nextPending()
 	}
 	if !reflect.DeepEqual(local.Owner, a.Owner) || !equalNextExpiry(local.AssignmentExpiresOn, a.AssignmentExpiresOn) {

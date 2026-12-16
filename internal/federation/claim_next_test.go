@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -104,6 +105,78 @@ func TestForwardNextLostClaim(t *testing.T) {
 	current, err := root.store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Nil(t, current.Owner)
+}
+
+func TestForwardNextReclaimedByAnotherSpoke(t *testing.T) {
+	for _, loss := range []string{"release", "expiry"} {
+		t.Run(loss, func(t *testing.T) {
+			root, _, _, issue := newRelayClaimChain(t)
+			first := directNextSpoke(t, root, nil)
+			second := directNextSpoke(t, root, nil)
+			require.Equal(t, first.credential.Actor, second.credential.Actor)
+			require.Equal(t, issue.UID, nextHit(t, first, true))
+			ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+			if loss == "release" {
+				_, _, _, err := root.store.UpdateOwner(ctx, issue.ID, nil, root.account)
+				require.NoError(t, err)
+			} else {
+				current, err := root.store.IssueByID(ctx, issue.ID)
+				require.NoError(t, err)
+				require.NotNil(t, current.AssignmentExpiresOn)
+				events, err := root.store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{
+					ProjectID: root.project.ID, Now: *current.AssignmentExpiresOn,
+				})
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				require.Equal(t, "issue.assignment_expired", events[0].Type)
+			}
+			require.Equal(t, issue.UID, nextHit(t, second, true))
+			raw := requestNext(t, first, "shared", http.StatusConflict)
+			var envelope api.ErrorEnvelope
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			require.Equal(t, "idempotency_unavailable", envelope.Error.Code)
+			require.Equal(t, issue.UID, nextHit(t, second, false))
+		})
+	}
+}
+
+func TestForwardNextRenewal(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	renewed, err := root.store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	local, err := n.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, renewed.Issue.AssignmentExpiresOn, local.AssignmentExpiresOn)
+}
+
+// Catch-up can see a replacement after the hub checked the receipt.
+func TestForwardNextReclaimedDuringReplay(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		pull := cfg.FederationPullOnce
+		turn := 0
+		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			turn++
+			if turn == 2 {
+				hubCtx := db.WithRootAttribution(ctx, root.signer, root.account)
+				if _, _, _, err := root.store.UpdateOwner(hubCtx, issue.ID, nil, root.account); err != nil {
+					return err
+				}
+				if _, err := root.store.ClaimOwner(hubCtx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour}); err != nil {
+					return err
+				}
+			}
+			return pull(ctx, b, c)
+		}
+	})
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	raw := requestNext(t, n, "shared", http.StatusConflict)
+	require.Contains(t, string(raw), "idempotency_unavailable")
 }
 
 // Catch-up can see a close that happened after the hub checked the receipt.

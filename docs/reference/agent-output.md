@@ -290,10 +290,13 @@ Use `--json` to check whether `error.code` is `idempotency_unavailable`.
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
 pass `--ttl` and `--idempotency-key`. The spoke and hub need API `0.134.0` or
-newer. The `owner` is the enrollment's actor. A hub that lacks support
-yields `federated_claim_next_unsupported`. An unreachable hub before sending
-yields `federation_offline`. On `claim_pending`, retry the same command from
-the same spoke.
+newer. The `owner` is the enrollment's actor. If another spoke claims the
+issue after release or expiry, the old key produces the same conflict line
+even when both spokes use the same actor.
+
+In JSON, `error.code` is `federated_claim_next_unsupported` for an older hub
+or `federation_offline` if the spoke cannot reach the hub before sending.
+On `claim_pending`, retry the same command from the same spoke.
 
 An empty ready set is still a successful single record:
 
