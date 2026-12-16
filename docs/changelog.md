@@ -18,6 +18,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   token's access. Existing tokens keep write access (schema `63`, API
   `0.133.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
 
+- `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+
 ## 0.27.0
 <small>2026-12-14</small>
 

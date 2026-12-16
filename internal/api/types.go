@@ -1914,6 +1914,7 @@ type LocalEmbeddingsStatus struct {
 	DownloadBytes     int64                    `json:"download_bytes"`
 	OllamaAvailable   bool                     `json:"ollama_available"`
 	CanChange         bool                     `json:"can_change"`
+	CanTurnOff        bool                     `json:"can_turn_off,omitempty"`
 	CanRestart        bool                     `json:"can_restart,omitempty"`
 	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
 	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
@@ -1926,6 +1927,8 @@ type LocalEmbeddingsJob struct {
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
+	// TurningOff marks a restart that applies a saved Turn off.
+	TurningOff bool `json:"turning_off,omitempty"`
 }
 
 // LocalEmbeddingsIndexing reports indexing progress.

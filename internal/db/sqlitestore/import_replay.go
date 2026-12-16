@@ -312,7 +312,7 @@ func refuseProjectMergeUIDCollisions(ctx context.Context, tx *sql.Tx, recs []db.
 			return fmt.Errorf("check project merge %s UID: %w", check.kind, err)
 		}
 		if exists {
-			return fmt.Errorf("project merge refused: %s UID %q already exists", check.kind, check.uid)
+			return &db.ProjectMergeUIDCollisionError{Kind: check.kind, UID: check.uid}
 		}
 	}
 	return nil

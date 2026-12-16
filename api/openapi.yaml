@@ -5849,6 +5849,8 @@ components:
         total:
           format: int64
           type: integer
+        turning_off:
+          type: boolean
       required:
         - state
         - downloaded
@@ -5860,6 +5862,8 @@ components:
         can_change:
           type: boolean
         can_restart:
+          type: boolean
+        can_turn_off:
           type: boolean
         dimensions:
           format: int64
@@ -10544,6 +10548,39 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
   /api/v1/embeddings/local:
+    delete:
+      operationId: turnOffLocalEmbeddings
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalEmbeddingsStatus"
+          description: Accepted
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Internal Server Error
     get:
       operationId: getLocalEmbeddings
       responses:

@@ -309,6 +309,9 @@ stdout. For workspace hooks, use `kata init --with-codex-hooks`; see the
 [init reference](docs/reference/cli.md#workspace-initialization) for contract
 deduplication and the separate attention lifecycle.
 
+[kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
+and delegated work in Kata. Kata does not ship or support it.
+
 ## Contributing
 
 See [Contributing](docs/development/contributing.md) for the repository layout

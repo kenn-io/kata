@@ -1,9 +1,11 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,7 +91,7 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 			"external_id": "example-1", "title": "Imported task", "author": "example-agent", "status": "open", "created_at": now, "updated_at": now,
 		}},
 	})
-	require.EqualValues(t, 1, imported["result"].(map[string]any)["created"])
+	require.Equal(t, json.Number("1"), imported["result"].(map[string]any)["created"])
 
 	digest := callAdministrationTool(t, session, "kata_digest", map[string]any{"project": "renamed-project", "since": time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)})
 	require.NotEmpty(t, digest["digests"])
@@ -170,10 +172,10 @@ func TestProjectUpdateActionsReturnCompleteProjectSummary(t *testing.T) {
 	requireCompleteProject := func(output map[string]any) {
 		t.Helper()
 		summary := output["project"].(map[string]any)
-		require.EqualValues(t, project.ID, summary["id"])
+		require.Equal(t, json.Number(strconv.FormatInt(project.ID, 10)), summary["id"])
 		require.Equal(t, project.UID, summary["uid"])
 		require.Equal(t, project.Name, summary["name"])
-		require.EqualValues(t, project.Revision, summary["revision"])
+		require.Equal(t, json.Number(strconv.FormatInt(project.Revision, 10)), summary["revision"])
 		require.Equal(t, formatTime(project.CreatedAt), summary["created_at"])
 		require.Equal(t, false, summary["archived"])
 	}
@@ -216,10 +218,10 @@ func TestProjectUpdateDetachAliasReturnsArchivedProjectSummary(t *testing.T) {
 		"project": archived.Name, "action": "detach_alias", "alias_id": alias.ID, "force": true,
 	})
 	summary := detached["project"].(map[string]any)
-	require.EqualValues(t, archived.ID, summary["id"])
+	require.Equal(t, json.Number(strconv.FormatInt(archived.ID, 10)), summary["id"])
 	require.Equal(t, archived.UID, summary["uid"])
 	require.Equal(t, archived.Name, summary["name"])
-	require.EqualValues(t, archived.Revision, summary["revision"])
+	require.Equal(t, json.Number(strconv.FormatInt(archived.Revision, 10)), summary["revision"])
 	require.Equal(t, formatTime(archived.CreatedAt), summary["created_at"])
 	require.Equal(t, true, summary["archived"])
 	require.Equal(t, formatTime(*archived.DeletedAt), summary["deleted_at"])
@@ -275,9 +277,9 @@ func TestProjectUpdateDoesNotReadProjectAfterMutationCommit(t *testing.T) {
 			require.True(t, mutationCommitted.Load())
 			require.Zero(t, postMutationReads.Load())
 			summary := output["project"].(map[string]any)
-			require.EqualValues(t, project.ID, summary["id"])
+			require.Equal(t, json.Number(strconv.FormatInt(project.ID, 10)), summary["id"])
 			require.Equal(t, project.UID, summary["uid"])
-			require.EqualValues(t, project.Revision, summary["revision"])
+			require.Equal(t, json.Number(strconv.FormatInt(project.Revision, 10)), summary["revision"])
 			require.Equal(t, formatTime(project.CreatedAt), summary["created_at"])
 			if action == "rewrite_author" {
 				require.Equal(t, true, output["changed"])

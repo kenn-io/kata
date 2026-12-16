@@ -882,7 +882,8 @@ func restrictWebDaemonCapabilities(response *http.Response, policy webDaemonSour
 // restrictWebDaemonLocalEmbeddings applies the source viewer's authority to
 // a target's setup status. The target answered with the catalog credential, so
 // its can_change and owner-only details describe that credential, not the
-// browser. Remote setup is never changeable through the gateway.
+// browser. Remote setup is never changeable through the gateway. CanTurnOff
+// stays as state, so the viewer still sees search by meaning as on.
 func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator bool) error {
 	body, err := io.ReadAll(response.Body)
 	if err != nil {

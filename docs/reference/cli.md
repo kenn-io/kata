@@ -737,7 +737,7 @@ project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
 contains issue discovery and mutation tools, `kata_close`, `kata_projects`, and
-section loaders for other tools.
+section loaders for other tools. With `--all`, it also contains `kata_project_create`.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -1053,6 +1053,7 @@ Edit:
 kata edit <issue-ref> \
   [--title TEXT] \
   [--body TEXT | --body-file PATH | --body-stdin] \
+  [--expected-content-revision N] \
   [--owner NAME] \
   [--priority 0..4 | --priority -] \
   [--parent <ref>] \
@@ -1068,6 +1069,8 @@ kata edit <issue-ref> \
 
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
+
+Use `--expected-content-revision N` with the `content_revision` from `kata show --json` to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a

@@ -696,10 +696,10 @@ describe('AppShell', () => {
       )
 
       expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ projectUID, board: true }))
-      await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
       expect(onNavigate).toHaveBeenLastCalledWith({
         kind: 'kata',
-        view: 'today',
+        view: 'scheduled',
         graph: false,
         filters,
       })
@@ -994,7 +994,14 @@ describe('AppShell', () => {
       onNavigate: vi.fn(),
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
-    const view = render(AppShell, { props })
+    const onRetryConnection = vi.fn(async () => {})
+    const view = render(AppShell, { props: { ...props, onRetryConnection } })
+    expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
+    await view.rerender({
+      ...props,
+      daemons: [{ id: 'example-local', url: '', default: true, auth: 'none', health: 'down' }],
+      activeDaemonID: 'example-local',
+    })
     expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
     await view.rerender({ ...props, loading: true, canMutate: false })
     expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
@@ -1004,6 +1011,7 @@ describe('AppShell', () => {
 
     for (const [state, label] of [
       ['stale', 'Connection unavailable'],
+      ['stale-reconnecting', 'Reconnecting'],
       ['reconnecting', 'Reconnecting'],
       ['switching', 'Connecting'],
       ['authentication', 'Authentication required'],
@@ -1012,14 +1020,25 @@ describe('AppShell', () => {
       await view.rerender({
         ...props,
         loading: true,
-        stale: state === 'stale',
-        reconnecting: state === 'reconnecting',
+        stale: state === 'stale' || state === 'stale-reconnecting',
+        reconnecting: state === 'reconnecting' || state === 'stale-reconnecting',
+        onRetryConnection,
         daemonSwitching: state === 'switching',
         daemonError: state === 'authentication' ? 'Authentication required' : undefined,
         readOnly: state === 'readonly',
       })
-      expect(screen.getByRole('status', { name: 'Active connection' }).textContent).toContain(label)
+      const strip = screen.getByRole('status', { name: 'Active connection' })
+      expect(strip.textContent).toContain(label)
+      const retry = within(strip).queryByRole('button', { name: 'Retry' })
+      expect(retry !== null).toBe(state === 'stale' || state === 'stale-reconnecting')
     }
+    await view.rerender({ ...props, stale: true, onRetryConnection })
+    await fireEvent.click(
+      within(screen.getByRole('status', { name: 'Active connection' })).getByRole('button', {
+        name: 'Retry',
+      }),
+    )
+    expect(onRetryConnection).toHaveBeenCalledOnce()
   })
 
   test.each([
@@ -1186,10 +1205,10 @@ describe('AppShell', () => {
       }),
     ).not.toBeNull()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
@@ -1981,7 +2000,7 @@ describe('AppShell', () => {
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
     expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
-    expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
+    expect(screen.getByRole('button', { name: 'All open' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
   })
 
@@ -2274,14 +2293,14 @@ describe('AppShell', () => {
     const issue = screen.getByRole('button', { name: /Example issue/ })
     issue.focus()
     await fireEvent.keyDown(issue, { key: 'j', code: 'KeyJ' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await fireEvent.keyUp(window, { key: 'j', code: 'KeyJ' })
     await vi.advanceTimersByTimeAsync(100)
 
     expect(onNavigate).toHaveBeenCalledTimes(1)
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
