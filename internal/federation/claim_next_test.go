@@ -154,29 +154,50 @@ func TestForwardNextRenewal(t *testing.T) {
 	require.Equal(t, renewed.Issue.AssignmentExpiresOn, local.AssignmentExpiresOn)
 }
 
-// Catch-up can see a replacement after the hub checked the receipt.
-func TestForwardNextReclaimedDuringReplay(t *testing.T) {
-	root, _, _, issue := newRelayClaimChain(t)
-	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
-		pull := cfg.FederationPullOnce
-		turn := 0
-		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
-			turn++
-			if turn == 2 {
-				hubCtx := db.WithRootAttribution(ctx, root.signer, root.account)
-				if _, _, _, err := root.store.UpdateOwner(hubCtx, issue.ID, nil, root.account); err != nil {
-					return err
-				}
-				if _, err := root.store.ClaimOwner(hubCtx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour}); err != nil {
-					return err
-				}
-			}
-			return pull(ctx, b, c)
-		}
+// A release and reclaim can leave both the actor and expiry unchanged.
+func replaceNextClaim(ctx context.Context, root *relayMatrixNode, issueID int64) error {
+	ctx = db.WithRootAttribution(ctx, root.signer, root.account)
+	current, err := root.store.IssueByID(ctx, issueID)
+	if err != nil {
+		return err
+	}
+	if current.AssignmentExpiresOn == nil {
+		return errors.New("expected a timed claim before pull")
+	}
+	if _, _, _, err := root.store.UpdateOwner(ctx, issueID, nil, root.account); err != nil {
+		return err
+	}
+	const ttl = 5 * time.Minute
+	_, err = root.store.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: issueID, Actor: root.account, TTL: ttl, Now: current.AssignmentExpiresOn.Add(-ttl),
 	})
-	require.Equal(t, issue.UID, nextHit(t, n, true))
-	raw := requestNext(t, n, "shared", http.StatusConflict)
-	require.Contains(t, string(raw), "idempotency_unavailable")
+	return err
+}
+
+func TestForwardNextReclaimedDuringPull(t *testing.T) {
+	for _, turn := range []int{1, 2} {
+		t.Run(fmt.Sprintf("pull-%d", turn), func(t *testing.T) {
+			root, _, _, issue := newRelayClaimChain(t)
+			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+				pull := cfg.FederationPullOnce
+				calls := 0
+				cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+					calls++
+					if calls == turn {
+						if err := replaceNextClaim(ctx, root, issue.ID); err != nil {
+							return err
+						}
+					}
+					return pull(ctx, b, c)
+				}
+			})
+			if turn == 2 {
+				require.Equal(t, issue.UID, nextHit(t, n, true))
+			}
+			raw := requestNext(t, n, "shared", http.StatusConflict)
+			require.Contains(t, string(raw), "idempotency_unavailable")
+		})
+	}
 }
 
 // Catch-up can see a close that happened after the hub checked the receipt.
@@ -210,6 +231,14 @@ func TestForwardNextRelay(t *testing.T) {
 	require.NotEqual(t, relay.account, root.account)
 }
 
+func TestForwardNextRelaySkipsLeafLease(t *testing.T) {
+	_, relay, leaf, issue := newRelayClaimChain(t)
+	status, acquired := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, acquired.Granted)
+	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, relay, "key", http.StatusOK)))
+}
+
 func TestForwardNextBlocker(t *testing.T) {
 	root, _, _, target := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)
@@ -225,7 +254,7 @@ func TestForwardNextBlocker(t *testing.T) {
 }
 
 func TestForwardNextFailure(t *testing.T) {
-	for _, scenario := range []string{"old", "outage", "route", "lost", "pull", "grant", "credential"} {
+	for _, scenario := range []string{"old", "outage", "route", "lost", "pull", "grant", "credential", "blank-token"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, _, _, issue := newRelayClaimChain(t)
 			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
@@ -263,11 +292,14 @@ func TestForwardNextFailure(t *testing.T) {
 			switch scenario {
 			case "outage":
 				root.http.Close()
-			case "grant", "credential":
+			case "grant", "credential", "blank-token":
 				c := n.credential
-				if scenario == "grant" {
+				switch scenario {
+				case "blank-token":
+					c.Token, c.Capabilities = " ", ""
+				case "grant":
 					c.Capabilities = "pull,push"
-				} else {
+				case "credential":
 					c.HubProjectID++
 				}
 				require.NoError(t, n.credentials.StoreFederationCredential(t.Context(), n.project.UID, c))

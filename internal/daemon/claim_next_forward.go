@@ -23,7 +23,7 @@ func nextPending() error {
 
 func nextCredential(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding) (config.FederationCredential, error) {
 	c, found, err := cfg.federationCredentialStore().FederationCredential(ctx, p.UID)
-	if err != nil || !found || c.LeavePending || c.NativeLeave != nil || c.RelayEnrollmentPending || c.ProviderAuthorizationPending() || c.Token == "" {
+	if err != nil || !found || c.LeavePending || c.NativeLeave != nil {
 		return c, nextOffline("claim credentials are unavailable")
 	}
 	// Transport normalization overwrites both target fields. Check the stored
@@ -33,12 +33,7 @@ func nextCredential(ctx context.Context, cfg ServerConfig, p db.Project, b db.Fe
 	if e1 != nil || e2 != nil || origin != target || c.HubProjectID != b.HubProjectID || b.HubProjectUID != p.UID || b.ProjectID != p.ID {
 		return c, nextOffline("credential and federation binding disagree")
 	}
-	for _, grant := range []string{"claim", "pull", "push"} {
-		if !federationCapabilitiesContain(c.Capabilities, grant) {
-			return c, api.NewError(403, "auth_invalid", "claim-next requires claim, pull and push capabilities", "", nil)
-		}
-	}
-	return config.FederationTransportCredential(b.HubURL, b.HubProjectID, b.AllowInsecure, c), nil
+	return c, nil
 }
 
 func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding, in *api.ClaimNextReadyIssueRequest, finish func()) (*api.ClaimNextReadyIssueResponse, error) {
@@ -64,7 +59,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	if push == nil || pull == nil {
 		return nil, nextOffline("federation synchronization is unavailable")
 	}
-	cred, err := nextCredential(ctx, cfg, p, b)
+	stored, err := nextCredential(ctx, cfg, p, b)
 	if err != nil {
 		return nil, err
 	}
@@ -72,9 +67,14 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 		setRequestProgress(ctx, "claimNextReadyIssue", leg, "forwarding claim-next", p.Name, hubHostLabel(b.HubURL))
 	}
 	progress("hub_client")
-	client, _, err := newClaimForwardClientWithTimeout(ctx, b, cred, 0)
+	client, cred, err := newClaimForwardClientWithTimeout(ctx, b, stored, 0)
 	if err != nil {
 		return nil, nextOffline("cannot connect to the claim hub")
+	}
+	for _, grant := range []string{"claim", "pull", "push"} {
+		if !federationCapabilitiesContain(cred.Capabilities, grant) {
+			return nil, api.NewError(403, "auth_invalid", "claim-next requires claim, pull and push capabilities", "", nil)
+		}
 	}
 	if err := verifyNextHub(ctx, client, b); err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 			return nextOffline("federation route changed during sync")
 		}
 		fresh, err := nextCredential(ctx, cfg, p, current)
-		if err != nil || !reflect.DeepEqual(fresh, cred) {
+		if err != nil || !reflect.DeepEqual(fresh, stored) {
 			return nextOffline("federation credential changed during sync")
 		}
 		b = current
@@ -171,7 +171,7 @@ func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project
 	if err != nil {
 		return nil, nextPending()
 	}
-	if !changed && a.Owner != nil {
+	if a.Owner != nil {
 		if !nextClaimHeld(local, p.ID, *a.Owner) {
 			return nil, claimNextUnavailable()
 		}

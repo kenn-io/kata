@@ -39,6 +39,9 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err
 			}
+			// A relay and its leaves share the upstream instance and actor.
+			// Only the lease's client kind distinguishes a downstream holder.
+			principal.RequireExactClientKind = true
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {

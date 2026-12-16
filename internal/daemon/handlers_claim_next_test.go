@@ -300,9 +300,17 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	require.NotNil(t, receipt)
 	require.Equal(t, position, receipt.Event.UID)
 
-	renewed, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: time.Now()})
-	require.NoError(t, err)
-	require.NotNil(t, renewed.Event)
+	// Two full pages of renewals require a final empty read. Replay must
+	// still point at the last renewal, not the end of the first page.
+	var renewed db.ClaimResult
+	now := time.Now()
+	for i := range 200 {
+		renewed, err = hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{
+			IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: now.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+		require.NotNil(t, renewed.Event)
+	}
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var replay api.ClaimNextReadyIssueResponseBody

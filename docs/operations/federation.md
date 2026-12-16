@@ -2580,6 +2580,13 @@ remains open in that project and the original actor still holds the claim.
 Otherwise the hub returns `409 idempotency_unavailable` without selecting
 another issue. An empty result leaves the key available.
 
+Keys do not carry over when a project joins or leaves federation. Retrying
+after detaching or rejoining starts a new request and can claim another issue.
+
+If you reset the spoke's replica, retrying a key from before the reset
+returns `claim_pending`. The reset leaves the claim intact. Use
+`kata show <ref>` to check who holds it.
+
 ## Leases and write gates
 
 Lease commands authenticate to the local daemon first through its ordinary API.
