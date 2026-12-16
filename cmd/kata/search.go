@@ -251,8 +251,8 @@ func fetchSearchPage(ctx context.Context, client *kataclient.Client, project *ge
 			query.Status = new(generated.SearchAllIssuesQueryStatus(*params.Status))
 		}
 		resp, err := client.SearchAllIssuesWithResponse(ctx, &generated.SearchAllIssuesRequestOptions{Query: query})
-		if err := externalCLITransportError(resp, err); err != nil {
-			return searchPage{}, err
+		if resp == nil {
+			return searchPage{}, externalCLITransportError(resp, err)
 		}
 		if err := externalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
 			return searchPage{}, err
@@ -265,8 +265,8 @@ func fetchSearchPage(ctx context.Context, client *kataclient.Client, project *ge
 	resp, err := client.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
 		PathParams: project, Query: params,
 	})
-	if err := externalCLITransportError(resp, err); err != nil {
-		return searchPage{}, err
+	if resp == nil {
+		return searchPage{}, externalCLITransportError(resp, err)
 	}
 	if err := externalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
 		return searchPage{}, err
