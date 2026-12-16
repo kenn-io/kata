@@ -3745,6 +3745,50 @@ describe('App', () => {
     expect(await screen.findByRole('link', { name: /k-1\s+Buy milk/ })).toBeTruthy()
   })
 
+  it('shows the error when a board card is refused with no matching tasks', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    let refused = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          refused = true
+          return Response.json(
+            {
+              error: {
+                code: 'duplicate_candidates',
+                detail: 'existing issues match',
+                data: { candidates: [] },
+              },
+            },
+            { status: 409 },
+          )
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"snapshot"' },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add card to Open' }))
+    const input = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(refused).toBe(true))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add' }).hasAttribute('disabled')).toBe(false),
+    )
+    expect(screen.getByText(/existing issues match/)).toBeTruthy()
+    expect(screen.getByDisplayValue('Buy milk')).toBe(input)
+  })
+
   it('retries a refused board card with force_new under the same key', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(

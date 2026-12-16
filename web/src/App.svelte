@@ -788,7 +788,9 @@
     if (mutationState.kind !== 'domain-error' || mutationState.code !== 'duplicate_candidates')
       return
     const { detail, data } = mutationState
-    const candidates = Array.isArray(data?.candidates) ? data.candidates : []
+    // Without candidates there is nothing to list, so the error stays visible.
+    if (!Array.isArray(data?.candidates) || !data.candidates.length) return
+    const candidates = data.candidates
     mutationState = { kind: 'idle' }
     return { detail, candidates }
   }

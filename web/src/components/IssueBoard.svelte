@@ -721,17 +721,19 @@
     if (!title || addSaving || busy || !onAddCard) return
     addSaving = true
     // The new card arrives in a refresh before its ID is known, so match its title.
+    // That refresh lands before the request returns, so the title is claimed first.
     ownTitles.add(title)
-    setTimeout(() => ownTitles.delete(title), 10_000)
+    let created = false
     try {
       // Add again, with the warning still showing for this title, creates it anyway.
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
       if (typeof result === 'object' && result.candidates.length) {
         addMatches = { title, tasks: result.candidates }
-        const count = result.candidates.length
-        announcement = `Found ${count} matching ${count === 1 ? 'task' : 'tasks'}. Add again to create it anyway.`
+        // The warning's own status role announces the match.
+        announcement = ''
       } else if (result === true) {
+        created = true
         // Stay open so several cards can be added in a row.
         addDraft = ''
         addMatches = undefined
@@ -744,6 +746,9 @@
         announcement = `Could not add ${title}.`
       }
     } finally {
+      // A refused or failed Add created nothing, so another viewer's card with this title still flashes.
+      if (created) setTimeout(() => ownTitles.delete(title), 10_000)
+      else ownTitles.delete(title)
       addSaving = false
       queueMicrotask(() => addInput()?.focus())
     }
