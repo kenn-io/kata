@@ -193,6 +193,8 @@ type LinkIssueStatusRequest struct {
 	SourceKey string `query:"source_key"`
 	Body      LinkIssueStatusRequestBody
 }
+
+// LinkIssueStatusRequestBody identifies the actor and remote task.
 type LinkIssueStatusRequestBody struct {
 	Actor    string `json:"actor,omitempty"`
 	RemoteID string `json:"remote_id" minLength:"1"`
@@ -208,12 +210,18 @@ type UnlinkIssueStatusRequest struct {
 		Actor string `json:"actor,omitempty"`
 	}
 }
+
+// LinkIssueStatusResponse contains the affected status mapping.
 type LinkIssueStatusResponse struct {
 	Body LinkIssueStatusResponseBody
 }
+
+// LinkIssueStatusResponseBody describes the affected mapping.
 type LinkIssueStatusResponseBody struct {
 	Mapping ImportMappingStatusOut `json:"mapping"`
 }
+
+// ImportMappingStatusOut identifies the status mapping and its status.
 type ImportMappingStatusOut struct {
 	ID         int64  `json:"id"`
 	Source     string `json:"source"`
@@ -221,7 +229,10 @@ type ImportMappingStatusOut struct {
 	Status     string `json:"status"`
 }
 
+// Resolve validates the source key query parameters.
 func (*LinkIssueStatusRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
 func (*UnlinkIssueStatusRequest) Resolve(ctx huma.Context) []error {
 	return validateSourceKeyQuery(ctx)
 }

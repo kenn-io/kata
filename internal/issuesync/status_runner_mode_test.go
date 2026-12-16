@@ -173,7 +173,7 @@ func TestStatusRunnerLinkOnlySkipsContent(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = s.ChangeIssueStatusLink(t.Context(), db.IssueStatusLink{Binding: b, Issue: issue, Actor: "worker", Remote: &db.IssuePublicationRemote{ExternalID: "linked", Status: "open"}})
 			require.NoError(t, err)
-			a := statusAdapter(b, &statusTestRun{read: func(_ context.Context, m db.IssueStatusMapping) (StatusObservation, error) {
+			a := statusAdapter(b, &statusTestRun{read: func(_ context.Context, _ db.IssueStatusMapping) (StatusObservation, error) {
 				return observed("closed", at.Add(time.Minute)), nil
 			}})
 			a.prepare = func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {

@@ -146,6 +146,35 @@ func TestImportReplayInsertsEveryEntity(t *testing.T) {
 	}
 }
 
+func TestImportReplayRoundTripsImportMappings(t *testing.T) {
+	t.Parallel()
+	src, ctx, p, issue := setupTestIssue(t)
+	comment, _, err := src.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "a", Body: "note"})
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{Source: "example", ExternalID: "task", ObjectType: "issue", ProjectID: p.ID, IssueID: &issue.ID})
+	require.NoError(t, err)
+	_, err = src.ExecContext(ctx, `UPDATE import_mappings SET status_only=1 WHERE external_id='task'`)
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{Source: "example", ExternalID: "comment", ObjectType: "comment", ProjectID: p.ID, IssueID: &issue.ID, CommentID: &comment.ID})
+	require.NoError(t, err)
+	dst := openTestDB(t)
+	require.NoError(t, dst.ImportReplay(ctx, collectImportRecords(t, ctx, src), db.ImportOptions{}))
+	got := collectExport(t, dst.ExportImportMappings(ctx, db.ExportFilter{ProjectID: &p.ID}))
+	require.Len(t, got, 2)
+	for _, m := range got {
+		switch m.ExternalID {
+		case "task":
+			require.True(t, m.StatusOnly)
+			require.Equal(t, issue.ID, *m.IssueID)
+		case "comment":
+			require.False(t, m.StatusOnly)
+			require.Equal(t, comment.ID, *m.CommentID)
+		default:
+			t.Fatalf("unexpected mapping %q", m.ExternalID)
+		}
+	}
+}
+
 func TestImportReplayStoresTokenExpiryInSortableUTCFormat(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -1931,6 +1931,7 @@ The same issue can have a link under another source. Unlink removes only the
 selected status link and any queued delivery for it. Both tasks remain.
 
 With `--import-mode linked`, the binding polls status without importing content.
+Existing imported issues stop receiving content updates while this mode is active.
 One-way sync reads upstream status. Two-way sync also sends local changes.
 Omitting the mode preserves it on re-enable. Use `--import-mode all` to resume
 imports. A linked task still keeps its local content on subsequent imports.

@@ -917,7 +917,7 @@ func importMapping(ctx context.Context, tx *sql.Tx, m *db.ImportMappingExport, s
 		`INSERT INTO import_mappings(id, source, external_id, object_type, status_only, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Source, m.ExternalID, m.ObjectType, m.StatusOnly, m.ProjectID, m.IssueID,
-		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator)
+		m.CommentID, m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator)
 	return linkSkipNone, wrapImportErr(db.ImportKindImportMapping, err)
 }
 

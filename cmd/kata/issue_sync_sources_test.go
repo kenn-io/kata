@@ -138,6 +138,8 @@ func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 	f := newGitHubSyncCLIFixture(t)
 	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
 	for _, args := range [][]string{
+		{"sync", "github", "link", "abc4", "42"},
+		{"sync", "github", "unlink", "abc4"},
 		{"sync", "github", "status", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "disable", "--source-key", "github:R_exampleNode"},
 		{"sync", "github", "once", "--source-key", "github:R_exampleNode"},

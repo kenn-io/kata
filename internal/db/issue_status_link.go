@@ -19,6 +19,7 @@ type IssueStatusLink struct {
 	Remote  *IssuePublicationRemote
 }
 
+// ErrIssueStatusConflict indicates an incompatible status link.
 var ErrIssueStatusConflict = errors.New("status link conflict")
 
 // ChangeIssueStatusLink uses publication's project lock and local event log.
@@ -42,18 +43,6 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 		if strings.TrimSpace(in.Actor) == "" {
 			return ErrImportValidation
 		}
-		// Serialize unlink with status delivery, including admission of an outbound write.
-		q := `SELECT sync_started_at IS NOT NULL FROM issue_sync_status WHERE binding_id=$1`
-		if a.Postgres {
-			q += " FOR UPDATE"
-		}
-		var busy bool
-		if err := tx.QueryRowContext(ctx, q, b.ID).Scan(&busy); err != nil {
-			return err
-		}
-		if busy {
-			return ErrIssueSyncAlreadyRunning
-		}
 		g := IssuePublicationGuard{ProjectID: b.ProjectID, IssueID: in.Issue.ID, ProjectUID: in.Issue.ProjectUID, IssueUID: in.Issue.UID}
 		issue, err := a.guardedIssue(ctx, tx, g)
 		if err != nil {
@@ -76,7 +65,19 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 		kind := "issue.status_linked"
 		if in.Remote == nil {
 			if count == 0 {
-				return nil
+				return ErrNotFound
+			}
+			// Serialize unlink with status delivery, including admission of an outbound write.
+			q := `SELECT sync_started_at IS NOT NULL FROM issue_sync_status WHERE binding_id=$1`
+			if a.Postgres {
+				q += " FOR UPDATE"
+			}
+			var busy bool
+			if err := tx.QueryRowContext(ctx, q, b.ID).Scan(&busy); err != nil {
+				return err
+			}
+			if busy {
+				return ErrIssueSyncAlreadyRunning
 			}
 			kind = "issue.status_unlinked"
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1 AND status_only`, mapping.ID); err != nil {
@@ -121,7 +122,7 @@ func (a IssuePublicationSQL) insertStatusLink(ctx context.Context, tx *sql.Tx, b
 	}
 	if pending, err := a.pending(ctx, tx, i.ProjectUID); err != nil {
 		return zero, err
-	} else if pending != nil && pending.BindingID == b.ID {
+	} else if pending != nil && (pending.IssueUID == i.UID || (pending.BindingID == b.ID && pending.Remote != nil && pending.Remote.ExternalID == r.ExternalID)) {
 		return zero, a.pendingError(ctx, tx, pending)
 	}
 	for _, alias := range r.LegacyExternalIDs {

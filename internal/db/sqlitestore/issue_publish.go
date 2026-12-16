@@ -95,6 +95,6 @@ func (d *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicati
 }
 
 // ChangeIssueStatusLink updates an existing issue's status-only mapping.
-func (s *Store) ChangeIssueStatusLink(ctx context.Context, in db.IssueStatusLink) (db.ImportMapping, []db.Event, error) {
-	return s.publicationSQL().ChangeIssueStatusLink(ctx, in)
+func (d *Store) ChangeIssueStatusLink(ctx context.Context, in db.IssueStatusLink) (db.ImportMapping, []db.Event, error) {
+	return d.publicationSQL().ChangeIssueStatusLink(ctx, in)
 }

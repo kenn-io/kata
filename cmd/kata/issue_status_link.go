@@ -28,6 +28,9 @@ func newIssueSyncLinkCmd(provider string) *cobra.Command {
 			if err := source.check(cmd, daemonAPI{ctx: ctx, baseURL: baseURL, client: hc}); err != nil {
 				return err
 			}
+			if err := requireDaemonAPIVersion(ctx, hc, baseURL, apiVersionIssueStatusLinks, "link"); err != nil {
+				return err
+			}
 			a, err := kataclient.NewWithHTTPClient(baseURL, hc)
 			if err != nil {
 				return err
@@ -73,6 +76,9 @@ func newIssueSyncUnlinkCmd(provider string) *cobra.Command {
 			}
 			actor, _ := resolveActor(ctx, flags.As, nil)
 			if err := source.check(cmd, daemonAPI{ctx: ctx, baseURL: baseURL, client: hc}); err != nil {
+				return err
+			}
+			if err := requireDaemonAPIVersion(ctx, hc, baseURL, apiVersionIssueStatusLinks, "unlink"); err != nil {
 				return err
 			}
 			client, err := kataclient.NewWithHTTPClient(baseURL, hc)

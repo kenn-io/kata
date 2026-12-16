@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -52,6 +53,9 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 	}
 	in := db.IssueStatusLink{Binding: b, Issue: issue, Actor: actor}
 	if remoteID != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
 		adapter := issuePublishAdapter(cfg, provider)
 		if adapter == nil {
 			return nil, api.NewError(http.StatusBadRequest, "issue_sync_link_unavailable", "provider cannot verify status links", "", nil)
@@ -74,7 +78,7 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 		return nil, issuePublishError(err, provider, "")
 	}
 	cfg.Publish().Events(projectID, events)
-	out := api.ImportMappingStatusOut{ID: mapping.ID, Source: b.SourceKey, ExternalID: mapping.ExternalID}
+	out := api.ImportMappingStatusOut{ID: mapping.ID, Source: b.SourceKey, ExternalID: mapping.ExternalID, Status: issue.Status}
 	if in.Remote != nil {
 		out.Status = in.Remote.Status
 	}
