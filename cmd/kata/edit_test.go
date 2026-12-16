@@ -81,22 +81,52 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 }
 
 func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
-	other, _ := initLocalBoundWorkspace(t, env, "other")
-	a := createIssueViaHTTPFull(t, env, dir, "Subject")
-	b := createIssueViaHTTPFull(t, env, other, "Peer")
-	runCLI(t, env, other, "edit", b.ShortID, "--blocks", a.UID)
-	t.Chdir(dir)
-	ctx := contextWithBaseURL(t.Context(), env.URL)
-	_, stderr, err := executeRootCapture(t, ctx, "edit", a.ShortID, "--blocks", "other#"+b.ShortID)
-	require.NoError(t, err)
-	_, next, ok := strings.Cut(strings.TrimSpace(stderr), "undo with: ")
-	require.True(t, ok, stderr)
-	t.Chdir(other)
-	out, stderr, err := executeRootCapture(t, ctx, retryShellArgs(t, next)...)
-	require.NoError(t, err, stderr)
-	assert.Contains(t, out, "-blocks other#"+b.ShortID)
-	assert.Contains(t, runCLI(t, env, other, "ready", "--agent"), b.ShortID)
+	for _, source := range []string{"workspace", "relative", "named", "workspace daemon", "environment"} {
+		t.Run(source, func(t *testing.T) {
+			second := testenv.New(t)
+			env, dir, _ := setupCLIWorkspace(t)
+			other, _ := initLocalBoundWorkspace(t, env, "other")
+			a := createIssueViaHTTPFull(t, env, dir, "Subject")
+			b := createIssueViaHTTPFull(t, env, other, "Peer")
+			runCLI(t, env, other, "edit", b.ShortID, "--blocks", a.UID)
+			selectProjectResolutionRemote(t, env, other, second.URL, "workspace")
+			t.Chdir(dir)
+			args := []string{"edit", a.ShortID, "--blocks", "other#" + b.ShortID}
+			want := []string{"edit", "--remove-blocks", b.UID}
+			switch source {
+			case "workspace", "relative":
+				selectProjectResolutionRemote(t, env, dir, env.URL, "workspace")
+				if source == "relative" {
+					args = append(args, "--workspace", ".", "--project", "kata")
+				}
+				start, err := filepath.Abs(".")
+				require.NoError(t, err)
+				want = append(want, "--project", "kata", "--workspace", start)
+			case "named", "workspace daemon":
+				named := selectProjectResolutionRemote(t, env, dir, env.URL, "named")
+				if source == "named" {
+					args = append(args, named...)
+				} else {
+					writeStringFile(t, filepath.Join(dir, ".kata.local.toml"), "version = 1\n[server]\ndaemon = \"example-remote\"\n")
+				}
+				want = append(want, "--daemon", "example-remote", "--project", "kata")
+			case "environment":
+				selectProjectResolutionRemote(t, env, dir, env.URL, "environment")
+				want = append(want, "--project", "kata")
+			}
+			_, stderr, err := executeRootCapture(t, t.Context(), args...)
+			require.NoError(t, err, stderr)
+			_, next, ok := strings.Cut(strings.TrimSpace(stderr), "undo with: ")
+			require.True(t, ok, stderr)
+			t.Chdir(other)
+			undo := retryShellArgs(t, next)
+			assert.Equal(t, append(want, "--", a.UID), undo)
+			out, stderr, err := executeRootCapture(t, t.Context(), undo...)
+			require.NoError(t, err, stderr)
+			assert.Contains(t, out, "-blocks other#"+b.ShortID)
+			assert.Contains(t, runCLI(t, env, other, "ready", "--agent"), b.ShortID)
+		})
+	}
 }
 
 func TestEditBlockingCycleOutput(t *testing.T) {

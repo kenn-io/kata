@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -225,7 +226,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			return err
 		}
 		commentErr := project.comment(bs, actor, comment, handle)
-		hints := blockingCycleHints(cmd, project.name, edited)
+		hints := blockingCycleHints(cmd, project, edited)
 		if commentErr != nil {
 			if len(hints) == 0 {
 				return commentErr
@@ -253,11 +254,28 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	return cmd
 }
 
-func blockingCycleHints(cmd *cobra.Command, project string, edited *generated.EditIssueResponseBody) []cliHint {
+// A full issue UID still needs a project and the original daemon. Prefer a
+// catalog name to exposing the caller's directory for a workspace-selected daemon.
+func blockingCycleScope(cmd *cobra.Command, project *projectMutation) map[string]string {
+	scope := map[string]string{"project": project.name}
+	target := project.api.resolved
+	switch {
+	case cmd.Flags().Changed("workspace"):
+		scope["workspace"] = project.start
+	case target.Name != "" && (target.Source == client.DaemonSourceLocalConfig || target.Source == client.DaemonSourceLocalRuntime):
+		scope["daemon"] = target.Name
+	case target.Source == client.DaemonSourceLocalConfig:
+		scope["workspace"] = project.start
+	}
+	return scope
+}
+
+func blockingCycleHints(cmd *cobra.Command, project *projectMutation, edited *generated.EditIssueResponseBody) []cliHint {
 	if edited == nil || (cmd.Flags().Changed("as") && strings.IndexFunc(flags.As, unicode.IsControl) >= 0) {
 		return nil
 	}
 	var hints []cliHint
+	scope := blockingCycleScope(cmd, project)
 	for _, cycle := range edited.BlockingCycles {
 		path := cycle.Path
 		if len(path) < 2 {
@@ -270,8 +288,7 @@ func blockingCycleHints(cmd *cobra.Command, project string, edited *generated.Ed
 			}
 			flag, peer = "--remove-blocked-by", path[0].UID
 		}
-		// Even a full subject UID needs a project when run outside the original workspace.
-		next, err := retryCommandWithArgs(cmd, "edit", []string{flag, peer}, []string{"as", "teammate"}, project, []string{edited.Issue.UID})
+		next, err := retryCommandWithArgs(cmd, "edit", []string{flag, peer}, []string{"as", "teammate"}, scope, []string{edited.Issue.UID})
 		if err != nil {
 			continue
 		}
