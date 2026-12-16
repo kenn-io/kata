@@ -22,7 +22,7 @@ func isolateAgentHookHomes(t *testing.T) string {
 			t.Setenv(p.ConfigEnvironment, filepath.Join(home, string(p.Agent)))
 		}
 	}
-	for _, name := range []string{"XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "OPENCLAW_STATE_DIR", "OPENCLAW_CONFIG_PATH", "OPENCLAW_PROFILE", "OPENCLAW_HOME", "GROK_HOME", "KIMI_CODE_HOME"} {
+	for _, name := range []string{"XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "OPENCLAW_STATE_DIR", "OPENCLAW_CONFIG_PATH", "OPENCLAW_PROFILE", "OPENCLAW_HOME", "GROK_HOME", "KIMI_CODE_HOME"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")

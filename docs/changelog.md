@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -10,6 +10,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+- `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
+  and installs their Kata extensions. oh-my-pi gets a native extension that
+  adds the contract to the system prompt and tracks attention
+  (`kata agent-hook install omp`, `kata init --agent-hooks=omp`). `kata init`
+  names the agents it found when it suggests running setup. See
+  [Contract in every session](workflows/agents.md#contract-in-every-session).
 
 ## 0.27.0
 <small>2026-12-14</small>

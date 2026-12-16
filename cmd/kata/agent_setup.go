@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +24,47 @@ const (
 	agentSetupContractSuppliedElsewhere = "contract supplied elsewhere"
 	agentSetupOfflineNote               = "offline, cannot confirm runtime loading"
 )
+
+// agentSetupDetectable lists the agents that bare kata agent setup selects
+// when their command is on PATH, in report order. Antigravity's command is agy.
+var agentSetupDetectable = []string{"claude", "codex", "agy", "omp", "opencode"}
+
+func detectedSetupAgents() []string {
+	var names []string
+	for _, name := range agentSetupDetectable {
+		if _, err := exec.LookPath(name); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// agentSetupHint names the agents on PATH that kata agent setup connects, or
+// every agent it detects when none is installed.
+func agentSetupHint() string {
+	names := detectedSetupAgents()
+	if len(names) == 0 {
+		names = agentSetupDetectable
+	}
+	display := make([]string, len(names))
+	for i, name := range names {
+		display[i] = agentSetupDisplayName(name)
+	}
+	list := display[0]
+	switch {
+	case len(display) == 2:
+		list = display[0] + " or " + display[1]
+	case len(display) > 2:
+		list = strings.Join(display[:len(display)-1], ", ") + ", or " + display[len(display)-1]
+	}
+	return "Run kata agent setup to connect " + list + ".\n"
+}
+
+// agentSetupInstallsNative reports whether kata agent setup installs this
+// harness's owned user-scope adapter, beyond Claude Code and Codex hooks.
+func agentSetupInstallsNative(name string) bool {
+	return name == "omp" || name == "opencode"
+}
 
 func agentSetupOptions(name string) (nativeAgentHookOptions, error) {
 	workspace, err := agentHookWorkspacePath()
@@ -117,6 +159,38 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		item.Check = func(ctx context.Context) (agentsetup.Status, error) {
 			return checkOfflineAgentSetup(ctx, capability, workspace)
 		}
+		if agentSetupInstallsNative(capability.Name) {
+			item.Install = func(ctx context.Context) error {
+				status, err := checkOfflineAgentSetup(ctx, capability, workspace)
+				if err != nil {
+					return err
+				}
+				if status.State == agentsetup.StateOK {
+					// An upgraded OpenCode runtime can outgrow an owned plugin that
+					// still reads as configured offline; reject it as direct
+					// installation does, leaving the files untouched.
+					if capability.Name == "opencode" {
+						opts, err := nativeAgentSetupOptions(capability, workspace)
+						if err != nil {
+							return err
+						}
+						_, _, err = resolveOwnedOpenCodeAPI(ctx, opts)
+						return err
+					}
+					return nil
+				}
+				warnings, err := installNativeAgentSetup(ctx, capability, workspace)
+				if err != nil {
+					return err
+				}
+				if warn != nil {
+					for _, warning := range warnings {
+						warn(warning)
+					}
+				}
+				return nil
+			}
+		}
 		return []agentsetup.Item{item}, nil
 	}
 	opts, err := agentSetupOptionsInWorkspace(name, workspace)
@@ -153,6 +227,73 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		return checkAgentSetupWithOptions(ctx, name, workspace, opts, kinds)
 	}
 	return []agentsetup.Item{item}, nil
+}
+
+// nativeAgentSetupOptions selects what kata agent setup installs for an owned
+// user-scope adapter, matching kata agent-hook install: the contract unless
+// preferences disable it, plus every available attention direction.
+func nativeAgentSetupOptions(capability agentHookCapability, workspace string) (nativeAgentHookOptions, error) {
+	targets, err := selectNativeAgentHookTargets([]string{capability.Name}, false, "user", "", workspace)
+	if err != nil {
+		return nativeAgentHookOptions{}, err
+	}
+	if len(targets) == 0 {
+		return nativeAgentHookOptions{}, fmt.Errorf("no hook target for %s", capability.Name)
+	}
+	opts := targets[0].options
+	opts.Executable, _, err = resolveAgentHookExecutable("", defaultAgentHookExecutableEnv())
+	if err != nil {
+		return opts, err
+	}
+	prefs, err := config.ReadAgentHooksConfig()
+	if err != nil {
+		return opts, err
+	}
+	opts.Contract = capability.Contract && prefs.ContractEnabled(capability.Name)
+	opts.Attention = capability.AttentionStart || capability.AttentionEnd
+	return opts, nil
+}
+
+// resolveOwnedOpenCodeAPI picks the plugin API for setup: an owned
+// installation keeps its SDK choice, which the runtime must still match, and a
+// fresh one follows the installed runtime's version.
+func resolveOwnedOpenCodeAPI(ctx context.Context, opts nativeAgentHookOptions) (api, warning string, err error) {
+	opts.API = ""
+	installed, err := planNativeAgentHooks(opts, false)
+	if err != nil {
+		return "", "", err
+	}
+	return resolveOpenCodeRuntimeAPI(ctx, installed.CurrentAPI)
+}
+
+// installNativeAgentSetup installs an owned user-scope adapter with the same
+// selection as kata agent-hook install: the contract unless preferences
+// disable it, plus every available attention direction. It returns the
+// adapter's setup warnings.
+func installNativeAgentSetup(ctx context.Context, capability agentHookCapability, workspace string) ([]string, error) {
+	opts, err := nativeAgentSetupOptions(capability, workspace)
+	if err != nil {
+		return nil, err
+	}
+	var warnings []string
+	if opts.Agent == "opencode" {
+		var runtimeWarning string
+		opts.API, runtimeWarning, err = resolveOwnedOpenCodeAPI(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		if runtimeWarning != "" {
+			warnings = append(warnings, runtimeWarning)
+		}
+	}
+	plan, err := planNativeAgentHooks(opts, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := publishNativeAgentHookPlan(plan); err != nil {
+		return nil, err
+	}
+	return append(warnings, plan.Warnings...), nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
@@ -546,9 +687,17 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		agents := args
+		detected := len(args) == 0
+		if detected {
+			agents = detectedSetupAgents()
+			if len(agents) == 0 {
+				return errors.New("no supported agent found on PATH. Install Claude Code, Codex, oh-my-pi, OpenCode, or Antigravity CLI, or name an agent")
+			}
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: agents, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
 			Items: func(name string) ([]agentsetup.Item, error) {
 				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
 					warnings = append(warnings, warning)
@@ -563,16 +712,21 @@ func newAgentSetupCmd() *cobra.Command {
 			},
 		})
 		if err != nil {
-			return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), "or pass --agent", "or name an agent"))
+			return err
 		}
 		for _, warning := range warnings {
 			cmd.PrintErrln(warning)
 		}
+		// Kit names the selected agents in setup commands; detection repeats
+		// as plain kata agent setup.
+		selectedSetup := "kata agent setup --agent " + strings.Join(agents, ",")
 		for i, row := range report.Rows {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
-			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
+			if detected {
+				report.Rows[i].NextStep = strings.ReplaceAll(row.NextStep, selectedSetup, "kata agent setup")
+			} else if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
 				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
 			}
 		}

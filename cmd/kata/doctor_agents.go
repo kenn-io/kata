@@ -107,8 +107,12 @@ func agentUserConfigExists(name, workspace string) bool {
 
 func agentSetupDisplayName(name string) string {
 	lookup := name
-	if name == "antigravity" {
+	switch name {
+	case "antigravity":
 		lookup = string(agenthook.AgentAgy)
+	case "omp":
+		// Kit names omp by its command; people know it as oh-my-pi.
+		return "oh-my-pi"
 	}
 	if profile, ok := agenthook.LookupProfile(agenthook.Agent(lookup)); ok && profile.DisplayName != "" {
 		return profile.DisplayName
