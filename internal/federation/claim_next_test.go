@@ -134,7 +134,7 @@ func TestForwardNextFailure(t *testing.T) {
 			original := root.handler.Load()
 			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {
-					fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, root.project.ID, root.project.UID)
+					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, root.project.ID, root.project.UID)
 					return
 				}
 				if scenario == "lost" && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
