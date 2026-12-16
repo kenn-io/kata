@@ -105,7 +105,7 @@ FROM generate_series(1, $6::int) AS n(x)`, offset, store.InstanceUID(), busy.ID,
 // explainPreparedPlan runs EXPLAIN (ANALYZE, FORMAT JSON) against a prepared
 // statement under the requested plan_cache_mode so both custom and cached
 // generic plans are verified without relying on whole-database block counters.
-func explainPreparedPlan(t *testing.T, conn *sql.Conn, name, mode string, q capturedQuietPollQuery) federationPagePlan {
+func explainPreparedPlan(t *testing.T, conn db.Transaction, name, mode string, q capturedQuietPollQuery) federationPagePlan {
 	t.Helper()
 	ctx := t.Context()
 	_, err := conn.ExecContext(ctx, "SET plan_cache_mode = "+mode)

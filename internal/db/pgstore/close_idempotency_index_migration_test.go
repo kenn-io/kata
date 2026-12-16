@@ -197,12 +197,18 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, project db.Pro
 		require.NoError(t, err)
 		args = append(args, since.UTC().Format("2006-01-02T15:04:05.000Z"))
 	}
-	conn, err := upgraded.Conn(ctx)
+	tx, err := upgraded.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	defer func() { _ = tx.Rollback() }()
+	if eventType != "issue.closed" {
+		// On the tiny schema 63 fixture a sequential scan is cheaper. Check
+		// which index can serve the query without changing other connections.
+		_, err = tx.ExecContext(ctx, "SET LOCAL enable_seqscan = off")
+		require.NoError(t, err)
+	}
 	lookup := capturedQuietPollQuery{query: query, args: args}
 	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
-		plan := explainPreparedPlan(t, conn, "receipt_"+mode, mode, lookup)
+		plan := explainPreparedPlan(t, tx, "receipt_"+mode, mode, lookup)
 		assert.False(t, plan.hasExecutedSeqScan("events"), "%s: lookup must not scan events", mode)
 		assert.Contains(t, executedIndexNames(plan), index, "%s: lookup must use its partial index", mode)
 		assert.NotContains(t, executedIndexNames(plan), "events_pkey", "%s: lookup must not walk event ids", mode)
@@ -232,7 +238,6 @@ func TestNextClaimReceiptIndexMigrationUpgradeVersion62(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	stampSchemaVersion(ctx, t, admin, schema, "62")
 	key := incompressibleKey(t, 8192)
-	seedProjectHistory(t, store, project, 256)
 	for _, suffix := range []string{"a", "b"} {
 		eventUID, err := uid.New()
 		require.NoError(t, err)

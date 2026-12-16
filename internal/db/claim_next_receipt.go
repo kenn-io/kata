@@ -74,26 +74,46 @@ func ReadNextClaimReplay(ctx context.Context, tx *sql.Tx, row *sql.Row, rewriteQ
 		return result, nil
 	}
 	result.Issue = issue
-	// idx_events_issue_uid_id lets us walk backwards on this issue only.
-	// Renewals extend the original assignment without replacing its UID.
-	var latest, actor string
-	var assignmentID int64
-	err = tx.QueryRowContext(ctx, `SELECT uid, actor, id FROM events WHERE issue_uid=$1
- AND type IN ('issue.assigned','issue.unassigned','issue.assignment_expired','issue.moved')
- ORDER BY id DESC LIMIT 1`, r.IssueUID).Scan(&latest, &actor, &assignmentID)
-	if errors.Is(err, sql.ErrNoRows) {
+	// The materialized owner already reflects conditional expirations: a
+	// delayed expiry for a different lease leaves this assignment intact.
+	if issue.Owner == nil {
 		return result, nil
 	}
+	latest, err := latestNextClaimBoundary(ctx, tx, r)
 	if err != nil {
 		return ClaimResult{}, err
 	}
-	if latest != r.AssignmentEventUID {
+	if latest.UID == "" || latest.UID != r.AssignmentEventUID {
 		return result, nil
 	}
 	// Rewrites preserve the expiry and do not emit issue events. The first
 	// rewrite away from the original owner breaks continuity even if reversed.
-	if err := tx.QueryRowContext(ctx, rewriteQuery, r.ProjectUID, actor, assignmentID).Scan(&result.AssignmentCurrent); err != nil {
+	if err := tx.QueryRowContext(ctx, rewriteQuery, r.ProjectUID, latest.Actor, latest.ID).Scan(&result.AssignmentCurrent); err != nil {
 		return ClaimResult{}, err
 	}
 	return result, nil
+}
+
+// A release, reassignment or move breaks continuity, even if the owner later
+// returns. A spoke can deliver older events after the claim, so compare the
+// same clocks as FoldEvents. Renewals keep the original assignment UID.
+func latestNextClaimBoundary(ctx context.Context, tx *sql.Tx, r NextClaimReceipt) (Event, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, uid, actor, hlc_physical_ms, hlc_counter, origin_instance_uid
+ FROM events WHERE issue_uid=$1 AND type IN ('issue.assigned','issue.unassigned','issue.moved')
+ AND hlc_physical_ms >= (SELECT hlc_physical_ms FROM events WHERE uid=$2)`, r.IssueUID, r.AssignmentEventUID)
+	if err != nil {
+		return Event{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	var latest Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.UID, &e.Actor, &e.HLCPhysicalMS, &e.HLCCounter, &e.OriginInstanceUID); err != nil {
+			return Event{}, err
+		}
+		if latest.UID == "" || compareClock(eventClock(e), eventClock(latest)) > 0 {
+			latest = e
+		}
+	}
+	return latest, rows.Err()
 }

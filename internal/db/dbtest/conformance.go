@@ -853,6 +853,7 @@ var storageScenarios = []scenario{
 	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
 	{name: "claim next ready retention", methods: []string{"ClaimNextReady", "ReadFederation"}, run: checkClaimNextRetention},
 	{name: "claim next ready receipts", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceipts},
+	{name: "claim next ready delayed ownership", methods: []string{"ClaimNextReady", "IngestFederationEvents"}, run: checkClaimNextDelayedOwnership},
 	{name: "claim next ready continuity", methods: []string{"ClaimNextReady"}, run: checkClaimNextContinuity},
 	{name: "claim next ready receipt version", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceiptVersion},
 	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects"}, run: checkClaimNextMergedReceipts},

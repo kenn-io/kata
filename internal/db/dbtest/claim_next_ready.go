@@ -662,3 +662,59 @@ func checkClaimNextRetention(t *testing.T, store db.Storage) error {
 	require.NotNil(t, claim("recent").Receipt)
 	return nil
 }
+
+func checkClaimNextDelayedOwnership(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "hub-project", "work", "author", nil)
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, f.Project.ID, "author")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL, p.IdempotencyKey = time.Hour, "selection"
+	p.Principal.AuthenticatedHost = true
+	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: f.Issue.ID, Actor: p.Actor, TTL: time.Hour, Now: p.Now.Add(-time.Hour)})
+	require.NoError(t, err)
+	claim, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Len(t, claim.Events, 2)
+	require.Equal(t, "issue.assignment_expired", claim.Events[0].Type)
+	require.Equal(t, "issue.assigned", claim.Events[1].Type)
+
+	const spoke = "00000000000000000000000006"
+	ingest := func(id int64, event db.RemoteEvent) {
+		t.Helper()
+		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
+			ProjectID: f.Project.ID, SpokeInstanceUID: spoke, BoundActor: p.Actor,
+			Events: []db.FederationIngestEvent{{SourceEventID: id, Event: event}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, result.Accepted)
+	}
+	check := func(current bool) {
+		t.Helper()
+		replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+		require.NoError(t, err)
+		require.NotNil(t, replay.Receipt)
+		require.Equal(t, claim.Event.UID, replay.Receipt.AssignmentEventUID)
+		if current {
+			require.Equal(t, claim.Issue.Owner, replay.Issue.Owner)
+			require.Equal(t, claim.Issue.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+		}
+		require.Equal(t, current, replay.AssignmentCurrent)
+	}
+	// The release arrives last. Its HLC ties the assignment, but the spoke's
+	// smaller origin UID places it before the assignment in fold order.
+	clock := claim.Event.HLCPhysicalMS
+	release := jsontext.Value(`{"owner":null,"previous_owner":"worker"}`)
+	older := newRemoteEvent(t, f.Project, &f.Issue.UID, "issue.unassigned", p.Actor, spoke, clock, release)
+	older.HLCCounter = claim.Event.HLCCounter
+	older.ContentHash = remoteEventHash(t, older)
+	ingest(1, older)
+	check(true)
+	// A later expiry for the old lease cannot expire the new one, even for the same owner.
+	ingest(2, newRemoteEvent(t, f.Project, &f.Issue.UID, "issue.assignment_expired", p.Actor, spoke, clock+1, jsontext.Value(claim.Events[0].Payload)))
+	check(true)
+	ingest(3, newRemoteEvent(t, f.Project, &f.Issue.UID, "issue.unassigned", p.Actor, spoke, clock+2, release))
+	check(false)
+	return nil
+}
