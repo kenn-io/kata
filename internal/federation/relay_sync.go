@@ -533,7 +533,7 @@ func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID
 		return meta, features, errors.Join(original, err)
 	}
 	if err = client.OfferRootKeyTransitions(ctx, remoteProjectID, transitions); err != nil {
-		return meta, features, errors.Join(original, err)
+		return meta, features, errors.Join(err, original)
 	}
 	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)
 	if err != nil {

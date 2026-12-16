@@ -70,6 +70,17 @@ type transferDeadlineRecorder struct {
 	readDeadline, writeDeadline time.Time
 }
 
+func TestRelayRootKeyTransitionsUseIngestAdmission(t *testing.T) {
+	api := huma.NewAPI(huma.DefaultConfig("fixture", "1"), humago.NewAdapter(http.NewServeMux(), ""))
+	huma.Register(api, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions"}, func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
+	s := &Server{api: api, federationIngestAdmission: make(chan struct{}, 1)}
+	s.federationIngestAdmission <- struct{}{}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example/api/v1/projects/1/federation/relay/root-key-transitions", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	s.withFederationSigning(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("handler called") }), true).ServeHTTP(w, r)
+	require.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
+}
+
 func (w *transferDeadlineRecorder) SetReadDeadline(d time.Time) error { w.readDeadline = d; return nil }
 func (w *transferDeadlineRecorder) SetWriteDeadline(d time.Time) error {
 	w.writeDeadline = d

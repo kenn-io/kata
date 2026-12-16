@@ -148,6 +148,25 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
 			require.ErrorContains(t, err, "root_signing_key_conflict")
 			require.ErrorContains(t, err, "offer unavailable")
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable} {
+				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+						http.Error(w, "offer rejected", status)
+						return
+					}
+					originalHandler.ServeHTTP(w, r)
+				})
+				var handler http.Handler = h
+				root.handler.Store(&handler)
+				require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
+				config := *current.RelayConfig
+				config.UpstreamRevoked = false
+				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, config)
+				require.NoError(t, err)
+			}
 			root.handler.Store(&originalHandler)
 			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
 			syncRelayMatrixNode(t, relay)

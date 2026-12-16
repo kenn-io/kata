@@ -113,11 +113,8 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 		var admission chan struct{}
 		bodyLimit := int64(64 << 10)
 		attachmentTransfer := signingpolicy.Unambiguous(r.URL) && federationsigning.IsAttachmentTransfer(r.Method, r.URL.Path)
-		if route.operation == "ingestFederationProjectEvents" || route.operation == "acceptRelayDeliveries" || isCronJobWriteOperation(route.operation) {
+		if route.operation == "ingestFederationProjectEvents" || route.operation == "acceptRelayDeliveries" || route.operation == "relayRootKeyTransitions" || isCronJobWriteOperation(route.operation) {
 			admission = s.federationIngestAdmission
-			bodyLimit = federationsigning.MaxBodyBytes
-		}
-		if route.operation == "relayRootKeyTransitions" {
 			bodyLimit = federationsigning.MaxBodyBytes
 		}
 		if attachmentTransfer {
