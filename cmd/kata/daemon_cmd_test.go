@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/githubsync"
@@ -2701,7 +2702,7 @@ func TestDaemonGitHubSyncRunnerTickerSyncsDueBindingWithoutManualOnce(t *testing
 		got, err := store.IssueSyncBindingByID(ctx, binding.ID)
 		require.NoError(t, err)
 		require.NotNil(t, got.LastCursorAt)
-		status, err := store.IssueSyncStatusByProject(ctx, project.ID)
+		status, err := syncfixture.SingleIssueSyncStatus(ctx, store, project.ID)
 		require.NoError(t, err)
 		assert.Equal(t, 1, status.LastCreated)
 		assert.Equal(t, int64(1), fetcher.repositoryCallCount())
@@ -3788,7 +3789,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	require.NotNil(t, status.Status.Progress)
 	require.Equal(t, "content", status.Status.Progress.Phase)
 	require.Zero(t, status.Status.Progress.Completed)
-	durable, err := store.IssueSyncStatusByProject(ctx, project.ID)
+	durable, err := syncfixture.SingleIssueSyncStatus(ctx, store, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, durable.SyncStartedAt)
 	require.Equal(t, *durable.SyncStartedAt, status.Status.Progress.StartedAt)
@@ -3968,7 +3969,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			wake()
 			close(fetcher.releaseContent)
 			synctest.Wait()
-			status, err := store.IssueSyncStatusByProject(ctx, project.ID)
+			status, err := syncfixture.SingleIssueSyncStatus(ctx, store, project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastSuccessAt)
 			var child *activity.Lease
@@ -4138,7 +4139,7 @@ func TestDaemonNotionConfigFileClientSharedByEnableAndScheduling(t *testing.T) {
 	require.NoError(t, statusResponse.Body.Close())
 	require.NotNil(t, live.Status.Progress)
 	require.Equal(t, "source", live.Status.Progress.Phase)
-	binding, err := cfg.Store.IssueSyncBindingByProject(t.Context(), created.Project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), cfg.Store, created.Project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "source", cfg.Progress.Snapshot(binding.ID, live.Status.Progress.StartedAt).Phase)
 	close(releaseScheduledSource)

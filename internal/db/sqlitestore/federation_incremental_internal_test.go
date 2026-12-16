@@ -140,7 +140,7 @@ func TestFederationStatusIntentFollowsAcceptedCloseEvent(t *testing.T) {
 	t.Parallel()
 	d, p, issue := incrementalTestStore(t)
 	ctx := t.Context()
-	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds)
+	bindingResult, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds)
 VALUES(?,'example','example:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
 	require.NoError(t, err)
 	res, err := d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id)
@@ -168,7 +168,9 @@ VALUES('example:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
 	tx, err := d.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	binding, err := issueSyncBindingByProject(ctx, tx, p.ID)
+	bindingID, err := bindingResult.LastInsertId()
+	require.NoError(t, err)
+	binding, err := issueSyncBindingByID(ctx, tx, bindingID)
 	require.NoError(t, err)
 	loaded, err := loadIssueStatusMappingTx(ctx, tx, binding, mappingID)
 	require.NoError(t, err)
@@ -552,4 +554,26 @@ func TestFederationIngestAcceptsEmptyPayload(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Accepted)
+}
+
+// Without a two-way binding, historical event count must not drive intent preparation.
+// The empty result alone cannot tell the guarded code from the unguarded; the
+// allocation comparison is the assertion.
+func TestFederatedStatusIntentSkipsHistoryWithoutTwoWayBinding(t *testing.T) {
+	d, p, _ := incrementalTestStore(t)
+	ctx := t.Context()
+	tx, err := d.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	events := make([]db.FoldEvent, 10000)
+	events[len(events)-1] = db.FoldEvent{UID: "accepted", IssueUID: "issue", Type: "issue.closed"}
+	run := func(input []db.FoldEvent) float64 {
+		return testing.AllocsPerRun(5, func() {
+			updates, err := prepareFederatedStatusIntentTx(ctx, tx, p.ID, input, []string{"accepted"}, db.FoldProjection{})
+			require.NoError(t, err)
+			require.Empty(t, updates)
+		})
+	}
+	small, large := run(events[len(events)-1:]), run(events)
+	require.LessOrEqual(t, large, small+5, "history should not be folded without an eligible binding")
 }

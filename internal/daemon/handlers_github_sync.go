@@ -37,7 +37,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		request := &api.EnableIssueSyncRequest{}
 		request.Body.Config = api.JSONMap{"owner": strings.TrimSpace(parts[0]), "repo": strings.TrimSpace(parts[1])}
-		params, err := githubSyncEnableParams(ctx, cfg, request)
+		params, err := githubSyncEnableParams(ctx, cfg, request, db.IssueSyncBinding{}, db.ErrNotFound)
 		if err != nil {
 			return nil, err
 		}
@@ -52,10 +52,10 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		params.ProjectID = out.Project.ID
-		existing, err := cfg.DB.IssueSyncBindingByProject(ctx, params.ProjectID)
+		existing, err := resolveIssueSyncBinding(ctx, cfg.DB, params.ProjectID, issueSyncProviderGitHub)
 		if err == nil {
-			if existing.Provider != issueSyncProviderGitHub || existing.SourceKey != params.SourceKey {
-				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project is already bound to another issue source", "", nil)
+			if existing.SourceKey != params.SourceKey {
+				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
 			}
 			if !existing.Enabled {
 				storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
@@ -69,7 +69,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return nil, err
 				}
 			}
-			status, statusErr := cfg.DB.IssueSyncStatusByProject(ctx, params.ProjectID)
+			status, statusErr := cfg.DB.IssueSyncStatusByBinding(ctx, existing.ID)
 			if statusErr != nil {
 				return nil, issueSyncStorageError(statusErr, issueSyncProviderGitHub)
 			}
@@ -118,7 +118,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		status, err := cfg.DB.IssueSyncStatusByProject(ctx, in.ProjectID)
+		status, err := cfg.DB.IssueSyncStatusByBinding(ctx, binding.ID)
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
@@ -147,14 +147,15 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		if _, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider); err != nil {
-			return nil, issueSyncStorageError(err, provider)
-		}
-		binding, err := cfg.DB.DisableIssueSyncBinding(ctx, in.ProjectID)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
-		status, err := cfg.DB.IssueSyncStatusByProject(ctx, in.ProjectID)
+		binding, err = cfg.DB.DisableIssueSyncBindingByID(ctx, binding.ID)
+		if err != nil {
+			return nil, issueSyncStorageError(err, provider)
+		}
+		status, err := cfg.DB.IssueSyncStatusByBinding(ctx, binding.ID)
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
@@ -180,7 +181,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
 		if errors.Is(err, db.ErrNotFound) {
 			return &api.IssueSyncResponse{Body: api.IssueSyncBody{
 				Status: api.IssueSyncStatusOut{
@@ -195,7 +196,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
-		status, err := cfg.DB.IssueSyncStatusByProject(ctx, in.ProjectID)
+		status, err := cfg.DB.IssueSyncStatusByBinding(ctx, binding.ID)
 		if err != nil {
 			return nil, issueSyncStorageError(err, provider)
 		}
@@ -246,7 +247,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "issue sync is not enabled for this project", "", nil)
 		}
@@ -344,29 +345,33 @@ func validateIssueSyncProvider(provider string) (string, error) {
 }
 
 func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider string, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+	existing, existingErr := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider)
+	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
+		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
+	}
 	switch provider {
 	case issueSyncProviderGitHub:
-		return githubSyncEnableParams(ctx, cfg, in)
+		return githubSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderNotion:
-		return notionSyncEnableParams(ctx, cfg, in)
+		return notionSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTodoist:
-		return todoistSyncEnableParams(ctx, cfg, in)
+		return todoistSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderPlane:
-		return planeSyncEnableParams(ctx, cfg, in)
+		return planeSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderLinear:
-		return linearSyncEnableParams(ctx, cfg, in)
+		return linearSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTwenty:
-		return twentySyncEnableParams(ctx, cfg, in)
+		return twentySyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderTickTick:
-		return tickTickSyncEnableParams(ctx, cfg, in)
+		return tickTickSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderGitLab:
-		return gitlabSyncEnableParams(ctx, cfg, in)
+		return gitlabSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	default:
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
 }
 
-func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	host := strings.ToLower(strings.TrimSpace(issueSyncConfigString(in.Body.Config, "host")))
 	if host == "" {
 		host = "github.com"
@@ -384,18 +389,7 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	titlePrefixDefault := true
 	var previous *githubsync.Config
 	expected := &db.IssueSyncBindingPrecondition{}
-	var existing db.IssueSyncBinding
-	existingErr := db.ErrNotFound
-	if in.ProjectID != 0 {
-		existing, existingErr = cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	}
-	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
-		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, issueSyncProviderGitHub)
-	}
 	if existingErr == nil {
-		if existing.Provider != issueSyncProviderGitHub {
-			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderGitHub)
-		}
 		decoded, err := githubsync.DecodeConfig(existing.Config)
 		if err != nil {
 			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "stored GitHub config is invalid", "", nil)
@@ -560,15 +554,18 @@ func githubSyncEventSink(cfg ServerConfig) func(context.Context, int64, []db.Eve
 	}
 }
 
-func issueSyncBindingByProjectProvider(ctx context.Context, store db.Storage, projectID int64, provider string) (db.IssueSyncBinding, error) {
-	binding, err := store.IssueSyncBindingByProject(ctx, projectID)
+func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64, provider string) (db.IssueSyncBinding, error) {
+	bindings, err := store.IssueSyncBindingsByProjectProvider(ctx, projectID, provider)
 	if err != nil {
 		return db.IssueSyncBinding{}, err
 	}
-	if binding.Provider != provider {
+	if len(bindings) == 0 {
 		return db.IssueSyncBinding{}, db.ErrNotFound
 	}
-	return binding, nil
+	if len(bindings) != 1 {
+		return db.IssueSyncBinding{}, fmt.Errorf("multiple issue sync bindings for provider %s", provider)
+	}
+	return bindings[0], nil
 }
 
 func issueSyncStorageError(err error, provider string) error {
@@ -707,7 +704,7 @@ func issueSyncStatusSummary(ctx context.Context, store db.Storage, binding db.Is
 		if readErr != nil {
 			return issueSyncStorageError(readErr, binding.Provider)
 		}
-		if pending != nil {
+		if pending != nil && pending.BindingID == binding.ID {
 			status.PendingPublication = &api.PendingIssuePublicationOut{AttemptUID: pending.AttemptUID, Provider: pending.Provider, IssueUID: pending.IssueUID, Phase: pending.Phase}
 		}
 	}

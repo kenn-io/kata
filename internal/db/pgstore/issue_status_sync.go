@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -154,20 +153,11 @@ func reconcileFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID
 	if len(acceptedUIDs) == 0 {
 		return nil
 	}
-	binding, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1`, projectID))
-	if errors.Is(err, db.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
+	var eligible bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=$1 AND b.config_json::jsonb->>'status_sync'='two-way')`, projectID).Scan(&eligible); err != nil {
 		return err
 	}
-	var config struct {
-		Mode string `json:"status_sync"`
-	}
-	if err := json.Unmarshal(binding.Config, &config); err != nil {
-		return err
-	}
-	if config.Mode != "two-way" {
+	if !eligible {
 		return nil
 	}
 	acceptedSet := make(map[string]bool, len(acceptedUIDs))
@@ -191,7 +181,7 @@ func reconcileFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID
 	if len(accepted) == 0 {
 		return nil
 	}
-	publication, err := publications.Pending(ctx, tx, projectID, false)
+	publication, err := publications.PendingTwoWay(ctx, tx, projectID)
 	if err != nil {
 		return err
 	}
@@ -211,7 +201,8 @@ func reconcileFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID
 			}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT m.id,m.pending_event_uid FROM import_mappings m JOIN issues i ON i.id=m.issue_id
- WHERE m.project_id=$1 AND m.source=$2 AND m.object_type='issue' AND i.uid=$3 ORDER BY m.id`, projectID, binding.SourceKey, issue.UID)
+ JOIN issue_sync_bindings b ON b.project_id=m.project_id AND b.source_key=m.source
+ WHERE m.project_id=$1 AND m.object_type='issue' AND i.uid=$2 AND b.config_json::jsonb->>'status_sync'='two-way' ORDER BY m.id`, projectID, issue.UID)
 		if err != nil {
 			return err
 		}

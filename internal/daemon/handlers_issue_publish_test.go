@@ -73,7 +73,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.Contains(t, string(body), "Inspect the provider first.")
 	require.Contains(t, string(body), p.AttemptUID)
 	require.NotContains(t, string(body), "Private")
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), b.ProjectID)
+	_, err = h.store.DisableIssueSyncBindingByID(t.Context(), b.ID)
 	require.NoError(t, err)
 	// Rerunning a resolution for an older attempt must not hand back a ready
 	// command for the newer attempt, whose provider state is uninspected.

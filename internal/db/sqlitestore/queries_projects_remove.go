@@ -67,11 +67,23 @@ func (d *Store) removeProject(ctx context.Context, p db.RemoveProjectParams) (db
 	if err := bumpProjectAccess(ctx, tx); err != nil {
 		return db.Project{}, nil, fmt.Errorf("advance project access revision after project archive: %w", err)
 	}
-	binding, bindingErr := issueSyncBindingByProject(ctx, tx, project.ID)
-	if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
-		return db.Project{}, nil, bindingErr
+	rows, err := tx.QueryContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=?`, project.ID)
+	if err != nil {
+		return db.Project{}, nil, err
 	}
-	if bindingErr == nil {
+	var bindings []db.IssueSyncBinding
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			_ = rows.Close()
+			return db.Project{}, nil, err
+		}
+		bindings = append(bindings, binding)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return db.Project{}, nil, err
+	}
+	for _, binding := range bindings {
 		updatedAt := db.NextIssueSyncBindingUpdatedAt(binding.UpdatedAt, time.Now()).Format(sqliteTimeFormat)
 		if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_bindings SET enabled = 0, updated_at = ? WHERE id = ?`, updatedAt, binding.ID); err != nil {
 			return db.Project{}, nil, fmt.Errorf("disable issue sync for archived project: %w", err)

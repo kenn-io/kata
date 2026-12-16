@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -379,7 +380,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		// The fixture's spoke-project belongs to another remote.
 		project, err := f.env.DB.ProjectByName(t.Context(), "example-org-spoke-project")
 		require.NoError(t, err)
-		binding, err := f.env.DB.IssueSyncBindingByProject(t.Context(), project.ID)
+		binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.env.DB, project.ID)
 		require.NoError(t, err)
 		assert.True(t, binding.Enabled)
 	})

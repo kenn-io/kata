@@ -20,6 +20,10 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
+	other, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	otherMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: other.SourceKey, ExternalID: "issue-1", ObjectType: "issue", IssueID: &fixture.Issue.ID})
+	require.NoError(t, err)
 	mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &fixture.Issue.ID})
 	require.NoError(t, err)
 	sqlStore := store.(interface {
@@ -84,6 +88,10 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 	closed := event("issue.closed", "closed", 10)
 	ingest(closed)
 	require.Equal(t, closed.EventUID, read().State.PendingEventUID)
+	var otherPending sql.NullString
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, otherMapping.ID).Scan(&otherPending))
+	require.Equal(t, closed.EventUID, otherPending.String)
+
 	require.Zero(t, ingest(closed).Accepted)
 	require.Equal(t, closed.EventUID, read().State.PendingEventUID)
 	ingest(event("issue.updated", "closed", 20))

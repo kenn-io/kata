@@ -13,7 +13,7 @@ import (
 )
 
 // UpsertIssueSyncBinding creates or re-enables the issue sync binding for a
-// project. A project may only ever bind to one provider source in v1.
+// project and provider, retaining its immutable source identity.
 func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	if err := validateIssueSyncBindingParams(p); err != nil {
 		return db.IssueSyncBinding{}, err
@@ -35,7 +35,7 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			return db.IssueSyncBinding{}, err
 		}
 
-		existing, err := issueSyncBindingByProject(ctx, tx, p.ProjectID)
+		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=?`, p.ProjectID, p.Provider))
 		if expected := p.ExpectedBinding; expected != nil && (err == nil || errors.Is(err, db.ErrNotFound)) {
 			matches := false
 			if err == nil && expected.ID != 0 {
@@ -50,12 +50,10 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			}
 		}
 		if err == nil {
-			if existing.Provider != p.Provider || existing.RemoteID != p.RemoteID || existing.SourceKey != p.SourceKey {
+			if existing.SourceKey != p.SourceKey || existing.RemoteID != p.RemoteID {
 				if err := publications.EnsureNoPending(ctx, tx, p.ProjectID, 0); err != nil {
 					return db.IssueSyncBinding{}, err
 				}
-			}
-			if existing.Provider != p.Provider || existing.RemoteID != p.RemoteID {
 				return db.IssueSyncBinding{}, db.ErrIssueSyncProjectAlreadyBound
 			}
 			oldMode, err := db.IssueStatusMode(existing.Config)
@@ -172,54 +170,62 @@ func rejectExternalRootIssueSyncSourceTx(
 	return db.ErrExternalRootIssueSyncConflict
 }
 
-// DisableIssueSyncBinding marks a project's binding disabled without
-// removing status rows or import mappings.
-func (d *Store) DisableIssueSyncBinding(ctx context.Context, projectID int64) (db.IssueSyncBinding, error) {
+// IssueSyncBindingsByProjectProvider returns all sources for a provider in ID order.
+func (d *Store) IssueSyncBindingsByProjectProvider(ctx context.Context, projectID int64, provider string) ([]db.IssueSyncBinding, error) {
+	rows, err := d.QueryContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=? ORDER BY b.id`, projectID, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	bindings := []db.IssueSyncBinding{}
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, binding)
+	}
+	return bindings, rows.Err()
+}
+
+// IssueSyncStatusByBinding returns the runner status for one binding.
+func (d *Store) IssueSyncStatusByBinding(ctx context.Context, bindingID int64) (db.IssueSyncStatus, error) {
+	return issueSyncStatusByBinding(ctx, d, bindingID)
+}
+
+// DisableIssueSyncBindingByID disables one binding while preserving its status.
+func (d *Store) DisableIssueSyncBindingByID(ctx context.Context, bindingID int64) (db.IssueSyncBinding, error) {
 	return retryWrite1(ctx, d, func() (db.IssueSyncBinding, error) {
 		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
-			return db.IssueSyncBinding{}, fmt.Errorf("begin issue sync disable: %w", err)
+			return db.IssueSyncBinding{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
-
-		binding, err := issueSyncBindingByProject(ctx, tx, projectID)
+		binding, err := issueSyncBindingByID(ctx, tx, bindingID)
 		if errors.Is(err, db.ErrNotFound) {
 			return db.IssueSyncBinding{}, db.ErrIssueSyncNotEnabled
 		}
 		if err != nil {
 			return db.IssueSyncBinding{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE issue_sync_bindings
-			   SET enabled = 0, updated_at = ?
-			 WHERE id = ?`, db.NextIssueSyncBindingUpdatedAt(binding.UpdatedAt, time.Now()).Format(sqliteTimeFormat), binding.ID); err != nil {
-			return db.IssueSyncBinding{}, fmt.Errorf("disable issue sync binding: %w", err)
-		}
-
-		disabled, err := issueSyncBindingByID(ctx, tx, binding.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE issue_sync_bindings SET enabled=0, updated_at=? WHERE id=?`, db.NextIssueSyncBindingUpdatedAt(binding.UpdatedAt, time.Now()).Format(sqliteTimeFormat), binding.ID)
 		if err != nil {
 			return db.IssueSyncBinding{}, err
 		}
-		if err := tx.Commit(); err != nil {
-			return db.IssueSyncBinding{}, fmt.Errorf("commit issue sync disable: %w", err)
+		binding, err = issueSyncBindingByID(ctx, tx, binding.ID)
+		if err != nil {
+			return db.IssueSyncBinding{}, err
 		}
-		return disabled, nil
+		if err = tx.Commit(); err != nil {
+			return db.IssueSyncBinding{}, err
+		}
+		return binding, nil
 	})
-}
-
-// IssueSyncBindingByProject returns the binding for one project.
-func (d *Store) IssueSyncBindingByProject(ctx context.Context, projectID int64) (db.IssueSyncBinding, error) {
-	return issueSyncBindingByProject(ctx, d, projectID)
 }
 
 // IssueSyncBindingByID returns one binding by row id.
 func (d *Store) IssueSyncBindingByID(ctx context.Context, bindingID int64) (db.IssueSyncBinding, error) {
 	return issueSyncBindingByID(ctx, d, bindingID)
-}
-
-// IssueSyncStatusByProject returns runner status for one project.
-func (d *Store) IssueSyncStatusByProject(ctx context.Context, projectID int64) (db.IssueSyncStatus, error) {
-	return issueSyncStatusByProject(ctx, d, projectID)
 }
 
 // ListDueIssueSyncBindings returns enabled, non-archived provider bindings whose
@@ -518,10 +524,6 @@ func rejectIssueSyncedFederationProject(ctx context.Context, q queryer, projectI
 	return fmt.Errorf("check federation issue sync binding: %w", err)
 }
 
-func issueSyncBindingByProject(ctx context.Context, q queryer, projectID int64) (db.IssueSyncBinding, error) {
-	return scanIssueSyncBinding(q.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id = ?`, projectID))
-}
-
 func issueSyncBindingByID(ctx context.Context, q queryer, bindingID int64) (db.IssueSyncBinding, error) {
 	return scanIssueSyncBinding(q.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id = ?`, bindingID))
 }
@@ -554,10 +556,6 @@ func scanIssueSyncBinding(r rowScanner) (db.IssueSyncBinding, error) {
 		binding.LastCursorAt = &lastCursorAt.Time
 	}
 	return binding, nil
-}
-
-func issueSyncStatusByProject(ctx context.Context, q queryer, projectID int64) (db.IssueSyncStatus, error) {
-	return scanIssueSyncStatus(q.QueryRowContext(ctx, issueSyncStatusSelect+` WHERE project_id = ?`, projectID))
 }
 
 func issueSyncStatusByBinding(ctx context.Context, q queryer, bindingID int64) (db.IssueSyncStatus, error) {

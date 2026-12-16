@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # GitHub sync
@@ -17,6 +17,9 @@ described below.
 Use GitHub sync when GitHub Issues is your public or upstream tracker and you
 want Kata issues for agent planning, local triage, offline review, or a
 federation hub that distributes GitHub-origin work to spokes.
+
+A Kata project can have one GitHub binding alongside bindings for other
+providers.
 
 ## Publish a native issue
 

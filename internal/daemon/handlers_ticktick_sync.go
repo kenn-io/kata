@@ -28,7 +28,7 @@ func tickTickSyncEnableRemoteError(err error, message string) error {
 	}
 	return tickTickSyncValidation(message)
 }
-func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	_, err := config.NormalizeTickTickSyncConfig(cfg.TickTickSyncConfig)
 	if err != nil {
@@ -57,14 +57,7 @@ func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Ena
 	resolved := tickticksync.Config{ProjectID: stringsIn["project_id"], TitlePrefix: &prefix}
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderTickTick)
-	}
-	if err == nil {
-		if existing.Provider != issueSyncProviderTickTick {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderTickTick)
-		}
+	if existingErr == nil {
 		previous, err := tickticksync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, tickTickSyncValidation("stored TickTick config is invalid")

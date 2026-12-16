@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/twentysync"
 )
@@ -139,7 +140,7 @@ func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 				require.Contains(t, string(raw), "twenty:https://twenty.example/")
 				require.Contains(t, string(raw), "https://ui.example")
 			} else {
-				_, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+				_, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 				require.ErrorIs(t, err, db.ErrNotFound)
 			}
 		})
@@ -179,7 +180,7 @@ func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 
-			before, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			before, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 			require.NoError(t, err)
 			fetchCalls := f.calls.Load()
 
@@ -188,7 +189,7 @@ func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 			require.Contains(t, string(raw), "nonempty")
 			require.Equal(t, fetchCalls, f.calls.Load())
 
-			after, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			after, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 			require.NoError(t, err)
 			require.Equal(t, before.Config, after.Config)
 		})
@@ -205,18 +206,18 @@ func TestTwentyEnablePreservesOnlyOutboundStatusCursor(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	before, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	before, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, before.LastCursorAt)
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "IN_PROGRESS"}})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	after, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	after, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.LastCursorAt, after.LastCursorAt)
 	f.schema.StatusOptions = []string{"TODO", "IN_PROGRESS", "COMPLETE"}
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"config": map[string]any{"closed_status": "COMPLETE"}})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	after, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	after, err = syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 	require.NoError(t, err)
 	require.Nil(t, after.LastCursorAt)
 }
@@ -234,14 +235,14 @@ func TestTwentyEnableConcurrentBindingChangeIsFenced(t *testing.T) {
 		if calls.Add(1) != 1 {
 			return
 		}
-		b, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+		b, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 		require.NoError(t, err)
 		_, err = d.db.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 17})
 		require.NoError(t, err)
 	}
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 409, resp.StatusCode, string(raw))
-	b, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	b, err := syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, 17, b.IntervalSeconds)
 }

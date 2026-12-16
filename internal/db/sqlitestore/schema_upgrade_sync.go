@@ -1,0 +1,97 @@
+package sqlitestore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// inPlaceRebuilds maps a step's From version to a table rebuild that runs after
+// the step's drops and additions. A rebuild is for a change SQLite cannot make
+// in place, such as removing an inline UNIQUE.
+var inPlaceRebuilds = map[int]func(context.Context, *sql.Tx, map[string]string, map[string]string) error{
+	62: rebuildIssueSyncBindings,
+}
+
+const issueSyncBindingColumns = `id, project_id, provider, source_key, remote_id, display_name, config_json, enabled, interval_seconds, last_cursor_at, created_at, updated_at`
+
+// rebuildIssueSyncBindings replaces schema 62's one-binding-per-project table
+// with the canonical one, keeping every row and id. The upgrade connection
+// leaves foreign keys off, so dropping the parent neither cascades into
+// issue_sync_status nor rewrites its reference. The caller's transaction rolls
+// all of it back on error.
+func rebuildIssueSyncBindings(ctx context.Context, tx *sql.Tx, tables, schema map[string]string) error {
+	var foreignKeys int
+	if err := tx.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&foreignKeys); err != nil {
+		return fmt.Errorf("read foreign key mode: %w", err)
+	}
+	if foreignKeys != 0 {
+		return errors.New("rebuild issue_sync_bindings: foreign keys must be off so issue_sync_status survives the drop")
+	}
+	var highWater sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name='issue_sync_bindings'`).Scan(&highWater); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read issue_sync_bindings id high-water mark: %w", err)
+	}
+	statements := []string{
+		`CREATE TEMP TABLE issue_sync_bindings_62 AS SELECT ` + issueSyncBindingColumns + ` FROM issue_sync_bindings`,
+		`DROP TABLE issue_sync_bindings`,
+		tables["issue_sync_bindings"],
+		`INSERT INTO issue_sync_bindings(` + issueSyncBindingColumns + `) SELECT ` + issueSyncBindingColumns + ` FROM issue_sync_bindings_62`,
+		`DROP TABLE issue_sync_bindings_62`,
+		schema["idx_issue_sync_bindings_identity"],
+		schema["idx_issue_sync_bindings_due"],
+		schema["trg_issue_sync_identity_immutable"],
+	}
+	for _, statement := range statements {
+		if statement == "" {
+			return errors.New("rebuild issue_sync_bindings: canonical definition is missing")
+		}
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("rebuild issue_sync_bindings: %w", err)
+		}
+	}
+	if highWater.Valid {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name='issue_sync_bindings'`); err != nil {
+			return fmt.Errorf("reset issue_sync_bindings id high-water mark: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES('issue_sync_bindings', ?)`, highWater.Int64); err != nil {
+			return fmt.Errorf("restore issue_sync_bindings id high-water mark: %w", err)
+		}
+	}
+	return checkIssueSyncBindingKeys(ctx, tx)
+}
+
+// checkIssueSyncBindingKeys fails the upgrade when the rebuilt table or its
+// status rows reference a missing parent.
+func checkIssueSyncBindingKeys(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"issue_sync_bindings", "issue_sync_status"} {
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check(`+table+`)`)
+		if err != nil {
+			return fmt.Errorf("check %s foreign keys: %w", table, err)
+		}
+		violated := rows.Next()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return fmt.Errorf("check %s foreign keys: %w", table, err)
+		}
+		if violated {
+			return fmt.Errorf("check %s foreign keys: violation after issue_sync_bindings rebuild", table)
+		}
+	}
+	return nil
+}
+
+// retiredIndexes holds every index a remaining step drops, regardless of order.
+// This assumes no step re-adds a name an earlier step dropped; such a step
+// would be skipped by the caller and the index never created.
+func retiredIndexes(version int) map[string]bool {
+	retired := map[string]bool{}
+	for _, step := range inPlaceUpgrades {
+		if step.From >= version {
+			for _, name := range step.DropIndexes {
+				retired[name] = true
+			}
+		}
+	}
+	return retired
+}

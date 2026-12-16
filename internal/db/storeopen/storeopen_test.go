@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
@@ -197,6 +198,81 @@ func TestOpen_RunsCutoverOnPreCurrentSQLite(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
+}
+
+// Opening a physical schema-62 file must take the in-place upgrade route: the
+// binding is retained, a second provider can be added, and the exact token
+// last-use time survives. The JSONL cutover route drops that time. The rebuild
+// itself is covered by sqlitestore's TestUpgradeInPlaceRebuildsSchema62Bindings.
+func TestOpen_Schema62IssueSyncInPlaceUpgrade(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	source, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	first, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	const syntheticToken = "synthetic-round6-token"
+	usedAt := time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.UTC)
+	token, event, err := source.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: syntheticToken, Actor: "example-actor", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	require.Equal(t, "token.created", event.Type)
+	_, err = source.ExecContext(ctx, `UPDATE api_tokens SET last_used_at=? WHERE id=?`, usedAt.Format(time.RFC3339Nano), token.ID)
+	require.NoError(t, err)
+	before, err := source.APITokenByID(ctx, token.ID)
+	require.NoError(t, err)
+	require.NotNil(t, before.LastUsedAt)
+	require.True(t, usedAt.Equal(*before.LastUsedAt))
+	require.NoError(t, source.Close())
+	// Rebuild the table with schema 62's inline UNIQUE, which cannot be
+	// removed with DROP INDEX. Keep the original status foreign key intact.
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	raw.SetMaxOpenConns(1)
+	var ddl string
+	err = raw.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='issue_sync_bindings'`).Scan(&ddl)
+	require.NoError(t, err)
+	ddl = strings.Replace(ddl, "CREATE TABLE issue_sync_bindings", "CREATE TABLE legacy_issue_sync_bindings", 1)
+	ddl = strings.Replace(ddl, "project_id       INTEGER NOT NULL REFERENCES", "project_id       INTEGER NOT NULL UNIQUE REFERENCES", 1)
+	require.Contains(t, ddl, "project_id       INTEGER NOT NULL UNIQUE REFERENCES")
+	_, err = raw.ExecContext(ctx, ddl)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO legacy_issue_sync_bindings SELECT * FROM issue_sync_bindings`)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); UPDATE meta SET value='62' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	var legacyDDL, legacyVersion string
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name='issue_sync_bindings'`).Scan(&legacyDDL))
+	require.Contains(t, legacyDDL, "project_id       INTEGER NOT NULL UNIQUE REFERENCES")
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&legacyVersion))
+	require.Equal(t, "62", legacyVersion)
+	var legacyIdentityIndexes int
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name='idx_issue_sync_bindings_identity'`).Scan(&legacyIdentityIndexes))
+	require.Zero(t, legacyIdentityIndexes)
+	require.NoError(t, raw.Close())
+	upgraded, err := storeopen.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	retained, err := upgraded.IssueSyncBindingByID(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.SourceKey, retained.SourceKey)
+	require.True(t, retained.Enabled)
+	_, err = upgraded.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "todoist", SourceKey: "todoist:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	version, err := upgraded.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+	after, err := upgraded.APITokenByID(ctx, token.ID)
+	require.NoError(t, err)
+	resolved, err := upgraded.ResolveAPIToken(ctx, syntheticToken)
+	require.NoError(t, err)
+	require.Equal(t, token.ID, resolved.ID)
+	require.Equal(t, "example-actor", resolved.Actor)
+	if assert.NotNil(t, after.LastUsedAt, "last-use observation must survive the schema 62 in-place upgrade") {
+		assert.True(t, usedAt.Equal(*after.LastUsedAt), "last-use observation must retain the exact instant")
+	}
 }
 
 func TestOpen_RoutesVersionZeroExistingSQLiteThroughCutover(t *testing.T) {
