@@ -117,6 +117,14 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 		map[string]any{"uid": subject.UID, "ref": subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
 		map[string]any{"uid": visible.UID, "ref": visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
 	}}}, out["blocking_cycles"])
+
+	// Only the changed peers need UID lookups. Reusing that filter for
+	// the cycle would also fetch the subject and the hidden member.
+	wrapped.requestsMu.Lock()
+	defer wrapped.requestsMu.Unlock()
+	for _, member := range []db.Issue{subject, hidden} {
+		require.NotContains(t, wrapped.requests, "GET /api/v1/issues/"+member.UID, "cycle projection must not load issue details")
+	}
 }
 
 func mcpMoveOutside(t *testing.T, store db.Storage, source, excluded db.Project, issue db.Issue) {

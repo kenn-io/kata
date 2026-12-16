@@ -20,7 +20,8 @@ type denyProjectHost struct {
 }
 
 func (h denyProjectHost) Authorize(_ context.Context, request HostAccessRequest) (HostAccessDecision, error) {
-	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) || slices.Contains(request.Operation.ProjectUIDs, h.deniedUID) {
+	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) ||
+		(h.deniedUID != "" && slices.Contains(request.Operation.ProjectUIDs, h.deniedUID)) {
 		return HostAccessDecision{}, ErrHostAccessDenied
 	}
 	return HostAccessDecision{}, nil

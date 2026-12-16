@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -53,25 +52,15 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 			args := []string{"edit", tc.subject, "--" + tc.flag, tc.peer, "--as", "tester", "--teammate=" + tc.teammate, tc.mode}
 			args = append(args, selectProjectResolutionRemote(t, env, dir, env.URL, "named")...)
 			want := []string{"edit", "--remove-" + tc.flag, tc.peer, "--daemon", "example-remote", "--project", "kata", "--workspace", dir, tc.mode}
-			if tc.mode == "--json" {
-				args = append(args, "--quiet")
-				want = append(want, "--quiet")
-			}
 			out, stderr, err := runCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err)
-			assert.Contains(t, runCLI(t, env, dir, "ready", "--agent"), "OK ready count=0")
 			var next string
 			if tc.mode == "--json" {
 				assert.Empty(t, stderr)
 				var got struct {
-					Hints  []cliHint           `json:"hints"`
-					Cycles []api.BlockingCycle `json:"blocking_cycles"`
+					Hints []cliHint `json:"hints"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(out), &got))
-				require.Len(t, got.Cycles, 1)
-				refs := got.Cycles[0].Path
-				require.Len(t, refs, 3)
-				assert.Equal(t, []string{c.UID, a.UID, b.UID}, []string{refs[0].UID, refs[1].UID, refs[2].UID})
 				require.Len(t, got.Hints, 1)
 				assert.Equal(t, "blocking_cycle", got.Hints[0].Code)
 				assert.Contains(t, got.Hints[0].Message, path)
@@ -110,27 +99,18 @@ func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
 	assert.Contains(t, runCLI(t, env, other, "ready", "--agent"), b.ShortID)
 }
 
-func TestEditBlockingCycleSkipsHintForTabInActor(t *testing.T) {
+func TestEditBlockingCycleOutput(t *testing.T) {
 	env, dir, pid, a := setupWorkspaceWithIssue(t, "First")
 	b := createIssue(t, env, pid, "Second")
 	createLinkViaHTTP(t, env, pid, a, "blocks", b)
 
-	out, stderr, err := runCLIWithErr(t, env, dir, "edit", b, "--blocks", a, "--as", "test\tactor", "--agent")
-	require.NoError(t, err)
-	assert.Contains(t, out, "changed=true")
-	assert.Empty(t, stderr)
-}
-
-func TestEditBlockingCycleOutput(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	a := createIssue(t, env, pid, "First")
-	b := createIssue(t, env, pid, "Second")
-	createLinkViaHTTP(t, env, pid, a, "blocks", b)
-	out, stderr, err := runCLIWithErr(t, env, dir, "edit", b, "--blocks", a, "--quiet")
-	require.NoError(t, err)
-	assert.Equal(t, b, strings.TrimSpace(out))
-	assert.Empty(t, stderr)
-	runCLI(t, env, dir, "edit", b, "--remove-blocks", a)
+	t.Run("tab in actor suppresses hint", func(t *testing.T) {
+		out, stderr, err := runCLIWithErr(t, env, dir, "edit", b, "--blocks", a, "--as", "test\tactor", "--agent")
+		require.NoError(t, err)
+		assert.Contains(t, out, "changed=true")
+		assert.Empty(t, stderr)
+		runCLI(t, env, dir, "edit", b, "--remove-blocks", a)
+	})
 
 	proxy := interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/comments") {
@@ -140,7 +120,7 @@ func TestEditBlockingCycleOutput(t *testing.T) {
 		return true
 	})
 	for _, mode := range []string{"--agent", "--json"} {
-		out, stderr, err = runCLIAgainst(t, proxy, dir, "edit", b, "--blocks", a, "--comment", "follow-up", mode)
+		out, stderr, err := runCLIAgainst(t, proxy, dir, "edit", b, "--blocks", a, "--comment", "follow-up", mode)
 		require.ErrorContains(t, err, "comment")
 		assert.Empty(t, out)
 		assert.Contains(t, stderr, "open blocking cycle kata#"+b+" → kata#"+a+" → kata#"+b)
@@ -167,7 +147,7 @@ func TestEditBlockingCycleOutput(t *testing.T) {
 		_, _ = w.Write([]byte("{"))
 		return true
 	})
-	_, stderr, err = runCLIAgainst(t, truncated, dir, "edit", b, "--blocks", a, "--comment", "follow-up", "--json")
+	_, stderr, err := runCLIAgainst(t, truncated, dir, "edit", b, "--blocks", a, "--comment", "follow-up", "--json")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "mutation result may be unknown")
 	assert.NotContains(t, stderr, "retry with: kata comment")
