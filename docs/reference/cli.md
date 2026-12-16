@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # CLI reference
@@ -2255,7 +2255,13 @@ access. Use `--as` for your identity and `--actor` to filter by who closed it.
 When the close [recorded a session](configuration.md#closing-session-transcripts),
 the JSON row includes `transcript` with `agent`, `session_id` and an optional
 `url`. The `--agent` row prints those fields directly. Kata reads only the
-stored details and never fetches the chat.
+stored details and never fetches the chat. If the recorded transcript fails
+validation, the close still appears without session details and cannot match
+`--session`.
+
+After a move, look for earlier closes in the project where they happened.
+Those rows show the full issue UID because the new short ID may belong to
+another issue in the original project.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

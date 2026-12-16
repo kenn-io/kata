@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -84,6 +86,33 @@ func TestAuditCloses_RejectsBlankSelectors(t *testing.T) {
 			assert.ErrorContains(t, err, flag+" must not be empty")
 		}
 	}
+}
+
+func TestAuditCloses_BareIssueFollowsRenamedWorkspaceAlias(t *testing.T) {
+	env := testenv.New(t)
+	dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+	_, err := env.DB.RenameProject(t.Context(), pid, "current-project")
+	require.NoError(t, err)
+	reused, err := env.DB.CreateProject(t.Context(), "old-project")
+	require.NoError(t, err)
+	seedClose := func(projectID int64, uid, message string) {
+		t.Helper()
+		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: projectID, Title: "Same suffix", Author: "tester", UID: uid,
+		})
+		require.NoError(t, err)
+		_, _, _, err = env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", message, nil)
+		require.NoError(t, err)
+	}
+	seedClose(pid, "01H0000000000000000001ABC4", "Original project close")
+	seedClose(reused.ID, "01H0000000000000000002ABC4", "Reused name close")
+
+	out := runCLI(t, env, dir, "audit", "closes", "--issue", "abc4", "--json")
+	assert.Contains(t, out, "Original project close")
+	assert.NotContains(t, out, "Reused name close")
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "current-project", cfg.Project.Name)
 }
 
 func TestAuditCloses_TranscriptFilters(t *testing.T) {

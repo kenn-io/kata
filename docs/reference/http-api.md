@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -328,6 +328,9 @@ on each close that recorded one. Supply `project_id` and optionally `issue`
 (a short ID, qualified ref in that project, or issue UID) or `session`
 (the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
 All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`. A close stays
+in the project that recorded it. If the issue has moved to another project,
+the row's `issue` field contains its full UID.
 For a soft-deleted `issue`, the caller must have restore access. Supply
 `caller` for this check when authentication does not identify an actor.
 The `actor` filter selects who closed the issue. Check the daemon version

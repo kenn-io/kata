@@ -148,25 +148,136 @@ func TestAuditClosesMalformedTranscriptPreservesEvidence(t *testing.T) {
 	assert.Equal(t, []string{"test"}, rows[0].EvidenceTypes)
 	assert.Empty(t, rows[0].Flags)
 	assert.Nil(t, rows[0].Transcript)
+
+	events[0].Payload = `{"transcript":{"agent":"claude","session_id":"invalid"},"reason":"done"}`
+	rows, err = buildAuditRows(t.Context(), ServerConfig{}, &api.AuditClosesRequest{}, events)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].Transcript)
+	assert.Empty(t, selectAuditCloses(&api.AuditClosesRequest{Session: "invalid"}, events))
+}
+
+func TestAuditClosesLegacyThrottleWithoutUID(t *testing.T) {
+	short := "abc4"
+	closes := selectAuditCloses(&api.AuditClosesRequest{}, []db.Event{
+		{Type: "close.throttled", IssueShortID: &short, Actor: "tester"},
+		{Type: "issue.closed", IssueShortID: &short, Actor: "tester"},
+		{Type: "issue.closed", IssueShortID: &short, Actor: "tester"},
+	})
+	require.Len(t, closes, 2)
+	assert.True(t, closes[0].throttled)
+	assert.False(t, closes[1].throttled)
+}
+
+func TestDoAuditCloses_MovedSubjectKeepsHistoricalProject(t *testing.T) {
+	ctx := t.Context()
+	store, alpha, beta := auditRenderStore(t)
+	local, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: alpha.ID, Title: "Local", Author: "tester", UID: "01H0000000000000000001ABC4",
+	})
+	require.NoError(t, err)
+	moving, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: alpha.ID, Title: "Moving", Author: "tester", UID: "01H0000000000000000002ABC4",
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, local.ShortID, moving.ShortID)
+	_, err = store.InsertCloseThrottledEvent(ctx, moving.ID, "tester", db.CloseThrottledPayload{Reason: "duplicate-message"})
+	require.NoError(t, err)
+	session := &transcript.Transcript{Agent: "pi", SessionID: "session-1"}
+	closeIssue := func(issue db.Issue) db.Issue {
+		t.Helper()
+		closed, _, _, err := store.CloseIssueGuarded(ctx, db.CloseIssueParams{
+			IssueID: issue.ID, Actor: "tester", Reason: "done", Transcript: session,
+		})
+		require.NoError(t, err)
+		return closed
+	}
+	closeIssue(local)
+	closeIssue(moving)
+	_, _, _, err = store.ReopenIssue(ctx, moving.ID, "tester")
+	require.NoError(t, err)
+	closed := closeIssue(moving)
+	moved, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: moving.ID, FromProjectID: alpha.ID, ToProjectID: beta.ID, IfMatchRev: closed.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	require.Equal(t, local.ShortID, moved.NewShortID)
+
+	cfg := ServerConfig{DB: store}
+	response, err := doAuditCloses(ctx, cfg, &api.AuditClosesRequest{ProjectID: alpha.ID, Session: session.SessionID})
+	require.NoError(t, err)
+	rows := response.Body.Rows
+	require.Len(t, rows, 3)
+	assert.Equal(t, local.ShortID, rows[0].Issue)
+	assert.NotContains(t, rows[0].Flags, "throttled")
+	assert.Equal(t, moving.UID, rows[1].Issue)
+	assert.Contains(t, rows[1].Flags, "throttled")
+	assert.Equal(t, moving.UID, rows[2].Issue)
+	assert.NotContains(t, rows[2].Flags, "throttled")
+
+	response, err = doAuditCloses(ctx, cfg, &api.AuditClosesRequest{ProjectID: alpha.ID, Issue: moving.ShortID})
+	require.NoError(t, err)
+	assert.Equal(t, rows[1:], response.Body.Rows)
+	response, err = doAuditCloses(ctx, cfg, &api.AuditClosesRequest{ProjectID: beta.ID, Issue: moving.UID})
+	require.NoError(t, err)
+	assert.Empty(t, response.Body.Rows)
+	restricted := db.WithAuthorizedProjects(ctx, []string{alpha.UID})
+	response, err = doAuditCloses(restricted, cfg, &api.AuditClosesRequest{ProjectID: alpha.ID, Session: session.SessionID})
+	require.NoError(t, err)
+	require.Len(t, response.Body.Rows, 1)
+	assert.Equal(t, local.ShortID, response.Body.Rows[0].Issue)
 }
 
 func TestDoAuditCloses_IssueWindowIncludesBothBounds(t *testing.T) {
 	store, project, _ := auditRenderStore(t)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Window", Author: "tester"})
 	require.NoError(t, err)
-	_, events, _, err := store.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed the work.", nil)
+	_, events, _, err := store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+		IssueID: issue.ID, Actor: "tester", Reason: "done", Transcript: &transcript.Transcript{Agent: "pi", SessionID: "session-1"},
+	})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	stamp := events[0].CreatedAt.UTC()
-	in := &api.AuditClosesRequest{ProjectID: project.ID, Issue: issue.UID, Since: stamp.Format(auditTimeFmt), Until: stamp.Format(auditTimeFmt)}
-	response, err := doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
-	require.NoError(t, err)
-	require.Len(t, response.Body.Rows, 1)
-	in.Since = ""
-	in.Until = stamp.Add(-time.Millisecond).Format(auditTimeFmt)
-	response, err = doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
-	require.NoError(t, err)
-	require.Empty(t, response.Body.Rows)
+	for _, ref := range []string{"", issue.UID} {
+		in := &api.AuditClosesRequest{ProjectID: project.ID, Issue: ref, Session: "session-1",
+			Since: stamp.Format(auditTimeFmt), Until: stamp.Format(auditTimeFmt)}
+		response, err := doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
+		require.NoError(t, err)
+		require.Len(t, response.Body.Rows, 1)
+		in.Since = ""
+		in.Until = stamp.Add(-time.Millisecond).Format(auditTimeFmt)
+		response, err = doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
+		require.NoError(t, err)
+		require.Empty(t, response.Body.Rows)
+	}
+}
+
+func TestDoAuditCloses_RestrictsReleaseChecksToCandidates(t *testing.T) {
+	store, project, _ := auditRenderStore(t)
+	issue := createScopedAuthIssue(t, store, project.ID, "Selected", nil)
+	other := createScopedAuthIssue(t, store, project.ID, "Unrelated close", nil)
+	createScopedAuthIssue(t, store, project.ID, "Never closed", nil)
+	for _, subject := range []db.Issue{issue, other} {
+		_, _, _, err := store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+			IssueID: subject.ID, Actor: "tester", Reason: "done",
+			Transcript: &transcript.Transcript{Agent: "pi", SessionID: subject.ShortID},
+		})
+		require.NoError(t, err)
+	}
+	restricted := db.WithAuthorizedProjects(t.Context(), []string{project.UID})
+	for _, ref := range []string{"", issue.UID} {
+		ctx := db.WithExposedIssues(restricted)
+		response, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{
+			ProjectID: project.ID, Issue: ref, Session: issue.ShortID, Since: "2020-01-01T00:00:00Z",
+		})
+		require.NoError(t, err)
+		require.Len(t, response.Body.Rows, 1)
+		want := []int64{issue.ID}
+		if ref == "" {
+			want = append(want, other.ID)
+		}
+		assert.ElementsMatch(t, want, db.ExposedIssues(ctx))
+	}
 }
 
 func TestScopedAuditRechecksSessionSubjectBeforeRelease(t *testing.T) {
@@ -174,11 +285,17 @@ func TestScopedAuditRechecksSessionSubjectBeforeRelease(t *testing.T) {
 	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
 	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
 	ctx := db.WithIssueScopeTargets(withScopedAuthorizationTestPrincipal(t, store, project, root))
-	_, _, _, err := store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+	_, events, _, err := store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
 		IssueID: child.ID, Actor: "operator", Reason: "done",
 		Transcript: &transcript.Transcript{Agent: "pi", SessionID: "session-1"},
 	})
 	require.NoError(t, err)
+	// Pulled events have only the issue UID. Only audit resolves that UID.
+	_, err = store.ExecContext(t.Context(), "UPDATE events SET issue_id = NULL WHERE id = ?", events[0].ID)
+	require.NoError(t, err)
+	digest, err := doDigest(ctx, ServerConfig{DB: store}, project.ID, "2020-01-01T00:00:00Z", "", []string{"operator"})
+	require.NoError(t, err)
+	assert.Zero(t, digest.Body.EventCount)
 	response, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID, Session: "session-1"})
 	require.NoError(t, err)
 	require.Len(t, response.Body.Rows, 1)

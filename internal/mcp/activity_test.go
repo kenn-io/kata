@@ -198,6 +198,18 @@ func TestAuditClosesTranscriptFilters(t *testing.T) {
 	require.Empty(t, callWorkflowTool(t, f.session, "kata_audit_closes", args)["rows"])
 }
 
+func TestAuditClosesRejectsBlankSelectors(t *testing.T) {
+	f := newCronFixture(t)
+	for _, key := range []string{"issue", "session"} {
+		result, err := f.session.CallTool(t.Context(), &sdkmcp.CallToolParams{
+			Name: "kata_audit_closes", Arguments: map[string]any{"project": f.project.Name, key: "  "},
+		})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, key+" must not be empty")
+	}
+}
+
 func TestAuditClosesFiltersRequireDaemonAPI(t *testing.T) {
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/health", r.URL.Path)

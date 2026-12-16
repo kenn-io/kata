@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -69,11 +68,15 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	events, err := auditEvents(ctx, cfg.DB, in, issueUID, since, until)
+	// Every close ends a throttle cycle, even if a row filter hides it.
+	events, err := cfg.DB.EventsInWindow(ctx, db.EventsInWindowParams{
+		ProjectID: in.ProjectID, Since: since, Until: until,
+		IssueUID: issueUID, Types: []string{"issue.closed", "close.throttled"},
+	})
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
-	events, allowedUIDs, err := filterIssueScopedReportEvents(ctx, cfg.DB, events)
+	events, allowedUIDs, err := filterIssueScopedReportEvents(ctx, cfg.DB, events, true)
 	if err != nil {
 		return nil, err
 	}
@@ -92,35 +95,6 @@ func doAuditCloses(
 	out := &api.AuditClosesResponse{}
 	out.Body.Rows = rows
 	return out, nil
-}
-
-// EventsAfter can select by subject and type. Keep the window query for
-// restricted projects (it filters private references in SQL) and bounded
-// project-wide reads. Every close in the selected window ends a throttle
-// cycle, even when its actor or session will be filtered out.
-func auditEvents(ctx context.Context, store db.Storage, in *api.AuditClosesRequest, issueUID, since, until string) ([]db.Event, error) {
-	_, restricted := db.AuthorizedProjects(ctx)
-	if !restricted && (issueUID != "" || (in.Session != "" && in.Since == "" && in.Until == "")) {
-		events, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			ProjectID: in.ProjectID, IssueUID: issueUID, Types: []string{"issue.closed", "close.throttled"},
-			Limit: math.MaxInt, // Audit returns the complete selection in one snapshot.
-		})
-		if err != nil {
-			return nil, err
-		}
-		return slices.DeleteFunc(events, func(ev db.Event) bool {
-			stamp := ev.CreatedAt.UTC().Format(auditTimeFmt)
-			return stamp < since || stamp > until
-		}), nil
-	}
-	events, err := store.EventsInWindow(ctx, db.EventsInWindowParams{ProjectID: in.ProjectID, Since: since, Until: until})
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(events, func(ev db.Event) bool {
-		return (ev.Type != "issue.closed" && ev.Type != "close.throttled") ||
-			(issueUID != "" && db.EventIssueUID(ev.IssueUID) != issueUID)
-	}), nil
 }
 
 // parseAuditWindow parses the request's --since / --until pair. Empty
@@ -187,17 +161,21 @@ type auditClose struct {
 // batches only matching closes for parent lookup.
 func selectAuditCloses(in *api.AuditClosesRequest, events []db.Event) []auditClose {
 	var closes []auditClose
-	// pendingThrottle maps issue short_id -> set of actors with a
+	// pendingThrottle maps issue UID -> set of actors with a
 	// pending throttle marker. Any close of the issue clears the set;
 	// the closing actor is flagged only if it was in the set.
 	pendingThrottle := map[string]map[string]struct{}{}
 	for i := range events {
 		ev := &events[i]
-		if ev.Type == "close.throttled" && ev.IssueShortID != nil {
-			actors := pendingThrottle[*ev.IssueShortID]
+		key := db.EventIssueUID(ev.IssueUID)
+		if key == "" && ev.IssueShortID != nil {
+			key = *ev.IssueShortID // Legacy event without a UID.
+		}
+		if ev.Type == "close.throttled" && key != "" {
+			actors := pendingThrottle[key]
 			if actors == nil {
 				actors = map[string]struct{}{}
-				pendingThrottle[*ev.IssueShortID] = actors
+				pendingThrottle[key] = actors
 			}
 			actors[ev.Actor] = struct{}{}
 			continue
@@ -205,11 +183,8 @@ func selectAuditCloses(in *api.AuditClosesRequest, events []db.Event) []auditClo
 		if ev.Type != "issue.closed" {
 			continue
 		}
-		var throttled bool
-		if ev.IssueShortID != nil {
-			_, throttled = pendingThrottle[*ev.IssueShortID][ev.Actor]
-			delete(pendingThrottle, *ev.IssueShortID)
-		}
+		_, throttled := pendingThrottle[key][ev.Actor]
+		delete(pendingThrottle, key)
 		if in.Actor != "" && ev.Actor != in.Actor {
 			continue
 		}
@@ -250,7 +225,7 @@ func buildAuditRows(
 		return nil, err
 	}
 	closes := selectAuditCloses(in, events)
-	parentQualifiers, err := resolveParentQualifiers(ctx, cfg, closes)
+	qualifiers, err := resolveAuditQualifiers(ctx, cfg, closes)
 	if err != nil {
 		return nil, err
 	}
@@ -269,13 +244,21 @@ func buildAuditRows(
 			Transcript: selected.transcript,
 			EventID:    ev.ID,
 		}
-		if ev.IssueShortID != nil {
+		// A moved subject's live suffix can name a different issue here.
+		// Its UID identifies it without disclosing the destination project.
+		uid := db.EventIssueUID(ev.IssueUID)
+		if q, ok := qualifiers[uid]; ok {
+			row.Issue = q.ShortID
+			if q.ProjectID != in.ProjectID {
+				row.Issue = uid
+			}
+		} else if ev.IssueShortID != nil {
 			row.Issue = *ev.IssueShortID
 		}
 		switch {
 		case p.ParentUID != nil && *p.ParentUID != "":
 			row.ParentUID = *p.ParentUID
-			if q, ok := parentQualifiers[*p.ParentUID]; ok {
+			if q, ok := qualifiers[*p.ParentUID]; ok {
 				// Same-project parent renders bare; a foreign parent
 				// renders qualified ("project#short_id") so the ref is
 				// unambiguous and round-trips as a --parent filter.
@@ -488,32 +471,34 @@ func loadLegacyParentsForCloseEvents(
 	return parents, nil
 }
 
-// resolveParentQualifiers gathers every distinct, non-empty parent_uid
-// across the parsed close payloads and asks the db to resolve them to
-// their current project + short_id. Unrestricted callers resolve across
-// projects and fall back to the close-time parent_short_id for purged parents.
-// Scoped callers read identities and membership together and reject the
-// response if a parent has left the authorized subtree.
-func resolveParentQualifiers(
+// resolveAuditQualifiers batches subjects and frozen parents together. An
+// issue-scoped subject already belongs to the scoped project, so only its
+// parents need the additional membership check.
+func resolveAuditQualifiers(
 	ctx context.Context, cfg ServerConfig, closes []auditClose,
 ) (map[string]db.IssueQualifier, error) {
+	scope := issueScopeFromContext(ctx)
 	seen := map[string]struct{}{}
 	uids := make([]string, 0, len(closes))
+	add := func(uid *string) {
+		if uid == nil || *uid == "" {
+			return
+		}
+		if _, ok := seen[*uid]; !ok {
+			seen[*uid] = struct{}{}
+			uids = append(uids, *uid)
+		}
+	}
 	for _, selected := range closes {
-		p := selected.payload
-		if p.ParentUID == nil || *p.ParentUID == "" {
-			continue
+		add(selected.payload.ParentUID)
+		if scope == nil {
+			add(selected.event.IssueUID)
 		}
-		if _, ok := seen[*p.ParentUID]; ok {
-			continue
-		}
-		seen[*p.ParentUID] = struct{}{}
-		uids = append(uids, *p.ParentUID)
 	}
 	if len(uids) == 0 {
 		return map[string]db.IssueQualifier{}, nil
 	}
-	if scope := issueScopeFromContext(ctx); scope != nil {
+	if scope != nil {
 		members, err := cfg.DB.IssueScopedMembers(ctx, *scope)
 		if err != nil {
 			return nil, internalAPIError(err)

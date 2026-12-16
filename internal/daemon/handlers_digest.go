@@ -76,7 +76,7 @@ func doDigest(
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
-	rows, _, err = filterIssueScopedReportEvents(ctx, cfg.DB, rows)
+	rows, _, err = filterIssueScopedReportEvents(ctx, cfg.DB, rows, false)
 	if err != nil {
 		return nil, err
 	}

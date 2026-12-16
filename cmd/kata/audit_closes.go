@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/shortid"
 )
 
 func newAuditClosesCmd() *cobra.Command {
@@ -60,15 +61,17 @@ Use --json for the stored transcript with agent, session_id and optional url.`,
 					return err
 				}
 			}
-			var pid int64
-			var ref resolvedIssueRef
-			var caller string
+			var project, caller string
 			if issue != "" {
+				parsed, err := shortid.Parse(issue)
+				if err != nil {
+					return refError(err)
+				}
+				// Only an explicit qualifier overrides workspace alias resolution.
+				project = parsed.Project
 				caller, _ = resolveActor(a.ctx, flags.As, nil)
-				pid, ref, err = lookupIssueRef(cmd, a, start, issue, false)
-			} else {
-				pid, _, err = resolveProjectIDAndNameWithClient(a, start)
 			}
+			pid, _, err := resolveProjectIDAndNameForRef(a, start, project, false)
 			if err != nil {
 				return err
 			}
@@ -78,7 +81,7 @@ Use --json for the stored transcript with agent, session_id and optional url.`,
 			}
 			response, callErr := apiClient.AuditClosesWithResponse(a.ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 				ProjectID: pid, Since: &since, Until: &until, Actor: &actor,
-				Caller: optionalString(caller), Issue: optionalString(ref.RefForAPI), Session: optionalString(session),
+				Caller: optionalString(caller), Issue: optionalString(issue), Session: optionalString(session),
 				Parent: &parent, Reason: &reason, NoEvidence: &noEvidence,
 			}})
 			if err := externalCLITransportError(response, callErr); err != nil {

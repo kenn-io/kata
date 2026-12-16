@@ -11,6 +11,15 @@ import (
 	"go.kenn.io/kata/internal/storageadmin"
 )
 
+func resolveToolInputSchema(t *testing.T, input any) *jsonschema.Resolved {
+	t.Helper()
+	var schema jsonschema.Schema
+	require.NoError(t, json.Unmarshal(mustJSON(t, input), &schema))
+	resolved, err := schema.Resolve(nil)
+	require.NoError(t, err)
+	return resolved
+}
+
 // Multi-project servers must tell clients when a project is needed on the first call.
 func TestProjectRequiredInToolSchemas(t *testing.T) {
 	projects := []ProjectIdentity{
@@ -63,10 +72,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 			foundCreate := false
 			for _, tool := range listed.Tools {
 				if tool.Name == "kata_audit_closes" && tc.scope != nil {
-					var schema jsonschema.Schema
-					require.NoError(t, json.Unmarshal(mustJSON(t, tool.InputSchema), &schema))
-					resolved, err := schema.Resolve(nil)
-					require.NoError(t, err)
+					resolved := resolveToolInputSchema(t, tool.InputSchema)
 					require.NoError(t, resolved.Validate(map[string]any{"issue": "spoke-project#abc4"}))
 					require.NoError(t, resolved.Validate(map[string]any{"project": "spoke-project", "session": "example"}))
 					require.Error(t, resolved.Validate(map[string]any{"issue": "abc4"}))

@@ -244,7 +244,7 @@ func filterIssueScopedIssues(issues []db.Issue, allowed map[int64]struct{}, scop
 }
 
 func filterIssueScopedReportEvents(
-	ctx context.Context, store db.Storage, events []db.Event,
+	ctx context.Context, store db.Storage, events []db.Event, resolvePulledCloses bool,
 ) ([]db.Event, map[string]int64, error) {
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
@@ -257,11 +257,12 @@ func filterIssueScopedReportEvents(
 	if err != nil {
 		return nil, nil, err
 	}
-	// Pulled closes can carry only the subject UID. Resolve against this
-	// membership snapshot before applying the usual projection and fences.
-	for i, event := range events {
-		if event.Type == "issue.closed" && event.IssueID == nil {
-			db.ResolveEventIssueIDs(events[i:i+1], allowedUIDs)
+	// Only audit registers the resolved subjects for release-time checks.
+	if resolvePulledCloses {
+		for i, event := range events {
+			if event.Type == "issue.closed" && event.IssueID == nil {
+				db.ResolveEventIssueIDs(events[i:i+1], allowedUIDs)
+			}
 		}
 	}
 	out := make([]db.Event, 0, len(events))

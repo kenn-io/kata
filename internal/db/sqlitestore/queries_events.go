@@ -254,6 +254,16 @@ func (d *Store) EventsInWindow(ctx context.Context, p db.EventsInWindowParams) (
 		conds = append(conds, "e.project_id = ?")
 		args = append(args, p.ProjectID)
 	}
+	if p.IssueUID != "" {
+		conds = append(conds, "e.issue_uid = ?")
+		args = append(args, p.IssueUID)
+	}
+	if len(p.Types) > 0 {
+		conds = append(conds, "e.type IN ("+strings.TrimSuffix(strings.Repeat("?,", len(p.Types)), ",")+")")
+		for _, eventType := range p.Types {
+			args = append(args, eventType)
+		}
+	}
 	if len(p.Actors) > 0 {
 		placeholders := make([]string, len(p.Actors))
 		for i, a := range p.Actors {

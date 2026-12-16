@@ -596,6 +596,12 @@ func (h toolHandlers) destructiveTarget(ctx context.Context, rawRef, confirm, ve
 }
 
 func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest, input AuditClosesInput) (*sdkmcp.CallToolResult, AuditClosesOutput, error) {
+	if input.Issue != "" && strings.TrimSpace(input.Issue) == "" {
+		return nil, AuditClosesOutput{}, errors.New("issue must not be empty")
+	}
+	if input.Session != "" && strings.TrimSpace(input.Session) == "" {
+		return nil, AuditClosesOutput{}, errors.New("session must not be empty")
+	}
 	var caller *string
 	if input.Issue != "" {
 		caller = &h.options.Actor

@@ -229,6 +229,13 @@ func (s *Store) EventsInWindow(ctx context.Context, params db.EventsInWindowPara
 		args = append(args, params.ProjectID)
 		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
 	}
+	bind := numberedArg(&args)
+	if params.IssueUID != "" {
+		conditions = append(conditions, "e.issue_uid = "+bind(params.IssueUID))
+	}
+	if len(params.Types) > 0 {
+		conditions = append(conditions, "e.type = ANY("+bind(params.Types)+"::text[])")
+	}
 	if len(params.Actors) > 0 {
 		positions := make([]string, 0, len(params.Actors))
 		for _, actor := range params.Actors {
