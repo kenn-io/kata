@@ -129,6 +129,11 @@ func (ix *Index) SetCommentEmbeddings(enabled bool) {
 	ix.commentsEnabled.Store(enabled)
 }
 
+// CommentEmbeddingsEnabled reports the daemon's startup policy for comments.
+func (ix *Index) CommentEmbeddingsEnabled() bool {
+	return ix.commentsEnabled.Load()
+}
+
 // Close releases the sidecar handle. A Postgres-backed index runs on the
 // caller's pool and must not close it.
 func (ix *Index) Close() error {

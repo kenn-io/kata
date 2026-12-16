@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"go.kenn.io/kit/search/sqlquery"
@@ -32,18 +33,14 @@ func ListCommentContent(ctx context.Context, q sqlquery.Queryer, afterID *int64,
 // ReadCommentContent applies the backend's paging or authorized UID predicate
 // to the same live rows for mirror refresh and dispatch revalidation.
 func ReadCommentContent(ctx context.Context, q sqlquery.Queryer, predicate string, args ...any) ([]CommentContent, error) {
-	rows, err := q.QueryContext(ctx, liveCommentContent+predicate, args...)
+	query := sqlquery.Query{SQL: liveCommentContent + predicate, Args: args}
+	out, err := query.All(ctx, q, func(rows *sql.Rows) (CommentContent, error) {
+		var c CommentContent
+		err := rows.Scan(&c.ID, &c.UID, &c.IssueUID, &c.ProjectUID, &c.Body)
+		return c, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read comment content: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var out []CommentContent
-	for rows.Next() {
-		var c CommentContent
-		if err := rows.Scan(&c.ID, &c.UID, &c.IssueUID, &c.ProjectUID, &c.Body); err != nil {
-			return nil, fmt.Errorf("scan comment content: %w", err)
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return out, nil
 }

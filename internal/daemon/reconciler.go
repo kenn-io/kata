@@ -335,6 +335,12 @@ func requestRejected(apiErr *embedclient.APIError) bool {
 // documents are filled; documents withheld by shared-project policy do not
 // keep the old recipe active.
 func (r *Reconciler) reconcileOnce(ctx context.Context) error {
+	// Opt-out needs neither issue admission nor a valid embedding recipe.
+	commentsEnabled := r.idx.CommentEmbeddingsEnabled()
+	var commentErr error
+	if !commentsEnabled {
+		_, commentErr = r.idx.RefreshCommentMirror(ctx, r.store, nil)
+	}
 	if _, err := r.idx.RefreshMirror(ctx, r.store, r.cfg.EmbeddingProjectAllowed); err != nil {
 		r.markError(err)
 		return err
@@ -358,8 +364,9 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 			return r.projectGenerationAllowed(ctx, projectUID, *portableRecipe, false)
 		}
 	}
-	// Purge withdrawn consent before any failing issue fill can delay it.
-	_, commentErr := r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed)
+	if commentsEnabled {
+		_, commentErr = r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed)
+	}
 	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
 		r.markError(err)
 		return err

@@ -16,7 +16,7 @@ const (
 	canonicalIndexFingerprint      = "922244450d7b1bbda1bd3eed8ac6263ebd45409216829c20b7e3e0c7b0cf75cb"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
-	vectorIndexFingerprint         = "d2cb525438b0b4a3dc9f650532df5c3a0c28a9e4e6cbf6ae2fbddfe23dfefc1a"
+	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
 	canonicalFunctionFingerprint   = "be74ea17e4c0192144ab7f75740b168dc1eb7cc45de15a34aaf3a69c1ffdb7f8"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
@@ -105,7 +105,10 @@ uniq_issue_claims_live_issue idx_issue_claims_project_issue idx_issue_claims_tim
 uniq_pending_claim_active idx_issues_search_tsv idx_comments_search idx_import_mappings_issue
 idx_import_mappings_comment idx_import_mappings_link`)
 
-var optionalVectorIndexes = []string{"idx_issue_vector_chunks_generation", "idx_comment_vector_chunks_generation"}
+var optionalVectorIndexes = []string{
+	"idx_issue_vector_chunks_generation", "idx_comment_vector_chunks_generation",
+	"idx_comment_vector_chunks_doc_key", "idx_comment_vector_stamps_doc_key",
+}
 
 var canonicalTriggers = strings.Fields(`
 trg_links_uid_consistency_insert trg_links_uid_consistency_update

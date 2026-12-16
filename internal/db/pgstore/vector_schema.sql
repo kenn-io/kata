@@ -63,3 +63,5 @@ CREATE TABLE comment_vector_chunks (
   PRIMARY KEY(generation_id, doc_key, chunk_index)
 );
 CREATE INDEX idx_comment_vector_chunks_generation ON comment_vector_chunks(generation_id);
+CREATE INDEX idx_comment_vector_chunks_doc_key ON comment_vector_chunks(doc_key);
+CREATE INDEX idx_comment_vector_stamps_doc_key ON comment_vector_stamps(doc_key);

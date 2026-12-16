@@ -174,8 +174,9 @@ the next refresh removes the revoked rows.
 
 The setting stays out of the generation fingerprint because comment vectors
 have separate storage. Toggling it preserves issue vectors and portable
-issue artifacts. Disabling comments removes their mirror text and vectors
-on refresh, even if the issue fill fails. If the comment mirror refresh
+issue artifacts. With comments disabled, the worker removes their mirror
+text and vectors before checking project eligibility for issues. An issue
+admission or fill failure cannot delay that cleanup. If the comment mirror refresh
 fails, the worker still indexes issues, skips the comment fill and reports
 the failure for retry. SQLite cannot reopen a retired key, so the worker
 retains the empty generation for reuse.
@@ -479,7 +480,10 @@ cost.
 The vector leg reuses one query embedding for the issue and optional comment
 windows. Both windows use the same depth, project scope and revision checks.
 Kata maps comment hits to issue UIDs and keeps the highest similarity for
-each issue across both windows. With both sources in play, the next chunk
+each issue across both windows. It loads live issues in score order in
+batches, skipping hits below the similarity floor. A full comment window
+with no extra chunk to probe needs no deeper search on its own.
+With both sources in play, the next chunk
 in either window can tie or outrank the last result, even when the other
 window supplies a full page. Kata retries at 1,000 chunks per source and
 flags the result as degraded if either probe could still change the ranking.

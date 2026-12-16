@@ -133,7 +133,7 @@ func TestHybridSearchHubDeletedHitsExhaustCap(t *testing.T) {
 		return hits[:min(fetch, len(hits))], false, nil
 	}}
 	_, err = hybridSearch(ctx, store, nil, nil, params)
-	require.ErrorContains(t, err, candidateCeilingReason)
+	require.ErrorContains(t, err, filterCeilingReason)
 	var modeErr *modeError
 	require.ErrorAs(t, err, &modeErr)
 	require.Equal(t, http.StatusServiceUnavailable, modeErr.Status())
@@ -922,7 +922,13 @@ func TestSemanticSearchLabelANDAndExclusion(t *testing.T) {
 
 type labelsByIssuesCountingStore struct {
 	db.Storage
-	calls int
+	calls        int
+	issueBatches [][]string
+}
+
+func (s *labelsByIssuesCountingStore) IssuesByUIDs(ctx context.Context, uids []string, include db.IncludeDeleted) (map[string]db.Issue, error) {
+	s.issueBatches = append(s.issueBatches, slices.Clone(uids))
+	return s.Storage.IssuesByUIDs(ctx, uids, include)
 }
 
 func (s *labelsByIssuesCountingStore) LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error) {
@@ -1540,8 +1546,10 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 	p := hybridParams{ProjectID: project.ID, Query: "reconnect storm", Limit: 10}
 	for _, mode := range []string{"semantic", "hybrid"} {
 		p.Requested = mode
-		res, err := hybridSearch(ctx, store, idx, emb, p)
+		counting := &labelsByIssuesCountingStore{Storage: store}
+		res, err := hybridSearch(ctx, counting, idx, emb, p)
 		require.NoError(t, err)
+		require.Equal(t, [][]string{{issue.UID}}, counting.issueBatches)
 		require.Len(t, res.Hits, 1)
 		require.Equal(t, issue.UID, res.Hits[0].Issue.UID)
 		require.Equal(t, []string{"semantic"}, res.Hits[0].MatchedIn)
@@ -1622,6 +1630,26 @@ func CheckCombinedVectorCeiling(t *testing.T, store db.Storage) {
 			checkHiddenParent(t, store, idx, source)
 		})
 	}
+	t.Run("exhausted comments", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "exact")
+		require.NoError(t, err)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "discussion", Author: "tester"})
+		require.NoError(t, err)
+		p := hybridParams{ProjectID: project.ID, Query: "query", Requested: "semantic", Limit: 2,
+			ExcludeLabels: []string{"skip"}, initialDepth: 4, deepDepth: 8}
+		for i := range p.initialDepth {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: fmt.Sprintf("reply %d", i)})
+			require.NoError(t, err)
+		}
+		emb := fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+		fillGeneration(ctx, t, store, idx, emb)
+		counting := &labelsByIssuesCountingStore{Storage: store}
+		res, err := hybridSearch(ctx, counting, idx, emb, p)
+		require.NoError(t, err)
+		require.Len(t, res.Hits, 1)
+		require.Equal(t, 1, counting.calls, "no deeper window exists to hydrate")
+	})
 }
 
 func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source string) {

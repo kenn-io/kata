@@ -194,6 +194,15 @@ func TestCommentVectorCatalogMigration(t *testing.T) {
 				require.NoError(t, store.QueryRowContext(ctx, "SELECT content FROM issue_vector_mirror").Scan(&content))
 				require.Equal(t, "text", content)
 			}
+			for _, table := range []string{"comment_vector_stamps", "comment_vector_chunks"} {
+				var indexed bool
+				require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS (
+					SELECT FROM pg_index i JOIN pg_attribute a
+					  ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+					WHERE i.indrelid = $1::regclass AND a.attname = 'doc_key'
+				)`, table).Scan(&indexed))
+				require.True(t, indexed, "%s needs a leading doc_key index for cascades", table)
+			}
 			_, err = store.ExecContext(ctx, `INSERT INTO comment_vector_mirror VALUES ('comment','issue','project','text',1);
 INSERT INTO comment_vector_generations (gen_key, fingerprint,dimension,state) VALUES ('key','key',2,'active');
 INSERT INTO comment_vector_stamps SELECT id,'comment',1 FROM comment_vector_generations;

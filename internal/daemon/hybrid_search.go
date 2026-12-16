@@ -65,7 +65,7 @@ const candidateCeilingReason = "semantic candidate ceiling reached. Results may 
 const filterCeilingReason = "search filters exhausted the semantic candidate ceiling; semantic results may be incomplete"
 
 func (p hybridParams) ceilingReason() string {
-	if p.Status != "" || len(p.Labels)+len(p.ExcludeLabels) > 0 {
+	if p.Hub != nil || p.Status != "" || len(p.Labels)+len(p.ExcludeLabels) > 0 {
 		return filterCeilingReason
 	}
 	return candidateCeilingReason
@@ -360,9 +360,8 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 		return nil, false, err
 	}
 	// Preserve the issue-only retry when a full raw window filters short.
-	// With two sources, even a full page may hide a better or tied match.
-	full := func(w vector.QueryWindow) bool { return len(w.Hits) == initial || w.HasProbe }
-	retry := len(out) < fetch && (full(issues) || full(comments))
+	// Comment queries filter before LIMIT, so only a probe can hide more.
+	retry := len(out) < fetch && (len(issues.Hits) == initial || issues.HasProbe)
 	if !retry && !mergedProbeCanChange(issues, comments, out, fetch) {
 		return out, false, nil
 	}
@@ -420,21 +419,30 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			allowed[issueID] = struct{}{}
 		}
 	}
-	if !labels.empty() {
-		issueIDs = make([]int64, 0, min(fetch, len(hits)))
-	}
+	uids := make([]string, 0, len(hits))
 	for _, h := range hits {
 		if h.Score < cosineFloor {
 			break // hits are sorted by score descending
 		}
-		iss, err := store.IssueByUID(ctx, h.Doc, db.IncludeDeletedNo)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				continue // soft-deleted or purged since the last mirror refresh
+		uids = append(uids, h.Doc)
+	}
+	// Only label filtering needs the entire window. Otherwise load one
+	// page at a time so a deep retry need not read every issue body.
+	batchSize := fetch
+	if !labels.empty() {
+		batchSize = len(uids)
+		issueIDs = make([]int64, 0, min(fetch, len(uids)))
+	}
+	var issues map[string]db.Issue
+	for i, uid := range uids {
+		if i%batchSize == 0 {
+			issues, err = store.IssuesByUIDs(ctx, uids[i:min(i+batchSize, len(uids))], db.IncludeDeletedNo)
+			if err != nil {
+				return nil, err
 			}
-			return nil, err
 		}
-		if iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
+		iss, ok := issues[uid]
+		if !ok || iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
 			continue
 		}
 		if allowed != nil {
@@ -443,7 +451,7 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			}
 		}
 		candidates = append(candidates, db.SearchCandidate{
-			Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
+			Issue: iss, Score: float64(hits[i].Score), MatchedIn: []string{"semantic"},
 		})
 		if labels.empty() {
 			if len(candidates) == fetch {

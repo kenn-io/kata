@@ -1018,6 +1018,31 @@ func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
 	require.Equal(t, comments, emb.n-before, "restoring consent should re-encode only the purged comments")
 }
 
+func TestCommentOptOutPurgesBeforeIssueAdmission(t *testing.T) {
+	ctx := t.Context()
+	f := newUISemanticFixture(t)
+	_, _, err := f.store.CreateComment(ctx, db.CreateCommentParams{IssueID: f.ratelim.ID, Body: "decision", Author: "tester"})
+	require.NoError(t, err)
+	f.idx.SetCommentEmbeddings(true)
+	f.fill(t)
+	key := f.emb.Generation().Fingerprint()
+	query := kitvec.Vector{1, 0, 0, 0}
+	window, err := f.idx.QueryCommentsWithProbe(ctx, key, query, 1)
+	require.NoError(t, err)
+	require.Len(t, window.Hits, 1)
+
+	f.idx.SetCommentEmbeddings(false)
+	failure := errors.New("issue admission failed")
+	r := NewReconciler(f.store, f.idx, f.emb, ReconcilerConfig{
+		EmbeddingProjectAllowed: func(context.Context, string) (bool, error) { return false, failure },
+	})
+	require.ErrorIs(t, r.reconcileOnce(ctx), failure)
+	f.idx.SetCommentEmbeddings(true)
+	window, err = f.idx.QueryCommentsWithProbe(ctx, key, query, 1)
+	require.NoError(t, err)
+	require.Empty(t, window.Hits)
+}
+
 func TestVertexCommentDispatchBatches(t *testing.T) {
 	ctx := t.Context()
 	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
