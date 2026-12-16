@@ -172,7 +172,14 @@ func validateSourceKeyQuery(ctx huma.Context) []error {
 	return nil
 }
 
-func (*EnableIssueSyncRequest) Resolve(ctx huma.Context) []error  { return validateSourceKeyQuery(ctx) }
+// Resolve validates the source key query parameters.
+func (*EnableIssueSyncRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
 func (*DisableIssueSyncRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
-func (*IssueSyncStatusRequest) Resolve(ctx huma.Context) []error  { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
+func (*IssueSyncStatusRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
 func (*RunIssueSyncOnceRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }

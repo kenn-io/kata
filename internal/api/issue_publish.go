@@ -43,4 +43,5 @@ type PendingIssuePublicationOut struct {
 	Phase      string `json:"phase"`
 }
 
+// Resolve validates the source key query parameters.
 func (*PublishIssueRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
