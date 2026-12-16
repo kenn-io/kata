@@ -1079,6 +1079,7 @@ type SearchHit struct {
 	Issue     IssueSummary `json:"issue"`
 	Score     float64      `json:"score"`
 	MatchedIn []string     `json:"matched_in"`
+	DeletedAt *string      `json:"deleted_at,omitempty"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.

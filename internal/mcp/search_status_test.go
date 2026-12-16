@@ -77,13 +77,14 @@ func TestMCPSearchAll(t *testing.T) {
 	}
 	scope, err := NewAllowlistScope(projects)
 	require.NoError(t, err)
-	var global, local atomic.Int32
+	var global, local, catalog atomic.Int32
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
 			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.139.0"})
 		case "/api/v1/projects":
+			catalog.Add(1)
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, projects[0].UID, projects[0].Name), projectJSON(2, projects[1].UID, projects[1].Name)}})
 		case "/api/v1/search":
 			global.Add(1)
@@ -95,6 +96,7 @@ func TestMCPSearchAll(t *testing.T) {
 					deleted := issueJSON(3, "new-project", "del1")
 					deleted["id"] = 4
 					deleted["uid"] = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+					deleted["deleted_at"] = "2026-08-12T00:00:00Z"
 					results = append(results, map[string]any{"issue": deleted, "project_name": "new-project", "qualified_id": "new-project#del1", "score": 1, "matched_in": []string{"title"}})
 				}
 				writeJSON(w, map[string]any{"mode": "lexical", "complete": true, "results": results})
@@ -152,16 +154,43 @@ func TestMCPSearchAll(t *testing.T) {
 	assert.EqualValues(t, 4, local.Load())
 	assert.EqualValues(t, 3, global.Load())
 
+	assert.Positive(t, catalog.Load(), "allowlist must resolve projects")
+	catalogBefore := catalog.Load()
 	allSession := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "tester", Version: "test"})
 	allArgs := map[string]any{"query": "catalog", "mode": "lexical", "all": true}
 	out = callWorkflowTool(t, allSession, "kata_search", allArgs)
-	require.Len(t, out["results"], 1)
+	assert.Len(t, out["results"], 1)
+	if results, ok := out["results"].([]any); assert.True(t, ok) {
+		for _, result := range results {
+			if hit, ok := result.(map[string]any); assert.True(t, ok) {
+				assert.NotContains(t, hit, "deleted_at")
+			}
+		}
+	}
 	assert.Equal(t, true, out["complete"])
 	assert.NotContains(t, out, "project")
 	assert.NotContains(t, out, "projects")
 	allArgs["include_deleted"] = true
 	out = callWorkflowTool(t, allSession, "kata_search", allArgs)
-	require.Len(t, out["results"], 2)
+	assert.Len(t, out["results"], 2)
+	foundDeleted := false
+	if results, ok := out["results"].([]any); assert.True(t, ok) {
+		for _, result := range results {
+			if hit, ok := result.(map[string]any); assert.True(t, ok) {
+				issue, ok := hit["issue"].(map[string]any)
+				if assert.True(t, ok) {
+					if issue["qualified_ref"] == "new-project#del1" {
+						foundDeleted = true
+						assert.Equal(t, "2026-08-12T00:00:00Z", hit["deleted_at"])
+					} else {
+						assert.NotContains(t, hit, "deleted_at")
+					}
+				}
+			}
+		}
+	}
+	assert.True(t, foundDeleted, "deleted hit must be returned")
+	assert.Equal(t, catalogBefore, catalog.Load(), "unrestricted global search must not request the project catalog")
 	assert.EqualValues(t, 5, global.Load())
 
 	missingScope, err := NewAllowlistScope([]ProjectIdentity{{ID: 3, UID: "01HCCCCCCCCCCCCCCCCCCCCCCC", Name: "missing-project"}})
