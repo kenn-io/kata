@@ -296,7 +296,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	path := projectPath(hp.ID) + "/ready/actions/claim"
 	headers := map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "same"}
 	body["actor"] = "spoof"
-	for _, caps := range []string{"claim", "pull", "invalid"} {
+	for _, caps := range []string{"claim", "pull", "claim,pull", "claim,push", "pull,push", "invalid"} {
 		bad := "invalid"
 		if caps != "invalid" {
 			instance, err := uid.New()
@@ -306,6 +306,12 @@ func TestClaimNextReadyFederation(t *testing.T) {
 		resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + bad, "Idempotency-Key": "same"})
 		assertAPIError(t, resp.StatusCode, raw, 403, "auth_invalid")
 	}
+	untouched, lookupErr := hub.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, lookupErr)
+	require.Nil(t, untouched.Owner)
+	receipts, lookupErr := hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: hp.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, lookupErr)
+	require.Empty(t, receipts)
 	resp, raw := envDoRaw(t, hub, http.MethodPost, path, map[string]string{"actor": "tester"}, headers)
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 	var position string

@@ -28,15 +28,25 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		var caller *forwardedNextCaller
 		if principal.Enrollment {
-			// Signing capabilities are alternatives. Require a second positive
-			// decision, including host policy and the pull transaction fence.
-			var read federationPrincipal
-			ctx, read, err = authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
+			// Signing capabilities are alternatives. Each required direction
+			// needs its own host decision and in-transaction enrollment fence.
+			requireGrant := func(ctx context.Context, capability string) (context.Context, error) {
+				ctx, grant, err := authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, capability, operation)
+				if err != nil {
+					return ctx, err
+				}
+				if principal.Federation == nil || grant.EnrollmentID != principal.Federation.EnrollmentID || grant.SpokeInstanceUID != principal.HolderInstanceUID || grant.Actor != principal.Holder {
+					return ctx, federationCredentialDenied()
+				}
+				return ctx, nil
+			}
+			ctx, err = requireGrant(ctx, "pull")
 			if err != nil {
 				return nil, err
 			}
-			if principal.Federation == nil || read.EnrollmentID != principal.Federation.EnrollmentID || read.SpokeInstanceUID != principal.HolderInstanceUID || read.Actor != principal.Holder {
-				return nil, federationCredentialDenied()
+			ctx, err = requireGrant(ctx, "push")
+			if err != nil {
+				return nil, err
 			}
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err

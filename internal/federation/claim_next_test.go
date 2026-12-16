@@ -106,6 +106,82 @@ func TestForwardNextRace(t *testing.T) {
 	}
 }
 
+func TestForwardNextDelayedRelease(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	_, _, _, err := root.store.UpdateOwner(ctx, issue.ID, &root.account, root.account)
+	require.NoError(t, err)
+	offline := directNextSpoke(t, root, nil)
+	syncRelayMatrixNode(t, offline)
+	local, err := offline.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, release, _, err := offline.store.UpdateOwner(t.Context(), local.ID, nil, root.account)
+	require.NoError(t, err)
+	require.NotNil(t, release)
+	_, _, _, err = root.store.UpdateOwner(ctx, issue.ID, nil, root.account)
+	require.NoError(t, err)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	// The offline spoke uploads its older release through the hub's ingest route.
+	syncRelayMatrixNode(t, offline)
+	uploaded, err := root.store.EventsByUIDs(ctx, root.project.ID, []string{release.UID})
+	require.NoError(t, err)
+	require.Len(t, uploaded, 1)
+	current, err := root.store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, &root.account, current.Owner)
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+}
+
+func TestForwardNextPurgeReset(t *testing.T) {
+	for _, scenario := range []string{"assigned", "renewed before reset", "renewed after reset", "released"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, relay, _, issue := newRelayClaimChain(t)
+			n := directNextSpoke(t, root, nil)
+			require.Equal(t, issue.UID, nextHit(t, n, true))
+			ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+			renew := func() {
+				t.Helper()
+				renewed, err := root.store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour})
+				require.NoError(t, err)
+				require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+			}
+			if scenario == "renewed before reset" {
+				renew()
+			}
+			other, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "unrelated", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			_, err = root.store.PurgeIssue(ctx, other.ID, root.account, nil)
+			require.NoError(t, err)
+			switch scenario {
+			case "renewed after reset":
+				syncRelayMatrixNode(t, n)
+				renew()
+				// Merely seeing the renewal cannot confirm its missing original.
+				original := root.handler.Load()
+				h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Query().Get("issue_uid") == issue.UID {
+						_ = json.MarshalWrite(w, api.PollEventsBody{Events: []api.EventEnvelope{}})
+						return
+					}
+					(*original).ServeHTTP(w, r)
+				}))
+				root.handler.Store(&h)
+				require.Contains(t, string(requestNext(t, n, "shared", 504)), "claim_pending")
+				root.handler.Store(original)
+			case "released":
+				_, _, _, err = root.store.UpdateOwner(ctx, issue.ID, nil, root.account)
+				require.NoError(t, err)
+				require.Nil(t, replayUnheld(t, n, issue.UID).Owner)
+				return
+			}
+			require.Equal(t, issue.UID, nextHit(t, n, false))
+			require.Equal(t, issue.UID, nextHit(t, n, false))
+		})
+	}
+}
+
 func TestForwardNextLostClaim(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)

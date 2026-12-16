@@ -190,3 +190,17 @@ func uninterruptedAssignment(r NextClaimReceipt, issue Issue, assignment FoldEve
 func sameLeaseExpiry(a, b *string) bool {
 	return stringPointersEqual(a, b) || a != nil && b != nil && SameFederatedTimestamp(*a, *b)
 }
+
+type nextClaimPullKey struct{}
+
+// WithNextClaimPull identifies the assignment a direct pull must confirm
+// even when a reset moved the project cursor past its original event.
+func WithNextClaimPull(ctx context.Context, issueUID, assignmentUID string) context.Context {
+	return context.WithValue(ctx, nextClaimPullKey{}, NextClaimReceipt{IssueUID: issueUID, AssignmentEventUID: assignmentUID})
+}
+
+// NextClaimPull returns the requested issue and assignment, or empty strings for a normal pull.
+func NextClaimPull(ctx context.Context) (string, string) {
+	r, _ := ctx.Value(nextClaimPullKey{}).(NextClaimReceipt)
+	return r.IssueUID, r.AssignmentEventUID
+}

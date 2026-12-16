@@ -82,3 +82,36 @@ func (c *Client) issueHistoryThrough(ctx context.Context, projectID int64, uid s
 		cursor = page.NextAfterID
 	}
 }
+
+// A reset publishes the current issue snapshot but omits earlier assignments.
+// Recover the recorded lease from the hub's issue-scoped history, without
+// publishing historical events as new mutations or moving the project cursor.
+func backfillNextClaim(ctx context.Context, store db.Storage, b db.FederationBinding, client *Client) error {
+	issueUID, assignmentUID := db.NextClaimPull(ctx)
+	if assignmentUID == "" || b.ReplayHorizonEventID <= 1 {
+		return nil
+	}
+	history, err := client.issueHistoryThrough(ctx, b.HubProjectID, issueUID, b.ReplayHorizonEventID-1)
+	if err != nil {
+		return err
+	}
+	if len(history) == 0 {
+		return nil
+	}
+	anchor := slices.IndexFunc(history, func(e api.EventEnvelope) bool {
+		return e.EventUID == assignmentUID && e.Type == "issue.assigned" && e.ProjectUID == b.HubProjectUID
+	})
+	if anchor < 0 {
+		return nil
+	}
+	// Keep the original clocks. The shared assignment fold decides which
+	// renewals applied, including those delivered out of order.
+	events := []db.RemoteEvent{remoteEventFromEnvelope(history[anchor])}
+	for _, event := range history {
+		if event.ProjectUID == b.HubProjectUID && event.Type == "issue.assignment_renewed" && event.HLCPhysicalMS >= history[anchor].HLCPhysicalMS {
+			events = append(events, remoteEventFromEnvelope(event))
+		}
+	}
+	_, err = store.InsertRemoteEvents(ctx, b.ProjectID, events)
+	return err
+}

@@ -89,7 +89,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	}
 	// Direct push expects caller-held admission. Pull and relay sync acquire
 	// their own and drain bounded turns. Never nest same-project admissions.
-	syncTurn := func(before bool) error {
+	syncTurn := func(ctx context.Context, before bool) error {
 		hook := pull
 		if before {
 			hook = push
@@ -123,7 +123,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 		return nil
 	}
 	progress("push_pending")
-	if err := syncTurn(true); err != nil {
+	if err := syncTurn(ctx, true); err != nil {
 		return nil, err
 	}
 	if err := checkNextPush(ctx, cfg.DB, b); err != nil {
@@ -154,25 +154,44 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	if a.ProjectUID != p.UID || a.IssueUID == "" || a.EventUID == "" || (reply.Held && (a.Owner == nil || a.AssignmentExpiresOn == nil)) {
 		return nil, nextPending()
 	}
+	positions := []string{a.EventUID}
+	if a.OriginalEventUID != "" {
+		// A post-reset renewal alone cannot confirm the original assignment.
+		positions = append(positions, a.OriginalEventUID)
+	}
 	progress("apply_local")
+	var requestedHistory bool
 	for {
 		cursor := b.PullCursorEventID
-		if err := syncTurn(false); err != nil {
+		pullCtx := ctx
+		if requestedHistory {
+			pullCtx = db.WithNextClaimPull(ctx, a.IssueUID, cmp.Or(a.OriginalEventUID, a.EventUID))
+		}
+		if err := syncTurn(pullCtx, false); err != nil {
 			return nil, nextPending()
 		}
-		events, err := cfg.DB.EventsByUIDs(ctx, p.ID, []string{a.EventUID})
+		events, err := cfg.DB.EventsByUIDs(ctx, p.ID, positions)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return nil, nextPending()
 		}
-		if len(events) == 1 {
-			ev := events[0]
-			if ev.IssueUID == nil || *ev.IssueUID != a.IssueUID || !enrollmentAssignmentEventTypes[ev.Type] {
-				return nil, nextPending()
+		if len(events) == len(positions) {
+			for _, ev := range events {
+				if db.EventIssueUID(ev.IssueUID) != a.IssueUID || !enrollmentAssignmentEventTypes[ev.Type] {
+					return nil, nextPending()
+				}
 			}
 			return materializeNextResponse(ctx, cfg, p, reply, cred.Actor)
 		}
-		if relay != nil || b.PullCursorEventID <= cursor {
+		if relay != nil || requestedHistory {
 			return nil, nextPending()
+		}
+		if b.PullCursorEventID <= cursor {
+			if b.ReplayHorizonEventID <= 1 {
+				return nil, nextPending()
+			}
+			// The direct feed is caught up. A reset snapshot can omit the
+			// assignment, so ask once for the issue's pre-snapshot history.
+			requestedHistory = true
 		}
 	}
 }

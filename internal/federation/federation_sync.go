@@ -984,6 +984,9 @@ func pullDirectSpoke(
 			return err
 		}
 	}
+	if err := backfillNextClaim(ctx, store, binding, client); err != nil {
+		return recordPullError(err)
+	}
 	body.Events, err = backfillFederationMoveHistory(ctx, client, hubProjectID, body)
 	if err != nil {
 		return recordPullError(err)
