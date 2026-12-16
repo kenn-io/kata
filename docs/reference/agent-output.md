@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-05
+last_edited: 2026-12-16
 ---
 
 # Agent output format
@@ -267,10 +267,16 @@ prints a single compact record:
 OK next issue=abc4 priority=1 owner=agent-a title="Fix callback race"
 ```
 
-The fields appear in this order: `issue`, optional `priority`, optional
-`owner`, and `title`. Absent priority and owner values are omitted instead of
-rendered as sentinels. A cross-project selection uses a qualified value such as
-`issue=example-project#abc4`.
+A cross-project selection uses a qualified value such as
+`issue=example-project#abc4`. A [claim](cli.md#select-and-claim-in-one-step)
+uses the same one-line format, including the expiry when present.
+
+```text
+OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z title="Fix callback race"
+```
+
+Fields appear in the order shown. Kata omits absent `priority`, `owner` and
+`assignment-expires-on` values. A keyed replay shows the current assignment.
 
 An empty ready set is still a successful single record:
 

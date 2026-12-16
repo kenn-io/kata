@@ -61,9 +61,9 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		if err != nil {
 			return db.ClaimResult{}, err
 		}
-		for _, candidate := range candidates[seen:] {
+		for i := seen; i < len(candidates); i++ {
 			// Reload the stored owner that the ready view hides on expiry.
-			issue, project, err := lockedIssueTx(ctx, tx, candidate.ID, false)
+			issue, project, err := lockedIssueTx(ctx, tx, candidates[i].ID, false)
 			if err != nil {
 				return db.ClaimResult{}, err
 			}

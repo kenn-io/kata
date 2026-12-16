@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-08
+last_edited: 2026-12-16
 ---
 
 # Federation
@@ -2458,6 +2458,16 @@ on the TUI enroll preview no longer starts an adoption right away. Instead,
 `federate local project X INTO hub project Y`, and requires typing the local
 project's name. Creating a new replica and rejoining stay single-step
 confirmations.
+
+## Claiming ready work
+
+In this release, `kata next --claim` makes a local decision on a hub or an
+unfederated project. A writable spoke returns
+`federated_claim_next_unsupported` even with the `claim` capability. It
+neither forwards nor queues the selection. Run `kata next --unowned --agent`
+there, then `kata claim <ref> --if-unowned --ttl 2h` with the returned
+reference. If another worker wins, preview again. Pull-only spokes return
+`federated_read_only`.
 
 ## Sync model
 

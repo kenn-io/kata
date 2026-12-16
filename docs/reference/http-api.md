@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.133.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
@@ -859,7 +860,32 @@ value returns 400.
 To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
-the full queue and selecting on the client.
+the full queue and selecting on the client. This fallback applies only to reads.
+
+## Select and claim a ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.133.0`,
+`claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
+arrays, and optional integer `ttl_seconds` (60 through 86400, permanent if
+omitted). A hub or unfederated daemon selects the first eligible issue in
+priority order within the caller's scope and assigns it in one transaction.
+It skips live assignments and other holders' live federation leases.
+Writable spokes return `409 federated_claim_next_unsupported`. Pull-only spokes
+return `federated_read_only`. Use an ordinary caller credential on this route.
+
+A new assignment returns `changed: true`, the `issue`, ordered `events`, and the
+final assignment `event`. An empty queue returns HTTP 200 with `issue: null`,
+`changed: false` and `events: []`. It records no key.
+
+Send `Idempotency-Key` to retry a lost reply safely. For seven days after a
+successful claim, the same project, key, effective actor and holder, TTL and
+normalized label sets return that issue's current state with `changed: false`
+and no new events. This also applies after closure, expiry or reassignment.
+Replay neither renews nor selects again. A different request under that key
+returns `409 idempotency_mismatch`. If the receipt remains but the issue is
+unavailable to the caller, replay returns `409 idempotency_unavailable`.
+A hard purge removes the receipt. After purge or seven days, the key can
+claim a different issue.
 
 ## Temporary assignments
 

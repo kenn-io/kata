@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # CLI reference
@@ -1789,6 +1789,7 @@ kata ready --all
 kata next [--unowned] [--owner NAME]
 kata next [--label LABEL] [--no-label LABEL]
 kata next [--all] [--full]
+kata next --claim [--ttl D] [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
 ```
 
 `kata ready` returns open issues with no open blocking predecessor. It also
@@ -1816,8 +1817,7 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Because there is no summary or footer to suppress, `--quiet` does not
-change either the selected record or the empty result.
+result. For a preview, `--quiet` leaves the output unchanged.
 
 Compact output contains either exactly one selected issue or a successful empty
 result. Human mode prints one ready-style row or `No ready issues.`, agent mode
@@ -1827,6 +1827,31 @@ prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `example-project#abc4` reference. To display the selected issue with the same
 detail and sections as `kata show`, pass `--full`. An empty `next --full` result
 uses the same successful empty output as compact mode.
+
+### Select and claim in one step
+
+`kata next --claim` selects the highest-priority ready, unowned issue and
+assigns it to you in one transaction. It skips issues under another holder's
+live federation lease. It implies `--unowned` and accepts both label filters.
+You can pass `--unowned` explicitly. You cannot combine `--claim` with
+`--all`, `--owner`, or `--full`.
+
+Only `--claim` accepts `--ttl` and `--idempotency-key`. The assignment is
+permanent unless you pass a duration from `1m` through `24h` in whole seconds.
+The usual compact outputs apply. JSON includes the returned issue with its
+owner and any `assignment_expires_on`. In human mode `--quiet` suppresses output.
+
+Use a fresh, nonblank key for each job. After a lost reply, the only safe
+retry is the same key and options against the same project within seven days
+of the claim. Replay returns the same issue as it is now, even after expiry,
+reassignment, or closure. It never renews the assignment. A hard purge frees
+the key early. An empty queue records nothing, so a later retry can take work.
+Without a key, repeating the command can claim another issue.
+
+The daemon decides locally on a hub or an unfederated project. API versions
+before `0.133.0` return `daemon_api_too_old` from the CLI. There is no
+read-then-claim fallback. On a writable spoke, `federated_claim_next_unsupported`
+means you must [preview and claim by reference](../workflows/agents.md#claim-work).
 
 ## External sync
 
