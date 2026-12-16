@@ -788,6 +788,7 @@
     title: string,
     parent?: { projectID: number; projectUID: string; issueUID: string },
     target?: string | { id: number; uid: string },
+    forceNew?: boolean,
   ): Promise<void> {
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
@@ -818,6 +819,7 @@
         context.body(
           {
             title,
+            ...(forceNew ? { force_new: true } : {}),
             ...(parent
               ? {
                   links: [
@@ -835,7 +837,15 @@
         { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
       ),
     )
-    if (!accepted) throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    if (!accepted) {
+      if (mutationState.kind === 'domain-error' && mutationState.code === 'duplicate_candidates') {
+        const { detail, data } = mutationState
+        const candidates = Array.isArray(data?.candidates) ? data.candidates : []
+        mutationState = { kind: 'idle' }
+        throw Object.assign(new Error(detail), { candidates })
+      }
+      throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    }
     pendingCreate = undefined
   }
 
@@ -1976,6 +1986,7 @@
         daemons={daemonInfos}
         {repositoryLinkingAllowed}
         {activeDaemonID}
+        {directDaemonTarget}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
         stale={authority.stale}
