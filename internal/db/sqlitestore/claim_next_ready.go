@@ -117,3 +117,8 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		}
 	}
 }
+
+const nextClaimReceiptQuery = `SELECT e.actor, e.payload FROM events AS e
+    WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
+    AND json_extract(e.payload, '$.idempotency_key') = $2
+    ORDER BY e.id DESC LIMIT 1`

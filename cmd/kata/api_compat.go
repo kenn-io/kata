@@ -38,7 +38,7 @@ const (
 	apiVersionNotifyFollowUp            = "0.120.0"
 	apiVersionReadyAndSearchFilters     = "0.8.0"
 	apiVersionReadyPrioritySort         = "0.41.0"
-	apiVersionNextClaim                 = "0.133.0"
+	apiVersionNextClaim                 = api.NextClaimAPIVersion
 	apiVersionGlobalListFilters         = "0.9.0"
 	apiVersionDeleteReason              = "0.73.0"
 	apiVersionCronHistory               = "0.86.0"

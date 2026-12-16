@@ -254,9 +254,9 @@ CREATE INDEX idx_events_idempotency
 CREATE INDEX idx_events_close_idempotency
   ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
   WHERE type = 'issue.closed' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
-CREATE INDEX idx_events_assignment_idempotency
-  ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
-  WHERE type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
+CREATE INDEX idx_events_next_claim_receipt
+  ON events(project_id, json_extract(payload, '$.idempotency_key'))
+  WHERE type = 'project.next_claim_resolved';
 
 CREATE TABLE api_tokens (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,

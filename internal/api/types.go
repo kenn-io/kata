@@ -1351,6 +1351,9 @@ type ClaimResponseBody struct {
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
 }
 
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.133.0"
+
 // ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
 type ClaimNextReadyIssueRequest struct {
 	ProjectID      int64  `path:"project_id" required:"true"`
