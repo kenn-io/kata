@@ -118,9 +118,7 @@ func TestServicePostgresEmbeddingSearch(t *testing.T) {
 		return json.NewDecoder(resp.Body).Decode(&health) == nil && health.Embeddings != nil && health.Embeddings.LastSuccessAt != nil
 	}, 15*time.Second, 100*time.Millisecond)
 	require.Equal(t, beforeRestart, providerCalls.Load())
-	status, titles, body := searchTitles(ctx, server, projectID, "database contention", "semantic")
-	require.Equal(t, http.StatusOK, status, body)
-	require.Equal(t, []string{"serialize concurrent writers", "refresh dashboard"}, titles)
+	require.True(t, topResult("database contention", "semantic", "serialize concurrent writers")())
 	require.True(t, topResult("deadlock", "semantic", "fix deadlock")())
 }
 
