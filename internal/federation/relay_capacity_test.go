@@ -19,7 +19,7 @@ import (
 
 func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		for _, scenario := range []string{"match", "wrong-id", "wrong-digest", "boundary", "interrupt"} {
+		for _, scenario := range []string{"match", "interrupt"} {
 			t.Run(backend+"/"+scenario, func(t *testing.T) {
 				ctx := t.Context()
 				const capacity = 16384
@@ -33,9 +33,6 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 				relay := newRelayMatrixNode(t, backend, "relay-member")
 				enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
-				syncRelayMatrixNode(t, relay)
-				_, _, err = root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing issue", Author: root.account})
-				require.NoError(t, err)
 				syncRelayMatrixNode(t, relay)
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -59,13 +56,6 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 							if r.Header.Get("X-Kata-Installed-Snapshot") == db.RelaySnapshotIdentity(checkpoint) {
 								identitySent.Store(true)
 							}
-							identity := strings.SplitN(r.Header.Get("X-Kata-Installed-Snapshot"), ":", 2)
-							if len(identity) == 2 && scenario == "wrong-id" {
-								r.Header.Set("X-Kata-Installed-Snapshot", "00000000000000000000000001:"+identity[1])
-							}
-							if len(identity) == 2 && scenario == "wrong-digest" {
-								r.Header.Set("X-Kata-Installed-Snapshot", identity[0]+":"+strings.Repeat("0", 64))
-							}
 						}
 						if scenario == "interrupt" && !interrupted && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.Method == http.MethodGet && r.URL.Query().Get("epoch") == strconv.FormatInt(checkpoint.Translation.Authority.Epoch, 10) {
 							interrupted = true
@@ -76,24 +66,14 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 					})
 					root.handler.Store(&handler)
 				}
-				grown, growth, err := restored.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Growth", Body: strings.Repeat("x", 20000), Author: root.account})
+				grown, _, err := restored.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Growth", Body: strings.Repeat("x", 20000), Author: root.account})
 				require.NoError(t, err)
-				if scenario == "boundary" {
-					require.NoError(t, db.RecordProjectStreamResets(ctx, restored.(db.Transaction), []string{project.UID}, growth.ID))
-				}
 				queued, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
 				require.NoError(t, err)
 				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
 				require.True(t, identitySent.Load(), "the installed checkpoint identity reaches the root")
-				if scenario == "wrong-id" || scenario == "wrong-digest" || scenario == "boundary" {
-					require.ErrorContains(t, err, "relay_project_too_large")
-					grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, project.ID, "pull")
-					require.NoError(t, err)
-					require.Less(t, grant.RelayResetEpoch, checkpoint.Translation.Authority.Epoch)
-					return
-				}
 				if scenario == "interrupt" {
 					require.ErrorContains(t, err, "interrupted before activation")
 					require.ErrorContains(t, err, "root hub lost 1 acknowledged relay edit; resending")

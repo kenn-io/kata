@@ -1676,6 +1676,9 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 				syncRelayMatrixNode(t, relay)
+				_, _, err = relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
 				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				nextEpochState := func() []db.ImportRecord {
@@ -1702,9 +1705,15 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				root.store = restored
 				root.serve(t)
 				corrupt.Store(true)
-				syncErr := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
-				require.Error(t, syncErr)
+				counted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore)}
+				syncErr := federation.SyncFederationOnce(ctx, counted, binding, relay.credential)
+				if field == "authority" {
+					require.ErrorContains(t, syncErr, "root reset does not match pinned authority")
+				} else {
+					require.ErrorContains(t, syncErr, "relay reset translation does not match authenticated hop and root checkpoint")
+				}
 				require.True(t, corrupted.Load(), "sync error: %v", syncErr)
+				require.Zero(t, counted.calls, "a rejected checkpoint must not rewind deliveries")
 				after := nextEpochState()
 				require.Equal(t, before, after)
 			})
@@ -1722,9 +1731,11 @@ type failRelayRewind struct {
 	epoch   int64
 	enabled bool
 	failed  bool
+	calls   int
 }
 
 func (s *failRelayRewind) RewindRelayDeliveries(ctx context.Context, binding string, epoch, through int64) (int, error) {
+	s.calls++
 	if s.enabled && !s.failed && epoch == s.epoch && through == 0 {
 		s.failed = true
 		return 0, errInterruptedRewind
