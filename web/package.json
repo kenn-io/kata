@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@kenn-io/kata-ui": "workspace:*",
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#5f7263676681bb6bb85eac0df67f85ee53430163",
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#1770e933f8e2facdcabe6fd0fd3f728487518239",
     "@lucide/svelte": "1.21.0",
     "@xyflow/svelte": "1.6.1",
     "elkjs": "0.11.1",
