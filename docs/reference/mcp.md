@@ -343,8 +343,8 @@ Pass the returned `next_cursor` as `cursor` on the next call. This requires
 daemon API `0.139.0` or newer. A bound server, an older daemon, or an
 issue-scoped token returns an error.
 
-Without `all: true`, multi-project searches still interleave project rankings,
-even with `mode: "lexical"`. Ranked results have no continuation cursor. Check `complete` before
+Other search modes and multi-project searches without `all: true` return
+ranked, bounded results without continuation. Check `complete` before
 treating those results as exhaustive; truncation or degraded retrieval sets it
 to `false`. Against daemons older than API `0.27.0`, searches without
 continuation keep the legacy extra-row probe to report truncation.

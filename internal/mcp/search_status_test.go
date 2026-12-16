@@ -88,6 +88,18 @@ func TestMCPSearchAll(t *testing.T) {
 		case "/api/v1/search":
 			global.Add(1)
 			q := r.URL.Query()
+			if q.Get("q") == "catalog" {
+				assert.Empty(t, q["project_ids"])
+				results := []any{map[string]any{"issue": issueJSON(3, "new-project", "new1"), "project_name": "new-project", "qualified_id": "new-project#new1", "score": 1, "matched_in": []string{"title"}}}
+				if q.Get("include_deleted") == "true" {
+					deleted := issueJSON(3, "new-project", "del1")
+					deleted["id"] = 4
+					deleted["uid"] = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+					results = append(results, map[string]any{"issue": deleted, "project_name": "new-project", "qualified_id": "new-project#del1", "score": 1, "matched_in": []string{"title"}})
+				}
+				writeJSON(w, map[string]any{"mode": "lexical", "complete": true, "results": results})
+				return
+			}
 			assert.ElementsMatch(t, []string{"1", "2"}, q["project_ids"])
 			assert.Equal(t, "lexical", q.Get("mode"))
 			assert.Equal(t, "open", q.Get("status"))
@@ -103,7 +115,7 @@ func TestMCPSearchAll(t *testing.T) {
 				return
 			}
 			writeJSON(w, map[string]any{"mode": "lexical", "query": "history", "next_cursor": "next", "complete": false, "results": []any{
-				map[string]any{"issue": issueJSON(1, "spoke-project", "spk1"), "project_name": "spoke-project", "qualified_id": "spoke-project#spk1"},
+				map[string]any{"issue": issueJSON(1, "spoke-project", "spk1"), "project_name": "spoke-project", "qualified_id": "spoke-project#spk1", "score": 1, "matched_in": []string{"title"}},
 			}})
 		default:
 			assert.Contains(t, r.URL.Path, "/projects/")
@@ -130,6 +142,7 @@ func TestMCPSearchAll(t *testing.T) {
 	require.True(t, result.IsError)
 	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "global operation refused")
 	assert.Zero(t, local.Load())
+
 	for _, mode := range []string{"auto", "lexical"} {
 		args := map[string]any{"query": "history", "mode": mode}
 		callWorkflowTool(t, session, "kata_search", args)
@@ -138,6 +151,24 @@ func TestMCPSearchAll(t *testing.T) {
 	}
 	assert.EqualValues(t, 4, local.Load())
 	assert.EqualValues(t, 3, global.Load())
+
+	allSession := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "tester", Version: "test"})
+	allArgs := map[string]any{"query": "catalog", "mode": "lexical", "all": true}
+	out = callWorkflowTool(t, allSession, "kata_search", allArgs)
+	require.Len(t, out["results"], 1)
+	assert.Equal(t, true, out["complete"])
+	assert.NotContains(t, out, "project")
+	assert.NotContains(t, out, "projects")
+	allArgs["include_deleted"] = true
+	out = callWorkflowTool(t, allSession, "kata_search", allArgs)
+	require.Len(t, out["results"], 2)
+	assert.EqualValues(t, 5, global.Load())
+
+	missingScope, err := NewAllowlistScope([]ProjectIdentity{{ID: 3, UID: "01HCCCCCCCCCCCCCCCCCCCCCCC", Name: "missing-project"}})
+	require.NoError(t, err)
+	limited := connectTestServerWithOptions(t, Options{Client: client, Scope: missingScope, Actor: "tester", Version: "test"})
+	callToolError(t, limited, "kata_search", allArgs)
+	assert.EqualValues(t, 5, global.Load())
 }
 
 func TestMCPSearchAllValidation(t *testing.T) {
@@ -162,44 +193,4 @@ func TestMCPSearchAllValidation(t *testing.T) {
 	check(connectTestServer(t), args, "all requires all or allowlist project scope")
 	check(session, args, "all-projects search requires daemon API 0.139.0 or newer")
 	assert.Empty(t, *requests)
-}
-
-func TestMCPSearchAllCatalogChangesAndDeleted(t *testing.T) {
-	var searches atomic.Int32
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/health":
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.139.0"})
-		case "/api/v1/projects":
-			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "old-project")}})
-		case "/api/v1/search":
-			searches.Add(1)
-			results := []any{map[string]any{"issue": issueJSON(3, "new-project", "new1"), "project_name": "new-project"}}
-			if r.URL.Query().Get("include_deleted") == "true" {
-				results = append(results, map[string]any{"issue": issueJSON(3, "new-project", "del1"), "project_name": "new-project"})
-			}
-			writeJSON(w, map[string]any{"mode": "lexical", "complete": true, "results": results})
-		}
-	}))
-	t.Cleanup(daemon.Close)
-	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-	require.NoError(t, err)
-	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "tester", Version: "test"})
-	args := map[string]any{"query": "history", "mode": "lexical", "all": true}
-	out := callWorkflowTool(t, session, "kata_search", args)
-	require.Len(t, out["results"], 1)
-	assert.Equal(t, true, out["complete"])
-	assert.NotContains(t, out, "project")
-	assert.NotContains(t, out, "projects")
-	args["include_deleted"] = true
-	out = callWorkflowTool(t, session, "kata_search", args)
-	require.Len(t, out["results"], 2)
-	assert.EqualValues(t, 2, searches.Load())
-
-	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "missing-project"}})
-	require.NoError(t, err)
-	limited := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "tester", Version: "test"})
-	callToolError(t, limited, "kata_search", args)
-	assert.EqualValues(t, 2, searches.Load())
 }

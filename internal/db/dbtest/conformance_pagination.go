@@ -148,6 +148,11 @@ func checkSearchPagination(t *testing.T, store db.Storage) error {
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester", Force: true})
 	require.NoError(t, err)
 	params := db.SearchFTSParams{Query: "history", StableOrder: true, Limit: 2, IncludeDeleted: true}
+	params.AllowedProjectIDs = []int64{archived.ID}
+	archivedHits, err := store.SearchFTS(ctx, params)
+	require.NoError(t, err)
+	require.Empty(t, archivedHits)
+	params.AllowedProjectIDs = nil
 	first, err := store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Len(t, first, 2)

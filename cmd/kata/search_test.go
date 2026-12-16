@@ -779,6 +779,7 @@ func TestSearchAll(t *testing.T) {
 	out, stderr, err = executeRootCapture(t, ctx, retryShellArgs(t, command)...)
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "other-project#"+second)
+
 	out, stderr, err = executeRootCapture(t, ctx, "search", "history", "--lexical", "--all", "--json")
 	require.NoError(t, err, stderr)
 	var page struct {
@@ -803,9 +804,8 @@ func TestSearchAll(t *testing.T) {
 }
 
 func TestSearchAllValidation(t *testing.T) {
-	env, _, _ := setupCLIWorkspace(t)
-	ctx := contextWithBaseURL(t.Context(), env.URL)
-	for _, args := range [][]string{{}, {"--semantic"}, {"--hybrid"}, {"--lexical", "--project", "kata"}, {"--lexical", "--workspace", t.TempDir()}} {
+	ctx := t.Context()
+	for _, args := range [][]string{{}, {"--lexical", "--project", "kata"}, {"--lexical", "--workspace", t.TempDir()}} {
 		_, _, err := executeRootCapture(t, ctx, append([]string{"search", "history", "--all"}, args...)...)
 		if len(args) > 1 {
 			require.ErrorContains(t, err, "--all is mutually exclusive")

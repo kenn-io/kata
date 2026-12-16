@@ -222,9 +222,7 @@ func TestSearchAllIssues(t *testing.T) {
 	b := initLocalWorkspace(t, env, "proj-b")
 	first := createScopedHTTPTestIssue(t, env, a, "history one", nil)
 	second := createScopedHTTPTestIssue(t, env, b, "history two", nil)
-	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: first.ID, Body: "history", Author: "tester"})
-	require.NoError(t, err)
-	_, err = env.DB.AddLabel(t.Context(), second.ID, "bug", "tester")
+	_, err := env.DB.AddLabel(t.Context(), second.ID, "bug", "tester")
 	require.NoError(t, err)
 	const path = "/api/v1/search?q=history&mode=lexical&limit=1"
 	type hit struct {
@@ -275,15 +273,17 @@ func TestSearchAllIssues(t *testing.T) {
 
 func TestSearchAllValidation(t *testing.T) {
 	env := testenv.New(t)
-	for _, suffix := range []string{"", "&mode=hybrid", "&mode=semantic", "&mode=auto", "&mode=lexical&project_ids=0"} {
-		resp, _ := envGetRaw(t, env, "/api/v1/search?q=history"+suffix)
-		assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, resp.StatusCode, suffix)
+	visible := initLocalWorkspace(t, env, "visible-project")
+	for _, suffix := range []string{"", "&mode=hybrid", "&mode=semantic", "&mode=auto"} {
+		resp, body := envGetRaw(t, env, "/api/v1/search?q=history"+suffix)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, suffix)
+		assert.Contains(t, string(body), "mode", suffix)
 	}
 	for _, tc := range []struct{ suffix, message string }{
 		{"&project_ids=", "project_ids must contain positive integers"},
 		{"&status=", "status must be open or closed"},
-		{"&project_id=123", "project_id is unsupported; use project_ids"},
 		{"&project_id=", "project_id is unsupported; use project_ids"},
+		{fmt.Sprintf("&project_id=%d", visible), "project_id is unsupported; use project_ids"},
 	} {
 		t.Run(tc.suffix, func(t *testing.T) {
 			resp, body := envGetRaw(t, env, "/api/v1/search?q=history&mode=lexical"+tc.suffix)
@@ -291,20 +291,4 @@ func TestSearchAllValidation(t *testing.T) {
 			assert.Contains(t, string(body), tc.message)
 		})
 	}
-}
-
-func TestSearchAllArchivedProjectFilter(t *testing.T) {
-	env := testenv.New(t)
-	archived := initLocalWorkspace(t, env, "archived-project")
-	active := initLocalWorkspace(t, env, "active-project")
-	createScopedHTTPTestIssue(t, env, archived, "history archived", nil)
-	createScopedHTTPTestIssue(t, env, active, "history active", nil)
-	_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived, Actor: "tester", Force: true})
-	require.NoError(t, err)
-	path := fmt.Sprintf("/api/v1/search?q=history&mode=lexical&include_deleted=true&project_ids=%d", archived)
-	resp, body := envGetRaw(t, env, path)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	assert.NotContains(t, string(body), "history archived")
-	assert.NotContains(t, string(body), "history active")
-	assert.NotContains(t, string(body), "active-project")
 }

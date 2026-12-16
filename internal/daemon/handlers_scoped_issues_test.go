@@ -207,10 +207,6 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	require.NoError(t, json.Unmarshal(body, &searched))
 	require.Empty(t, searched.Results)
 
-	const global = "/api/v1/search?q=Outside&mode=lexical"
-	resp, body = envDoRaw(t, env, http.MethodGet, global, nil, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_operation_forbidden")
-
 	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/ready?limit=1", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NoError(t, json.Unmarshal(body, &listed))

@@ -1000,10 +1000,9 @@ mutually exclusive mode flags:
 - `--semantic`: vector (embedding) results only.
 
 Use `kata search "Retry-After" --lexical --all --agent` to search across
-visible active projects on the selected daemon (API `0.139.0` or newer). Without `--all`, the CLI
-searches the bound project or the one named by `--project`. You cannot
-combine `--all` with `--project` or `--workspace`. Results use `project#ref`
-and share one oldest-first cursor across projects.
+visible active projects on the selected daemon (API `0.139.0` or newer). You
+cannot combine `--all` with `--project` or `--workspace`. Results use
+`project#ref` and share one oldest-first cursor across projects.
 
 For an exhaustive lexical scan, run `kata search` with `--lexical --json` and
 pass each `next_cursor` back with `--cursor` and the same query and filters

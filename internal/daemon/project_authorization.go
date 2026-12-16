@@ -467,8 +467,7 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 			return
 		}
 		id, valid := positiveProjectID(ctx.Param("project_id"))
-		// Global search rejects project_id itself; do not resolve an unsupported selector.
-		if !valid && op.OperationID != "searchAllIssues" {
+		if !valid {
 			id, valid = positiveProjectID(ctx.Query("project_id"))
 		}
 		if valid {
