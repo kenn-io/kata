@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -30,6 +31,9 @@ type hybridParams struct {
 	HubMode         *string // populated by Hub before it returns
 	// EmbeddingProjectAllowed gates query embedding for the searched project.
 	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	// Tests can exercise both candidate windows with small indexes.
+	initialDepth int
+	deepDepth    int
 }
 
 type hybridResult struct {
@@ -78,6 +82,10 @@ const scopedSemanticUnavailableReason = "semantic search is unavailable for issu
 // ceiling. Hydration still considers at most knnDeepLimit hits.
 const knnDeepLimit = 1000
 
+func (p hybridParams) depths() (initial, deep int) {
+	return cmp.Or(p.initialDepth, fetchCap), cmp.Or(p.deepDepth, knnDeepLimit)
+}
+
 // hybridSearch runs the lexical and (when applicable) vector legs and merges
 // them. The lexical leg never waits on the embedder. A vector-leg failure in
 // an auto/hybrid request degrades to lexical with a reason; an explicit
@@ -104,7 +112,8 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
-	fetch := min(max(probeLimit*3, fetchFloor), fetchCap)
+	initial, _ := p.depths()
+	fetch := min(max(probeLimit*3, fetchFloor), initial)
 
 	// Lexical leg (skip for explicit semantic). It runs in a goroutine so the
 	// vector leg's embed round-trip never blocks FTS.
@@ -345,18 +354,19 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 		out, err := hydrateVectorHits(ctx, store, append(issues.Hits, comments.Hits...), p, fetch, labels)
 		return issues, comments, out, err
 	}
-	issues, comments, out, err := read(fetchCap)
+	initial, deep := p.depths()
+	issues, comments, out, err := read(initial)
 	if err != nil {
 		return nil, false, err
 	}
 	// Preserve the issue-only retry when a full raw window filters short.
 	// With two sources, even a full page may hide a better or tied match.
-	full := func(w vector.QueryWindow) bool { return len(w.Hits) == fetchCap || w.HasProbe }
+	full := func(w vector.QueryWindow) bool { return len(w.Hits) == initial || w.HasProbe }
 	retry := len(out) < fetch && (full(issues) || full(comments))
 	if !retry && !mergedProbeCanChange(issues, comments, out, fetch) {
 		return out, false, nil
 	}
-	issues, comments, out, err = read(knnDeepLimit)
+	issues, comments, out, err = read(deep)
 	if err != nil {
 		return nil, false, err
 	}

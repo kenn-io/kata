@@ -1563,9 +1563,13 @@ func TestDenseCommentThreadRetriesBeforeFiltering(t *testing.T) {
 	target := f.create(t, f.other.ID, "decision")
 	_, err := f.store.AddLabel(ctx, target.ID, "important", "tester")
 	require.NoError(t, err)
-	for i := range fetchCap + 1 {
+	p := hybridParams{
+		ProjectID: f.other.ID, Requested: "semantic", Query: uiSemanticQuery, Limit: 1,
+		Labels: []string{"important"}, initialDepth: 4, deepDepth: 8,
+	}
+	for i := range p.initialDepth + 1 {
 		id, body := dense.ID, fmt.Sprintf("Rate limit path %d", i)
-		if i == fetchCap {
+		if i == p.initialDepth {
 			id, body = target.ID, uiSemanticTarget
 		}
 		_, _, err = f.store.CreateComment(ctx, db.CreateCommentParams{IssueID: id, Author: "tester", Body: body})
@@ -1573,8 +1577,9 @@ func TestDenseCommentThreadRetriesBeforeFiltering(t *testing.T) {
 	}
 	f.idx.SetCommentEmbeddings(true)
 	f.fill(t)
-	res, err := hybridSearch(ctx, f.store, f.idx, f.emb, hybridParams{ProjectID: f.other.ID, Requested: "semantic", Query: uiSemanticQuery, Limit: 1, Labels: []string{"important"}})
+	res, err := hybridSearch(ctx, f.store, f.idx, f.emb, p)
 	require.NoError(t, err)
+	require.False(t, res.Degraded)
 	require.Len(t, res.Hits, 1)
 	require.Equal(t, target.UID, res.Hits[0].Issue.UID)
 }
@@ -1641,12 +1646,16 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 		}
 		return issue
 	}
-	// Fill the deep window with two documents under the create API's
-	// 1 MiB limit. The other source supplies the page and lookahead.
+	// Two documents fill the deep window, leaving "query answer" as its
+	// probe. The other source supplies the page and lookahead.
+	p := hybridParams{
+		ProjectID: project.ID, Query: "query", Requested: "semantic", Limit: 1,
+		initialDepth: 4, deepDepth: 8,
+	}
 	const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
 	var dense []string
 	for _, text := range []string{"x", "y"} {
-		issue := create(strings.Repeat(text, knnDeepLimit/2*stride), "", true)
+		issue := create(strings.Repeat(text, p.deepDepth/2*stride), "", true)
 		dense = append(dense, issue.UID)
 		_, err = store.AddLabel(ctx, issue.ID, "skip", "tester")
 		require.NoError(t, err)
@@ -1668,7 +1677,6 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 		}
 	})
 	fillGeneration(ctx, t, store, idx, emb)
-	p := hybridParams{ProjectID: project.ID, Query: "query", Requested: "semantic", Limit: 1}
 	res, err := hybridSearch(ctx, store, idx, emb, p)
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
@@ -1676,6 +1684,7 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 	require.Contains(t, dense, res.Hits[0].Issue.UID)
 	short := p
 	short.Limit = 6
+	short.initialDepth = short.Limit // Leave room for all six parents after rollup.
 	_, err = hybridSearch(ctx, store, idx, emb, short)
 	var failure *modeError
 	require.ErrorAs(t, err, &failure)
@@ -1691,6 +1700,7 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 		t.Run(tc.name, func(t *testing.T) {
 			q := tc.params
 			q.ProjectID, q.Query = p.ProjectID, p.Query
+			q.initialDepth, q.deepDepth = p.initialDepth, p.deepDepth
 			res, err := hybridSearch(t.Context(), store, idx, emb, q)
 			require.NoError(t, err)
 			require.Len(t, res.Hits, q.retrievalLimit())
