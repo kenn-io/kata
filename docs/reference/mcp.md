@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Model Context Protocol server
@@ -304,6 +304,19 @@ searching and returns a tool error against an older daemon. Searches without a
 status filter keep their existing compatibility floor, except for the explicit
 single-project lexical pagination described in
 [Exhaustive issue discovery](#exhaustive-issue-discovery).
+
+### Project federation context
+
+Pass `include_federation: true` to `kata_projects` on daemon API 0.138.0 or
+newer. Projects stay within the startup scope. Each eligible row gains a typed
+[federation summary](http-api.md#project-federation-summary) with role,
+immediate upstream, root authority, connection state and last successful sync.
+Only daemon owners see catalog names. The `federation_view` note explains that
+the selected daemon reports its local records without checking live health or
+listing projects on other daemons.
+
+For diagnostics use `kata_federation_status`. Owners with `--all` can also use
+`kata_federation_bridge_status`. Load `kata_load_federation` first if needed.
 
 ## Exhaustive issue discovery
 

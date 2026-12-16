@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-15
 ---
 
 # HTTP API schema
@@ -38,6 +38,43 @@ mode forces lexical search. When no provider is configured, the header is
 Call `GET /api/v1/projects/resolve?name=...` to look up a project by its exact
 name. You need read access to that project, and this route does not resolve
 aliases or filesystem paths.
+
+## Project federation summary
+
+On daemon API 0.138.0 or newer, `GET /api/v1/projects?include=federation`
+adds a `federation` object to each visible project. Combine it with `stats`,
+`aliases` or `archived` using commas. Archived projects keep their bindings.
+Issue-scoped credentials always receive the restricted project rows without
+this object. Older daemons silently ignore unknown `include` values.
+
+The selected daemon reads its own records without contacting hubs or running
+credential helpers. The result covers only projects visible here and gives no
+live health guarantee. The top-level `name` and `uid` identify the local project.
+
+| Field | Meaning |
+| --- | --- |
+| `role` | `standalone` (no binding), `root` (this daemon is the hub), `relay` (a negotiated spoke that serves the project onward) or `leaf` (any other spoke). Pausing or revoking a binding does not change its role. |
+| `connection_state` | One of `unconfigured`, `enabled`, `connected`, `paused`, `enrollment_pending`, `revoked`, `signing_rejected`, `offline` or `unknown`. It is derived from the binding, the recorded sync times and, for owners, credential metadata. It can be stale. |
+| `upstream` | The immediate upstream of a spoke binding. Omitted for standalone and root projects. It is not necessarily the root. |
+| `upstream.catalog` | The upstream catalog name recorded in the project's credential metadata. Look for `{"status": "known", "name": "..."}`, or a `status` of `unconfigured` (a credential without a catalog name, such as a raw URL enrollment), `unknown` (no matching credential could be read) or `withheld` (the caller may not see credential-derived fields). |
+| `upstream.instance_uid` | The immediate upstream's instance UID. Recorded for negotiated relay bindings only. |
+| `upstream.project_uid` | The upstream project's UID. |
+| `upstream.project_name` | The upstream project's name, only when the daemon recorded one and the caller may see it. |
+| `root_authority_uid` | The root authority's instance UID. For a root project it is this daemon. Omitted when unknown, as for a native spoke binding recorded before relay negotiation. It is never copied from the immediate upstream. |
+| `last_successful_sync_at` | The newest recorded successful sync, or `null` when none is recorded. |
+
+Ordinary project readers can see topology, upstream project UIDs and sync
+facts. Only a local daemon owner or a bootstrap or static-token owner can see
+the catalog alias, upstream project name and retained pending enrollment.
+Database tokens, owner-local browser sessions and requests governed by a
+mounted host controller receive `withheld` for the catalog. The upstream
+project name is omitted for these callers.
+
+A pending enrollment can exist before a binding or while replacing a native
+spoke. An unreadable credential store makes the affected fields `unknown`.
+The summary omits URLs, tokens, accounts, helper commands, paths and error
+text. See [federation discovery](../operations/federation.md#find-which-hub-a-project-belongs-to)
+for diagnostic commands.
 
 ## Local embeddings setup
 
@@ -452,6 +489,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.138.0` | `GET /api/v1/projects` accepts `include=federation` to add each project's locally recorded federation role, connection state, upstream and last successful sync. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |

@@ -125,15 +125,36 @@ func (d *Store) rebindFederationBinding(
 	return rebound, nil
 }
 
+const federationSyncStatusSelect = `SELECT project_id, last_pull_started_at, last_pull_success_at,
+       last_push_started_at, last_push_success_at,
+       last_error_at, last_error, last_reset_at FROM federation_sync_status`
+
 // FederationSyncStatusByProject returns the stored sync status for one local
 // federation project.
 func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int64) (db.FederationSyncStatus, error) {
-	return scanFederationSyncStatus(d.QueryRowContext(ctx, `
-		SELECT project_id, last_pull_started_at, last_pull_success_at,
-		       last_push_started_at, last_push_success_at,
-		       last_error_at, last_error, last_reset_at
-		  FROM federation_sync_status
-		 WHERE project_id = ?`, projectID))
+	return scanFederationSyncStatus(d.QueryRowContext(ctx, federationSyncStatusSelect+` WHERE project_id = ?`, projectID))
+}
+
+// BatchFederationSyncStatuses returns every stored sync-status row keyed by
+// local project ID.
+func (d *Store) BatchFederationSyncStatuses(ctx context.Context) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := d.QueryContext(ctx, federationSyncStatusSelect)
+	if err != nil {
+		return nil, fmt.Errorf("batch federation sync statuses: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]db.FederationSyncStatus{}
+	for rows.Next() {
+		status, err := scanFederationSyncStatus(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[status.ProjectID] = status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	return out, nil
 }
 
 // RecordFederationSyncPullStarted records the start after any held-poll success.

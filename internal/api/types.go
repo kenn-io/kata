@@ -333,6 +333,12 @@ type ProjectOut struct {
 
 	// Aliases is populated only when the request carries ?include=aliases.
 	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
+
+	// Federation is populated only when the request carries
+	// ?include=federation. When requested every returned project gets a
+	// summary, so an absent field means it was not requested, the daemon is
+	// older, or the credential is issue-scoped.
+	Federation *ProjectFederationSummaryOut `json:"federation,omitempty"`
 }
 
 // ResolveProjectRequest is POST /api/v1/projects/resolve.

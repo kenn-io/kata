@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-08
+last_edited: 2026-12-15
 ---
 
 # Federation
@@ -64,6 +64,22 @@ Roles apply to a single project, not an entire daemon.
 | Replay horizon | The event boundary before which a direct spoke needs baseline snapshots instead of ordinary replay. |
 | Lease | An optional reservation for coordinating edits to an existing issue. The API capability and stored events use the name `claim`. |
 | Quarantine | A recorded batch rejection that requires operator recovery. A relay quarantine stops automatic sync for that project. |
+
+## Find which hub a project belongs to
+
+Run `kata projects list --federation` to group visible projects by their
+immediate upstream catalog. On a relay chain the immediate upstream can
+differ from the root authority. A catalog alias names a daemon, while a
+workspace alias identifies a local project.
+
+The selected daemon reports locally recorded state. Discovery makes no live
+health checks and does not enumerate projects on other daemons. For the
+meaning of `unknown`, `unconfigured` and `withheld`, see the
+[HTTP API reference](../reference/http-api.md#project-federation-summary).
+
+Run `kata federation status --project <name>` for sync diagnostics.
+Daemon owners can also run `kata federation bridge status --project <name>`
+for the recorded catalog and relay path.
 
 ## Moving issues between projects
 

@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/federationsigning"
 )
 
 func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
@@ -66,20 +64,17 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		failing := status.LastErrorAt != nil && (status.LastSuccessfulSyncAt == nil || status.LastErrorAt.After(*status.LastSuccessfulSyncAt))
-		state := "connected"
-		switch {
-		case binding.RelayConfig.UpstreamRevoked:
-			state = "revoked"
-		case credential.RelayEnrollmentPending:
-			state = "enrollment_pending"
-		case !binding.Enabled:
-			state = "paused"
-		case failing && status.LastError != nil && strings.HasPrefix(*status.LastError, federationsigning.ErrHubRejected.Error()):
-			state = "signing_rejected"
-		case !found || credential.Token == "" || credential.LeavePending || failing:
-			state = "offline"
-		}
+		failing := syncFailing(status.LastSuccessfulSyncAt, status.LastErrorAt)
+		state := bridgeConnectionState(bridgeStateFacts{
+			Revoked:         binding.RelayConfig.UpstreamRevoked,
+			Paused:          !binding.Enabled,
+			Failing:         failing,
+			SigningRejected: syncSigningRejected(failing, status.LastError),
+			Credential: &bridgeCredentialFacts{
+				EnrollmentPending: credential.RelayEnrollmentPending,
+				Usable:            found && credential.Token != "" && !credential.LeavePending,
+			},
+		})
 		retryStatuses := []api.FederationProjectStatus{status}
 		addFederationSyncRetryStatus(ctx, cfg, retryStatuses)
 		status = retryStatuses[0]

@@ -581,6 +581,28 @@ func (s *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		federationSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
+// BatchFederationSyncStatuses returns every persisted worker status keyed by
+// local project ID.
+func (s *Store) BatchFederationSyncStatuses(ctx context.Context) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := s.QueryContext(ctx, federationSyncStatusSelect)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]db.FederationSyncStatus{}
+	for rows.Next() {
+		status, err := scanFederationSyncStatus(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[status.ProjectID] = status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	return out, nil
+}
+
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (s *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
 	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)

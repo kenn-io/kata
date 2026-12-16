@@ -1,13 +1,18 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- See which hub serves each project with `kata projects list --federation` or
+  `include_federation` on `kata_projects`. Both read the selected daemon's
+  [recorded federation summary](reference/http-api.md#project-federation-summary)
+  on API 0.138.0 or newer.
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 

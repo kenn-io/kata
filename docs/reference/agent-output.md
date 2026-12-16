@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Agent output format
@@ -259,6 +259,23 @@ OK federation-bridge-connect project=spoke-project status=ready direction=bidire
 OK federation-bridge-status project=spoke-project state=connected direction=bidirectional credential_status=active hub=example-hub upstream_account=member local_account=local-member
 OK federation-bridge-disconnect project=spoke-project status=disconnected warning="the hub grant was not revoked"
 OK federation-root-key-repin project=hub-project status=ready method=unsigned_repin key_id=01HZ... previous_key_id=01HY... creates_key_file=true active_relay_enrollments=2 key_file=/srv/kata/federation-root.key
+```
+
+#### Project federation context
+
+`kata projects list --agent` prints `project`, `id`, `open` and `closed`. With
+`--federation` each row keeps those fields and appends `uid`, `role`, `state`,
+`catalog_status`, `catalog`, `upstream_project_uid`, `upstream_project`,
+`upstream_instance_uid`, `root_authority` and `last_sync`. `last_sync` is an RFC 3339 time or `never`.
+Values that do not apply are `none`. Values the daemon could not establish are
+`unknown`, values the caller may not see are `withheld`, and federation fields are
+`unavailable` when the daemon returned no summary for the project. The rows are
+the selected daemon’s local records. Discovery does no live checks.
+
+```text
+OK projects count=2
+- project=alpha id=1 open=3 closed=0 uid=01HZ... role=leaf state=connected catalog_status=known catalog=team-hub upstream_project_uid=01HY... upstream_project=alpha upstream_instance_uid=01HV... root_authority=01HX... last_sync=2026-11-30T09:00:00Z
+- project=notes id=2 open=0 closed=0 uid=01HW... role=standalone state=unconfigured catalog_status=none catalog=none upstream_project_uid=none upstream_project=none upstream_instance_uid=none root_authority=none last_sync=never
 ```
 
 #### Single-result `next`

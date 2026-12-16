@@ -703,6 +703,68 @@ func (o ObserveCronRunBodyStatus) Validate() error {
 	}
 }
 
+type ProjectFederationCatalogOutStatus string
+
+const (
+	Known                                    ProjectFederationCatalogOutStatus = "known"
+	ProjectFederationCatalogOutStatusUnknown ProjectFederationCatalogOutStatus = "unknown"
+	Unconfigured                             ProjectFederationCatalogOutStatus = "unconfigured"
+	Withheld                                 ProjectFederationCatalogOutStatus = "withheld"
+)
+
+// Validate checks if the ProjectFederationCatalogOutStatus value is valid
+func (p ProjectFederationCatalogOutStatus) Validate() error {
+	switch p {
+	case Known, ProjectFederationCatalogOutStatusUnknown, Unconfigured, Withheld:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ProjectFederationCatalogOutStatus value, got: %v", p))
+	}
+}
+
+type ProjectFederationSummaryOutConnectionState string
+
+const (
+	Enabled                                                     ProjectFederationSummaryOutConnectionState = "enabled"
+	ProjectFederationSummaryOutConnectionStateConnected         ProjectFederationSummaryOutConnectionState = "connected"
+	ProjectFederationSummaryOutConnectionStateEnrollmentPending ProjectFederationSummaryOutConnectionState = "enrollment_pending"
+	ProjectFederationSummaryOutConnectionStateOffline           ProjectFederationSummaryOutConnectionState = "offline"
+	ProjectFederationSummaryOutConnectionStatePaused            ProjectFederationSummaryOutConnectionState = "paused"
+	ProjectFederationSummaryOutConnectionStateRevoked           ProjectFederationSummaryOutConnectionState = "revoked"
+	ProjectFederationSummaryOutConnectionStateSigningRejected   ProjectFederationSummaryOutConnectionState = "signing_rejected"
+	ProjectFederationSummaryOutConnectionStateUnconfigured      ProjectFederationSummaryOutConnectionState = "unconfigured"
+	ProjectFederationSummaryOutConnectionStateUnknown           ProjectFederationSummaryOutConnectionState = "unknown"
+)
+
+// Validate checks if the ProjectFederationSummaryOutConnectionState value is valid
+func (p ProjectFederationSummaryOutConnectionState) Validate() error {
+	switch p {
+	case Enabled, ProjectFederationSummaryOutConnectionStateConnected, ProjectFederationSummaryOutConnectionStateEnrollmentPending, ProjectFederationSummaryOutConnectionStateOffline, ProjectFederationSummaryOutConnectionStatePaused, ProjectFederationSummaryOutConnectionStateRevoked, ProjectFederationSummaryOutConnectionStateSigningRejected, ProjectFederationSummaryOutConnectionStateUnconfigured, ProjectFederationSummaryOutConnectionStateUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ProjectFederationSummaryOutConnectionState value, got: %v", p))
+	}
+}
+
+type ProjectFederationSummaryOutRole string
+
+const (
+	Leaf       ProjectFederationSummaryOutRole = "leaf"
+	Relay      ProjectFederationSummaryOutRole = "relay"
+	Root       ProjectFederationSummaryOutRole = "root"
+	Standalone ProjectFederationSummaryOutRole = "standalone"
+)
+
+// Validate checks if the ProjectFederationSummaryOutRole value is valid
+func (p ProjectFederationSummaryOutRole) Validate() error {
+	switch p {
+	case Leaf, Relay, Root, Standalone:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ProjectFederationSummaryOutRole value, got: %v", p))
+	}
+}
+
 type ReachableGraphEdgeKind string
 
 const (

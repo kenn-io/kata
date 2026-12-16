@@ -794,3 +794,35 @@ func TestRekeyFederationCredentialExactCompletedRetryIsIdempotent(t *testing.T) 
 	assert.Equal(t, replacement, credentials.Projects[hubUID])
 	assert.Len(t, credentials.Projects, 1)
 }
+
+func TestFederationCredentialRecordsAreRedactedAndBulk(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	store := config.DefaultFederationCredentialStore()
+	reader, ok := store.(config.FederationCredentialRecordReader)
+	require.True(t, ok, "the default store offers the bulk redacted read")
+
+	empty, err := reader.FederationCredentialRecords(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+
+	require.NoError(t, store.StoreFederationCredential(ctx, "project-a", config.FederationCredential{
+		HubURL: "https://hub.example", HubProjectID: 7, Token: "token-canary", Actor: "sync-agent",
+		HubCatalog: "team-hub", HubProjectName: "upstream-a", SpokeProjectName: "a",
+		RelayEnrollmentPending: true, LeavePending: true,
+	}))
+	require.NoError(t, store.StoreFederationCredential(ctx, "project-b", config.FederationCredential{
+		HubURL: "https://hub.example", HubProjectID: 8,
+	}))
+
+	records, err := reader.FederationCredentialRecords(ctx)
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, config.FederationCredentialRecord{
+		HubURL: "https://hub.example", HubProjectID: 7, Actor: "sync-agent",
+		HubCatalog: "team-hub", HubProjectName: "upstream-a", SpokeProjectName: "a",
+		EnrollmentPending: true, LeavePending: true, TokenPresent: true,
+	}, records["project-a"])
+	assert.False(t, records["project-b"].TokenPresent)
+	assert.NotContains(t, fmt.Sprintf("%+v", records), "token-canary")
+}
