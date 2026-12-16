@@ -799,7 +799,10 @@ func TestSearchAll(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte("[search]\ndefault_status = 'open'\n"), 0o600))
 	_, stderr, err = executeRootCapture(t, ctx, "search", "history one", "--lexical", "--all")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "--status all")
+	_, command, ok = strings.Cut(stderr, "see ")
+	require.True(t, ok, stderr)
+	command, _, _ = strings.Cut(command, "\n")
+	assert.Contains(t, strings.Join(retryShellArgs(t, command), " "), "--status all")
 	assert.Contains(t, stderr, "--all")
 }
 
