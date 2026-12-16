@@ -95,6 +95,8 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			root := newRecoveryRoot(t, backend)
 			relay := newRelayMatrixNode(t, backend, "relay-member")
 			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			leaf := newRelayMatrixNode(t, backend, "leaf-member")
+			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
 			secondRelay := newRelayMatrixNode(t, backend, "second-relay")
 			enrollRelayMatrixReplica(t, root, secondRelay, "second-project", true)
 			syncRelayMatrixNode(t, relay)
@@ -102,6 +104,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			records := collectPreparedRelayBackupRecords(t, root.store)
 			original, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
+			originalPrivate := root.signer.PrivateKey
 			public, private, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: root.project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
@@ -178,6 +181,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 					require.ErrorContains(t, err, "grant revoked")
 				} else {
 					require.ErrorContains(t, err, "token_invalid")
+					syncRelayMatrixNode(t, leaf)
 				}
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -198,6 +202,41 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			history, err := restored.RootKeyTransitions(ctx, root.project.UID)
 			require.NoError(t, err)
 			require.ElementsMatch(t, []db.RootKeyTransition{transition, secondTransition}, history)
+
+			root.useRootKey(t, originalPrivate)
+			grants, err := restored.ListFederationEnrollments(ctx)
+			require.NoError(t, err)
+			var relayGrantID int64
+			for _, grant := range grants {
+				if grant.SpokeInstanceUID == relay.store.InstanceUID() {
+					relayGrantID = grant.ID
+				}
+			}
+			require.NotZero(t, relayGrantID)
+			authenticatedHandler := *root.handler.Load()
+			offerSeen := false
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+					offerSeen = true
+					if err := restored.RevokeFederationEnrollment(r.Context(), relayGrantID); err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					r = r.Clone(r.Context())
+					r.URL.Path += "-missing"
+				}
+				authenticatedHandler.ServeHTTP(w, r)
+			})
+			var handler http.Handler = h
+			root.handler.Store(&handler)
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.ErrorContains(t, err, "root_signing_key_conflict")
+			require.True(t, offerSeen)
+			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, current.RelayConfig.UpstreamRevoked)
+			_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
+			require.Error(t, err)
 		})
 	}
 }
@@ -248,6 +287,17 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 			offer(relay, leaf, valid)
 			raw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{valid}})
 			require.NoError(t, err)
+			invalidRaw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{short}})
+			require.NoError(t, err)
+			largeBody := append(invalidRaw, bytes.Repeat([]byte(" "), 1<<20)...)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(largeBody))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
+			resp, err := root.http.Client().Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, http.StatusConflict, resp.StatusCode)
 			for _, body := range []string{
 				strings.Replace(string(raw), `"version":`, `"unknown":1,"version":`, 1),
 				strings.Replace(string(raw), `"project_uid":`, `"unknown":1,"project_uid":`, 1),
@@ -268,11 +318,11 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, grants, 1)
 			require.NoError(t, root.store.RevokeFederationEnrollment(ctx, grants[0].ID))
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(raw))
+			req, err = http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(raw))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
-			resp, err := root.http.Client().Do(req)
+			resp, err = root.http.Client().Do(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)

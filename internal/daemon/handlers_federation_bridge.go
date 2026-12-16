@@ -13,11 +13,12 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/uid"
 )
 
 func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
-	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions"}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
+	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions", MaxBodyBytes: federationsigning.MaxBodyBytes}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
 		ctx, _, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "push", "relayRootKeyTransitions")
 		if err != nil {
 			return nil, err
