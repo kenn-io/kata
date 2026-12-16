@@ -148,7 +148,7 @@ type ChecklistItem struct {
 
 // ParseChecklist validates the reserved array and retains unrecognized item fields.
 func ParseChecklist(raw jsontext.Value) ([]ChecklistItem, error) {
-	var items []ChecklistItem
+	items := []ChecklistItem{}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("%w: checklist must be an array of items: %v", ErrInvalidValue, err)
 	}
