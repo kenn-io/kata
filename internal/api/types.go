@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -1347,6 +1349,41 @@ type ClaimResponseBody struct {
 	ReplayEvents  []db.Event `json:"replay_events,omitempty"`
 	Changed       bool       `json:"changed"`
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
+}
+
+// ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
+type ClaimNextReadyIssueRequest struct {
+	ProjectID      int64  `path:"project_id" required:"true"`
+	Authorization  string `header:"Authorization"`
+	IdempotencyKey string `header:"Idempotency-Key"`
+	Body           ClaimNextReadyIssueRequestBody
+}
+
+// ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         string   `json:"actor,omitempty"`
+	TTLSeconds    *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
+	Labels        []string `json:"labels,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+}
+
+// ClaimNextReadyIssueResponse contains the selected issue or an empty result.
+type ClaimNextReadyIssueResponse struct {
+	Body ClaimNextReadyIssueResponseBody
+}
+
+// ClaimNextReadyIssueResponseBody reports only events committed by this call.
+type ClaimNextReadyIssueResponseBody struct {
+	Issue   *IssueOut  `json:"issue"`
+	Event   *db.Event  `json:"event,omitempty"`
+	Events  []db.Event `json:"events"`
+	Changed bool       `json:"changed"`
+}
+
+// TransformSchema preserves the required null value for an empty queue.
+func (ClaimNextReadyIssueResponseBody) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	schema.Properties["issue"] = requiredNullableObjectSchema[IssueOut](registry)
+	return schema
 }
 
 // ReadyRequest is GET /api/v1/projects/{id}/ready.

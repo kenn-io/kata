@@ -33,6 +33,9 @@ import type {
   ClaimActionBody,
   ClaimActionResponseBody,
   ClaimIssuePathParameters,
+  ClaimNextReadyIssuePathParameters,
+  ClaimNextReadyIssueRequestBody,
+  ClaimNextReadyIssueResponseBody,
   ClaimRequestBody,
   ClaimResponseBody,
   ClaimStatusBody,
@@ -8403,6 +8406,52 @@ export const readyIssues = async (
   return orvalFetch<readyIssuesResponse>(getReadyIssuesUrl({ projectId }, params), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type claimNextReadyIssueResponse200 = {
+  data: ClaimNextReadyIssueResponseBody
+  status: 200
+}
+
+export type claimNextReadyIssueResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type claimNextReadyIssueResponseSuccess = claimNextReadyIssueResponse200 & {
+  headers: Headers
+}
+export type claimNextReadyIssueResponseError = claimNextReadyIssueResponseDefault & {
+  headers: Headers
+}
+
+export type claimNextReadyIssueResponse =
+  | claimNextReadyIssueResponseSuccess
+  | claimNextReadyIssueResponseError
+
+export const getClaimNextReadyIssueUrl = ({ projectId }: ClaimNextReadyIssuePathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/ready/actions/claim`
+}
+
+export const claimNextReadyIssue = async (
+  { projectId }: ClaimNextReadyIssuePathParameters,
+  claimNextReadyIssueRequestBody: ClaimNextReadyIssueRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<claimNextReadyIssueResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<claimNextReadyIssueResponse>(getClaimNextReadyIssueUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(claimNextReadyIssueRequestBody),
   })
 }
 

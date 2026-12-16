@@ -723,6 +723,10 @@ type ReadyIssuesResponse = ReadyResponseBody
 
 type ReadyIssuesErrorResponse = ErrorEnvelope
 
+type ClaimNextReadyIssueResponse = ClaimNextReadyIssueResponseBody
+
+type ClaimNextReadyIssueErrorResponse = ErrorEnvelope
+
 type ListRecurrencesResponse = ListRecurrencesResponseBody
 
 type ListRecurrencesErrorResponse = ErrorEnvelope
@@ -2354,6 +2358,14 @@ type ReadyIssuesResp struct {
 	StatusCode   int
 	JSON200      *ReadyIssuesResponse
 	JSONDefault  *ReadyIssuesErrorResponse
+}
+
+type ClaimNextReadyIssueResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ClaimNextReadyIssueResponse
+	JSONDefault  *ClaimNextReadyIssueErrorResponse
 }
 
 type ListRecurrencesResp struct {
