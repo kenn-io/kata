@@ -1597,6 +1597,30 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 			assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
 		}
 	})
+	t.Run("comment excerpt marker collision", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body, query string
+		}{
+			{"long", "before \x01+\x02 " + strings.Repeat("x", 200) + " zephyrmarker after", "zephyrmarker"},
+			{"literal signs", "before \x01+\x02 plus \x01-\x02 minus quartzmarker after", "quartzmarker"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: tc.body})
+				require.NoError(t, err)
+				hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.query})
+				require.NoError(t, err)
+				require.Len(t, hits, 1)
+				require.NotNil(t, hits[0].MatchedComment)
+				excerpt := hits[0].MatchedComment.Excerpt
+				assert.Contains(t, excerpt, tc.query)
+				assert.NotContains(t, excerpt, "\x01")
+				assert.NotContains(t, excerpt, "\x02")
+				if tc.name == "literal signs" {
+					assert.Contains(t, excerpt, "+ plus - minus")
+				}
+			})
+		}
+	})
 	var emojiIDs []int64
 	mixedIDs := []int64{tagged.ID, plain.ID}
 	if backend.SearchIndexesEmoji {

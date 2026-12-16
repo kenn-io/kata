@@ -113,7 +113,7 @@ SELECT `+issueColumns+`,
        candidates.score,
        flags.in_title, flags.in_body, candidates.comment_id IS NOT NULL,
        coalesce(c.uid, ''),
-       CASE WHEN c.id IS NULL THEN '' ELSE ts_headline('kata_simple_unaccent', c.body,
+       CASE WHEN c.id IS NULL THEN '' ELSE ts_headline('kata_simple_unaccent', translate(c.body, chr(1) || chr(2), '  '),
          (SELECT string_agg(quote_literal(word), ' | ')::tsquery FROM terms),
          'StartSel=`+db.SearchMatchStart+`, StopSel=`+db.SearchMatchEnd+`, MaxFragments=1, MinWords=8, MaxWords=16') END
  FROM page AS candidates

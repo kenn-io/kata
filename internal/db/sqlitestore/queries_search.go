@@ -357,6 +357,8 @@ func commentExcerpt(ctx context.Context, match, body string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Reserve marker delimiter bytes only in the transient snippet input.
+	body = strings.NewReplacer("\x01", " ", "\x02", " ").Replace(body)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO query_fts(text) VALUES (?)`, body); err != nil {
 		return "", err
 	}
