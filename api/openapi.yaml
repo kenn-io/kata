@@ -6519,9 +6519,12 @@ components:
           type: string
         provider:
           type: string
+        source_key:
+          type: string
       required:
         - attempt_uid
         - provider
+        - source_key
         - issue_uid
         - phase
       type: object

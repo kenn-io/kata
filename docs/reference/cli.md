@@ -1897,6 +1897,11 @@ With two or more, a command without `--source-key` fails with
 source still counts. Every provider supports source selection. GitLab requires
 `--repo` with `--add-source` and does not support publication.
 
+Imported GitHub titles carry only the issue number, so same-numbered issues
+from different repositories look alike in lists; the `Imported from …` URL in
+the body identifies the source. Browser and MCP sync commands do not yet offer
+source selectors; use the CLI or HTTP API when a provider has multiple sources.
+
 `--source-key` and `--add-source` require daemon API `0.142.0`. An older daemon
 would ignore them and act on its only source, so the CLI checks the daemon
 version first and stops with `daemon_api_too_old`. Commands without either flag
@@ -1954,9 +1959,11 @@ setup or preflight failure reports a generic binding/access hint.
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
 response, or server error. A project can have one unresolved publication at a time, even across providers.
-It blocks ordinary import from that source and identity-changing operations
-until recovery. `status` exposes only the attempt
-UID, issue UID, provider, and phase. `dispatching` means the create may or may
+It blocks publication to every source in the project, ordinary import from the
+pending source, and identity-changing operations until recovery. `status` exposes only the attempt
+UID, issue UID, provider, source key, and phase. Use the pending provider and
+`--source-key` for recovery, even when status was requested for another source.
+`dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
 

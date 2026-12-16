@@ -110,7 +110,7 @@ func (r *publishRun) failure(ctx context.Context, code string, pending *db.Issue
 		if project, err := r.config.Store.ProjectByID(ctx, issue.ProjectID); err == nil && project.Name != "" && issue.ShortID != "" {
 			ref = project.Name + "#" + issue.ShortID
 		}
-		e.Pending = &db.IssuePublicationPendingError{AttemptUID: pending.AttemptUID, Provider: pending.Provider, IssueUID: pending.IssueUID, IssueRef: ref, Phase: pending.Phase}
+		e.Pending = &db.IssuePublicationPendingError{AttemptUID: pending.AttemptUID, Provider: pending.Provider, SourceKey: pending.SourceKey, IssueUID: pending.IssueUID, IssueRef: ref, Phase: pending.Phase}
 	}
 	return e
 }

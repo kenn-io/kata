@@ -6891,6 +6891,7 @@ type PendingIssuePublicationOut struct {
 	IssueUID   string `json:"issue_uid" validate:"required"`
 	Phase      string `json:"phase" validate:"required"`
 	Provider   string `json:"provider" validate:"required"`
+	SourceKey  string `json:"source_key" validate:"required"`
 }
 
 func (p PendingIssuePublicationOut) Validate() error {

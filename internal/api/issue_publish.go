@@ -36,6 +36,7 @@ type PublishIssueResponseBody struct {
 type PendingIssuePublicationOut struct {
 	AttemptUID string `json:"attempt_uid"`
 	Provider   string `json:"provider"`
+	SourceKey  string `json:"source_key"`
 	IssueUID   string `json:"issue_uid"`
 	Phase      string `json:"phase"`
 }

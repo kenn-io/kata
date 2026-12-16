@@ -97,7 +97,7 @@ GitLab's numeric project ID and binds to that ID. Later requests address the
 project by ID, so a rename or transfer keeps working: Kata refreshes the
 displayed path on the next run. The source key is
 `gitlab:<host>:<project-id>`, and it cannot change. To sync a different
-project, use another Kata project.
+project, add it with `--add-source` and an explicit `--repo`.
 
 Re-enable keeps every option you omit: status mode, title prefix, cutoff, and
 interval. Pass `--since=` to clear a cutoff.

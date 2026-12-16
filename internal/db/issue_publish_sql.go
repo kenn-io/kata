@@ -96,7 +96,7 @@ func (a IssuePublicationSQL) pendingError(ctx context.Context, tx Transaction, p
 	if projectName != "" && shortID != "" {
 		issueRef = projectName + "#" + shortID
 	}
-	return &IssuePublicationPendingError{AttemptUID: p.AttemptUID, Provider: p.Provider, IssueUID: p.IssueUID, IssueRef: issueRef, Phase: p.Phase}
+	return &IssuePublicationPendingError{AttemptUID: p.AttemptUID, Provider: p.Provider, SourceKey: p.SourceKey, IssueUID: p.IssueUID, IssueRef: issueRef, Phase: p.Phase}
 }
 
 // PendingIssuePublication reads the project's recovery record.

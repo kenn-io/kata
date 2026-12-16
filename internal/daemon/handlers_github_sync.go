@@ -404,14 +404,8 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 
 func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	host := strings.ToLower(strings.TrimSpace(issueSyncConfigString(in.Body.Config, "host")))
-	if host == "" {
-		host = "github.com"
-	}
 	owner := strings.TrimSpace(issueSyncConfigString(in.Body.Config, "owner"))
 	repoName := strings.TrimSpace(issueSyncConfigString(in.Body.Config, "repo"))
-	if owner == "" || repoName == "" {
-		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitHub owner and repo are required", "", nil)
-	}
 	intervalSeconds, err := githubSyncIntervalSeconds(in.Body.IntervalSeconds, in.Body.Interval)
 	if err != nil {
 		return db.UpsertIssueSyncBindingParams{}, err
@@ -426,9 +420,21 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "stored GitHub config is invalid", "", nil)
 		}
 		previous = &decoded
+		if in.SourceKey != "" && owner == "" && repoName == "" {
+			owner, repoName = decoded.Owner, decoded.Repo
+			if host == "" {
+				host = decoded.Host
+			}
+		}
 		statusSync = decoded.StatusSync
 		titlePrefixDefault = decoded.UseTitlePrefix()
 		expected = &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}
+	}
+	if host == "" {
+		host = "github.com"
+	}
+	if owner == "" || repoName == "" {
+		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitHub owner and repo are required", "", nil)
 	}
 	statusSync, err = issueSyncMode(in.Body.StatusSync, statusSync)
 	if err != nil {
@@ -766,7 +772,7 @@ func issueSyncStatusSummary(ctx context.Context, store db.Storage, binding db.Is
 			return issueSyncStorageError(readErr, binding.Provider)
 		}
 		if pending != nil {
-			status.PendingPublication = &api.PendingIssuePublicationOut{AttemptUID: pending.AttemptUID, Provider: pending.Provider, IssueUID: pending.IssueUID, Phase: pending.Phase}
+			status.PendingPublication = &api.PendingIssuePublicationOut{AttemptUID: pending.AttemptUID, Provider: pending.Provider, SourceKey: pending.SourceKey, IssueUID: pending.IssueUID, Phase: pending.Phase}
 		}
 	}
 	if reader, ok := store.(db.IssueStatusSummaryReader); ok {

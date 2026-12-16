@@ -58,6 +58,28 @@ func TestIssueSyncSourceFlagsRejectEmptySourceKey(t *testing.T) {
 	assert.Contains(t, ce.Message, "--source-key")
 }
 
+func TestGitHubEnableSelectedSourceIgnoresWorkspaceAlias(t *testing.T) {
+	f := newGitHubSyncCLIFixture(t)
+	_, err := f.env.DB.AttachAlias(t.Context(), f.projectID, "github.com/example-owner/api", "git")
+	require.NoError(t, err)
+	f.fetcher.repo = githubsync.Repository{NodeID: "R_api", ID: 1, FullName: "example-owner/api"}
+	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/api")
+	f.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-owner/web"}
+	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/web", "--add-source")
+	runCLI(t, f.env, f.dir, "sync", "github", "disable", "--source-key", "github:R_web")
+	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--source-key", "github:R_web", "--interval", "10m")
+	assert.Equal(t, githubSyncFetcherCall{host: "github.com", owner: "example-owner", repo: "web"}, f.fetcher.calls[len(f.fetcher.calls)-1])
+	bindings, err := f.env.DB.IssueSyncBindingsByProjectProvider(t.Context(), f.projectID, "github")
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+	for _, b := range bindings {
+		if b.SourceKey == "github:R_web" {
+			assert.True(t, b.Enabled)
+			assert.Equal(t, 600, b.IntervalSeconds)
+		}
+	}
+}
+
 // issueSyncRequestLog records the issue-sync requests and health probes that
 // reach a daemon, answering health with the given body when it is non-empty.
 type issueSyncRequestLog struct {

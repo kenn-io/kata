@@ -118,9 +118,9 @@ func issuePublicationAttemptMismatchError(attempt string, p *db.IssuePublication
 	return api.NewError(http.StatusConflict, "publication_attempt_mismatch",
 		fmt.Sprintf("Attempt %s is not the pending publication (%s, %s).", attempt, p.AttemptUID, p.Phase),
 		"Inspect the provider for the pending attempt before resolving it; evidence about an earlier attempt does not cover it.",
-		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
+		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "source_key": p.SourceKey, "issue_uid": p.IssueUID, "phase": p.Phase})
 }
 
 func issuePublicationPendingError(p *db.IssuePublicationPendingError) error {
-	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
+	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "source_key": p.SourceKey, "issue_uid": p.IssueUID, "phase": p.Phase})
 }

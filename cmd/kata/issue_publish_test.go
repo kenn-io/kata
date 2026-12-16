@@ -174,7 +174,7 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 					if tc.provider == "github" {
 						response["binding"] = map[string]any{"provider": "github", "source_key": "github:github.com:12345", "display_name": "example-owner/example-repo", "enabled": true, "interval_seconds": 300, "config": map[string]any{"host": "github.com", "owner": "example-owner", "repo": "example-repo"}}
 					}
-					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": tc.pendingProvider, "issue_uid": "issue-example", "phase": "dispatching"}
+					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": tc.pendingProvider, "source_key": "source-example", "issue_uid": "issue-example", "phase": "dispatching"}
 					require.NoError(t, json.NewEncoder(w).Encode(response))
 				})
 				args := []string{"sync", tc.provider, "status"}
@@ -185,6 +185,7 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 				require.Contains(t, out, "attempt-example")
 				require.Contains(t, out, "issue-example")
 				require.Contains(t, out, "dispatching")
+				require.Contains(t, out, "source-example")
 				if mode == "agent" {
 					require.Contains(t, out, "publication_provider="+tc.pendingProvider)
 				} else {

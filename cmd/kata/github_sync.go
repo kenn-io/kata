@@ -111,7 +111,8 @@ owner/repo; --host for GitHub Enterprise) and start daemon-side polling.
 --since limits the import to issues updated after a date; omit it to keep
 the saved cutoff, or pass --since= to clear it. Re-enable also keeps an
 omitted --status-sync and --title-prefix, but an omitted --interval resets to
-5m and an omitted --repo is inferred from the project's GitHub git alias.
+5m. An omitted --repo is inferred from the project's GitHub git alias,
+or keeps the selected source when --source-key is supplied.
 --status-sync two-way also sends close and reopen back to GitHub.`,
 		Example: `  kata sync github enable --repo example-org/example-repo --agent
   kata sync github enable --since 2026-09-01 --status-sync two-way --agent`,
@@ -141,13 +142,18 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 					return err
 				}
 			}
-			binding, err := githubSyncResolveBinding(a, projectID, opts)
-			if err != nil {
-				return err
+			body := &generated.EnableIssueSyncBody{StatusSync: mode, Config: map[string]any{}}
+			if source.key != "" && strings.TrimSpace(opts.repo) == "" {
+				if strings.TrimSpace(opts.host) != "" {
+					body.Config["host"] = opts.host
+				}
+			} else {
+				binding, err := githubSyncResolveBinding(a, projectID, opts)
+				if err != nil {
+					return err
+				}
+				body.Config["host"], body.Config["owner"], body.Config["repo"] = binding.Host, binding.Owner, binding.Repo
 			}
-			body := &generated.EnableIssueSyncBody{StatusSync: mode, Config: map[string]any{
-				"host": binding.Host, "owner": binding.Owner, "repo": binding.Repo,
-			}}
 			if cmd.Flags().Changed("title-prefix") {
 				body.Config["title_prefix"] = opts.titlePrefix
 			}

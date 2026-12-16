@@ -68,8 +68,9 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 		}
 	}
 	require.NoError(t, json.Unmarshal(raw, &out))
-	require.Len(t, out.Status.Pending, 4)
+	require.Len(t, out.Status.Pending, 5)
 	require.Equal(t, p.AttemptUID, out.Status.Pending["attempt_uid"])
+	require.Equal(t, "github:source", out.Status.Pending["source_key"])
 	otherReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, h.server.URL+issueSyncEndpoint(h.project.ID, "todoist", "status"), nil)
 	require.NoError(t, err)
 	otherResp, err := http.DefaultClient.Do(otherReq)
@@ -82,10 +83,19 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(otherRaw, &out))
 	require.Equal(t, p.AttemptUID, out.Status.Pending["attempt_uid"])
 	require.Equal(t, "github", out.Status.Pending["provider"])
+	require.Equal(t, "github:source", out.Status.Pending["source_key"])
 	response, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
 	require.Equal(t, 409, response.StatusCode, string(body))
 	require.Contains(t, string(body), "Inspect the provider first.")
 	require.Contains(t, string(body), p.AttemptUID)
+	require.Contains(t, string(body), "--source-key github:source")
+	var pendingError struct {
+		Error struct {
+			Data map[string]any `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(body, &pendingError))
+	require.Equal(t, "github:source", pendingError.Error.Data["source_key"])
 	require.NotContains(t, string(body), "Private")
 	_, err = h.store.DisableIssueSyncBindingByID(t.Context(), b.ID)
 	require.NoError(t, err)
