@@ -34,7 +34,7 @@ func NewChecklistEdit(action, id, text string) (ChecklistEdit, error) {
 // Apply returns the replacement array and the affected item ID.
 // Callers must guard the patch with the revision that supplied raw.
 func (edit ChecklistEdit) Apply(raw jsontext.Value) (jsontext.Value, string, error) {
-	var items []ChecklistItem
+	items := []ChecklistItem{}
 	var err error
 	if raw != nil {
 		items, err = ParseChecklist(raw)
