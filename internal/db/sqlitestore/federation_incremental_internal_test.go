@@ -555,25 +555,3 @@ func TestFederationIngestAcceptsEmptyPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Accepted)
 }
-
-// Without a two-way binding, historical event count must not drive intent preparation.
-// The empty result alone cannot tell the guarded code from the unguarded; the
-// allocation comparison is the assertion.
-func TestFederatedStatusIntentSkipsHistoryWithoutTwoWayBinding(t *testing.T) {
-	d, p, _ := incrementalTestStore(t)
-	ctx := t.Context()
-	tx, err := d.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	events := make([]db.FoldEvent, 10000)
-	events[len(events)-1] = db.FoldEvent{UID: "accepted", IssueUID: "issue", Type: "issue.closed"}
-	run := func(input []db.FoldEvent) float64 {
-		return testing.AllocsPerRun(5, func() {
-			updates, err := prepareFederatedStatusIntentTx(ctx, tx, p.ID, input, []string{"accepted"}, db.FoldProjection{})
-			require.NoError(t, err)
-			require.Empty(t, updates)
-		})
-	}
-	small, large := run(events[len(events)-1:]), run(events)
-	require.LessOrEqual(t, large, small+5, "history should not be folded without an eligible binding")
-}

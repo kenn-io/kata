@@ -63,8 +63,14 @@ func (s *Store) UpsertIssueSyncBinding(
 		}
 		if err == nil {
 			if existing.SourceKey != params.SourceKey || existing.RemoteID != params.RemoteID {
-				if err := publications.EnsureNoPending(ctx, tx, params.ProjectID, 0); err != nil {
+				pending, err := publications.Pending(ctx, tx, params.ProjectID, true)
+				if err != nil {
 					return err
+				}
+				if pending != nil && pending.BindingID == existing.ID {
+					if err := publications.EnsureNoPending(ctx, tx, params.ProjectID, 0); err != nil {
+						return err
+					}
 				}
 				return db.ErrIssueSyncProjectAlreadyBound
 			}

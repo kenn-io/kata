@@ -115,6 +115,8 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishKnownRemoteMappingFence", runWithBackend: checkIssuePublishKnownRemoteMappingFence},
 
 	{name: "IssuePublishLifecycleFence", runWithBackend: checkIssuePublishLifecycleFence},
+	{name: "IssuePublishProviderAmbiguity", run: checkIssuePublishProviderAmbiguity},
+	{name: "IssuePublishCrossProviderPending", run: checkIssuePublishCrossProviderPending},
 	{name: "IssuePublishLifecycleRace", runWithBackend: checkIssuePublishLifecycleRace},
 	{name: "IssuePublishLifecycleAllowsRecovery", runWithBackend: checkIssuePublishLifecycleAllowsRecovery},
 	{name: "IssuePublishExportIsolation", runWithBackend: checkIssuePublishExportIsolation},

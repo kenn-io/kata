@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -12,6 +14,57 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/uid"
 )
+
+// Replay can retain multiple sources for a provider. A provider-only claim
+// must refuse that state before it takes any binding's publication lease.
+func checkIssuePublishProviderAmbiguity(t *testing.T, store db.Storage) error {
+	p, claim := publicationClaimFixture(t, store, `{}`)
+	require.NoError(t, p.ReleaseIssuePublication(t.Context(), claim.Guard))
+	writer := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err := writer.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings (project_id, provider, source_key, remote_id, display_name, config_json, interval_seconds) VALUES ($1, $2, $3, $4, $5, $6, $7)`, claim.Issue.ProjectID, "notion", "notion:second", "second", "Second", `{}`, 60)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO issue_sync_status (binding_id, project_id) SELECT id, project_id FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2 AND source_key=$3`, claim.Issue.ProjectID, "notion", "notion:second")
+	require.NoError(t, err)
+	// Exercise the same state after snapshot replay, as can happen when a
+	// newer version exports multiple sources for one provider.
+	var records []db.ImportRecord
+	for record, exportErr := range store.ExportProjects(t.Context(), db.ExportFilter{}) {
+		require.NoError(t, exportErr)
+		records = append(records, &record)
+	}
+	for record, exportErr := range store.ExportIssues(t.Context(), db.ExportFilter{}) {
+		require.NoError(t, exportErr)
+		records = append(records, &record)
+	}
+	for record, exportErr := range store.ExportIssueSyncBindings(t.Context(), db.ExportFilter{}) {
+		require.NoError(t, exportErr)
+		records = append(records, &record)
+	}
+	for record, exportErr := range store.ExportIssueSyncStatus(t.Context(), db.ExportFilter{}) {
+		require.NoError(t, exportErr)
+		records = append(records, &record)
+	}
+	require.NoError(t, store.ImportReplay(t.Context(), records, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+	_, err = tryClaimPublication(t, p, claim.Issue.ProjectID, claim.Issue.ID, false)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	status, err := store.IssueSyncStatusByBinding(t.Context(), claim.Binding.ID)
+	require.NoError(t, err)
+	require.Nil(t, status.SyncStartedAt)
+	return nil
+}
+
+func checkIssuePublishCrossProviderPending(t *testing.T, store db.Storage) error {
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	_, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: claim.Issue.ProjectID, IssueID: claim.Issue.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.ErrorContains(t, err, pending.AttemptUID)
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: claim.Issue.ProjectID, Provider: "github", SourceKey: "github:other", RemoteID: "other", DisplayName: "Other", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	return nil
+}
 
 // A recorded attempt is durable past claim expiry, and neither a second begin
 // nor a recovery claim can ever authorize another create.

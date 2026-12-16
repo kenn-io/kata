@@ -563,7 +563,7 @@ func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID in
 		return db.IssueSyncBinding{}, db.ErrNotFound
 	}
 	if len(bindings) != 1 {
-		return db.IssueSyncBinding{}, fmt.Errorf("multiple issue sync bindings for provider %s", provider)
+		return db.IssueSyncBinding{}, fmt.Errorf("%w: multiple issue sync bindings for provider %s", db.ErrIssueSyncProjectAlreadyBound, provider)
 	}
 	return bindings[0], nil
 }
@@ -602,7 +602,10 @@ func issueSyncStorageError(err error, provider string) error {
 		return api.NewError(http.StatusConflict, "issue_sync_federation_conflict",
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)
 	}
-	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) || errors.Is(err, db.ErrImportValidation) {
+	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) {
+		return api.NewError(http.StatusConflict, "issue_sync_project_bound", err.Error(), "", nil)
+	}
+	if errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
 	return internalAPIError(err)
@@ -704,7 +707,7 @@ func issueSyncStatusSummary(ctx context.Context, store db.Storage, binding db.Is
 		if readErr != nil {
 			return issueSyncStorageError(readErr, binding.Provider)
 		}
-		if pending != nil && pending.BindingID == binding.ID {
+		if pending != nil {
 			status.PendingPublication = &api.PendingIssuePublicationOut{AttemptUID: pending.AttemptUID, Provider: pending.Provider, IssueUID: pending.IssueUID, Phase: pending.Phase}
 		}
 	}

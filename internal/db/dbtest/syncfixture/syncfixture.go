@@ -3,6 +3,7 @@ package syncfixture
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
@@ -38,7 +39,7 @@ func SingleIssueSyncStatus(ctx context.Context, store db.Storage, projectID int6
 // DisableSingleIssueSyncBinding disables the sole binding in a synthetic test project.
 func DisableSingleIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64) (db.IssueSyncBinding, error) {
 	binding, err := SingleIssueSyncBinding(ctx, store, projectID)
-	if err == db.ErrNotFound {
+	if errors.Is(err, db.ErrNotFound) {
 		return db.IssueSyncBinding{}, db.ErrIssueSyncNotEnabled
 	}
 	if err != nil {

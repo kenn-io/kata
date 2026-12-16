@@ -181,15 +181,19 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 	var out IssuePublicationClaim
 	err := a.Transact(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		out = IssuePublicationClaim{}
-		var bindingID int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, in.ProjectID, in.Provider).Scan(&bindingID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		var bindingID sql.NullInt64
+		var count int
+		err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, in.ProjectID, in.Provider).Scan(&bindingID, &count)
 		if err != nil {
 			return err
 		}
-		b, err := a.Binding(ctx, tx, bindingID)
+		if count == 0 {
+			return ErrNotFound
+		}
+		if count != 1 {
+			return fmt.Errorf("%w: multiple issue sync bindings for provider %s", ErrIssueSyncProjectAlreadyBound, in.Provider)
+		}
+		b, err := a.Binding(ctx, tx, bindingID.Int64)
 		if err != nil {
 			return err
 		}
