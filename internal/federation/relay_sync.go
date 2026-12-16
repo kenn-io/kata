@@ -533,6 +533,17 @@ func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID
 		return meta, features, errors.Join(original, err)
 	}
 	if err = client.OfferRootKeyTransitions(ctx, remoteProjectID, transitions); err != nil {
+		if status, ok := errors.AsType[*HubStatusError](err); ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden) {
+			// Older hubs authenticate the missing offer route as an API token.
+			// Metadata shows whether the relay grant is still valid.
+			_, _, recheck := client.projectFederationFeatures(ctx, remoteProjectID)
+			if recheck != nil {
+				if rs, ok := errors.AsType[*HubStatusError](recheck); !ok || rs.StatusCode != http.StatusConflict || federationHubErrorCode(rs.Body) != "root_signing_key_conflict" {
+					return meta, features, errors.Join(recheck, original)
+				}
+			}
+			err = fmt.Errorf("relay root-key offer unauthorized: %s", err)
+		}
 		return meta, features, errors.Join(relayNotFoundFailure(err, "relay root-key offer unsupported"), original)
 	}
 	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)

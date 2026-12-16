@@ -147,7 +147,40 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				require.ErrorContains(t, err, "offer rejected")
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-				require.Equal(t, status == http.StatusUnauthorized || status == http.StatusForbidden, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
+				require.False(t, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
+				relayConfig := *current.RelayConfig
+				relayConfig.UpstreamRevoked = false
+				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
+				require.NoError(t, err)
+			}
+			for _, revoked := range []bool{false, true} {
+				offerSeen := false
+				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+						offerSeen = true
+						// An older hub has no registered offer route, so its authentication
+						// middleware treats the relay credential as an API token.
+						r = r.Clone(r.Context())
+						r.URL.Path += "-missing"
+					} else if revoked && offerSeen {
+						http.Error(w, "grant revoked", http.StatusForbidden)
+						return
+					}
+					originalHandler.ServeHTTP(w, r)
+				})
+				var handler http.Handler = h
+				root.handler.Store(&handler)
+				err := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+				require.ErrorContains(t, err, "root_signing_key_conflict")
+				require.True(t, offerSeen)
+				if revoked {
+					require.ErrorContains(t, err, "grant revoked")
+				} else {
+					require.ErrorContains(t, err, "token_invalid")
+				}
+				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, revoked, current.RelayConfig.UpstreamRevoked)
 				relayConfig := *current.RelayConfig
 				relayConfig.UpstreamRevoked = false
 				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
