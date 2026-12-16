@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,6 +221,69 @@ func TestForwardNextClosedDuringReplay(t *testing.T) {
 	require.Equal(t, issue.UID, nextHit(t, n, true))
 	raw := requestNext(t, n, "shared", http.StatusConflict)
 	require.Contains(t, string(raw), "idempotency_unavailable")
+}
+
+// Import a provider close and reopen without advancing the content version.
+// These issue.updated events preserve the owner but end the timed assignment.
+func importNextStatusChanges(ctx context.Context, root *relayMatrixNode, issue db.Issue) error {
+	ctx = db.WithRootAttribution(ctx, root.signer, root.account)
+	mapping, err := root.store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		ProjectID: root.project.ID, Source: "ticktick:example", ObjectType: "issue", ExternalID: "task:example", IssueID: &issue.ID,
+	})
+	if err != nil {
+		return err
+	}
+	at := time.Now().UTC()
+	for i, status := range []string{"closed", "open"} {
+		item := db.ImportItem{
+			ExternalID: mapping.ExternalID, Author: issue.Author, Title: issue.Title,
+			CreatedAt: issue.CreatedAt, UpdatedAt: issue.UpdatedAt, Status: status,
+		}
+		if status == "closed" {
+			item.ClosedReason, item.ClosedAt = new("done"), &at
+		}
+		_, _, err := root.store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: root.project.ID, Source: mapping.Source, Actor: root.account, Items: []db.ImportItem{item},
+			ImportStatusObservations: map[string]db.IssueStatusObservation{
+				item.ExternalID: {Raw: &status, Version: at.Add(time.Duration(i) * time.Second)},
+			},
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestForwardNextStatusOnlyReplay(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	var pulls atomic.Int32
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		pull := cfg.FederationPullOnce
+		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			if pulls.Add(1) == 2 {
+				if err := importNextStatusChanges(ctx, root, issue); err != nil {
+					return err
+				}
+			}
+			return pull(ctx, b, c)
+		}
+	})
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+
+	// The hub accepted replay before the import. Catch-up must reject it.
+	raw := requestNext(t, n, "shared", http.StatusConflict)
+	require.Contains(t, string(raw), "idempotency_unavailable")
+	local, err := n.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "open", local.Status)
+	require.Equal(t, &n.credential.Actor, local.Owner)
+	require.Nil(t, local.AssignmentExpiresOn)
+
+	// On the next retry the hub itself sees the interruption.
+	raw = requestNext(t, n, "shared", http.StatusConflict)
+	require.Contains(t, string(raw), "idempotency_unavailable")
+	require.Equal(t, int32(2), pulls.Load(), "hub must reject before another pull")
 }
 
 func TestForwardNextRelay(t *testing.T) {

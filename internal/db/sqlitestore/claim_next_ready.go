@@ -16,9 +16,11 @@ func (d *Store) AssignmentChangedAfter(ctx context.Context, issueUID, owner stri
 		SELECT 1 FROM events WHERE issue_uid = $1 AND id > $2
 		  AND (type IN ('issue.assigned', 'issue.unassigned', 'issue.assignment_expired',
 		                'issue.closed', 'issue.reopened', 'issue.moved')
-		    OR (type = 'issue.updated' AND json_type(payload, '$.owner') IS NOT NULL)
+		    OR (type = 'issue.updated' AND (json_type(payload, '$.owner') IS NOT NULL
+		                               OR json_type(payload, '$.status') IS NOT NULL))
 		    OR (type IN ('issue.snapshot', '`+db.RepeatedImportEventType+`')
-		        AND json_extract(payload, '$.owner') IS DISTINCT FROM $3))
+		        AND (json_extract(payload, '$.owner') IS DISTINCT FROM $3
+		             OR json_extract(payload, '$.status') = 'closed')))
 	) OR EXISTS (
 		SELECT 1 FROM events
 		WHERE project_id = (SELECT project_id FROM issues WHERE uid = $1)

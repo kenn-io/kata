@@ -310,6 +310,8 @@ func TestNextClaim(t *testing.T) {
 	expiry, ok := issue["assignment_expires_on"].(string)
 	require.True(t, ok)
 	require.NotEmpty(t, expiry)
+	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice"+` title="first task"`,
+		runCLI(t, env, dir, "next", "--owner", "alice", "--agent"))
 	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice assignment-expires-on="+expiry+` title="first task"`,
 		runCLI(t, env, dir, append(args, "--agent")...))
 	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice)")

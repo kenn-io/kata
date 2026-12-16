@@ -65,6 +65,8 @@ A hard purge frees the key. An empty queue leaves the key unused.`,
 			if found && full {
 				return runShow(cmd, selected.ShortID, "next", showRunOptions{})
 			}
+			// Only claims include the expiry in compact agent output. JSON uses Raw.
+			selected.AssignmentExpiresOn = nil
 			return printNext(cmd, selected, found)
 		},
 	}

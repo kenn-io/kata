@@ -268,15 +268,16 @@ OK next issue=abc4 priority=1 owner=agent-a title="Fix callback race"
 ```
 
 A cross-project selection uses a qualified value such as
-`issue=example-project#abc4`. A [claim](cli.md#select-and-claim-in-one-step)
-uses the same one-line format, including the expiry when present.
+`issue=example-project#abc4`. A preview omits the assignment expiry even when
+you filter by `--owner`. Only a [claim](cli.md#select-and-claim-in-one-step)
+with a timed assignment includes `assignment-expires-on`.
 
 ```text
 OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z title="Fix callback race"
 ```
 
-Fields appear in the order shown. Kata omits absent `priority`, `owner` and
-`assignment-expires-on` values. A keyed replay prints the issue only while
+Fields appear in the order shown. Kata omits absent `priority` and `owner`
+values. A keyed replay prints the issue only while
 it remains open in the same project and you still hold the original
 assignment. Renewals keep the key valid. If you lose the assignment, even
 if you later reclaim the issue, `--agent` prints this line without the daemon
