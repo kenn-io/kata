@@ -728,7 +728,8 @@
       // Add again, with the warning still showing for this title, creates it anyway.
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
-      if (typeof result === 'object') {
+      // Without a way to show the matches, a refusal reads as a failed Add.
+      if (typeof result === 'object' && taskHref && onOpenMatch) {
         addMatches = { title, tasks: result.candidates }
         // The warning's own status role announces the match.
         announcement = ''

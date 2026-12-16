@@ -471,6 +471,23 @@ describe('IssueBoard moves', () => {
     await waitFor(() => expect(open.queryByRole('link', { name: /k-1/ })).toBeNull())
   })
 
+  it('reports a refused Add as failed when the host cannot show matches', async () => {
+    const onAddCard = vi.fn(async () => ({
+      candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }],
+    }))
+    renderBoard({ onAddCard })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
+    const title = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByText('Could not add Buy milk.')).toBeTruthy())
+
+    await fireEvent.keyDown(title, { key: 'Enter' })
+    await waitFor(() => expect(onAddCard).toHaveBeenCalledTimes(2))
+    expect(onAddCard).toHaveBeenLastCalledWith('Buy milk')
+  })
+
   it('keeps the card in its target column while the move is pending', async () => {
     let finish: (value: boolean) => void = () => {}
     renderBoard({
