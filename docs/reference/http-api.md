@@ -104,8 +104,9 @@ present, states when to retry.
 ```
 
 `project_not_initialized` includes the looked-up name in `data` when the
-message names it. For an unregistered Git alias, `project` is the name the hint
-gives: the project `kata init` would attach to or create.
+message names it. For an unregistered Git alias, `data` also carries `project`,
+the project the hint names: the one `kata init` would attach to or create, or
+the archived one the hint tells you to restore first.
 
 | Request | `data` |
 | --- | --- |

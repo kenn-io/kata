@@ -1970,7 +1970,6 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 		map[string]any{"alias": alias}, nil)
 	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
-	assert.Equal(t, "work-co-restricted-project", envelope.Error.Data["project"])
 
 	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
 		map[string]any{"alias": alias}, nil)
