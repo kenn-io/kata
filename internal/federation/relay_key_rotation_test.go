@@ -147,7 +147,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				require.ErrorContains(t, err, "offer rejected")
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-				require.Equal(t, status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
+				require.Equal(t, status == http.StatusUnauthorized || status == http.StatusForbidden, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
 				relayConfig := *current.RelayConfig
 				relayConfig.UpstreamRevoked = false
 				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
