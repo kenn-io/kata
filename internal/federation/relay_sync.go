@@ -516,6 +516,15 @@ func hubSignatureRejection(status *HubStatusError) bool {
 	return envelope.Error.Code == "signature_invalid" || envelope.Error.Code == "signing_unavailable" || envelope.Error.Code == "hub_signing_required"
 }
 
+// A throttled or unavailable hub keeps its status in the chain so its
+// Retry-After applies. Other statuses stay out so a 401 or 404 cannot revoke the grant.
+func relayOfferFailure(err error) error {
+	if status, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(status.StatusCode) {
+		return fmt.Errorf("relay root-key offer failed: %w", err)
+	}
+	return fmt.Errorf("relay root-key offer failed: %s", err)
+}
+
 func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID string, client *Client, remoteProjectID int64, validateLease func(context.Context) error) (api.ProjectFederationBody, string, error) {
 	meta, features, original := client.projectFederationFeatures(ctx, remoteProjectID)
 	status, ok := errors.AsType[*HubStatusError](original)
@@ -543,7 +552,7 @@ func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID
 				}
 			}
 		}
-		return meta, features, errors.Join(original, fmt.Errorf("relay root-key offer failed: %s", err))
+		return meta, features, errors.Join(original, relayOfferFailure(err))
 	}
 	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)
 	if err != nil {
