@@ -1,7 +1,9 @@
 # Deploying docs
 
-The public docs site is a static Zensical build written to `docs/site/` alongside
-its runtime Vercel routing configuration in `docs/vercel.json`.
+Production deploys run through the external publishing pipeline, which builds
+`docs/site/` with `make docs-install`, `bash docs/screenshots/hydrate-assets.sh --force`,
+and `make docs-check`, then publishes that prebuilt static output with
+`docs/vercel.json`. There is no local deploy command in this repository.
 
 ## Build and verify locally
 
@@ -14,26 +16,19 @@ bash docs/screenshots/hydrate-assets.sh --force
 make docs-check
 ```
 
-`make docs-build` runs `docs/zensical-docs.sh build` and writes the assembled
-site to `docs/site/`. The build wrapper also copies every nav-listed Markdown
-document into `docs/site/`, so `/docs/get-started/quickstart.md` serves the
-Markdown source beside `/docs/get-started/quickstart/`.
+`make docs-build` runs `docs/zensical-docs.sh build` against the screenshots
+already on disk and writes the assembled site to `docs/site/`. The build wrapper
+also copies every nav-listed Markdown document into `docs/site/`, so
+`/docs/get-started/quickstart.md` serves the Markdown source beside
+`/docs/get-started/quickstart/`.
 
 `make docs-preview` serves `docs/site/` locally at `http://127.0.0.1:8000`.
 
 ## Repository config
 
 `docs/vercel.json` holds only runtime serving configuration (`framework: null`
-and the legacy-route and installer redirects) for the prebuilt static output in
-`docs/site/`:
-
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "redirects": []
-}
-```
+and the installer and legacy-route redirects) for the prebuilt static output in
+`docs/site/`.
 
 The docs directory carries its own uv project metadata in `docs/pyproject.toml`
 and `docs/uv.lock`, and Zensical configuration in `docs/zensical.toml`. Update
@@ -46,11 +41,19 @@ caches, test artifacts, and machine-local configuration.
 
 ## Updating screenshots
 
-Regenerate and push the orphan `docs-assets` branch with:
+Regenerate the local orphan `docs-assets` branch with:
 
 ```sh
 make docs-assets-branch
 ```
 
-Builds hydrate ignored screenshots from `docs-assets` into
-`docs/assets/screenshots/`.
+`make docs-assets-branch` updates only the local `docs-assets` branch. After
+reviewing the generated files, push the branch with:
+
+```sh
+bash docs/screenshots/update-assets-branch.sh --push
+```
+
+`make docs-check` and `bash docs/screenshots/hydrate-assets.sh` hydrate ignored
+screenshots from `docs-assets` into `docs/assets/screenshots/`, while
+`make docs-build` uses the screenshots already on disk.
