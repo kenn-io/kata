@@ -1992,15 +1992,6 @@ func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
 	assert.Equal(t, "personal-api", name)
 }
 
-func TestInit_TakenLocalNamesGetANumber(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	initForProject(t, ts, localInitRequest("local:///a/api", "api", "a-api"))
-	initForProject(t, ts, localInitRequest("local:///b/api", "a-api"))
-	initForProject(t, ts, localInitRequest("local:///c/api", "api-2"))
-	_, name := initForProject(t, ts, localInitRequest("local:///d/api", "api", "bad\nd-api", "a-api"))
-	assert.Equal(t, "api-3", name)
-}
-
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)

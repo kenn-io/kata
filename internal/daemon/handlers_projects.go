@@ -937,19 +937,9 @@ func gitNameCandidates(info config.AliasInfo) []string {
 	return candidates
 }
 
-// workspaceNameCandidates lists project names for a workspace on this
-// daemon's filesystem.
-func workspaceNameCandidates(info config.AliasInfo, disc config.DiscoveredPaths) []string {
-	if info.Kind == "local" {
-		return config.LocalNameCandidates(aliasWorkspaceRoot(disc))
-	}
-	return gitNameCandidates(info)
-}
-
 // derivedInitName is the name init uses for an unattached alias when the
 // caller named none: the first valid candidate no project holds, or whose
-// live project has no alias yet. A local path then takes the first candidate
-// with a number ("api-2"); a git remote gets an error. A git remote may take
+// live project has no alias yet. A git remote may take
 // an archived project's name, so init reports that project for restore; a
 // local path, which a removed project no longer records, skips it. It
 // returns "" without candidates.
@@ -974,27 +964,18 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 		}
 		return len(aliases) == 0, nil
 	}
-	for i, name := range candidates {
+	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {
-			if i == 0 {
-				return "", api.NewError(400, "validation", err.Error(), "", nil)
-			}
-			continue // a parent folder's name can't extend it
+			return "", api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if ok, err := available(name); ok || err != nil {
 			return name, err
 		}
 	}
-	if info.Kind == "git" {
+	if len(candidates) > 0 {
 		return "", api.NewError(400, "validation",
 			"every project name derived from "+info.Identity+" is taken",
 			"pass --project to name the project", nil)
-	}
-	for n := 2; len(candidates) > 0; n++ {
-		name := fmt.Sprintf("%s-%d", candidates[0], n)
-		if ok, err := available(name); ok || err != nil {
-			return name, err
-		}
 	}
 	return "", nil
 }
@@ -1131,7 +1112,7 @@ func resolveByAlias(ctx context.Context, store db.Storage, disc config.Discovere
 	}
 	alias, err := store.AliasByIdentity(ctx, info.Identity)
 	if errors.Is(err, db.ErrNotFound) {
-		name, err := derivedInitName(ctx, store, info, workspaceNameCandidates(info, disc))
+		name, err := derivedInitName(ctx, store, info, gitNameCandidates(info))
 		if err != nil {
 			return nil, err
 		}
@@ -1238,7 +1219,11 @@ func initProject(
 			name = boundName
 		}
 	case !explicitName && !tomlName:
-		derived, err := derivedInitName(ctx, store, aliasInfo, workspaceNameCandidates(aliasInfo, disc))
+		candidates := gitNameCandidates(aliasInfo)
+		if aliasInfo.Kind == "local" {
+			candidates = config.LocalNameCandidates(aliasWorkspaceRoot(disc))
+		}
+		derived, err := derivedInitName(ctx, store, aliasInfo, candidates)
 		if err != nil {
 			return nil, projectInitMutation{}, false, err
 		}

@@ -85,10 +85,10 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 			}
 			return lastSegment(id), nil
 		}
-		return strings.TrimSpace(filepath.Base(d.GitRoot)), nil
+		return filepath.Base(d.GitRoot), nil
 	}
 	if d.WorkspaceRoot != "" {
-		return strings.TrimSpace(filepath.Base(d.WorkspaceRoot)), nil
+		return filepath.Base(d.WorkspaceRoot), nil
 	}
 	return "", ErrNoNameSource
 }

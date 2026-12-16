@@ -308,15 +308,6 @@ func TestPickInitName_FromGitRoot(t *testing.T) {
 	got, err := config.PickInitName(t.Context(), config.DiscoveredPaths{GitRoot: dir}, nil, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "kata", got.Name)
-
-	if runtime.GOOS != "windows" {
-		root := filepath.Join(t.TempDir(), " api ")
-		require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
-		testfix.RunGit(t, root, "init", "--quiet")
-		got, err = config.PickInitName(t.Context(), config.DiscoveredPaths{GitRoot: root}, nil, "", false)
-		require.NoError(t, err)
-		assert.Equal(t, "api", got.Name)
-	}
 }
 
 func TestPickInitName_FromLocalWorkspace(t *testing.T) {
@@ -325,14 +316,6 @@ func TestPickInitName_FromLocalWorkspace(t *testing.T) {
 	got, err := config.PickInitName(t.Context(), config.DiscoveredPaths{WorkspaceRoot: dir}, nil, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Base(dir), got.Name)
-
-	if runtime.GOOS != "windows" {
-		root := filepath.Join(t.TempDir(), " api ")
-		require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
-		got, err = config.PickInitName(t.Context(), config.DiscoveredPaths{WorkspaceRoot: root}, nil, "", false)
-		require.NoError(t, err)
-		assert.Equal(t, "api", got.Name)
-	}
 }
 
 func TestPickInitName_NoSource(t *testing.T) {
