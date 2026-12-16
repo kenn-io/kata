@@ -22,7 +22,7 @@ In a Git workspace, `kata init` derives the project name from the Git remote.
 If a different remote already holds that name, the new project takes a longer one,
 such as `work-co-api` instead of `api`.
 A repository without a remote takes its folder name, or a longer name with parent folders, such as `personal-api`, when another repository holds it.
-A repository without a remote is identified by its absolute path, so identical paths from different machines on one daemon share a project; `kata init --project NAME --reassign` separates them.
+A repository without a remote is identified by its absolute path, so identical paths from different machines on one daemon share a project.
 This requires daemon API 0.133.0 or newer; an older daemon prompts you to upgrade.
 
 To choose the name yourself, pass `--project`:
@@ -31,7 +31,7 @@ To choose the name yourself, pass `--project`:
 kata init --project product
 ```
 
-Repositories already sharing a project stay shared. To split one off, run
+Repositories already sharing a project stay shared. To split one with a distinct identity off, run
 `kata init --project <new-name> --replace --reassign` in it; existing tasks stay
 in the old project.
 
