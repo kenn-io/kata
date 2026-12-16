@@ -874,6 +874,10 @@ Invalid labels in either filter return `400 validation` before selection.
 Writable spokes return `409 federated_claim_next_unsupported`. Pull-only spokes
 return `federated_read_only`. Use an ordinary caller credential on this route.
 
+The project audit event `project.next_claim_resolved` records each new key.
+It stays out of public event polls, streams, hook delivery and relay queues.
+Direct federation pulls include it, so use opaque keys without secrets.
+
 A new assignment returns `changed: true`, the `issue`, ordered `events`, and the
 final assignment `event`. An empty queue returns HTTP 200 with `issue: null`,
 `changed: false` and `events: []`. It records no key.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -274,6 +275,11 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	require.Equal(t, "worker-a", *out.Issue.Owner)
 	require.NotNil(t, out.Event)
 	require.Empty(t, out.Event.ContentHash)
+	resp, raw = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0&limit=100", nil, headers)
+	require.Equal(t, 200, resp.StatusCode)
+	require.Contains(t, string(raw), "issue.assigned")
+	require.NotContains(t, string(raw), db.NextClaimResolved)
+	require.NotContains(t, string(raw), "idempotency_key")
 	headers["Authorization"] = "Bearer coordinator-token"
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 	assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_mismatch")
@@ -405,4 +411,18 @@ func TestClaimNextReadyPublishesBeforeHydration(t *testing.T) {
 	require.Len(t, events, 2)
 	require.Equal(t, "issue.assignment_expired", events[0].Type)
 	require.Equal(t, "issue.assigned", events[1].Type)
+}
+
+func TestClaimNextReceiptHiddenFromStream(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	mkIssue(t, env, pid, "first")
+	result, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "private-key", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	mkIssue(t, env, pid, "second")
+	resp := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", pid, result.Event.ID), nil)
+	defer func() { _ = resp.Body.Close() }()
+	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.created", frame.event)
 }

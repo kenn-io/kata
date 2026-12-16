@@ -714,3 +714,39 @@ func TestNotionSyncTrustedCutoverPreservesEnabled(t *testing.T) {
 	require.NoError(t, err)
 	assertTimePtrEqual(t, fixture.claim, status.SyncStartedAt)
 }
+
+func TestClaimNextReceiptRoundTrip(t *testing.T) {
+	ctx, path := setupClosedTestDB(t)
+	src, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = src.Close() })
+	project, err := src.CreateProject(ctx, "receipt-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "work", Author: "tester"})
+	require.NoError(t, err)
+	p := db.ClaimNextReadyParams{Actor: "tester", TTL: time.Hour, IdempotencyKey: "raw-key", IdempotencyFingerprint: "request"}
+	claimed, err := src.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	check := func(store db.Storage) {
+		t.Helper()
+		replay, err := store.ClaimNextReady(ctx, project.ID, p)
+		require.NoError(t, err)
+		require.NotNil(t, replay.Receipt)
+		require.Equal(t, issue.UID, replay.Receipt.IssueUID)
+		require.Equal(t, claimed.Event.UID, replay.Receipt.AssignmentEventUID)
+		require.Equal(t, p.IdempotencyKey, replay.Receipt.Key)
+	}
+	var exported bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
+	dst := openImportTargetDB(t)
+	require.NoError(t, jsonl.Import(ctx, &exported, dst))
+	check(dst)
+	_, err = src.ExecContext(ctx, "UPDATE meta SET value='28' WHERE key='schema_version'")
+	require.NoError(t, err)
+	require.NoError(t, src.Close())
+	require.NoError(t, jsonl.AutoCutover(ctx, path))
+	upgraded, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	check(upgraded)
+}
