@@ -217,7 +217,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if strings.TrimSpace(in.Query) == "" {
 			return nil, api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
 		}
-		ids, err := searchProjectIDs(in.ProjectIDs)
+		ids, err := normalizeProjectIDs(in.ProjectIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func searchProjectIDs(ids []int64) ([]int64, error) {
+func normalizeProjectIDs(ids []int64) ([]int64, error) {
 	for _, id := range ids {
 		if id <= 0 {
 			return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)

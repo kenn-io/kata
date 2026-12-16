@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -381,22 +380,18 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation",
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
-		projectIDs := slices.Clone(in.ProjectIDs)
-		if in.ProjectID > 0 && len(projectIDs) > 0 {
+		if in.ProjectID > 0 && len(in.ProjectIDs) > 0 {
 			return nil, api.NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)
 		}
-		for _, id := range projectIDs {
-			if id <= 0 {
-				return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
-			}
+		projectIDs, err := normalizeProjectIDs(in.ProjectIDs)
+		if err != nil {
+			return nil, err
 		}
-		slices.Sort(projectIDs)
-		projectIDs = slices.Compact(projectIDs)
 		if in.ProjectID > 0 {
 			projectIDs = []int64{in.ProjectID}
 		}
 
-		ctx, err := authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
+		ctx, err = authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
 		if err != nil {
 			return nil, err
 		}

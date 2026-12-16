@@ -53,6 +53,9 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
+	if input.IncludeDeleted && !input.All {
+		return nil, SearchOutput{}, errors.New("include_deleted requires all=true")
+	}
 	if input.All {
 		switch {
 		case input.Mode != "lexical":
@@ -104,13 +107,16 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if input.All {
 		params := &generated.SearchAllIssuesQuery{
 			Q: query, Mode: generated.SearchAllIssuesQueryModeLexical,
-			Limit: new(int64(limit)), Cursor: optionalString(input.Cursor),
+			Limit: new(int64(limit)), Cursor: optionalString(input.Cursor), IncludeDeleted: new(input.IncludeDeleted),
 			Label: compactStrings(input.Labels), ExcludeLabel: compactStrings(input.ExcludeLabels),
 		}
 		if status != nil {
 			params.Status = new(generated.SearchAllIssuesQueryStatus(*status))
 		}
 		if h.options.Scope.Mode() == ScopeAllowlist {
+			if len(projects) == 0 {
+				return successResult(), SearchOutput{Query: query, Mode: "lexical", Results: []SearchHit{}, Complete: true}, nil
+			}
 			for _, project := range projects {
 				params.ProjectIds = append(params.ProjectIds, project.ID)
 			}
@@ -119,12 +125,8 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		if err != nil {
 			return nil, SearchOutput{}, err
 		}
-		allowed := projectIDSet(projects)
 		results := make([]SearchHit, 0, len(page.Results))
 		for _, hit := range page.Results {
-			if _, ok := allowed[hit.Issue.ProjectID]; !ok {
-				continue
-			}
 			summary := h.summaryFromIssue(ProjectIdentity{Name: hit.ProjectName}, hit.Issue)
 			summary.WebURL = hit.WebURL
 			results = append(results, SearchHit{Issue: summary, Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn)})

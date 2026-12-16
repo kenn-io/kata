@@ -280,3 +280,19 @@ func TestSearchAllValidation(t *testing.T) {
 		assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, resp.StatusCode, suffix)
 	}
 }
+
+func TestSearchAllArchivedProjectFilter(t *testing.T) {
+	env := testenv.New(t)
+	archived := initLocalWorkspace(t, env, "archived-project")
+	active := initLocalWorkspace(t, env, "active-project")
+	createScopedHTTPTestIssue(t, env, archived, "history archived", nil)
+	createScopedHTTPTestIssue(t, env, active, "history active", nil)
+	_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived, Actor: "tester", Force: true})
+	require.NoError(t, err)
+	path := fmt.Sprintf("/api/v1/search?q=history&mode=lexical&include_deleted=true&project_ids=%d", archived)
+	resp, body := envGetRaw(t, env, path)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.NotContains(t, string(body), "history archived")
+	assert.NotContains(t, string(body), "history active")
+	assert.NotContains(t, string(body), "active-project")
+}
