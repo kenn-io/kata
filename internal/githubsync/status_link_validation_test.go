@@ -12,5 +12,9 @@ func TestLinkRejectsInvalidRemoteID(t *testing.T) {
 	session := &githubPublishSession{}
 	_, err := session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "bad/id?#"})
 	require.Error(t, err)
-	require.NotNil(t, issuesync.PublicationValidationError(err, "github"))
+	validation := issuesync.PublicationValidationError(err, "github")
+	require.NotNil(t, validation)
+	_, hint, ok := validation.ValidationDetails()
+	require.True(t, ok)
+	require.Equal(t, "Use the issue number from the bound repository, then retry.", hint)
 }

@@ -62,7 +62,7 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 	case PublicationTwentyRequiredField:
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
 	case PublicationGitHubAdoptionInvalid:
-		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
+		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then retry.", true
 	case PublicationRemoteInvalid:
 		return "The remote task ID is invalid or outside the selected source.", "Check the task ID and selected source, then retry.", true
 	case PublicationContentInvalid:

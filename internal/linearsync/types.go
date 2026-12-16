@@ -2,8 +2,9 @@
 package linearsync
 
 import (
-	"go.kenn.io/kata/internal/db"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Config is the immutable source scope and non-secret presentation policy.

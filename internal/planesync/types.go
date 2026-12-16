@@ -2,8 +2,9 @@
 package planesync
 
 import (
-	"go.kenn.io/kata/internal/db"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Config is the canonical non-secret binding identity and presentation policy.

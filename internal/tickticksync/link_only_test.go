@@ -1,11 +1,12 @@
 package tickticksync
 
 import (
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestLinkOnlyConfigRoundTrip(t *testing.T) {

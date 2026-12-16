@@ -2,8 +2,9 @@
 package todoistsync
 
 import (
-	"go.kenn.io/kata/internal/db"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Config pins the non-secret account, project, history floor and presentation policy.

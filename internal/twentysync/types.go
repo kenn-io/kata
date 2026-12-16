@@ -2,8 +2,9 @@
 package twentysync
 
 import (
-	"go.kenn.io/kata/internal/db"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Config is the nonsecret binding identity, content policy and status mapping.
