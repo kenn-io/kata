@@ -7,7 +7,6 @@ export interface InitProjectRequestBody {
   actor?: string
   /** client-derived alias metadata; only honored when start_path is empty */
   alias?: AliasInput
-  /** set when name was chosen by the user, not inferred; a local alias with an inferred name cannot join a project another repository holds */
   /** project name; when start_path is empty it may be omitted only if alias metadata is supplied */
   name?: string
   /** client-derived project names for a local alias, shortest first; path-free init without name takes the first available one */
