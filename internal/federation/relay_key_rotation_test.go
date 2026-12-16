@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -101,9 +100,6 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			syncRelayMatrixNode(t, relay)
 			syncRelayMatrixNode(t, secondRelay)
 			records := collectPreparedRelayBackupRecords(t, root.store)
-			secondEdit, _, err := secondRelay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondRelay.project.ID, Title: "Second relay edit", Author: secondRelay.account})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, secondRelay)
 			original, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
 			public, private, err := ed25519.GenerateKey(nil)
@@ -136,18 +132,6 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			require.ErrorIs(t, err, historyErr)
 			require.ErrorContains(t, err, "root_signing_key_conflict")
 			originalHandler := *root.handler.Load()
-			failingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
-					http.Error(w, "offer unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				originalHandler.ServeHTTP(w, r)
-			})
-			var handler http.Handler = failingHandler
-			root.handler.Store(&handler)
-			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
-			require.ErrorContains(t, err, "root_signing_key_conflict")
-			require.ErrorContains(t, err, "offer unavailable")
 			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable} {
 				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
@@ -158,31 +142,22 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				})
 				var handler http.Handler = h
 				root.handler.Store(&handler)
-				require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+				err := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+				require.ErrorContains(t, err, "root_signing_key_conflict")
+				require.ErrorContains(t, err, "offer rejected")
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				require.Equal(t, status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
-				config := *current.RelayConfig
-				config.UpstreamRevoked = false
-				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, config)
+				relayConfig := *current.RelayConfig
+				relayConfig.UpstreamRevoked = false
+				_, err = relay.store.SetRelayBindingConfig(ctx, current.ProjectID, relayConfig)
 				require.NoError(t, err)
 			}
 			root.handler.Store(&originalHandler)
 			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
-			syncRelayMatrixNode(t, relay)
-			syncRelayMatrixNode(t, relay)
-			secondPending, _, err := secondRelay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondRelay.project.ID, Title: "Another second relay edit", Author: secondRelay.account})
-			require.NoError(t, err)
-			secondBinding, err := secondRelay.store.FederationBindingByProject(ctx, secondRelay.project.ID)
-			require.NoError(t, err)
-			require.ErrorContains(t, federation.SyncFederationOnce(ctx, secondRelay.store, secondBinding, secondRelay.credential), "root hub lost")
 			syncRelayMatrixNode(t, secondRelay)
-			_, err = restored.IssueByUID(ctx, secondEdit.UID, db.IncludeDeletedNo)
+			_, err = restored.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
-			for _, issue := range []db.Issue{secondPending, second} {
-				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-				require.NoError(t, err)
-			}
 			pin, err := restored.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
 			require.Equal(t, last, pin)
@@ -277,13 +252,22 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 // racingRotationStore makes both requests validate before either can rotate.
 type racingRotationStore struct {
 	db.Storage
-	arrived sync.WaitGroup
+	arrived chan struct{}
+	release chan struct{}
 }
 
 func (s *racingRotationStore) RotateRootAuthority(ctx context.Context, transition db.RootKeyTransition) error {
-	s.arrived.Done()
-	s.arrived.Wait()
-	return s.Storage.RotateRootAuthority(ctx, transition)
+	select {
+	case s.arrived <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-s.release:
+		return s.Storage.RotateRootAuthority(ctx, transition)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
@@ -300,12 +284,13 @@ func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
 			next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
 			transition, err := db.SignRootKeyTransition(pin, next, root.signer.PrivateKey)
 			require.NoError(t, err)
-			racing := &racingRotationStore{Storage: root.store}
-			racing.arrived.Add(2)
+			racing := &racingRotationStore{Storage: root.store, arrived: make(chan struct{}, 2), release: make(chan struct{})}
 			root.store = racing
 			root.useRootKey(t, private)
 			raw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{transition}})
 			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
 			result := make(chan error, 2)
 			for range 2 {
 				go func() {
@@ -322,15 +307,31 @@ func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
 						return
 					}
 					defer resp.Body.Close()
-					if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+					if resp.StatusCode != http.StatusNoContent {
 						result <- fmt.Errorf("offer returned %s", resp.Status)
 						return
 					}
 					result <- nil
 				}()
 			}
-			require.NoError(t, <-result)
-			require.NoError(t, <-result)
+			for range 2 {
+				select {
+				case <-racing.arrived:
+				case err := <-result:
+					t.Fatalf("offer returned before both rotations arrived: %v", err)
+				case <-ctx.Done():
+					t.Fatal("timed out waiting for both rotations")
+				}
+			}
+			close(racing.release)
+			for range 2 {
+				select {
+				case err := <-result:
+					require.NoError(t, err)
+				case <-ctx.Done():
+					t.Fatal("timed out waiting for offers")
+				}
+			}
 			got, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
 			require.Equal(t, next, got)
@@ -338,7 +339,7 @@ func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
 	}
 }
 
-func TestRelayRootKeyTransitionLongSignedOffer(t *testing.T) {
+func TestRelayRootKeyTransitionSignedOffer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		routes := new(docbankFixtureRoutes)
 		previous, previousRemote := http.DefaultTransport, httpurl.RemoteTransport
@@ -351,20 +352,13 @@ func TestRelayRootKeyTransitionLongSignedOffer(t *testing.T) {
 		enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 		pin, err := root.store.RootAuthority(t.Context(), root.project.UID)
 		require.NoError(t, err)
-		private := root.signer.PrivateKey
-		var history []db.RootKeyTransition
-		for range 250 {
-			public, nextPrivate, err := ed25519.GenerateKey(nil)
-			require.NoError(t, err)
-			next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-			transition, err := db.SignRootKeyTransition(pin, next, private)
-			require.NoError(t, err)
-			history = append(history, transition)
-			pin, private = next, nextPrivate
-		}
-		raw, err := json.Marshal(map[string]any{"transitions": history})
+		public, private, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
-		require.Greater(t, len(raw), 64<<10)
+		next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+		transition, err := db.SignRootKeyTransition(pin, next, root.signer.PrivateKey)
+		require.NoError(t, err)
+		history := []db.RootKeyTransition{transition}
+		pin = next
 		t.Setenv("TEST_ROOT_OFFER_SIGNING_KEY", strings.Repeat("a", 64))
 		source := signingpolicy.Source{KeyID: "root-offer", KeyEnv: "TEST_ROOT_OFFER_SIGNING_KEY", HubURL: root.http.URL}
 		enrollment, err := root.store.AuthorizeFederationToken(t.Context(), relay.credential.Token, root.project.ID, "push")

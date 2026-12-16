@@ -32,22 +32,27 @@ func TestFederationAttachmentSigningProfile(t *testing.T) {
 		wantStatus                    int
 		bulk                          bool
 		wantBudget                    time.Duration
+		ingest                        bool
 	}{
-		{"upload", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 128<<20 + 1, 401, true, 75 * time.Minute},
-		{"upload overflow", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 256<<20 + 1, 413, true, 75 * time.Minute},
-		{"content", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 0, 401, true, 75 * time.Minute},
-		{"content body cap", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 64<<10 + 1, 413, true, 75 * time.Minute},
-		{"link", "linkFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/links", 64<<10 + 1, 413, false, 75 * time.Minute},
-		{"capabilities", "federatedDocbankCapabilities", "GET", "/api/v1/projects/1/federation/docbank/capabilities", 0, 401, false, time.Minute},
-		{"ordinary", "getFederationProjectMetadata", "GET", "/api/v1/projects/1/federation/metadata", 64<<10 + 1, 413, false, time.Minute},
+		{"upload", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 128<<20 + 1, 401, true, 75 * time.Minute, false},
+		{"upload overflow", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 256<<20 + 1, 413, true, 75 * time.Minute, false},
+		{"content", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 0, 401, true, 75 * time.Minute, false},
+		{"content body cap", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 64<<10 + 1, 413, true, 75 * time.Minute, false},
+		{"link", "linkFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/links", 64<<10 + 1, 413, false, 75 * time.Minute, false},
+		{"capabilities", "federatedDocbankCapabilities", "GET", "/api/v1/projects/1/federation/docbank/capabilities", 0, 401, false, time.Minute, false},
+		{"ordinary", "getFederationProjectMetadata", "GET", "/api/v1/projects/1/federation/metadata", 64<<10 + 1, 413, false, time.Minute, false},
+		{"root transitions admission", "relayRootKeyTransitions", "POST", "/api/v1/projects/1/federation/relay/root-key-transitions", 2, 429, false, time.Minute, true},
+		{"root transitions body cap", "relayRootKeyTransitions", "POST", "/api/v1/projects/1/federation/relay/root-key-transitions", 64<<10 + 1, 401, false, time.Minute, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := huma.NewAPI(huma.DefaultConfig("fixture", "1"), humago.NewAdapter(http.NewServeMux(), ""))
 			path := strings.Replace(tc.path, "/projects/1/", "/projects/{project_id}/", 1)
 			huma.Register(api, huma.Operation{OperationID: tc.operation, Method: tc.method, Path: path}, func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
 			s := &Server{api: api, federationIngestAdmission: make(chan struct{}, 1), federationTransferAdmission: make(chan struct{}, 1), federationReadAdmission: make(chan struct{}, 1)}
-			// Saturate the pools each route must not use.
-			if tc.bulk {
+			// Saturate unrelated pools, or the ingest pool when testing admission.
+			if tc.ingest {
+				s.federationIngestAdmission <- struct{}{}
+			} else if tc.bulk {
 				s.federationIngestAdmission <- struct{}{}
 			} else {
 				s.federationTransferAdmission <- struct{}{}
@@ -59,8 +64,10 @@ func TestFederationAttachmentSigningProfile(t *testing.T) {
 			before := time.Now()
 			s.withFederationSigning(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unauthorized handler called") }), true).ServeHTTP(w, r)
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
-			require.WithinDuration(t, before.Add(tc.wantBudget), w.readDeadline, time.Second)
-			require.Equal(t, w.readDeadline, w.writeDeadline)
+			if !tc.ingest {
+				require.WithinDuration(t, before.Add(tc.wantBudget), w.readDeadline, time.Second)
+				require.Equal(t, w.readDeadline, w.writeDeadline)
+			}
 		})
 	}
 }
@@ -68,17 +75,6 @@ func TestFederationAttachmentSigningProfile(t *testing.T) {
 type transferDeadlineRecorder struct {
 	*httptest.ResponseRecorder
 	readDeadline, writeDeadline time.Time
-}
-
-func TestRelayRootKeyTransitionsUseIngestAdmission(t *testing.T) {
-	api := huma.NewAPI(huma.DefaultConfig("fixture", "1"), humago.NewAdapter(http.NewServeMux(), ""))
-	huma.Register(api, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions"}, func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
-	s := &Server{api: api, federationIngestAdmission: make(chan struct{}, 1)}
-	s.federationIngestAdmission <- struct{}{}
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example/api/v1/projects/1/federation/relay/root-key-transitions", strings.NewReader("{}"))
-	w := httptest.NewRecorder()
-	s.withFederationSigning(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("handler called") }), true).ServeHTTP(w, r)
-	require.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 }
 
 func (w *transferDeadlineRecorder) SetReadDeadline(d time.Time) error { w.readDeadline = d; return nil }
