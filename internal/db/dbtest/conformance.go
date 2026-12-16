@@ -306,7 +306,7 @@ var storageScenarios = []scenario{
 		return nil
 	}},
 
-	{name: "root key rotation", methods: []string{"RotateRootAuthority", "RootKeyTransitions"}, run: func(t *testing.T, store db.Storage) error {
+	{name: "root key rotation", methods: []string{"RotateRootAuthority", "RootAuthorityKey", "RootKeyTransitions"}, run: func(t *testing.T, store db.Storage) error {
 		RunRootKeyRotation(t, store)
 		return nil
 	}},
