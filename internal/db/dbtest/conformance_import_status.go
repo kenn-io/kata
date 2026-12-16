@@ -75,6 +75,20 @@ func checkImportStatusCloseClearsAssignmentExpiry(t *testing.T, store db.Storage
 	require.NoError(t, err)
 	require.Equal(t, new("worker"), afterSweep.Owner)
 	require.Nil(t, afterSweep.AssignmentExpiresOn)
+
+	// A provider reopen keeps the owner but cannot restore the timed claim.
+	batch.ImportStatusObservations[externalID] = db.IssueStatusObservation{Raw: new("0"), Version: base.Add(3 * time.Minute)}
+	batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = "open", nil, nil
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	reopened, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "open", reopened.Status)
+	require.Equal(t, claim.Issue.Owner, reopened.Owner)
+	require.Nil(t, reopened.AssignmentExpiresOn)
+	changed, err := store.AssignmentChangedAfter(ctx, reopened.UID, "worker", claim.Event.ID)
+	require.NoError(t, err)
+	require.True(t, changed, "an imported close and reopen must interrupt the claim")
 	return nil
 }
 

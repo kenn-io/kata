@@ -301,13 +301,15 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 	_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: f.Issue.ID, Owner: new("other"), Actor: "author"})
 	require.NoError(t, err)
 	check(second.Event.ID, p.Actor, true)
-	// A hub can also replace the owner when it accepts a repeated import.
-	for i, payload := range []string{`{"owner":"other"}`, `{"owner":null}`} {
+	// A repeated import may close the issue without replacing its owner.
+	for i, payload := range []string{`{"owner":"other"}`, `{"owner":"other","status":"closed"}`, `{"owner":null}`} {
+		before, err := store.MaxEventID(ctx)
+		require.NoError(t, err)
 		event := newRemoteEvent(t, f.Project, &f.Issue.UID, db.RepeatedImportEventType, "author",
 			mustUID(t), edit.HLCPhysicalMS+int64(i)+1, IssueDocument(t, f.Issue.UID, jsontext.Value(payload)))
 		_, err = store.InsertRemoteEvent(ctx, f.Project.ID, event)
 		require.NoError(t, err)
-		check(edit.ID, "other", i == 1)
+		check(before, "other", i != 0)
 	}
 	return nil
 }

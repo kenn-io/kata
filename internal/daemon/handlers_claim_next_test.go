@@ -131,7 +131,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 }
 
 func TestClaimNextReadyLostClaim(t *testing.T) {
-	for _, state := range []string{"reassigned", "released", "expired", "closed", "closed and reopened", "moved", "deleted", "released and reclaimed"} {
+	for _, state := range []string{"reassigned", "released", "expired", "closed", "closed and reopened", "provider closed and reopened", "moved", "deleted", "released and reclaimed"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
@@ -164,6 +164,34 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 					require.NoError(t, err)
 					_, _, _, err = env.DB.ReopenIssue(ctx, issue.ID, "alice")
 				}
+			case "provider closed and reopened":
+				binding, err := env.DB.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+					ProjectID: pid, Provider: "github", SourceKey: "github:example-repository",
+					RemoteID: "example-repository", DisplayName: "example-owner/example-repo", Config: []byte(`{}`), IntervalSeconds: 60,
+				})
+				require.NoError(t, err)
+				mapping, err := env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{
+					ProjectID: pid, Source: binding.SourceKey, ObjectType: "issue", ExternalID: "issue-id:123", IssueID: &issue.ID,
+				})
+				require.NoError(t, err)
+				at := time.Now().UTC()
+				_, claimed, err := env.DB.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, at, at.Add(-time.Hour))
+				require.NoError(t, err)
+				require.True(t, claimed)
+				for i, status := range []string{"closed", "open"} {
+					changed, _, err := env.DB.ObserveIssueStatus(ctx, db.IssueStatusObservationParams{
+						Guard:     db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: at},
+						MappingID: mapping.ID, ExternalID: mapping.ExternalID, IssueUID: issue.UID, Status: status,
+						Observation: db.IssueStatusObservation{Raw: &status, Version: at.Add(time.Duration(i) * time.Minute)},
+					})
+					require.NoError(t, err)
+					require.True(t, changed)
+				}
+				current, err := env.DB.IssueByID(ctx, issue.ID)
+				require.NoError(t, err)
+				require.Equal(t, "open", current.Status)
+				require.Equal(t, new("alice"), current.Owner)
+				require.Nil(t, current.AssignmentExpiresOn)
 			case "deleted":
 				_, _, _, err = env.DB.SoftDeleteIssue(ctx, issue.ID, "alice", "removed")
 			case "moved":
