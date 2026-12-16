@@ -115,7 +115,7 @@ func TestCloseIdempotencyIndexMigrationUpgradeVersion61(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	checkReceiptIndexPlan(t, upgraded, project.ID, "issue.closed", "idx_events_close_idempotency", since)
+	checkReceiptIndexPlan(t, upgraded, project, "issue.closed", "idx_events_close_idempotency", since)
 
 	fresh, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "close_idempotency_fresh", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
@@ -176,12 +176,19 @@ uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_
 	require.NoError(t, err)
 }
 
-func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, projectID int64, eventType, index string, since time.Time) {
+func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, project db.Project, eventType, index string, since time.Time) {
 	t.Helper()
 	ctx := t.Context()
-	query := pgstore.NextClaimReceiptQueryForTest
-	args := []any{projectID, "new-key"}
-	if eventType != "project.next_claim_resolved" {
+	var query string
+	args := []any{project.ID, "new-key"}
+	switch eventType {
+	case "project.next_claim_resolved":
+		query = pgstore.NextClaimReceiptQueryForTest
+		args = append(args, project.UID)
+	case "project.author_rewritten":
+		query = pgstore.NextClaimOwnerUnchangedQueryForTest
+		args = []any{project.UID, "worker", 1}
+	default:
 		var err error
 		query, err = pgstore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
 		require.NoError(t, err)
@@ -193,11 +200,11 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, projectID int6
 	lookup := capturedQuietPollQuery{query: query, args: args}
 	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 		plan := explainPreparedPlan(t, conn, "receipt_"+mode, mode, lookup)
-		require.False(t, plan.hasExecutedSeqScan("events"), "%s: a new key must not scan events", mode)
-		assert.Contains(t, executedIndexNames(plan), index, "%s: a new key must be checked through the receipt index", mode)
-		assert.NotContains(t, executedIndexNames(plan), "events_pkey", "%s: a new key must not walk event ids", mode)
-		assert.NotContains(t, executedIndexNames(plan), "idx_events_project", "%s: a new key must not walk the project's events", mode)
-		assert.LessOrEqual(t, plan.visitedEvents(), float64(1), "%s: a new key must not read project history", mode)
+		assert.False(t, plan.hasExecutedSeqScan("events"), "%s: lookup must not scan events", mode)
+		assert.Contains(t, executedIndexNames(plan), index, "%s: lookup must use its partial index", mode)
+		assert.NotContains(t, executedIndexNames(plan), "events_pkey", "%s: lookup must not walk event ids", mode)
+		assert.NotContains(t, executedIndexNames(plan), "idx_events_project", "%s: lookup must not walk the project's events", mode)
+		assert.LessOrEqual(t, plan.visitedEvents(), float64(1), "%s: lookup must not read project history", mode)
 	}
 }
 
@@ -222,7 +229,7 @@ func TestNextClaimReceiptIndexMigrationUpgradeVersion62(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	stampSchemaVersion(ctx, t, admin, schema, "62")
 	key := incompressibleKey(t, 8192)
-	seedProjectHistory(t, store, project, 3000)
+	seedProjectHistory(t, store, project, 256)
 	for _, suffix := range []string{"a", "b"} {
 		eventUID, err := uid.New()
 		require.NoError(t, err)
@@ -230,7 +237,7 @@ func TestNextClaimReceiptIndexMigrationUpgradeVersion62(t *testing.T) {
 uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash
 ) VALUES ($1,$2,$3,$4,'project.next_claim_resolved','worker',$5,1,0,$6)`,
 			eventUID, store.InstanceUID(), project.ID, project.Name,
-			fmt.Sprintf(`{"idempotency_key":"%s","idempotency_fingerprint":"%s"}`, key+suffix, suffix), strings.Repeat("a", 64))
+			fmt.Sprintf(`{"project_uid":"%s","idempotency_key":"%s","idempotency_fingerprint":"%s"}`, project.UID, key+suffix, suffix), strings.Repeat("a", 64))
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.Close())
@@ -241,9 +248,10 @@ uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
 	for _, suffix := range []string{"a", "b"} {
-		var actor, payload string
-		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix).Scan(&actor, &payload))
+		var payload string
+		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix, project.UID).Scan(&payload))
 		require.Contains(t, payload, `"idempotency_fingerprint":"`+suffix+`"`)
 	}
-	checkReceiptIndexPlan(t, upgraded, project.ID, "project.next_claim_resolved", "idx_events_next_claim_receipt", time.Time{})
+	checkReceiptIndexPlan(t, upgraded, project, "project.next_claim_resolved", "idx_events_next_claim_receipt", time.Time{})
+	checkReceiptIndexPlan(t, upgraded, project, "project.author_rewritten", "idx_events_author_rewrite", time.Time{})
 }

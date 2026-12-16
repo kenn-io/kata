@@ -299,13 +299,14 @@ func (p ClaimNextReadyParams) ReadyFilter(at time.Time) ReadyIssuesFilter {
 // ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
-	Receipt       *NextClaimReceipt // Set only on replay, including a previously empty queue.
-	Issue         Issue
-	Event         *Event
-	Events        []Event
-	Changed       bool
-	PreviousOwner *string
-	CurrentOwner  *string // set when ErrAlreadyAssigned is returned
+	AssignmentCurrent bool              // On replay, the original assignment has not been replaced or released.
+	Receipt           *NextClaimReceipt // Set only on replay, including a previously empty queue.
+	Issue             Issue
+	Event             *Event
+	Events            []Event
+	Changed           bool
+	PreviousOwner     *string
+	CurrentOwner      *string // set when ErrAlreadyAssigned is returned
 }
 
 // ExpireAssignmentsParams bounds one project-local expiry pass. Now zero uses
@@ -536,12 +537,13 @@ type AliasRow struct {
 // clamping (the polling endpoint clamps to [1, 1000]; the SSE drain passes
 // 10001).
 type EventsAfterParams struct {
-	AfterID   int64
-	ProjectID int64 // 0 = cross-project; nonzero adds AND project_id = ?
-	ThroughID int64 // 0 = no upper bound; nonzero adds AND id <= ?
-	IssueUID  string
-	Types     []string
-	Limit     int
+	ExcludeNextClaimReceipts bool // Public feeds exclude private selections before applying Limit.
+	AfterID                  int64
+	ProjectID                int64 // 0 = cross-project; nonzero adds AND project_id = ?
+	ThroughID                int64 // 0 = no upper bound; nonzero adds AND id <= ?
+	IssueUID                 string
+	Types                    []string
+	Limit                    int
 }
 
 // EventsInWindowParams selects events whose created_at lies in the closed

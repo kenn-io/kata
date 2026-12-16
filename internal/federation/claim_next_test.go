@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -144,8 +145,8 @@ func TestForwardNextReclaimedByAnotherSpoke(t *testing.T) {
 			}
 			replayUnheld(t, first, issue.UID)
 			require.Equal(t, issue.UID, nextHitWithKey(t, second, "another", true))
-			// The receipt actor now holds a new timed assignment.
-			require.Equal(t, issue.UID, nextHit(t, first, false))
+			// The new assignment belongs to the same actor but cannot revive the old receipt.
+			replayUnheld(t, first, issue.UID)
 			require.Equal(t, issue.UID, nextHitWithKey(t, second, "another", false))
 		})
 	}
@@ -208,7 +209,12 @@ func TestForwardNextReclaimedDuringPull(t *testing.T) {
 			if turn == 2 {
 				require.Equal(t, issue.UID, nextHit(t, n, true))
 			}
-			require.Equal(t, issue.UID, nextHit(t, n, turn == 1))
+			var out api.ClaimNextReadyIssueResponseBody
+			require.NoError(t, json.Unmarshal(requestNext(t, n, "shared", 200), &out))
+			require.Equal(t, turn == 1, out.Changed)
+			require.False(t, out.Held)
+			require.NotNil(t, out.Issue)
+			require.Equal(t, issue.UID, out.Issue.UID)
 		})
 	}
 }
@@ -520,6 +526,14 @@ func TestForwardNextProjectKey(t *testing.T) {
 	require.Equal(t, first.credential.Actor, other.credential.Actor)
 	require.Equal(t, issue.UID, nextHit(t, first, true))
 	require.Equal(t, issue.UID, nextHit(t, first, false))
+	events, err := root.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: root.project.ID, Types: []string{db.NextClaimResolved}, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	var receipt db.NextClaimReceipt
+	require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &receipt))
+	require.Equal(t, root.project.UID, receipt.ProjectUID)
+	require.Equal(t, "shared", receipt.Key)
+	require.Equal(t, issue.UID, receipt.IssueUID)
 	second, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
 	raw := requestNext(t, other, "shared", 409)
@@ -618,4 +632,47 @@ func TestForwardNextHubNoLongerHolds(t *testing.T) {
 	}))
 	root.handler.Store(&h)
 	replayUnheld(t, n, issue.UID)
+}
+
+type receiptPullStore struct {
+	db.Storage
+	materialized bool
+}
+
+func (s *receiptPullStore) MaterializeFederatedProject(ctx context.Context, projectID int64) error {
+	s.materialized = true
+	return s.Storage.MaterializeFederatedProject(ctx, projectID)
+}
+
+func TestForwardNextReceiptOnlyPull(t *testing.T) {
+	ctx := t.Context()
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	before, err := n.store.FederationBindingByProject(ctx, n.project.ID)
+	require.NoError(t, err)
+	// An empty selection adds only a receipt. The forwarding path has
+	// no issue to catch up, so the next background pull sees it alone.
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, n, "empty", 200)))
+	receipts, err := root.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: root.project.ID, AfterID: before.PullCursorEventID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, receipts, 1)
+	require.Equal(t, db.NextClaimResolved, receipts[0].Type)
+	_, _, token, _, err := n.store.MCPEventsRematch(ctx)
+	require.NoError(t, err)
+	store := &receiptPullStore{Storage: n.store}
+	var delivered []db.Event
+	err = federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, before, n.credential, clientpkg.Opts{}, func(_ int64, events []db.Event) { delivered = append(delivered, events...) }, n.credentials)
+	require.NoError(t, err)
+	after, err := n.store.FederationBindingByProject(ctx, n.project.ID)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, after.PullCursorEventID, receipts[0].ID)
+	stored, err := n.store.EventsByUIDs(ctx, n.project.ID, []string{receipts[0].UID})
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.Empty(t, delivered)
+	_, _, afterToken, _, err := n.store.MCPEventsRematch(ctx)
+	require.NoError(t, err)
+	require.Equal(t, token, afterToken, "receipt must not trigger an MCP rematch")
+	require.False(t, store.materialized, "a receipt-only page must not rebuild the project")
 }

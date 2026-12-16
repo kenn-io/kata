@@ -1388,6 +1388,8 @@ type ClaimNextAssignment struct {
 	Owner               *string    `json:"owner"`
 	AssignmentExpiresOn *time.Time `json:"assignment_expires_on"`
 	EventUID            string     `json:"event_uid"`
+	// A renewal advances the pull position but keeps the original assignment.
+	OriginalEventUID string `json:"original_event_uid,omitempty"`
 }
 
 // ClaimNextReadyIssueResponseBody reports only events committed by this call.

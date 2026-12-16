@@ -884,21 +884,23 @@ A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
 `events`, and the final assignment `event`. An empty queue returns HTTP 200
 with `issue: null`, `changed: false`, `held: false` and `events: []`.
 
-If the assignment commits but issue details cannot be loaded, the daemon
+If the assignment commits but the daemon cannot prepare scoped events or load issue details, it
 returns `500 internal` with `error.data.issue_uid` and a `kata show` command.
 Check the assignment before requesting more work.
 
 Send a fresh `Idempotency-Key` per selection. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
-label sets. Keys have no time limit. Replay never selects another issue or
+label sets. Keys belong to the original project and have no time limit.
+Merging projects preserves the target project’s keys. Replay never selects another issue or
 renews an assignment. A successful replay returns HTTP 200 with
 `changed: false`, `events: []` and no `event`.
 
 | Original outcome or current state | Replay |
 | --- | --- |
 | Empty queue, even if work has arrived | `issue: null`, `held: false` |
-| Issue open with a live timed assignment to the original actor | Current issue, `held: true` |
-| Issue closed, released, expired or no longer leased to that actor | Current issue, `held: false` |
+| Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
+| Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
+| Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
 | Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
 | Different request under a used key | `409 idempotency_mismatch` after checking issue visibility |
 
@@ -1425,9 +1427,10 @@ authenticated enrollment's actor, holder and instance UID on replay.
 Another spoke using that key gets `409 idempotency_mismatch`, even with
 the same actor. Signed requests bind the key through the signed body.
 
-The hub sends the spoke only the assignment state and a pull position
-for a selected issue. The spoke pulls through that event, checks the owner
-and expiry, then returns the local issue with `events: []`. A spoke on API
+The hub sends the spoke the assignment state, the original assignment UID
+and a pull position for a selected issue. The spoke pulls through that event,
+checks the owner, expiry and assignment history, then returns the local issue
+with `events: []`. A spoke on API
 `0.133.0` or a hub without forwarding support yields
 `409 federated_claim_next_unsupported`. An outage
 before sending yields `503 federation_offline` with `sent: false`. On

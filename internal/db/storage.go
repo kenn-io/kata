@@ -253,6 +253,8 @@ type Storage interface {
 	ClaimOwner(ctx context.Context, p ClaimOwnerParams) (ClaimResult, error)
 	// ClaimNextReady selects one issue, returns empty, or replays a prior receipt.
 	ClaimNextReady(ctx context.Context, projectID int64, p ClaimNextReadyParams) (ClaimResult, error)
+	// NextClaimAssignment checks a forwarded assignment against one replica snapshot.
+	NextClaimAssignment(ctx context.Context, projectUID, issueUID, assignmentUID string) (ClaimResult, error)
 	ExpireAssignments(ctx context.Context, p ExpireAssignmentsParams) ([]Event, error)
 	UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (Issue, *Event, bool, error)
 	UnassignOwner(ctx context.Context, issueID int64, actor string, expectedOwner *string) (Issue, *Event, bool, error)

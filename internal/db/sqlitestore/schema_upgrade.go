@@ -46,7 +46,7 @@ var inPlaceUpgrades = []struct {
 	{59, 60, nil, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil, nil, nil},
 	{60, 61, []string{"cron_access_policies", "cron_access_teams"}, []string{"idx_cron_access_teams_team"}, nil, nil, nil},
 	{61, 62, nil, []string{"idx_events_close_idempotency"}, nil, nil, nil},
-	{62, 63, nil, []string{"idx_events_next_claim_receipt"}, nil, nil, nil},
+	{62, 63, nil, []string{"idx_events_next_claim_receipt", "idx_events_author_rewrite"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

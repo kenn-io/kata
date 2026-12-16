@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -76,6 +77,7 @@ func doDigest(
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
+	rows = slices.DeleteFunc(rows, func(e db.Event) bool { return e.Type == db.NextClaimResolved })
 	rows, _, err = filterIssueScopedReportEvents(ctx, cfg.DB, rows)
 	if err != nil {
 		return nil, err

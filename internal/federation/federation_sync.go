@@ -1066,6 +1066,12 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
+			// Direct pulls retain selection receipts in the audit log. They
+			// change no projection and must never reach subscribers or hooks.
+			if ev.Type == db.NextClaimResolved {
+				deliver[i] = false
+				continue
+			}
 			var invalidate bool
 			if duplicate[i] && shouldDeliverPage {
 				var err error
@@ -1100,7 +1106,7 @@ func pullDirectSpoke(
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}
-		if len(body.Events) > 0 {
+		if len(materializeUIDs) > 0 {
 			if err := federationFailpoint("during_spoke_pull_apply_before_materialize"); err != nil {
 				return err
 			}

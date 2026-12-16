@@ -249,6 +249,8 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	p.TTL = time.Hour
 	p.IdempotencyKey = "empty"
 	p.IdempotencyFingerprint = "fingerprint"
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
 	empty, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Zero(t, empty)
@@ -256,6 +258,10 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
+	page, err := store.EventsAfter(ctx, db.EventsAfterParams{AfterID: cursor, ProjectID: project.ID, Limit: 1, ExcludeNextClaimReceipts: true})
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, "issue.created", page[0].Type)
 	replay, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.False(t, replay.Changed)
@@ -293,7 +299,7 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.NotNil(t, replay.Receipt)
 	require.Equal(t, issue.UID, replay.Receipt.IssueUID)
 	require.Equal(t, result.Event.UID, replay.Receipt.AssignmentEventUID)
-	require.Equal(t, p.Actor, replay.Receipt.Actor)
+	require.False(t, replay.AssignmentCurrent)
 	p.IdempotencyKey = ""
 	before, err = store.MaxEventID(ctx)
 	require.NoError(t, err)
@@ -313,7 +319,8 @@ func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
 	source, err := createIssueFixture(ctx, store, "source-project", "incoming", "author", nil)
 	require.NoError(t, err)
 	p := nextClaim(store, "worker")
-	// A newer source receipt must retain its original project fingerprint.
+	// Neither a newer receipt nor a rewrite in the source may affect the target.
+	p.TTL = time.Hour
 	for _, project := range []db.Project{target.Project, source.Project} {
 		p.IdempotencyKey = "same-key"
 		p.IdempotencyFingerprint = project.UID
@@ -321,6 +328,10 @@ func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.True(t, result.Changed)
 	}
+	_, err = store.RewriteAuthorIdentity(ctx, db.RewriteAuthorIdentityParams{
+		ProjectID: source.Project.ID, From: p.Actor, To: "another", Actor: "operator",
+	})
+	require.NoError(t, err)
 	_, err = store.MergeProjects(ctx, db.MergeProjectsParams{
 		SourceProjectID: source.Project.ID, TargetProjectID: target.Project.ID, Actor: "operator",
 	})
@@ -329,8 +340,10 @@ func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
 	replay, err := store.ClaimNextReady(ctx, target.Project.ID, p)
 	require.NoError(t, err)
 	require.NotNil(t, replay.Receipt)
-	require.NotEqual(t, p.IdempotencyFingerprint, replay.Receipt.Fingerprint)
-	require.Equal(t, source.Issue.UID, replay.Receipt.IssueUID)
+	require.Equal(t, p.IdempotencyFingerprint, replay.Receipt.Fingerprint)
+	require.Equal(t, target.Issue.UID, replay.Receipt.IssueUID)
+	require.True(t, replay.AssignmentCurrent)
+	require.False(t, replay.Changed)
 	return nil
 }
 
@@ -406,6 +419,60 @@ func checkClaimNextEmpty(t *testing.T, store db.Storage, b Backend) error {
 }
 
 func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
+	// At UTC+14 midnight the written date is still tomorrow in UTC.
+	midnight := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	for i, tc := range []struct {
+		value string
+		due   time.Time
+	}{
+		{"2026-09-17", midnight},
+		{"2026-09-17[Pacific/Kiritimati]", midnight},
+		{"2026-09-17T00:01", midnight.Add(time.Minute)},
+		{"2026-09-17T00:01[Pacific/Kiritimati]", midnight.Add(time.Minute)},
+		{"2026-09-17T00:00:01", midnight.Add(time.Second)},
+		{"2026-09-17T00:00:01[Pacific/Kiritimati]", midnight.Add(time.Second)},
+		{"2026-09-16T10:00:00Z", midnight},
+		{"2026-09-16T10:00:00.123Z", midnight.Add(123 * time.Millisecond)},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			ctx := t.Context()
+			f, err := createIssueFixture(ctx, store, fmt.Sprintf("schedule-%d", i), "scheduled", "worker", nil)
+			require.NoError(t, err)
+			_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: f.Issue.ID, Actor: "worker", Patch: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(fmt.Sprintf("%q", tc.value)),
+			}})
+			require.NoError(t, err)
+			p := nextClaim(store, "worker")
+			p.Filter.DefaultTimezone = "Pacific/Kiritimati"
+			// Check the SQL candidate boundary separately from the exact due
+			// instant. The cutoff first reaches the written date one second
+			// after the previous UTC midnight.
+			date, err := time.Parse(time.DateOnly, tc.value[:len(time.DateOnly)])
+			require.NoError(t, err)
+			for seconds := range 2 {
+				at := date.Add(-24*time.Hour + time.Duration(seconds)*time.Second)
+				query, args := b.ReadyQuery(ctx, f.Project.ID, p.ReadyFilter(at), at)
+				var count int
+				err := store.(db.Transaction).QueryRowContext(ctx, "SELECT count(*) FROM ("+query+") AS candidates", args...).Scan(&count)
+				require.NoError(t, err)
+				require.Equal(t, seconds, count)
+			}
+			for _, at := range []time.Time{tc.due.Add(-time.Millisecond), tc.due} {
+				p.Now = at
+				issues, err := store.ReadyIssues(ctx, f.Project.ID, 1, p.ReadyFilter(at))
+				require.NoError(t, err)
+				result, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+				require.NoError(t, err)
+				if at.Before(tc.due) {
+					require.Empty(t, issues)
+					require.Zero(t, result)
+				} else {
+					require.Len(t, issues, 1)
+					require.Equal(t, f.Issue.UID, result.Issue.UID)
+				}
+			}
+		})
+	}
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "schedule-project")
 	require.NoError(t, err)
@@ -434,5 +501,109 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 	result, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Equal(t, due.UID, result.Issue.UID)
+	return nil
+}
+
+func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
+	for _, change := range []string{"move", "rewrite"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			f, err := createIssueFixture(ctx, store, change+"-project", "work", "author", nil)
+			require.NoError(t, err)
+			p := nextClaim(store, "alice")
+			p.TTL, p.IdempotencyKey = time.Hour, "original"
+			first, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+			require.NoError(t, err)
+			rewrite := func(from, to string) {
+				t.Helper()
+				_, err := store.RewriteAuthorIdentity(ctx, db.RewriteAuthorIdentityParams{
+					ProjectID: f.Project.ID, From: from, To: to, Actor: "operator",
+				})
+				require.NoError(t, err)
+			}
+			rewrite("author", "alice")
+			rewrite("alice", "alice")
+			replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+			require.NoError(t, err)
+			require.True(t, replay.AssignmentCurrent)
+			checkReplica := func(current bool) {
+				t.Helper()
+				snapshot, err := store.NextClaimAssignment(ctx, f.Project.UID, f.Issue.UID, first.Event.UID)
+				require.NoError(t, err)
+				require.Equal(t, replay.Issue, snapshot.Issue)
+				require.Equal(t, current, snapshot.AssignmentCurrent)
+			}
+			checkReplica(true)
+			if change == "move" {
+				other, err := store.CreateProject(ctx, "other-project")
+				require.NoError(t, err)
+				for _, dest := range []int64{other.ID, f.Project.ID} {
+					current, err := store.IssueByID(ctx, f.Issue.ID)
+					require.NoError(t, err)
+					_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+						IssueID: current.ID, FromProjectID: current.ProjectID, ToProjectID: dest, IfMatchRev: current.Revision, Actor: "operator",
+					})
+					require.NoError(t, err)
+				}
+			} else {
+				rewrite("alice", "bob")
+				rewrite("bob", "alice")
+			}
+			replay, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+			require.NoError(t, err)
+			require.Equal(t, first.Issue.Owner, replay.Issue.Owner)
+			require.Equal(t, first.Issue.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+			require.False(t, replay.AssignmentCurrent)
+			checkReplica(false)
+		})
+	}
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "example-project", "work", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL = time.Hour
+	p.IdempotencyKey = "first"
+	p.IdempotencyFingerprint = "request"
+	first, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.True(t, first.Changed)
+	renewed, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{Actor: p.Actor, IssueID: f.Issue.ID, TTL: 2 * time.Hour, Now: p.Now})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+	replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, renewed.Issue.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+	require.True(t, replay.AssignmentCurrent)
+	_, _, _, err = store.UpdateOwner(ctx, f.Issue.ID, nil, p.Actor)
+	require.NoError(t, err)
+	second := p
+	second.IdempotencyKey = "second"
+	reclaimed, err := store.ClaimNextReady(ctx, f.Project.ID, second)
+	require.NoError(t, err)
+	require.True(t, reclaimed.Changed)
+	replay, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, reclaimed.Issue.Owner, replay.Issue.Owner)
+	require.False(t, replay.AssignmentCurrent)
+	require.Equal(t, first.Event.UID, replay.Receipt.AssignmentEventUID)
+	return nil
+}
+
+func checkClaimNextReceiptVersion(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.IdempotencyKey = "key"
+	p.IdempotencyFingerprint = "request"
+	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":999,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
+	require.NoError(t, err)
+	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	require.ErrorContains(t, err, "unsupported next claim receipt version 999")
 	return nil
 }

@@ -92,16 +92,19 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		return db.ClaimResult{}, err
 	}
 	if p.IdempotencyKey != "" {
-		receipt, err := db.ScanNextClaimReceipt(tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey))
-		if err != nil || receipt != nil {
-			return db.ClaimResult{Receipt: receipt}, err
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID)
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
+			return eventIssueByUID(ctx, tx, uid)
+		})
+		if err != nil || replay.Receipt != nil {
+			return replay, err
 		}
 	}
 	result, err := d.selectAndClaimTx(ctx, tx, projectID, p, hub)
 	if err != nil || p.IdempotencyKey == "" {
 		return result, err
 	}
-	payload, err := db.NextClaimPayload(p, result)
+	payload, err := db.NextClaimPayload(project.UID, p, result)
 	if err != nil {
 		return db.ClaimResult{}, err
 	}
@@ -142,7 +145,26 @@ func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
-const nextClaimReceiptQuery = `SELECT e.actor, e.payload FROM events AS e
+// NextClaimAssignment reads the issue and assignment history in one snapshot.
+func (d *Store) NextClaimAssignment(ctx context.Context, projectUID, issueUID, assignmentUID string) (db.ClaimResult, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return db.ReadNextClaimAssignment(ctx, tx, projectUID, issueUID, assignmentUID, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
+		return eventIssueByUID(ctx, tx, uid)
+	})
+}
+
+const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND json_extract(e.payload, '$.idempotency_key') = $2
+    AND json_extract(e.payload, '$.project_uid') = $3
     ORDER BY e.id DESC LIMIT 1`
+
+const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (
+    SELECT 1 FROM events AS e WHERE type = 'project.author_rewritten'
+    AND json_extract(payload, '$.project_uid') = $1
+    AND json_extract(payload, '$.from') = $2 AND json_extract(payload, '$.to') <> $2
+    AND id > $3)`

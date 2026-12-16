@@ -120,7 +120,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
 		}
-		held := result.Changed || nextClaimHeld(result.Issue, actor, time.Now())
+		held := result.Changed || (result.AssignmentCurrent && nextClaimHeld(result.Issue, actor, time.Now()))
 		if principal.Enrollment {
 			return enrollmentNextResponse(ctx, cfg.DB, project.ID, result, held)
 		}
@@ -131,7 +131,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
 	events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 	if err != nil {
-		return nil, err
+		return nil, claimNextResponseError(result.Issue.UID)
 	}
 	out := &api.ClaimNextReadyIssueResponse{}
 	out.Body.Events = nonNilEvents(events)
@@ -148,14 +148,18 @@ func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimRes
 			return err
 		})
 		if err != nil || len(issues) != 1 {
-			return nil, api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
-				"Check the current assignment with kata show "+result.Issue.UID+" before requesting more work.",
-				map[string]any{"issue_uid": result.Issue.UID})
+			return nil, claimNextResponseError(result.Issue.UID)
 		}
 		addIssueWebURLs(cfg, issues)
 		out.Body.Issue = &issues[0]
 	}
 	return out, nil
+}
+
+func claimNextResponseError(uid string) error {
+	return api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
+		"Check the current assignment with kata show "+uid+" before requesting more work.",
+		map[string]any{"issue_uid": uid})
 }
 
 func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
@@ -173,8 +177,8 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		}
 		return db.ClaimResult{}, internalAPIError(err)
 	}
-	if result.Receipt != nil {
-		return replayNextClaim(ctx, cfg.DB, project.ID, result.Receipt, p.IdempotencyFingerprint)
+	if err := authorizeNextClaimReplay(ctx, cfg.DB, project.ID, result, p.IdempotencyFingerprint); err != nil {
+		return db.ClaimResult{}, err
 	}
 	return result, nil
 }
@@ -206,22 +210,17 @@ func claimNextUnavailable() error {
 	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
 }
 
-func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.NextClaimReceipt, fingerprint string) (db.ClaimResult, error) {
-	var current db.Issue
-	if match.IssueUID != "" {
-		var err error
-		current, err = store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
-		if errors.Is(err, db.ErrNotFound) {
-			return db.ClaimResult{}, claimNextUnavailable()
-		}
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		if current.ProjectID != projectID {
-			return db.ClaimResult{}, claimNextUnavailable()
+func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult, fingerprint string) error {
+	if result.Receipt == nil {
+		return nil
+	}
+	if result.Receipt.IssueUID != "" {
+		current := result.Issue
+		if current.ID == 0 || current.ProjectID != projectID {
+			return claimNextUnavailable()
 		}
 		// Reauthorize the current issue before even revealing a mismatch.
-		ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
+		ctx, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
 		if err == nil {
 			_, err = activeProjectByID(ctx, store, current.ProjectID)
 		}
@@ -230,15 +229,15 @@ func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, mat
 		}
 		if err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
-				return db.ClaimResult{}, claimNextUnavailable()
+				return claimNextUnavailable()
 			}
-			return db.ClaimResult{}, err
+			return err
 		}
 	}
-	if match.Fingerprint != fingerprint {
-		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
+	if result.Receipt.Fingerprint != fingerprint {
+		return api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current, Receipt: match}, nil
+	return nil
 }
 
 func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {
@@ -292,7 +291,7 @@ func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int
 		return out, nil
 	}
 	out.Body.Held = held
-	var eventUID string
+	var eventUID, originalUID string
 	if receipt := result.Receipt; receipt != nil {
 		eventUID = receipt.AssignmentEventUID
 		if out.Body.Held {
@@ -310,7 +309,10 @@ func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
-			eventUID = position.UID
+			if position.UID != eventUID {
+				originalUID = eventUID
+				eventUID = position.UID
+			}
 		}
 	} else if result.Event != nil {
 		eventUID = result.Event.UID
@@ -318,6 +320,9 @@ func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int
 	if issue.ProjectID != projectID || eventUID == "" {
 		return nil, claimNextUnavailable()
 	}
-	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: eventUID}
+	out.Body.Assignment = &api.ClaimNextAssignment{
+		IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner,
+		AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: eventUID, OriginalEventUID: originalUID,
+	}
 	return out, nil
 }

@@ -38,6 +38,9 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 	conds := []string{"e.id > ?", "p.name <> ?"}
 	args := []any{p.AfterID, db.SystemProjectName}
 	conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
+	if p.ExcludeNextClaimReceipts {
+		conds = append(conds, "e.type <> '"+db.NextClaimResolved+"'")
+	}
 	if p.ThroughID != 0 {
 		conds = append(conds, "e.id <= ?")
 		args = append(args, p.ThroughID)

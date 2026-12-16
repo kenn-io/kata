@@ -231,11 +231,7 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 				require.False(t, out.Changed)
 				require.Empty(t, out.Events)
 				require.Nil(t, out.Event)
-				if state == "released and reclaimed" {
-					require.Contains(t, string(raw), `"held":true`)
-				} else {
-					require.Contains(t, string(raw), `"held":false`)
-				}
+				require.Contains(t, string(raw), `"held":false`)
 			}
 			after, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
@@ -355,6 +351,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &replay))
 	require.NotNil(t, replay.Assignment)
 	require.Equal(t, renewed.Event.UID, replay.Assignment.EventUID)
+	require.Equal(t, position, replay.Assignment.OriginalEventUID)
 	require.Equal(t, renewed.Issue.Owner, replay.Assignment.Owner)
 	require.Equal(t, renewed.Issue.AssignmentExpiresOn, replay.Assignment.AssignmentExpiresOn)
 	_, err = hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "another", Force: true, Now: time.Now()})
@@ -484,6 +481,37 @@ func TestClaimNextReadySchema(t *testing.T) {
 	require.True(t, schema.Properties["issue"].Nullable)
 	require.Contains(t, schema.Properties["issue"].Properties, "qualified_id")
 	require.False(t, schema.Properties["events"].Nullable)
+}
+
+type failedNextClaimProjection struct{ db.Storage }
+
+func (failedNextClaimProjection) IssueScopedMembers(context.Context, db.APITokenScope) ([]db.Issue, error) {
+	return nil, errors.New("cannot project")
+}
+
+func TestClaimNextReadyScopedProjectionFailure(t *testing.T) {
+	for _, key := range []string{"", "retry"} {
+		t.Run("key="+key, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+				cfg.DB = failedNextClaimProjection{cfg.DB}
+			})
+			project, err := env.DB.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			root := mkIssue(t, env, project.ID, "visible")
+			newScopedTokens(t, env, project, root)
+			headers := map[string]string{"Authorization": "Bearer worker-token"}
+			if key != "" {
+				headers["Idempotency-Key"] = key
+			}
+			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", map[string]any{"ttl_seconds": 300}, headers)
+			failure := assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+			current, err := env.DB.IssueByID(t.Context(), root.ID)
+			require.NoError(t, err)
+			require.Equal(t, new("worker-a"), current.Owner)
+			require.Contains(t, failure.Error.Hint, "kata show "+root.UID)
+			require.Equal(t, root.UID, failure.Error.Data["issue_uid"])
+		})
+	}
 }
 
 type failedNextClaimHydration struct{ db.Storage }
@@ -621,4 +649,17 @@ func TestClaimNextWithoutTransport(t *testing.T) {
 	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"changed":true`)
+}
+
+func TestClaimNextReadyEmptyReceiptIsNotDigestActivity(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	now := time.Now()
+	digest := func() digestBody {
+		return fetchDigest(t, env, pid, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	}
+	before := digest()
+	_, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	require.Equal(t, before, digest())
 }

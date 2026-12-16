@@ -2583,9 +2583,15 @@ expire. Retry with the same filters and duration. The hub checks the
 enrollment's actor, holder and instance UID before replaying the result.
 
 A retry returns the [current issue and lease state](../reference/http-api.md#select-and-claim-a-ready-issue)
-with `changed=false`. Work only when `held=true`. If the original issue is
-unavailable, the key stays reserved. The spoke must pull the assignment
-or renewal before it can confirm the result, even after a replica reset.
+with `changed=false`. Work only when `held=true`. The original assignment
+or a renewal must still be live. A move, an owner change or a new assignment
+breaks continuity even if the issue returns to the same project and actor.
+If the original issue is unavailable, the key stays reserved.
+
+The spoke must pull the assignment or renewal before it can confirm the
+result, even after a replica reset. Direct pulls keep selection receipts
+in the audit log. A page of receipts alone advances the cursor without
+rebuilding project state, firing hooks or notifying MCP subscribers.
 
 After rejoining the same hub project with the same instance and actor,
 you can replay the hub receipt. A replacement spoke with a new instance UID

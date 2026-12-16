@@ -511,7 +511,7 @@ func TestMatch_ProjectAndRecurrenceEventsRecognized(t *testing.T) {
 	eventTypes := []string{
 		"project.created", "project.renamed", "project.merged", "project.removed",
 		"project.restored", "project.alias_removed", "project.author_rewritten",
-		"project.cron_runs_pruned", "project.next_claim_resolved", "project.federation_enabled",
+		"project.cron_runs_pruned", "project.federation_enabled",
 		"recurrence.created", "recurrence.updated", "recurrence.deleted",
 		"recurrence.materialized", "recurrence.materialization_skipped",
 	}
@@ -602,5 +602,18 @@ func TestMatch_CronEventsRecognized(t *testing.T) {
 				t.Fatalf("issue wildcard unexpectedly matched %q", eventType)
 			}
 		})
+	}
+}
+
+func TestNextClaimReceiptIsNotHookEligible(t *testing.T) {
+	_, all, err := compileEventMatcher("*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all("project.next_claim_resolved") {
+		t.Fatal("wildcard hooks must not match private receipts")
+	}
+	if _, _, err := compileEventMatcher("project.next_claim_resolved"); err == nil {
+		t.Fatal("private receipts cannot be subscribed to")
 	}
 }

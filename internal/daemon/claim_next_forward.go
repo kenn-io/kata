@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -175,10 +176,11 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 
 func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, reply api.ClaimNextReadyIssueResponseBody, actor string) (*api.ClaimNextReadyIssueResponse, error) {
 	a := reply.Assignment
-	local, err := cfg.DB.IssueByUID(ctx, a.IssueUID, db.IncludeDeletedNo)
+	snapshot, err := cfg.DB.NextClaimAssignment(ctx, p.UID, a.IssueUID, cmp.Or(a.OriginalEventUID, a.EventUID))
 	if err != nil {
 		return nil, nextPending()
 	}
+	local := snapshot.Issue
 	if local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
 		return nil, nextPending()
 	}
@@ -187,7 +189,7 @@ func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project
 	}
 	// The spoke can observe a later expiry or closure, but cannot extend
 	// a lease that the hub already considers over.
-	held := reply.Held && nextClaimHeld(local, actor, time.Now())
+	held := reply.Held && snapshot.AssignmentCurrent && nextClaimHeld(local, actor, time.Now())
 	out, err := localNextResponse(ctx, cfg, db.ClaimResult{Issue: local, Changed: reply.Changed}, held)
 	if err != nil {
 		return nil, nextPending()

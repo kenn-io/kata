@@ -252,9 +252,13 @@ constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
 partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 and schema 62 adds the partial index `idx_events_close_idempotency`.
-Schema 63 adds `idx_events_next_claim_receipt` on the project and key for
-`project.next_claim_resolved`. Each new key records the raw key and request
-fingerprint in one project event, even for an empty queue. A successful
+Schema 63 adds `idx_events_next_claim_receipt` for `project.next_claim_resolved`.
+Each new key records the original project UID, raw key and request fingerprint
+in one project event, even for an empty queue. The index includes the original
+UID so merging projects preserves the target's retries. A second partial index,
+`idx_events_author_rewrite`, lets replay check for ownership changes by
+project UID, original owner and event ID. Readers require
+payload version `1` and reject unknown versions. A successful
 selection also records the issue and assignment event UIDs in the payload.
 The receipt has no issue reference in its event header, so issue purge
 preserves it. [Replay](../reference/http-api.md#select-and-claim-a-ready-issue)
