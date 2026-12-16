@@ -440,13 +440,7 @@ func (s *artifactCaptureStore) prepare(ctx context.Context, doc kitvec.Pending[s
 	if s.deferred[doc.Doc] {
 		return nil, nil
 	}
-	chunks := kitvec.Split(doc.Content, kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap})
-	prepared := make([]kitvec.PreparedChunk, len(chunks))
-	texts := make([]string, len(chunks))
-	for i, chunk := range chunks {
-		prepared[i] = kitvec.PreparedChunk{Index: chunk.Index, Text: chunk.Text}
-		texts[i] = chunk.Text
-	}
+	prepared, texts := prepareDocument(doc.Content)
 	s.prepared[doc.Doc] = preparedDocument{Pending: doc, texts: texts}
 	return prepared, nil
 }

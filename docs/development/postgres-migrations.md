@@ -679,3 +679,16 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 63: comment vectors
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+for creating four empty `comment_vector_*` tables, their indexes and the
+generation sequence when the issue vector catalog exists. Existing issue
+vectors stay intact. Without pgvector the migration advances the version
+alone. Preparing the schema after installing pgvector creates both catalogs.
+
+Apply the [runtime role grants](../operations/postgres.md) to the new tables
+and sequence before restarting. Older binaries cannot open schema 63.
+Rollback requires the pre-upgrade backup and matching older binary.

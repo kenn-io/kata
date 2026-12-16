@@ -323,13 +323,37 @@ generation's storage. If you keep the same model name but its weights change
 underneath you, for example after re-pulling an Ollama tag, bump
 `fingerprint_salt` to force the same re-embed.
 
+## Find decisions in comments
+
+To include comment bodies in searches by meaning, add `comments = true` to
+`[search.embeddings]` or set `KATA_SEARCH_EMBEDDINGS_COMMENTS=true` and
+restart the daemon. **This sends existing and new comment bodies to the
+configured provider.** The default is false. The setting alone does not
+enable a provider.
+
+The daemon indexes comments in batches after indexing issues. You can search
+while it catches up. A matching comment returns its issue once, using the best
+similarity across the issue and all its comments. This applies to semantic and
+hybrid searches in the CLI and MCP and to the Web UI's search by meaning.
+Word search continues to include comments regardless of the setting.
+
+With the provider still configured, set `comments = false` and restart to stop
+using comment vectors immediately. The next index refresh removes the mirrored
+comment text and vectors. Turning the setting back on rebuilds only comment
+vectors. A refresh also removes comments of deleted issues and archived
+projects. An edit can match its old wording until the next refresh.
+
 ## Privacy and federation
 
 Configuring an embedding endpoint sends issue titles and bodies to that
-endpoint on every embed. That is the consent boundary. For sensitive projects,
+endpoint. Comment bodies require the separate opt-in above. For sensitive projects,
 prefer a local endpoint such as Ollama on loopback so issue text never leaves
 the host. Kata sends the embedding API key only to the configured `base_url`
 origin.
+
+The hub's setting controls comment matches for direct spokes. Relay spokes
+keep issue-only vectors for relayed projects. Shared embedding artifacts
+contain only issue vectors.
 
 The search index is local derived state, and it is not copied to a direct
 spoke. A direct spoke searches shared projects by meaning through its hub and
@@ -357,9 +381,6 @@ skips those records and the reconciler rebuilds the vectors.
 
 ## Scope and limits
 
-- **Title and body only.** Kata embeds only issue titles and bodies today.
-  Comments remain searchable lexically, and a paraphrase that lives only in a
-  comment does not vector-match.
 - **PostgreSQL requirements.** PostgreSQL semantic search requires pgvector 0.7
   or later, while core task and lexical-search storage do not. Its first
   implementation uses bounded exact cosine scans, and SQLite uses sqlite-vec

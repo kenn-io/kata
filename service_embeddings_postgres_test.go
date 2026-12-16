@@ -147,3 +147,44 @@ func searchTitles(ctx context.Context, server *httptest.Server, projectID int64,
 	}
 	return resp.StatusCode, titles, string(body)
 }
+
+func TestServicePostgresCommentSearch(t *testing.T) {
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	t.Cleanup(cleanup)
+	endpoint := testenv.NewEmbeddingServer(t, func(text string) []float32 {
+		if text == "avoid overload" || text == "use bounded concurrency" {
+			return []float32{1, 0}
+		}
+		return []float32{0, 1}
+	})
+	service, err := kata.New(ctx, kata.Config{DSN: dsn, Auth: kata.AuthConfig{TrustCallerAuthentication: true},
+		Embeddings: kata.EmbeddingsConfig{Comments: true, BaseURL: endpoint.URL, Model: "test-model", Dims: 2, TrustPrivateNetwork: true}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	server := httptest.NewServer(service.Handler())
+	t.Cleanup(server.Close)
+	projectID := createProject(t, server.URL, "example").Project.ID
+	issue := createAccessIssue(t, server, projectID, "worker pool")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", server.URL, projectID, issue.Issue.UID), strings.NewReader(`{"actor":"tester","body":"use bounded concurrency"}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, response.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- service.RunSemanticIndex(runCtx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	//nolint:kennlint // sleeptest: the worker reads PostgreSQL and calls a loopback provider.
+	require.Eventually(t, func() bool {
+		status, titles, _ := searchTitles(ctx, server, projectID, "avoid overload", "semantic")
+		return status == http.StatusOK && len(titles) == 1 && titles[0] == "worker pool"
+	}, 10*time.Second, 100*time.Millisecond)
+	status, titles, bodyText := searchTitles(ctx, server, projectID, "avoid overload", "hybrid")
+	require.Equal(t, http.StatusOK, status, bodyText)
+	require.Equal(t, []string{"worker pool"}, titles)
+}

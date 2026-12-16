@@ -39,9 +39,6 @@ Non-goals for v1 (future levers, in rough order of expected value):
   soft-block keeps its lexical retrieval + Jaccard gate
   (`internal/similarity/`); a follow-up can add a cosine gate over the same
   vectors this design stores.
-- Comment vectors (see "Text recipe" for the implications). Chunked
-  title+body embeddings already ship (see "Storage"); comments remain
-  untouched.
 - LLM reranking and query expansion (qmd-style stages; they need a
   generation model, which this design deliberately does not require).
 - TUI affordances beyond what arrives transparently through the API.
@@ -58,9 +55,8 @@ Federated projects do not each embed everything they store:
 ## Trust, privacy, and credentials
 
 Configuring an embedding endpoint sends issue titles and bodies to that
-endpoint. That is the consent boundary: the operator who writes the config
-section is authorizing that data flow. The docs recommend a local endpoint
-(for example Ollama on loopback) for sensitive projects.
+endpoint. Sending comment bodies requires `[search.embeddings].comments = true`.
+For sensitive projects, use a local endpoint such as Ollama on loopback.
 
 Credential handling follows the existing bearer-token trust model:
 
@@ -142,14 +138,19 @@ model    = "nomic-embed-text"
 kata embeds `title + "\n\n" + body` per issue, chunked via kit's
 `vector.Split` (2000 runes per chunk, 200-rune overlap) instead of truncated
 to a fixed cap, so long issues get full semantic coverage rather than losing
-everything past the old ~8k-character cutoff. Comments are deliberately not
-embedded:
+everything past the old ~8k-character cutoff. Comments always remain
+searchable by word. With `comments = true`, each live comment body is also a
+separate document with the same chunking and its own mirror, stamps, chunks
+and generations. The mirror uses a 63-bit hash of parent UID and body as its
+revision. A project move changes the project association without re-encoding.
+Before dispatch the worker checks live content and project authority again.
+Spoke bindings, including relays, are excluded from the comment feed.
 
-- A new comment is findable immediately through the per-comment full-text index; it
-  never creates embedding staleness or an embedding API call.
-- The named gap: comment-only *conceptual* matches (paraphrase that lives
-  solely in comments) will not vector-match. Lexical comment matches still
-  hit.
+Each cycle fills issues first, then starts at most 500 comments and wakes the
+worker for another cycle when it reaches that bound. Health and portable
+artifacts still cover issues only. Disabling comments clears their mirror and
+vectors on refresh, even if the issue provider call fails. Keeping the current
+empty generation lets SQLite reuse its key when consent returns.
 
 The generation fingerprint is `kitvec.Generation{Model, Dimensions,
 Params}.Fingerprint()` over `{model, dims, recipe_version,
@@ -234,7 +235,7 @@ The embedding client batches up to `batch_size` (default 8 for the built-in serv
 per request; kit's `Fill` drives how many chunks go into a batch and upserts
 each chunk's coverage independently, so partial progress survives a crash or
 error mid-fill. Because `content_revision` moves only on real content
-change, status flips and comment adds never enter the queue, so there is no
+change, status flips and comment adds never enter the issue queue, so there is no
 hash-recompute or no-op-touch step. The one inefficiency is a title/body edit
 that reverts to a prior value (`A→B→A`): the counter advances both times, so
 the unchanged content is re-embedded once. That is rare and harmless, and
@@ -426,6 +427,12 @@ cost.
 
 ### Execution
 
+The vector leg reuses one query embedding for the issue and optional comment
+windows. Both windows use the same depth, project scope and revision checks.
+Kata maps comment hits to issue UIDs and keeps the highest similarity for
+each issue across both windows. A dense thread can consume a full window, so the
+deep retry and filter ceiling consider probes from both sources.
+
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
 first checks that the active generation's fingerprint matches the configured
@@ -593,6 +600,6 @@ version-mismatch handling.
 ## Future work
 
 In rough order of expected value: embedding-assisted duplicate detection
-(cosine gate beside Jaccard in the look-alike soft-block); comment vectors;
+(cosine gate beside Jaccard in the look-alike soft-block);
 TUI degraded-state affordance in the search bar; LLM rerank and query
 expansion; quantization (int8) if vector storage size ever matters.

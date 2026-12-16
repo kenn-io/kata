@@ -106,7 +106,11 @@ func (p *postgresIndex) validate(ctx context.Context) error {
 		to_regclass('issue_vector_mirror') IS NOT NULL AND
 		to_regclass('issue_vector_generations') IS NOT NULL AND
 		to_regclass('issue_vector_stamps') IS NOT NULL AND
-		to_regclass('issue_vector_chunks') IS NOT NULL`).Scan(&tablesReady); err != nil {
+		to_regclass('issue_vector_chunks') IS NOT NULL AND
+		to_regclass('comment_vector_mirror') IS NOT NULL AND
+		to_regclass('comment_vector_generations') IS NOT NULL AND
+		to_regclass('comment_vector_stamps') IS NOT NULL AND
+		to_regclass('comment_vector_chunks') IS NOT NULL`).Scan(&tablesReady); err != nil {
 		return fmt.Errorf("vector: validate postgres tables: %w", err)
 	}
 	if !tablesReady {
@@ -175,7 +179,7 @@ func (p *postgresIndex) refreshMirror(ctx context.Context, store db.Storage, all
 	if err != nil {
 		return 0, fmt.Errorf("vector: scan postgres mirror keys: %w", err)
 	}
-	changed, stale, err := syncMirror(ctx, store, known, allowed, func(page []db.IssueContent) (int, error) {
+	changed, stale, err := syncMirror(ctx, store.ListIssueContent, issueMirrorKey, known, allowed, func(page []db.IssueContent) (int, error) {
 		tx, err := p.beginReconcilerTx(ctx)
 		if err != nil {
 			return 0, fmt.Errorf("vector: begin postgres mirror upsert: %w", err)

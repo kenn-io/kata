@@ -328,48 +328,42 @@ func embedSearchQuery(ctx context.Context, idx *vector.Index, emb *embedding.Cli
 // projects ctx admits, then hydrates and filters them by p.
 func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	window, err := idx.QueryWithProbe(ctx, key, query, fetchCap)
+	// Share the query embedding and roll both sources up together before
+	// hydration. An issue with many matching comments still gets one RRF rank.
+	read := func(depth int) (vector.QueryWindow, vector.QueryWindow, []db.SearchCandidate, error) {
+		issues, err := idx.QueryWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return issues, vector.QueryWindow{}, nil, err
+		}
+		comments, err := idx.QueryCommentsWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return issues, comments, nil, err
+		}
+		out, err := hydrateVectorHits(ctx, store, append(issues.Hits, comments.Hits...), p, fetch, labels)
+		return issues, comments, out, err
+	}
+	issues, comments, out, err := read(fetchCap)
 	if err != nil {
 		return nil, false, err
 	}
-	hits := window.Hits
-	out, err := hydrateVectorHits(ctx, store, hits, p, fetch, labels)
+	// A dense thread can fill the raw window with one parent. Even if
+	// the other source filled the page, unseen hits may outrank its tail.
+	full := func(w vector.QueryWindow) bool { return len(w.Hits) == fetchCap || w.HasProbe }
+	retry := len(out) < fetch && (full(issues) || full(comments))
+	if len(out) == fetch && fetch > 0 && len(comments.Hits) > 0 {
+		tail := out[fetch-1].Score
+		retry = issues.HasProbe && float64(issues.ProbeScore) > tail || comments.HasProbe && float64(comments.ProbeScore) > tail
+	}
+	if !retry {
+		return out, false, nil
+	}
+	issues, comments, out, err = read(knnDeepLimit)
 	if err != nil {
 		return nil, false, err
 	}
-	// Bounded depth retry: fetchCap returned hits or a raw probe beyond that
-	// window means more chunks may exist past the initial boundary. The probe
-	// matters on SQLite, where stale vectors consume raw KNN slots before the
-	// freshness join removes them. Coming up short after filtering means stale
-	// rows, another project's higher-scoring chunks, or non-matching status or labels may
-	// have crowded this project's candidates out. Re-query once at knnDeepLimit
-	// and redo the rollup + filter.
-	if len(out) < fetch && (len(hits) == fetchCap || window.HasProbe) {
-		var boundedRelevant bool
-		if p.Status == "" && labels.empty() {
-			hits, err = idx.Query(ctx, key, query, knnDeepLimit)
-		} else {
-			var deepWindow vector.QueryWindow
-			deepWindow, err = idx.QueryWithProbe(ctx, key, query, knnDeepLimit)
-			hits = deepWindow.Hits
-			boundedRelevant = deepWindow.HasProbe && deepWindow.ProbeScore >= cosineFloor
-		}
-		if err != nil {
-			return nil, false, err
-		}
-		out, err = hydrateVectorHits(ctx, store, hits, p, fetch, labels)
-		if err != nil {
-			return nil, false, err
-		}
-		// Still short of the retrieval probe, off a deep batch the index filled
-		// completely and its extra probe remained relevant: matching
-		// issues may sit past knnDeepLimit. A missing or below-floor probe makes
-		// the short result exact instead.
-		if boundedRelevant && len(out) < p.retrievalLimit() {
-			return out, true, nil
-		}
-	}
-	return out, false, nil
+	relevant := func(w vector.QueryWindow) bool { return w.HasProbe && w.ProbeScore >= cosineFloor }
+	bounded := (p.Status != "" || !labels.empty()) && (relevant(issues) || relevant(comments))
+	return out, bounded && len(out) < p.retrievalLimit(), nil
 }
 
 // hydrateVectorHits rolls chunk hits up to issues and hydrates them against

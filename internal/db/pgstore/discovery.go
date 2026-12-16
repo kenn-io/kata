@@ -307,3 +307,46 @@ func readReadyBatches[T any](ctx context.Context, s *Store, query string, args [
 		}
 	}
 }
+
+// Both the mirror sweep and the dispatch check exclude every spoke,
+// including a relay that may generate issue artifacts locally.
+const liveCommentContent = `SELECT c.id, c.uid, i.uid, p.uid, c.body
+ FROM comments c
+ JOIN issues i ON i.id = c.issue_id
+ JOIN projects p ON p.id = i.project_id
+ WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id = p.id AND b.role = 'spoke')
+ AND `
+
+func (s *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	return s.readCommentContent(ctx, liveCommentContent+`c.id > $1 ORDER BY c.id LIMIT $2`, afterID, limit)
+}
+
+func (s *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	args := []any{uids}
+	scope := authorizedProjectPredicate(ctx, "p.uid", &args)
+	return s.readCommentContent(ctx, liveCommentContent+`c.uid = ANY($1::text[]) AND `+scope, args...)
+}
+
+func (s *Store) readCommentContent(ctx context.Context, query string, args ...any) ([]db.CommentContent, error) {
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read comment content: %w", mapSQLError(err, nil))
+	}
+	defer func() { _ = rows.Close() }()
+	var out []db.CommentContent
+	for rows.Next() {
+		var c db.CommentContent
+		if err := rows.Scan(&c.ID, &c.UID, &c.IssueUID, &c.ProjectUID, &c.Body); err != nil {
+			return nil, fmt.Errorf("scan comment content: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

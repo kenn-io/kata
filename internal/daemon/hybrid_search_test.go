@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1500,4 +1501,111 @@ func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
 	if len(res.Hits) != 1 || res.Hits[0].Issue.Title != "target login race in the sibling project" {
 		t.Fatalf("project-scoped candidates must retrieve the sibling issue, got %q", hitTitles(res.Hits))
 	}
+}
+
+func TestCommentEmbeddingSearch(t *testing.T) {
+	ctx := t.Context()
+	store := newReconcilerTestStore(t)
+	idx := openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	create := func(id int64, title string) db.Issue {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: id, Title: title, Author: "tester"})
+		require.NoError(t, err)
+		for _, body := range []string{"use exponential backoff", "retry later", "discussion concluded"} {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: body})
+			require.NoError(t, err)
+		}
+		return issue
+	}
+	issue := create(project.ID, "network behavior")
+	deleted := create(project.ID, "removed")
+	create(other.ID, "elsewhere")
+	var documents atomic.Int32
+	emb := mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		switch text {
+		case "reconnect storm":
+			return []float32{1, 0, 0, 0}
+		case "use exponential backoff":
+			documents.Add(1)
+			return []float32{.8, .6, 0, 0}
+		case "retry later":
+			return []float32{.6, .8, 0, 0}
+		}
+		return []float32{0, 1, 0, 0}
+	})
+	p := hybridParams{ProjectID: project.ID, Query: "reconnect storm", Requested: "semantic", Limit: 10}
+	fillGeneration(ctx, t, store, idx, emb)
+	require.Zero(t, documents.Load())
+	res, err := hybridSearch(ctx, store, idx, emb, p)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+	cfg, err := config.ParseSearchFile([]byte("[search.embeddings]\ncomments=true\n"))
+	require.NoError(t, err)
+	r := NewConfiguredEmbeddingReconciler(store, idx, emb, cfg.Embeddings, EventPublisher{}, nil, nil, nil, nil, nil)
+	require.NoError(t, r.reconcileOnce(ctx))
+	_, _, _, err = store.SoftDeleteIssue(ctx, deleted.ID, "tester", "")
+	require.NoError(t, err)
+	for _, mode := range []string{"semantic", "hybrid"} {
+		p.Requested = mode
+		res, err = hybridSearch(ctx, store, idx, emb, p)
+		require.NoError(t, err)
+		require.Len(t, res.Hits, 1)
+		require.Equal(t, issue.UID, res.Hits[0].Issue.UID)
+		require.Equal(t, []string{"semantic"}, res.Hits[0].MatchedIn)
+		if mode == "semantic" {
+			require.InDelta(t, .8, res.Hits[0].Score, .001)
+		}
+	}
+	require.EqualValues(t, 3, documents.Load())
+	allowed := p
+	allowed.AllowedIssueIDs = []int64{deleted.ID}
+	hits, _, err := searchVectorIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, allowed, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	_, err = store.AddLabel(ctx, issue.ID, "internal", "tester")
+	require.NoError(t, err)
+	for _, filtered := range []hybridParams{{Status: "closed"}, {Labels: []string{"missing"}}, {ExcludeLabels: []string{"internal"}}} {
+		filtered.Requested, filtered.ProjectID, filtered.Query, filtered.Limit = "semantic", project.ID, p.Query, p.Limit
+		res, err = hybridSearch(ctx, store, idx, emb, filtered)
+		require.NoError(t, err)
+		require.Empty(t, res.Hits)
+	}
+}
+
+func TestDenseCommentThreadRetriesBeforeFiltering(t *testing.T) {
+	f := newUISemanticFixture(t)
+	ctx := t.Context()
+	dense := f.create(t, f.other.ID, "long discussion")
+	target := f.create(t, f.other.ID, "decision")
+	_, err := f.store.AddLabel(ctx, target.ID, "important", "tester")
+	require.NoError(t, err)
+	for i := range fetchCap + 1 {
+		id, body := dense.ID, fmt.Sprintf("Rate limit path %d", i)
+		if i == fetchCap {
+			id, body = target.ID, uiSemanticTarget
+		}
+		_, _, err = f.store.CreateComment(ctx, db.CreateCommentParams{IssueID: id, Author: "tester", Body: body})
+		require.NoError(t, err)
+	}
+	f.idx.SetCommentEmbeddings(true)
+	f.fill(t)
+	res, err := hybridSearch(ctx, f.store, f.idx, f.emb, hybridParams{ProjectID: f.other.ID, Requested: "semantic", Query: uiSemanticQuery, Limit: 1, Labels: []string{"important"}})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	require.Equal(t, target.UID, res.Hits[0].Issue.UID)
+}
+
+func TestUISnapshotSearchByCommentMeaning(t *testing.T) {
+	f := newUISemanticFixture(t)
+	issue := f.create(t, f.other.ID, "decision")
+	_, _, err := f.store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: uiSemanticTarget})
+	require.NoError(t, err)
+	f.idx.SetCommentEmbeddings(true)
+	f.fill(t)
+	snapshot := uiSemanticServer(t, f.config())(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, snapshot.status)
+	require.Contains(t, snapshot.titles, issue.Title)
 }

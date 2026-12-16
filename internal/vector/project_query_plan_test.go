@@ -60,7 +60,7 @@ func TestAuthorizedQueryUsesVec0KNNWithProjectPrefilter(t *testing.T) {
 	require.Len(t, hits, 1)
 	require.Equal(t, target.UID, hits[0].Doc, "three closer chunks in another project do not starve the searched project")
 
-	statement, args := authorizedCandidateSQL(scoped, 1, "[1,0]", 1)
+	statement, args := authorizedCandidateSQL(scoped, vectorsPrefix, 1, "[1,0]", 1)
 	rows, err := ix.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+statement, args...)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rows.Close()) }()

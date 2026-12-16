@@ -33,7 +33,7 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
-func newFederationSearchHub(t *testing.T) (*testenv.Env, *vector.Index, db.Project, db.Issue, string) {
+func newFederationSearchHub(t *testing.T) (*testenv.Env, *vector.Index, db.Project, db.Issue, *embedding.Client) {
 	t.Helper()
 	ctx := t.Context()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,7 @@ func newFederationSearchHub(t *testing.T) (*testenv.Env, *vector.Index, db.Proje
 	_, err = idx.Fill(ctx, key, leaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, idx.CutOver(ctx, key))
-	return hub, idx, project, issue, key
+	return hub, idx, project, issue, emb
 }
 
 func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSession {
@@ -151,7 +151,8 @@ func newDirectSpokeSearchFixture(t *testing.T) (*testenv.Env, db.Project, db.Iss
 func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.Env, db.Project, db.Issue, db.Issue) {
 	t.Helper()
 	ctx := t.Context()
-	hub, idx, project, issue, key := newFederationSearchHub(t)
+	hub, idx, project, issue, emb := newFederationSearchHub(t)
+	key := emb.Generation().Fingerprint()
 	unpulled, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled issue", Author: "tester"})
 	require.NoError(t, err)
 	_, err = idx.RefreshMirror(ctx, hub.DB, nil)
@@ -680,4 +681,43 @@ func TestDirectSpokeSearchSuccessorOnlyForLocalRows(t *testing.T) {
 	require.True(t, ok, "the local row must be in the lexical results")
 	require.NotNil(t, succ)
 	require.Equal(t, replacement.ShortID, succ.ShortID)
+}
+
+func TestDirectSpokeSearchUsesHubComment(t *testing.T) {
+	ctx := t.Context()
+	hub, idx, project, _, emb := newFederationSearchHub(t)
+	// This parent has no issue vector. Only its comment can return it.
+	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "decision", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "backoff", Author: "tester"})
+	require.NoError(t, err)
+	gen := emb.Generation()
+	key := gen.Fingerprint()
+	idx.SetCommentEmbeddings(true)
+	_, err = idx.RefreshCommentMirror(ctx, hub.DB, nil, key)
+	require.NoError(t, err)
+	_, err = idx.FillComments(ctx, key, gen, hub.DB, emb.EncodeFunc(), 64, nil, nil)
+	require.NoError(t, err)
+	spoke := testenv.New(t)
+	replica, err := spoke.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
+	require.NoError(t, err)
+	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
+	for _, mode := range []string{"semantic", "hybrid"} {
+		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=%s", replica.ID, mode))
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		var result struct {
+			Results []struct {
+				Issue db.Issue `json:"issue"`
+			} `json:"results"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &result))
+		var ids []string
+		for _, hit := range result.Results {
+			ids = append(ids, hit.Issue.UID)
+		}
+		require.Contains(t, ids, issue.UID)
+	}
 }

@@ -33,7 +33,7 @@ func (ix *Index) Fill(ctx context.Context, key string, enc kitvec.EncodeFunc, sc
 
 // A non-nil deferDocument leaves a document pending, rather than stamping it,
 // when the encoder declines its batch before dispatch.
-func fill(ctx context.Context, backing kitvec.Store[string, string], key string, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, onDocument func(bool), prepare func(context.Context, kitvec.Pending[string]) ([]kitvec.PreparedChunk, error), deferDocument func(string, error) bool) (kitvec.FillStats, error) {
+func fill(ctx context.Context, backing kitvec.Store[string, string], key string, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, onDocument func(bool), prepare func(context.Context, kitvec.Pending[string]) ([]kitvec.PreparedChunk, error), deferDocument func(string, error) bool, extra ...kitvec.FillOption[string]) (kitvec.FillStats, error) {
 	split := kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap}
 	store := progressStore{Store: backing, onDocument: onDocument}
 	options := []kitvec.FillOption[string]{
@@ -50,7 +50,7 @@ func fill(ctx context.Context, backing kitvec.Store[string, string], key string,
 	if prepare != nil {
 		options = append(options, kitvec.WithFillPrepared[string](prepare))
 	}
-	return kitvec.Fill(ctx, store, key, enc, options...)
+	return kitvec.Fill(ctx, store, key, enc, append(options, extra...)...)
 }
 
 func isInputRejected(err error) bool {
@@ -71,4 +71,15 @@ func (s progressStore) SaveVectors(ctx context.Context, gen, doc string, revisio
 		s.onDocument(len(vectors) > 0)
 	}
 	return nil
+}
+
+func prepareDocument(content string) ([]kitvec.PreparedChunk, []string) {
+	chunks := kitvec.Split(content, kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap})
+	prepared := make([]kitvec.PreparedChunk, len(chunks))
+	texts := make([]string, len(chunks))
+	for i, chunk := range chunks {
+		prepared[i] = kitvec.PreparedChunk{Index: chunk.Index, Text: chunk.Text}
+		texts[i] = chunk.Text
+	}
+	return prepared, texts
 }

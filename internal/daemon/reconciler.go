@@ -102,6 +102,7 @@ const progressRateAlpha = 0.3
 
 // NewConfiguredEmbeddingReconciler shares the embedding producer policy across hosts.
 func NewConfiguredEmbeddingReconciler(store db.Storage, idx *vector.Index, emb *embedding.Client, cfg config.EmbeddingsConfig, publisher EventPublisher, admission activity.WaitableAdmission, credentials config.FederationCredentialStore, connected, authorized func(context.Context, db.Storage, config.FederationCredentialStore, string, embedding.ArtifactIdentity) (bool, error), allowed func(context.Context, string) (bool, error)) *Reconciler {
+	idx.SetCommentEmbeddings(cfg.Comments)
 	return NewReconciler(store, idx, emb, ReconcilerConfig{
 		BatchSize: cfg.BatchSize, BatchOptions: embedding.BatchOptions(cfg, emb.BatchSize()), DrainAdmission: admission,
 		OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) },
@@ -340,6 +341,28 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 	}
 	gen := r.emb.Generation()
 	key := gen.Fingerprint()
+	var portableRecipe *embedding.ArtifactIdentity
+	if portable, ok := r.emb.(interface {
+		ArtifactIdentity(string, string, string) (embedding.ArtifactIdentity, error)
+	}); ok {
+		recipe, err := portable.ArtifactIdentity("", "", r.store.InstanceUID())
+		if err != nil {
+			r.markError(err)
+			return err
+		}
+		portableRecipe = &recipe
+	}
+	commentAllowed := r.cfg.EmbeddingProjectAllowed
+	if portableRecipe != nil {
+		commentAllowed = func(ctx context.Context, projectUID string) (bool, error) {
+			return r.projectGenerationAllowed(ctx, projectUID, *portableRecipe, false)
+		}
+	}
+	// Purge withdrawn consent before any failing issue fill can delay it.
+	if _, err := r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed, key); err != nil {
+		r.markError(err)
+		return err
+	}
 	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
 		r.markError(err)
 		return err
@@ -353,17 +376,8 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 			return err
 		}
 	}
-	var portableRecipe *embedding.ArtifactIdentity
-	if portable, ok := r.emb.(interface {
-		ArtifactIdentity(string, string, string) (embedding.ArtifactIdentity, error)
-	}); ok {
-		recipe, err := portable.ArtifactIdentity("", "", r.store.InstanceUID())
-		if err != nil {
-			r.markError(err)
-			return err
-		}
-		portableRecipe = &recipe
-		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, recipe, r.cfg.EmbeddingProjectAllowed); err != nil {
+	if portableRecipe != nil {
+		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, *portableRecipe, r.cfg.EmbeddingProjectAllowed); err != nil {
 			r.markError(err)
 			return err
 		}
@@ -416,6 +430,14 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 		}
 	}
 	r.setCoverage(key, embedded, skipped, backlog)
+	more, err := r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed)
+	if err != nil {
+		r.markError(err)
+		return err
+	}
+	if more {
+		r.Wake()
+	}
 	r.markSuccess()
 	return nil
 }

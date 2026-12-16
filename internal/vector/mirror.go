@@ -28,7 +28,7 @@ func (ix *Index) RefreshMirror(ctx context.Context, store db.Storage, allowed fu
 	if err != nil {
 		return 0, fmt.Errorf("vector: scan mirror keys: %w", err)
 	}
-	changed, stale, err := syncMirror(ctx, store, known, allowed, func(page []db.IssueContent) (int, error) {
+	changed, stale, err := syncMirror(ctx, store.ListIssueContent, issueMirrorKey, known, allowed, func(page []db.IssueContent) (int, error) {
 		changed := 0
 		for _, ic := range page {
 			res, err := ix.db.ExecContext(ctx, `
@@ -98,41 +98,46 @@ func loadMirrorKeys(ctx context.Context, queryer mirrorQuerier, query string) (m
 	return known, nil
 }
 
+func issueMirrorKey(ic db.IssueContent) (int64, string, mirrorKey) {
+	return ic.ID, ic.UID, mirrorKey{revision: ic.ContentRevision, projectUID: ic.ProjectUID}
+}
+
 // syncMirror consumes known as it pages the live feed. Leftovers are safe to
 // remove only after every page has been read successfully.
-func syncMirror(ctx context.Context, store db.Storage, known map[string]mirrorKey, allowed func(context.Context, string) (bool, error), upsert func([]db.IssueContent) (int, error)) (changed int, leftovers []string, err error) {
+func syncMirror[T any](ctx context.Context, list func(context.Context, int64, int) ([]T, error), identify func(T) (int64, string, mirrorKey), known map[string]mirrorKey, allowed func(context.Context, string) (bool, error), upsert func([]T) (int, error)) (changed int, leftovers []string, err error) {
 	var afterID int64
 	for {
-		page, err := store.ListIssueContent(ctx, afterID, mirrorPageSize)
+		page, err := list(ctx, afterID, mirrorPageSize)
 		if err != nil {
-			return changed, nil, fmt.Errorf("vector: list issue content: %w", err)
+			return changed, nil, fmt.Errorf("vector: list mirror content: %w", err)
 		}
 		if len(page) == 0 {
 			break
 		}
 		projects := make(map[string]bool)
-		var updates []db.IssueContent
-		for _, issue := range page {
-			afterID = issue.ID
+		var updates []T
+		for _, doc := range page {
+			id, uid, current := identify(doc)
+			afterID = id
 			if allowed != nil {
-				ok, seen := projects[issue.ProjectUID]
+				ok, seen := projects[current.projectUID]
 				if !seen {
-					ok, err = allowed(ctx, issue.ProjectUID)
+					ok, err = allowed(ctx, current.projectUID)
 					if err != nil {
 						return changed, nil, fmt.Errorf("vector: check project eligibility: %w", err)
 					}
-					projects[issue.ProjectUID] = ok
+					projects[current.projectUID] = ok
 				}
 				if !ok {
 					continue
 				}
 			}
-			key, exists := known[issue.UID]
-			delete(known, issue.UID)
-			if exists && key.revision == issue.ContentRevision && key.projectUID == issue.ProjectUID {
+			key, exists := known[uid]
+			delete(known, uid)
+			if exists && key == current {
 				continue
 			}
-			updates = append(updates, issue)
+			updates = append(updates, doc)
 		}
 		if len(updates) > 0 {
 			n, err := upsert(updates)

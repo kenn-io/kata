@@ -327,9 +327,12 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 		ProjectID: privateProject.ID, Title: "private search target", Author: "member",
 	})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
+	shared, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: sharedProject.ID, Title: "shared search target", Author: "member",
 	})
+	require.NoError(t, err)
+
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: shared.ID, Author: "member", Body: "shared decision"})
 	require.NoError(t, err)
 
 	oldEmbedder := newReconcilerArtifactEmbedder(t, "example-model-v1")
@@ -345,6 +348,7 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 	require.NoError(t, err)
 
 	idx := openTestVectorIndex(t)
+	idx.SetCommentEmbeddings(true)
 	oldReconciler := NewReconciler(store, idx, oldEmbedder, ReconcilerConfig{BatchSize: 64})
 	require.NoError(t, oldReconciler.reconcileOnce(ctx))
 	oldKey := oldEmbedder.Generation().Fingerprint()
@@ -395,7 +399,8 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 	require.NoError(t, err)
 	require.Zero(t, backlog, "shared content resumes after the root adopts the new recipe")
 	encoded = newEmbedder.inputs()
-	require.Len(t, encoded, 2)
+	require.Len(t, encoded, 3)
+	require.Equal(t, []string{"shared decision"}, encoded[2])
 	require.Contains(t, encoded[1][0], "shared search target")
 }
 
@@ -959,4 +964,69 @@ func TestReconcilerFailureCause(t *testing.T) {
 			require.Equal(t, diskFull, failureCause(fmt.Errorf("storage: %w", err)))
 		})
 	}
+}
+
+func TestCommentBackfillWakesAndPurgesBeforeIssueFailure(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "tester"})
+		require.NoError(t, err)
+		return issue
+	}
+	issue := create("first")
+	for i := range 501 {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: fmt.Sprintf("decision %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	emb := &fakeEmbedder{model: "test", dims: 2}
+	idx.SetCommentEmbeddings(true)
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.NoError(t, r.reconcileOnce(ctx))
+	require.Equal(t, 501, emb.n, "one issue and a bounded page of comments")
+	require.Len(t, r.wake, 1)
+	<-r.wake
+	create("second")
+	require.NoError(t, r.reconcileOnce(ctx))
+	require.Equal(t, 503, emb.n)
+	require.Empty(t, r.wake)
+	idx.SetCommentEmbeddings(false)
+	create("third")
+	emb.err = errors.New("provider failed")
+	require.ErrorIs(t, r.reconcileOnce(ctx), emb.err)
+	idx.SetCommentEmbeddings(true)
+	window, err := idx.QueryCommentsWithProbe(ctx, emb.Generation().Fingerprint(), kitvec.Vector{1, 0}, 10)
+	require.NoError(t, err)
+	require.Empty(t, window.Hits)
+}
+
+func TestCommentConsentKeepsIssueArtifacts(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "decision"})
+	require.NoError(t, err)
+	emb := newReconcilerArtifactEmbedder(t, "example")
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.NoError(t, r.reconcileOnce(ctx))
+	initial, err := store.EmbeddingArtifactManifests(ctx, project.UID, 10)
+	require.NoError(t, err)
+	require.Len(t, initial, 1)
+	for _, enabled := range []bool{true, false, true} {
+		idx.SetCommentEmbeddings(enabled)
+		require.NoError(t, r.reconcileOnce(ctx))
+		key, ok, err := idx.ActiveGeneration(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, emb.Generation().Fingerprint(), key)
+		got, err := store.EmbeddingArtifactManifests(ctx, project.UID, 10)
+		require.NoError(t, err)
+		require.Equal(t, initial, got)
+	}
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}, {"decision"}, {"decision"}}, emb.inputs())
 }
