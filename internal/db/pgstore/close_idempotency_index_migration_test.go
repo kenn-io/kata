@@ -189,7 +189,7 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, project db.Pro
 		query = pgstore.ExpiredNextClaimsForTest
 		args = []any{project.ID, since.UTC().Format("2006-01-02T15:04:05.000Z"), db.NextClaimPruneBatch}
 	case "project.author_rewritten":
-		query = pgstore.NextClaimOwnerUnchangedQueryForTest
+		query = pgstore.NextClaimRewritesQueryForTest
 		args = []any{project.UID, "worker", 1}
 	default:
 		var err error

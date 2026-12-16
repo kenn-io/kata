@@ -855,6 +855,7 @@ var storageScenarios = []scenario{
 	{name: "claim next ready receipts", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceipts},
 	{name: "claim next ready delayed ownership", methods: []string{"ClaimNextReady", "NextClaimAssignment", "IngestFederationEvents"}, run: checkClaimNextDelayedOwnership},
 	{name: "claim next ready continuity", methods: []string{"ClaimNextReady", "NextClaimAssignment"}, run: checkClaimNextContinuity},
+	{name: "claim next ready fold", methods: []string{"ClaimNextReady", "NextClaimAssignment", "InsertRemoteEvent", "MaterializeFederatedProject"}, run: checkClaimNextFold},
 	{name: "claim next ready receipt version", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceiptVersion},
 	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects"}, run: checkClaimNextMergedReceipts},
 	{name: "claim next ready authority", methods: []string{"ClaimNextReady"}, run: checkClaimNextAuthority},

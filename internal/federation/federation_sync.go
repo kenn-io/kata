@@ -1099,10 +1099,13 @@ func pullDirectSpoke(
 				}
 				deliverUIDs[project] = append(deliverUIDs[project], ev.EventUID)
 			}
-			// Include move and foreign-project envelopes on unadvanced pages so
-			// scoped materialization rehomes and reconciles cross-project history
-			// without rebuilding unrelated issues.
-			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")) {
+			// An overlapping pull can commit the assignment before projecting it.
+			// Catch up before advancing the cursor, without publishing it twice.
+			overlappingClaim := duplicate[i] && ev.OriginInstanceUID != localInstanceUID &&
+				(ev.Type == "issue.assigned" || ev.Type == "issue.assignment_renewed")
+			// Moves and foreign-project envelopes also need scoped reconciliation.
+			repairPage := shouldDeliverPage && (overlappingClaim || ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")
+			if deliver[i] || invalidate || repairEcho[i] || repairPage {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}

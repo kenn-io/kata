@@ -521,6 +521,42 @@ func TestForwardNextFailure(t *testing.T) {
 	}
 }
 
+// Model a background pull winning the insert after the foreground pull has
+// started, but before either has materialized the assignment or moved the cursor.
+type overlappingNextPull struct{ db.Storage }
+
+func (s overlappingNextPull) InsertRemoteEvents(ctx context.Context, projectID int64, events []db.RemoteEvent) ([]bool, error) {
+	if _, err := s.Storage.InsertRemoteEvents(ctx, projectID, events); err != nil {
+		return nil, err
+	}
+	return s.Storage.InsertRemoteEvents(ctx, projectID, events)
+}
+
+func (s overlappingNextPull) MaterializeFederatedEvents(ctx context.Context, projectID int64, uids []string) error {
+	return db.MaterializeFederatedEvents(ctx, s.Storage, projectID, uids)
+}
+
+func TestForwardNextOverlappingPull(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	var delivered atomic.Bool
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, overlappingNextPull{cfg.DB}, b, c, clientpkg.Opts{}, func(int64, []db.Event) {
+				delivered.Store(true)
+			})
+		}
+	})
+	syncRelayMatrixNode(t, n)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	renewed, err := root.store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	require.False(t, delivered.Load(), "overlap must not publish another pull's events")
+}
+
 // A turn can advance through an unrelated event before the assignment is
 // available. EventsByUIDs reports ErrNotFound until the next turn.
 func TestForwardNextPartialPull(t *testing.T) {

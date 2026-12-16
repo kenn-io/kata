@@ -12,21 +12,9 @@ import (
 // FoldEvents applies events in deterministic HLC order and returns the resulting
 // replay projection.
 func FoldEvents(events []FoldEvent) FoldProjection {
-	p := FoldProjection{
-		CronRuns:        map[string]FoldCronRun{},
-		CronJobs:        map[string]FoldCronJob{},
-		CronWorkflows:   map[string]FoldCronWorkflow{},
-		Issues:          map[string]FoldIssue{},
-		Comments:        map[string]FoldComment{},
-		Labels:          map[FoldLabelKey]FoldElementState{},
-		Links:           map[FoldLinkKey]FoldElementState{},
-		IssueMetadata:   map[string]jsontext.Value{},
-		ProjectMetadata: map[string]jsontext.Value{},
-	}
+	p := newFoldProjection()
 	ordered := append([]FoldEvent(nil), events...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return compareClock(clockOf(ordered[i]), clockOf(ordered[j])) < 0
-	})
+	sortFoldEvents(ordered)
 	// A destination cursor can start after creation. Seed its first available
 	// move snapshot before replaying deltas, including deltas preceding the move.
 	// The snapshot is a baseline rather than a later content edit.
@@ -62,14 +50,35 @@ func FoldEvents(events []FoldEvent) FoldProjection {
 	return p
 }
 
-func (p *FoldProjection) apply(e FoldEvent) {
+func newFoldProjection() FoldProjection {
+	return FoldProjection{
+		CronRuns:        map[string]FoldCronRun{},
+		CronJobs:        map[string]FoldCronJob{},
+		CronWorkflows:   map[string]FoldCronWorkflow{},
+		Issues:          map[string]FoldIssue{},
+		Comments:        map[string]FoldComment{},
+		Labels:          map[FoldLabelKey]FoldElementState{},
+		Links:           map[FoldLinkKey]FoldElementState{},
+		IssueMetadata:   map[string]jsontext.Value{},
+		ProjectMetadata: map[string]jsontext.Value{},
+	}
+}
+
+func sortFoldEvents(ordered []FoldEvent) {
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return compareClock(clockOf(ordered[i]), clockOf(ordered[j])) < 0
+	})
+}
+
+// apply reports whether this event renewed an existing assignment.
+func (p *FoldProjection) apply(e FoldEvent) bool {
 	if e.Type == "cron.run.observed" || e.Type == "cron.run.snapshot" {
 		p.applyCronRun(e)
-		return
+		return false
 	}
 	if isCronDefinitionEvent(e.Type) {
 		p.applyCronDefinition(e)
-		return
+		return false
 	}
 	payload := PayloadMap(e.Payload)
 	switch e.Type {
@@ -82,7 +91,7 @@ func (p *FoldProjection) apply(e FoldEvent) {
 	case "issue.assigned", "issue.unassigned":
 		p.applyOwner(e, payload)
 	case "issue.assignment_renewed":
-		p.applyAssignmentRenewed(e, payload)
+		return p.applyAssignmentRenewed(e, payload)
 	case "issue.assignment_expired":
 		p.applyAssignmentExpired(e, payload)
 	case "issue.priority_set", "issue.priority_cleared":
@@ -125,22 +134,23 @@ func (p *FoldProjection) apply(e FoldEvent) {
 		p.applyAuthorRewritten(e, payload)
 	case "project.cron_runs_pruned":
 		// Local retention audit record, not replicated projection state.
-		return
+		return false
 	case "project.federation_enabled":
 		if e.ProjectUID != "" && len(payload["metadata"]) > 0 && string(payload["metadata"]) != "null" {
 			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataBaseline(p.ProjectMetadata[e.ProjectUID], payload["metadata"])
 		}
 	case "claim.acquired", "claim.released", "claim.expired", "claim.force_released", "claim.violated":
 		// Claim events are federation audit records, not issue projection state.
-		return
+		return false
 	case "issue.external_root_bound", "issue.external_root_paused",
 		"issue.external_root_resumed", "issue.external_root_unbound",
 		"issue.external_comment_resolved", "issue.external_field_conflicted",
 		"issue.external_field_resolved":
 		// Bridge events are issue-scoped audit records. The receiving side keeps
 		// its own connector state and must not project these onto native content.
-		return
+		return false
 	}
+	return false
 }
 
 func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
@@ -359,25 +369,26 @@ func (p *FoldProjection) applyOwner(e FoldEvent, payload map[string]jsontext.Val
 	p.Issues[uid] = issue
 }
 
-func (p *FoldProjection) applyAssignmentRenewed(e FoldEvent, payload map[string]jsontext.Value) {
+func (p *FoldProjection) applyAssignmentRenewed(e FoldEvent, payload map[string]jsontext.Value) bool {
 	uid := e.IssueUID
 	if uid == "" {
-		return
+		return false
 	}
 	issue := p.ensureIssue(uid)
 	owner, hasOwner := stringValue(payload["owner"])
 	oldExpiry, hasOldExpiry := stringValue(payload["old_assignment_expires_on"])
 	newExpiry, hasNewExpiry := stringValue(payload["assignment_expires_on"])
 	if !hasOwner || !hasOldExpiry || !hasNewExpiry {
-		return
+		return false
 	}
 	if !foldStringPtrEqual(issue.Owner, owner) ||
 		!foldStringPtrEqual(issue.AssignmentExpiresOn, oldExpiry) {
-		return
+		return false
 	}
 	issue.AssignmentExpiresOn = cloneStringPtr(&newExpiry)
 	advanceIssueUpdatedAt(&issue, issueUpdatedAt(e, payload))
 	p.Issues[uid] = issue
+	return true
 }
 
 func (p *FoldProjection) applyAssignmentExpired(e FoldEvent, payload map[string]jsontext.Value) {

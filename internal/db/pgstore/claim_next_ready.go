@@ -58,7 +58,7 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		// Receipts use the event clock, independent of the readiness cutoff.
 		since = formatStoredTime(time.Now().Add(-db.IdempotencyWindow))
 		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID, since)
-		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimRewritesQuery, func(uid string) (db.Issue, error) {
 			return eventIssueByUID(ctx, tx, uid)
 		})
 		if err != nil || replay.Receipt != nil {
@@ -122,7 +122,7 @@ func (s *Store) NextClaimAssignment(ctx context.Context, projectUID, issueUID, a
 		return db.ClaimResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return db.ReadNextClaimAssignment(ctx, tx, projectUID, issueUID, assignmentUID, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
+	return db.ReadNextClaimAssignment(ctx, tx, projectUID, issueUID, assignmentUID, nextClaimRewritesQuery, func(uid string) (db.Issue, error) {
 		return eventIssueByUID(ctx, tx, uid)
 	})
 }
@@ -145,9 +145,9 @@ const nextClaimReceiptQuery = `SELECT e.payload, e.actor, e.origin_instance_uid 
     AND (e.created_at >= $4 OR (` + emptyNextClaim + `) IS NOT TRUE)
     ORDER BY e.id DESC LIMIT 1`
 
-const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (
-    SELECT 1 FROM events WHERE type = 'project.author_rewritten'
+const nextClaimRewritesQuery = db.NextClaimEventSelect + `
+    WHERE e.type = 'project.author_rewritten'
     AND payload::jsonb ->> 'project_uid' = $1
     AND left(payload::jsonb ->> 'from', 256) = left($2::text, 256)
     AND payload::jsonb ->> 'from' = $2 AND payload::jsonb ->> 'to' <> $2
-    AND id > $3)`
+    AND e.hlc_physical_ms >= $3`
