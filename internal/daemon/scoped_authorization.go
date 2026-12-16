@@ -245,7 +245,7 @@ func filterIssueScopedIssues(issues []db.Issue, allowed map[int64]struct{}, scop
 
 func filterIssueScopedReportEvents(
 	ctx context.Context, store db.Storage, events []db.Event,
-) ([]db.Event, map[string]struct{}, error) {
+) ([]db.Event, map[string]int64, error) {
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
 		return events, nil, nil
@@ -256,6 +256,13 @@ func filterIssueScopedReportEvents(
 	allowed, allowedUIDs, err := issueScopedEventMembership(ctx, store, *scope)
 	if err != nil {
 		return nil, nil, err
+	}
+	// Pulled closes can carry only the subject UID. Resolve against this
+	// membership snapshot before applying the usual projection and fences.
+	for i, event := range events {
+		if event.Type == "issue.closed" && event.IssueID == nil {
+			db.ResolveEventIssueIDs(events[i:i+1], allowedUIDs)
+		}
 	}
 	out := make([]db.Event, 0, len(events))
 	projectUID := scope.ProjectUID
@@ -282,7 +289,7 @@ func filterIssueScopedReportEvents(
 // aggregators mine out of payloads, filtered to authorized (in-scope) peers:
 // issue.created initial links, authorized issue.links_changed edges, and the
 // in-scope parent snapshot on issue.closed rows.
-func scopedReportPayload(event db.Event, safePayload string, allowedUIDs map[string]struct{}) string {
+func scopedReportPayload(event db.Event, safePayload string, allowedUIDs map[string]int64) string {
 	switch event.Type {
 	case "issue.created":
 		return scopedCreatedReportPayload(event.Payload, safePayload, allowedUIDs)
@@ -303,7 +310,7 @@ type createdLinkPayload struct {
 	Incoming  bool   `json:"incoming,omitempty"`
 }
 
-func scopedCreatedReportPayload(rawPayload, safePayload string, allowedUIDs map[string]struct{}) string {
+func scopedCreatedReportPayload(rawPayload, safePayload string, allowedUIDs map[string]int64) string {
 	if rawPayload == "" || safePayload == "" {
 		return safePayload
 	}
@@ -367,7 +374,7 @@ type linksChangedReportPayload struct {
 	UpdatedAt        string   `json:"updated_at,omitempty"`
 }
 
-func scopedLinksChangedReportPayload(rawPayload string, allowedUIDs map[string]struct{}) string {
+func scopedLinksChangedReportPayload(rawPayload string, allowedUIDs map[string]int64) string {
 	if rawPayload == "" {
 		return ""
 	}
@@ -443,7 +450,7 @@ func scopedLinksChangedReportPayload(rawPayload string, allowedUIDs map[string]s
 	return string(encoded)
 }
 
-func scopedClosedReportPayload(rawPayload, safePayload string, allowedUIDs map[string]struct{}) string {
+func scopedClosedReportPayload(rawPayload, safePayload string, allowedUIDs map[string]int64) string {
 	if rawPayload == "" || safePayload == "" {
 		return safePayload
 	}

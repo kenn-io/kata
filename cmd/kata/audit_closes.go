@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"slices"
 	"strings"
 
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -42,6 +41,12 @@ Use --json for the stored transcript with agent, session_id and optional url.`,
   kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("issue") && strings.TrimSpace(issue) == "" {
+				return externalCLIValidation("--issue must not be empty")
+			}
+			if cmd.Flags().Changed("session") && strings.TrimSpace(session) == "" {
+				return externalCLIValidation("--session must not be empty")
+			}
 			start, err := resolveStartPath(flags.Workspace)
 			if err != nil {
 				return err
@@ -57,7 +62,9 @@ Use --json for the stored transcript with agent, session_id and optional url.`,
 			}
 			var pid int64
 			var ref resolvedIssueRef
+			var caller string
 			if issue != "" {
+				caller, _ = resolveActor(a.ctx, flags.As, nil)
 				pid, ref, err = lookupIssueRef(cmd, a, start, issue, false)
 			} else {
 				pid, _, err = resolveProjectIDAndNameWithClient(a, start)
@@ -71,7 +78,7 @@ Use --json for the stored transcript with agent, session_id and optional url.`,
 			}
 			response, callErr := apiClient.AuditClosesWithResponse(a.ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 				ProjectID: pid, Since: &since, Until: &until, Actor: &actor,
-				Issue: optionalString(ref.RefForAPI), Session: optionalString(session),
+				Caller: optionalString(caller), Issue: optionalString(ref.RefForAPI), Session: optionalString(session),
 				Parent: &parent, Reason: &reason, NoEvidence: &noEvidence,
 			}})
 			if err := externalCLITransportError(response, callErr); err != nil {
@@ -124,12 +131,8 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 		return err
 	}
 	w := cmd.OutOrStdout()
-	lastHeader := "FLAGS"
-	if slices.ContainsFunc(resp.Rows, func(row api.AuditCloseRow) bool { return row.Transcript != nil }) {
-		lastHeader = fmt.Sprintf("%-22s  SESSION", lastHeader)
-	}
 	if _, err := fmt.Fprintf(w, "%-20s  %-12s  %-6s  %-7s  %-15s  %-15s  %s\n",
-		"TIME", "ACTOR", "ISSUE", "PARENT", "REASON", "EVIDENCE", lastHeader); err != nil {
+		"TIME", "ACTOR", "ISSUE", "PARENT", "REASON", "EVIDENCE", "FLAGS"); err != nil {
 		return err
 	}
 	for _, r := range resp.Rows {
@@ -145,7 +148,10 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 			}
 		}
 		if tr := r.Transcript; tr != nil {
-			flagsCol = fmt.Sprintf("%-22s  %s %s", flagsCol, tr.Agent, tr.SessionID)
+			if flagsCol != "" {
+				flagsCol += "  "
+			}
+			flagsCol += "session: " + tr.Agent + " " + tr.SessionID
 			if tr.URL != "" {
 				flagsCol += " " + tr.URL
 			}
@@ -187,10 +193,8 @@ func printAuditClosesAgent(cmd *cobra.Command, bs []byte) error {
 			agentRowField("actor_filter", r.Actor),
 		)
 		if tr := r.Transcript; tr != nil {
-			fields = append(fields, agentRowField("agent", tr.Agent), agentRowField("session_id", tr.SessionID))
-			if tr.URL != "" {
-				fields = append(fields, agentRowField("url", tr.URL))
-			}
+			fields = append(fields, agentRowField("agent", tr.Agent), agentRowField("session_id", tr.SessionID),
+				agentOptionalRowField("url", &tr.URL))
 		}
 		if err := writeAgentKVRow(out, fields...); err != nil {
 			return err

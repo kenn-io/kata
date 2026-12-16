@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // auditRenderStore opens a fresh store with two projects (alpha is audited,
@@ -120,4 +122,75 @@ func TestDoAuditCloses_AttachmentSnapshotRetainsEvidenceAndParent(t *testing.T) 
 	filtered, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID, NoEvidence: true})
 	require.NoError(t, err)
 	assert.Empty(t, filtered.Body.Rows)
+}
+
+func TestDoAuditCloses_RejectsForeignIssue(t *testing.T) {
+	store, alpha, beta := auditRenderStore(t)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: beta.ID, Title: "foreign issue", Author: "tester"})
+	require.NoError(t, err)
+	for _, ref := range []string{issue.UID, beta.Name + "#" + issue.ShortID} {
+		_, err := doAuditCloses(t.Context(), ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: alpha.ID, Issue: ref})
+		var apiErr *api.APIError
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, "issue_not_found", apiErr.Code)
+	}
+}
+
+func TestAuditClosesMalformedTranscriptPreservesEvidence(t *testing.T) {
+	events := []db.Event{{
+		Type:    "issue.closed",
+		Payload: `{"transcript":{"agent":"pi","session_id":{}},"reason":"done","evidence":[{"type":"test"}]}`,
+	}}
+	rows, err := buildAuditRows(t.Context(), ServerConfig{}, &api.AuditClosesRequest{}, events)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "done", rows[0].Reason)
+	assert.Equal(t, []string{"test"}, rows[0].EvidenceTypes)
+	assert.Empty(t, rows[0].Flags)
+	assert.Nil(t, rows[0].Transcript)
+}
+
+func TestDoAuditCloses_IssueWindowIncludesBothBounds(t *testing.T) {
+	store, project, _ := auditRenderStore(t)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Window", Author: "tester"})
+	require.NoError(t, err)
+	_, events, _, err := store.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed the work.", nil)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	stamp := events[0].CreatedAt.UTC()
+	in := &api.AuditClosesRequest{ProjectID: project.ID, Issue: issue.UID, Since: stamp.Format(auditTimeFmt), Until: stamp.Format(auditTimeFmt)}
+	response, err := doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
+	require.NoError(t, err)
+	require.Len(t, response.Body.Rows, 1)
+	in.Since = ""
+	in.Until = stamp.Add(-time.Millisecond).Format(auditTimeFmt)
+	response, err = doAuditCloses(t.Context(), ServerConfig{DB: store}, in)
+	require.NoError(t, err)
+	require.Empty(t, response.Body.Rows)
+}
+
+func TestScopedAuditRechecksSessionSubjectBeforeRelease(t *testing.T) {
+	store, project, _ := auditRenderStore(t)
+	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
+	ctx := db.WithIssueScopeTargets(withScopedAuthorizationTestPrincipal(t, store, project, root))
+	_, _, _, err := store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+		IssueID: child.ID, Actor: "operator", Reason: "done",
+		Transcript: &transcript.Transcript{Agent: "pi", SessionID: "session-1"},
+	})
+	require.NoError(t, err)
+	response, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID, Session: "session-1"})
+	require.NoError(t, err)
+	require.Len(t, response.Body.Rows, 1)
+
+	// A session lookup does not resolve a subject up front. If the child
+	// leaves the subtree before response release, its session must stay hidden.
+	parent, err := store.ParentOf(t.Context(), child.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteLinkByID(t.Context(), parent.ID))
+	scope := issueScopeFromContext(ctx)
+	require.NotNil(t, scope)
+	var apiErr *api.APIError
+	require.ErrorAs(t, validateScopedResponse(ctx, store, *scope), &apiErr)
+	require.Equal(t, "issue_not_found", apiErr.Code)
 }

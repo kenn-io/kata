@@ -2246,8 +2246,11 @@ kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent
 
 Use `--issue` to find the sessions that closed an issue. A qualified ref
 selects its project. Use `--session` with the exact recorded session ID to
-find the issues it closed in the selected project. Both filters require
-daemon API `0.137.0` or newer and combine with the other audit filters.
+find the issues it closed in the selected project. If two agents used the
+same ID, both appear in the results. Check `agent` to tell them apart.
+Both filters require daemon API `0.137.0` or newer and combine with the
+other audit filters. For a soft-deleted issue, `--issue` requires restore
+access. Use `--as` for your identity and `--actor` to filter by who closed it.
 
 When the close [recorded a session](configuration.md#closing-session-transcripts),
 the JSON row includes `transcript` with `agent`, `session_id` and an optional

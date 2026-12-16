@@ -182,6 +182,8 @@ func TestAuditClosesTranscriptFilters(t *testing.T) {
 			IssueID: issue.ID, Actor: "operator", Reason: "done", Transcript: &session,
 		})
 		require.NoError(t, err)
+		_, _, _, err = f.store.SoftDeleteIssue(t.Context(), issue.ID, "operator", "")
+		require.NoError(t, err)
 		refs = append(refs, issue.ShortID)
 	}
 	args := map[string]any{"issue": f.project.Name + "#" + refs[1], "session": session.SessionID, "limit": 1}

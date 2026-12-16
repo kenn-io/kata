@@ -205,7 +205,16 @@ func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 				}
 				copyTool := *tool
 				copySchema := *schema
-				copySchema.Required = append(slices.Clone(schema.Required), "project")
+				if tool.Name == "kata_audit_closes" {
+					// A qualified issue selects its project within the startup scope.
+					copySchema.If = &jsonschema.Schema{
+						Required:   []string{"issue"},
+						Properties: map[string]*jsonschema.Schema{"issue": {Pattern: `^.+#.+$`}},
+					}
+					copySchema.Else = &jsonschema.Schema{Required: []string{"project"}}
+				} else {
+					copySchema.Required = append(slices.Clone(schema.Required), "project")
+				}
 				copyTool.InputSchema = &copySchema
 				copyResult.Tools[i] = &copyTool
 			}

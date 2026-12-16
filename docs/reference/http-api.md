@@ -327,8 +327,11 @@ From API `0.137.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
 on each close that recorded one. Supply `project_id` and optionally `issue`
 (a short ID, qualified ref in that project, or issue UID) or `session`
 (the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
-All filters apply together. Check the daemon version before using these
-filters because older daemons can silently ignore them.
+All filters apply together. The session filter matches across agents.
+For a soft-deleted `issue`, the caller must have restore access. Supply
+`caller` for this check when authentication does not identify an actor.
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
 
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a

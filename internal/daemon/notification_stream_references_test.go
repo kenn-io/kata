@@ -152,7 +152,7 @@ func TestHiddenRepeatedImportEventResetsAScopedReader(t *testing.T) {
 	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: visible.ID, Type: "blocks", Author: "coordinator"})
 	require.NoError(t, err)
 	allowed := map[int64]struct{}{visible.ID: {}}
-	allowedUIDs := map[string]struct{}{visible.UID: {}}
+	allowedUIDs := map[string]int64{visible.UID: visible.ID}
 	payload := `{"title":"t","status":"closed","updated_at":"2026-06-01T09:00:00.000Z"}`
 
 	reset, err := hiddenEventRequiresScopedReset(t.Context(), store, db.Event{Type: db.RepeatedImportEventType, IssueID: &blocker.ID, Payload: payload}, allowed, allowedUIDs, project.UID)

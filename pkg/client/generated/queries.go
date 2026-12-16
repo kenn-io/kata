@@ -16,7 +16,12 @@ type AuditClosesQuery struct {
 
 	// Until RFC3339 timestamp (default: now)
 	Until *string `json:"until,omitempty"`
+
+	// Actor Filter by the actor who closed the issue
 	Actor *string `json:"actor,omitempty"`
+
+	// Caller Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence.
+	Caller *string `json:"caller,omitempty"`
 
 	// Issue Issue reference in the audited project
 	Issue *string `json:"issue,omitempty"`

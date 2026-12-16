@@ -778,10 +778,8 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	require.Equal(t, "done", audit.Rows[0].Reason)
 }
 
-// Claim 4: scoped reports (digest, audit) must keep the typed safe
-// projection, preserve only authorized link context (in-scope peers), and
-// never surface hidden peer identities.
-func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
+func newScopedReportFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.Issue, db.Issue) {
+	t.Helper()
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -789,6 +787,14 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
 	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside peer", nil)
 	newScopedTokens(t, env, project, root)
+	return env, project, root, child, outside
+}
+
+// Claim 4: scoped reports (digest, audit) must keep the typed safe
+// projection, preserve only authorized link context (in-scope peers), and
+// never surface hidden peer identities.
+func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
+	env, project, root, child, outside := newScopedReportFixture(t)
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
 
 	// Compound link edit mixing an authorized edge (child→root) with a hidden
@@ -884,13 +890,7 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 }
 
 func TestIssueScopedAuditClosesTranscriptFilters(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
-	newScopedTokens(t, env, project, root)
+	env, project, _, child, outside := newScopedReportFixture(t)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	session := transcript.Transcript{Agent: "pi", SessionID: "Example-1"}
 	for _, issue := range []db.Issue{child, outside} {

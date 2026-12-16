@@ -464,11 +464,11 @@ optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
 
 Use `kata_audit_closes` with `issue` to find the sessions that closed an issue
-or with `session` to match an exact session ID. A qualified issue ref can
-select a project within the server's scope. Both filters require daemon API
-`0.137.0` or newer and apply before pagination. Each close that recorded a
-session returns its stored `transcript` with `agent`, `session_id` and an
-optional `url` [as in the CLI](cli.md#events-and-audit).
+or with `session` to match an exact session ID across agents. In multi-project
+mode, pass `project` or a qualified `issue` within the server's scope.
+Both filters require daemon API `0.137.0` or newer and apply before pagination.
+Each close that recorded a session returns its stored `transcript` with
+`agent`, `session_id` and an optional `url` [as in the CLI](cli.md#events-and-audit).
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

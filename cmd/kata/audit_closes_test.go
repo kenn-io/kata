@@ -51,7 +51,6 @@ func TestAuditCloses_TextOutputRendersRows(t *testing.T) {
 
 	out := runCLI(t, env, dir, "audit", "closes")
 	assert.Contains(t, out, "TIME")
-	assert.NotContains(t, out, "SESSION")
 	assert.Contains(t, out, ref,
 		"text output must include the closed issue's short_id")
 	assert.Contains(t, out, "done",
@@ -77,6 +76,16 @@ func TestAuditCloses_AgentOutputShape(t *testing.T) {
 	assert.NotContains(t, out, "\x1b", "agent output must not contain ANSI escape bytes")
 }
 
+func TestAuditCloses_RejectsBlankSelectors(t *testing.T) {
+	env, dir, _, _ := setupWorkspaceWithIssue(t, "first issue")
+	for _, flag := range []string{"--issue", "--session"} {
+		for _, value := range []string{"", "  "} {
+			_, _, err := runCLIWithErr(t, env, dir, "audit", "closes", flag, value)
+			assert.ErrorContains(t, err, flag+" must not be empty")
+		}
+	}
+}
+
 func TestAuditCloses_TranscriptFilters(t *testing.T) {
 	env, dir, pid, first := setupWorkspaceWithIssue(t, "first issue")
 	second := createIssue(t, env, pid, "second issue")
@@ -89,6 +98,7 @@ agentsview_url = "https://agentsview.example"
 	runCLI(t, env, dir, "reopen", first)
 	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", transcriptSessionTwo)
 	retry, _ := closeIssueWithEvidence(t, env, dir, first)
+	runCLI(t, env, dir, "delete", first, "--force", "--confirm", "DELETE kata#"+first)
 
 	// A qualified ref selects its own project even outside a workspace.
 	out := runCLI(t, env, t.TempDir(), "audit", "closes", "--issue", "kata#"+first, "--json")
@@ -119,8 +129,7 @@ agentsview_url = "https://agentsview.example"
 	assert.NotContains(t, agent, transcriptSessionTwo)
 
 	human := runCLI(t, env, dir, "audit", "closes", "--issue", first, "--session", transcriptSessionTwo)
-	assert.Contains(t, human, "codex")
-	assert.Contains(t, human, transcriptSessionTwo)
+	assert.Contains(t, human, "session: codex "+transcriptSessionTwo)
 	assert.NotContains(t, human, transcriptSessionOne)
 	out = runCLI(t, env, dir, "audit", "closes", "--issue", second, "--session", transcriptSessionTwo, "--json")
 	assert.Contains(t, out, `"rows":[]`)
@@ -662,7 +671,7 @@ func TestAuditCloses_ThrottledFlagSurfaces(t *testing.T) {
 		"--message", "Reviewed sibling B; same conclusion under a fresh narrative.",
 		"--evidence", "no-change-audit:sibling-b metadata-only")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := runCLI(t, env, dir, "audit", "closes", "--issue", childB, "--actor", "agent-a", "--json")
 	assert.Contains(t, out, `"throttled"`)
 }
 
