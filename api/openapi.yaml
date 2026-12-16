@@ -10076,7 +10076,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.134.0
+  version: 0.133.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -13912,12 +13912,6 @@ paths:
         - in: header
           name: X-Kata-Event-Features
           schema:
-            type: string
-        - description: Identity of the checkpoint already installed by this relay.
-          in: header
-          name: X-Kata-Installed-Snapshot
-          schema:
-            description: Identity of the checkpoint already installed by this relay.
             type: string
         - in: path
           name: project_id

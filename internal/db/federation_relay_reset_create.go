@@ -151,7 +151,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		return RelayResetCheckpoint{}, err
 	}
 	if found {
-		result, refresh, err := p.retainedCheckpoint(ctx, create, cached, requestedEpoch)
+		result, refresh, err := p.retainedCheckpoint(ctx, create, cached)
 		if err != nil {
 			return RelayResetCheckpoint{}, err
 		}
@@ -187,7 +187,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 // reports whether it must be rebuilt: a later root purge or installed
 // upstream checkpoint made its snapshot obsolete, or history grew past a
 // checkpoint the grant has not activated yet.
-func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relayResetCreate, cached string, requestedEpoch int64) (RelayResetCheckpoint, bool, error) {
+func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relayResetCreate, cached string) (RelayResetCheckpoint, bool, error) {
 	var result RelayResetCheckpoint
 	if err := json.Unmarshal([]byte(cached), &result, json.RejectUnknownMembers(true)); err != nil {
 		return RelayResetCheckpoint{}, false, err
@@ -213,7 +213,7 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 	if err != nil {
 		return RelayResetCheckpoint{}, false, err
 	}
-	if !refresh && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 && !relayInstalledSnapshotMatches(ctx, requestedEpoch, result) {
+	if !refresh && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 {
 		latest, err := p.Backend.LatestEventID(ctx, create.project.ID)
 		if err != nil {
 			return RelayResetCheckpoint{}, false, err
@@ -221,11 +221,6 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 		refresh = latest > result.Manifest.HistoryEventID
 	}
 	return result, refresh, nil
-}
-
-func relayInstalledSnapshotMatches(ctx context.Context, requestedEpoch int64, checkpoint RelayResetCheckpoint) bool {
-	identity := RelayInstalledSnapshot(ctx)
-	return requestedEpoch == checkpoint.Translation.Authority.Epoch && identity != "" && identity == RelaySnapshotIdentity(checkpoint)
 }
 
 // captureRootCheckpoint writes the current-state records, serializes the

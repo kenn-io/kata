@@ -83,20 +83,6 @@ func RunRelayCheckpointCapacity(t *testing.T, backend Backend) {
 	checkpoint, err := creator.CreateRelayReset(ctx, smallGrant.Enrollment.RelayBindingUID, signer)
 	require.NoError(t, err)
 	require.LessOrEqual(t, db.RootResetSnapshotBytes(checkpoint.Snapshot), int64(capacity))
-	_, growth, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: small.ID, Title: "Growth", Body: strings.Repeat("x", 10000), Author: "member"})
-	require.NoError(t, err)
-	request := db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch)
-	identity := db.RelaySnapshotIdentity(checkpoint)
-	retained, err := creator.CreateRelayReset(db.WithRelayInstalledSnapshot(request, identity), smallGrant.Enrollment.RelayBindingUID, signer)
-	require.NoError(t, err)
-	require.Equal(t, checkpoint, retained)
-	for _, wrong := range []string{"00000000000000000000000001:" + checkpoint.Manifest.SnapshotDigest, checkpoint.Manifest.SnapshotUID + ":" + strings.Repeat("0", 64)} {
-		_, err = creator.CreateRelayReset(db.WithRelayInstalledSnapshot(request, wrong), smallGrant.Enrollment.RelayBindingUID, signer)
-		require.ErrorAs(t, err, &tooLarge)
-	}
-	require.NoError(t, db.RecordProjectStreamResets(ctx, store.(db.Transaction), []string{small.UID}, growth.ID))
-	_, err = creator.CreateRelayReset(db.WithRelayInstalledSnapshot(request, identity), smallGrant.Enrollment.RelayBindingUID, signer)
-	require.ErrorAs(t, err, &tooLarge, "a later stream boundary must rebuild the checkpoint")
 
 	// Purging the issue is the documented remedy: its history and current-state
 	// record leave the checkpoint. Pending deliveries to the early relay are

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1547,21 +1546,6 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.store = restored
 			root.serve(t)
-			var sawIntermediate, intermediateIdentity, sawInstalledIdentity atomic.Bool
-			inner := *root.handler.Load()
-			var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") && r.URL.Query().Get("epoch") == strconv.FormatInt(initialEpoch+1, 10) {
-					sawIntermediate.Store(true)
-					if r.Header.Get("X-Kata-Installed-Snapshot") != "" {
-						intermediateIdentity.Store(true)
-					}
-				}
-				if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") && r.URL.Query().Get("epoch") == strconv.FormatInt(initialEpoch+2, 10) && r.Header.Get("X-Kata-Installed-Snapshot") != "" {
-					sawInstalledIdentity.Store(true)
-				}
-				inner.ServeHTTP(w, r)
-			})
-			root.handler.Store(&handler)
 			if !scenario.interrupt {
 				queued, event, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
 				require.NoError(t, err)
@@ -1587,9 +1571,6 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				}
 			}
 			require.Equal(t, scenario.interrupt, interrupted.failed)
-			require.True(t, sawIntermediate.Load())
-			require.False(t, intermediateIdentity.Load(), "an intermediate epoch must not claim the installed checkpoint")
-			require.True(t, sawInstalledIdentity.Load(), "the installed epoch identifies its checkpoint")
 			for i, issue := range issues {
 				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
@@ -1681,17 +1662,24 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				syncRelayMatrixNode(t, relay)
 				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
+				checkpoint, err = root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				syncRelayMatrixNode(t, relay)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				intermediateEpoch := binding.RelayConfig.ResetEpoch - 1
 				nextEpochState := func() []db.ImportRecord {
 					var state []db.ImportRecord
 					for record, err := range relay.store.ExportRelayState(ctx) {
 						require.NoError(t, err)
 						switch row := record.(type) {
 						case *db.RelayCursorExport:
-							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == binding.RelayConfig.ResetEpoch {
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == intermediateEpoch {
 								state = append(state, row)
 							}
 						case *db.RelayOutboxExport:
-							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == binding.RelayConfig.ResetEpoch {
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == intermediateEpoch {
 								state = append(state, row)
 							}
 						}

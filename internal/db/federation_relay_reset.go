@@ -137,25 +137,6 @@ func ValidateRelayResetTranslation(authority RelayHopAuthority, manifest RootRes
 type RelayResetStore interface {
 	CreateRelayReset(context.Context, string, RootAttributionSigner) (RelayResetCheckpoint, error)
 	InstallRelayReset(context.Context, string, RootResetManifest, RootResetSnapshot, RelayResetTranslation) error
-	InstalledRelayReset(context.Context, string) (RelayResetCheckpoint, error)
-}
-
-type relayInstalledSnapshotKey struct{}
-
-// WithRelayInstalledSnapshot carries the identity of the requesting relay's checkpoint.
-func WithRelayInstalledSnapshot(ctx context.Context, identity string) context.Context {
-	return context.WithValue(ctx, relayInstalledSnapshotKey{}, identity)
-}
-
-// RelayInstalledSnapshot returns the requester's checkpoint identity.
-func RelayInstalledSnapshot(ctx context.Context) string {
-	identity, _ := ctx.Value(relayInstalledSnapshotKey{}).(string)
-	return identity
-}
-
-// RelaySnapshotIdentity identifies a root-signed checkpoint's contents.
-func RelaySnapshotIdentity(checkpoint RelayResetCheckpoint) string {
-	return checkpoint.Manifest.SnapshotUID + ":" + checkpoint.Manifest.SnapshotDigest
 }
 
 // RelayResetBootstrapStore detects history that requires a signed snapshot.

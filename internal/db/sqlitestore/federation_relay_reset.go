@@ -4,29 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json/v2"
 	"errors"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
 )
-
-// InstalledRelayReset reads the project's installed root checkpoint.
-func (d *Store) InstalledRelayReset(ctx context.Context, projectUID string) (db.RelayResetCheckpoint, error) {
-	var checkpoint db.RelayResetCheckpoint
-	if !db.ProjectAttributionVisible(ctx, projectUID) {
-		return checkpoint, db.ErrNotFound
-	}
-	var raw string
-	if err := d.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.RelayResetMetadataPrefix+projectUID).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return checkpoint, db.ErrNotFound
-		}
-		return checkpoint, err
-	}
-	err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true))
-	return checkpoint, err
-}
 
 // InstallRelayReset installs a forwarded root checkpoint under the relay
 // transaction; db.RelayResetProtocol decides what it replaces and keeps.

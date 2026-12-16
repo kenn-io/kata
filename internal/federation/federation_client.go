@@ -317,12 +317,15 @@ func (c *Client) OfferRootKeyTransitions(ctx context.Context, projectID int64, t
 
 // RelayReset retrieves a retained root-signed checkpoint through the same
 // origin-pinned enrollment credential as ordinary relay delivery.
-func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64, installed ...string) (db.RelayResetCheckpoint, error) {
+func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64) (db.RelayResetCheckpoint, error) {
 	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{c.client}))
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	options := relayResetOptions(projectID, epoch, installed)
+	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
+	if epoch > 0 {
+		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
+	}
 	response, callErr := apiClient.GetRelayResetWithResponse(ctx, options)
 	var checkpoint db.RelayResetCheckpoint
 	if response == nil {
@@ -330,17 +333,6 @@ func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64, i
 	}
 	err = decodeReplicationResponse(response.HTTPResponse, response.Body, &checkpoint)
 	return checkpoint, err
-}
-
-func relayResetOptions(projectID, epoch int64, installed []string) *generated.GetRelayResetRequestOptions {
-	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
-	if epoch > 0 {
-		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
-	}
-	if len(installed) > 0 && installed[0] != "" {
-		options.Header = &generated.GetRelayResetHeaders{XKataInstalledSnapshot: &installed[0]}
-	}
-	return options
 }
 
 // OfferRelayDeliveries polls the existing enrolled connection. Offers retain

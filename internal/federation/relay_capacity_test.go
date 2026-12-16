@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,6 +37,8 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				require.NoError(t, err)
 				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
 				require.NoError(t, err)
+				checkpointKey := db.RelayResetMetadataPrefix + project.UID + "." + binding.RelayConfig.BindingUID
+				prepared := relayRestoreMeta(t, root.store, checkpointKey)
 				records := collectPreparedRelayBackupRecords(t, root.store)
 				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 				acknowledged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
@@ -47,16 +48,10 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 				root.store = restored
 				root.serve(t)
-				var identitySent atomic.Bool
 				{
 					inner := *root.handler.Load()
 					interrupted := false
 					var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if strings.HasSuffix(r.URL.Path, "/federation/relay/reset") {
-							if r.Header.Get("X-Kata-Installed-Snapshot") == db.RelaySnapshotIdentity(checkpoint) {
-								identitySent.Store(true)
-							}
-						}
 						if scenario == "interrupt" && !interrupted && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.Method == http.MethodGet && r.URL.Query().Get("epoch") == strconv.FormatInt(checkpoint.Translation.Authority.Epoch, 10) {
 							interrupted = true
 							http.Error(w, "interrupted before activation", http.StatusServiceUnavailable)
@@ -73,7 +68,6 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
-				require.True(t, identitySent.Load(), "the installed checkpoint identity reaches the root")
 				if scenario == "interrupt" {
 					require.ErrorContains(t, err, "interrupted before activation")
 					require.ErrorContains(t, err, "root hub lost 1 acknowledged relay edit; resending")
@@ -96,6 +90,7 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				require.NoError(t, err)
 				_, err = relay.store.IssueByUID(ctx, grown.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
+				require.Equal(t, prepared, relayRestoreMeta(t, restored, checkpointKey), "recovery activates the retained checkpoint without rebuilding it")
 			})
 		}
 	}
