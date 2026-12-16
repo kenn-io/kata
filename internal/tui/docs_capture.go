@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,11 +19,16 @@ const (
 	defaultDocsCaptureHeight      = 30
 	defaultDocsCaptureHubDaemon   = "demo-hub"
 	normalizedDocsHubAuthority    = "demo-hub.localhost:7777"
+	normalizedDocsSpokeAuthority  = "demo-spoke.localhost:7778"
 	normalizedDocsULID            = "01D3M0D3M0D3M0D3M0D3M0D3"
+	normalizedDocsVersion         = "dev"
 	maxDocsCaptureDrainIterations = 256
 )
 
-var docsCaptureULIDPattern = regexp.MustCompile(`01[0-9A-HJKMNP-TV-Z]{24}`)
+var (
+	docsCaptureFixedNow    = time.Date(2026, time.August, 8, 12, 0, 0, 0, time.UTC)
+	docsCaptureULIDPattern = regexp.MustCompile(`01[0-9A-HJKMNP-TV-Z]{24}`)
+)
 
 // DocsCaptureOptions configures programmatic capture of documentation TUI frames
 // against live disposable daemons.
@@ -31,6 +38,7 @@ type DocsCaptureOptions struct {
 	InitialIssueRef string
 	HubDaemonName   string
 	HubAuthority    string
+	SpokeAuthority  string
 	Width           int
 	Height          int
 }
@@ -58,15 +66,19 @@ func CaptureDocsScreenshots(ctx context.Context, opts DocsCaptureOptions) ([]Doc
 	prevMode, prevDark := activeColorMode, activeHasDarkBackground
 	prevTickAfter := tickAfter
 	prevRenderNow := renderNow
+	prevVersion := kataVersion
 	defer func() {
+		kataVersion = prevVersion
 		renderNow = prevRenderNow
 		tickAfter = prevTickAfter
 		applyColorMode(prevMode, prevDark)
 	}()
 
-	// Disable real timers so Init/Update commands settle synchronously and never
-	// stall waiting on day ticks or toast expiry timers.
+	// Disable real timers and pin the render clock and version so Init/Update
+	// commands settle synchronously and timestamps or build versions never drift.
 	tickAfter = func(time.Duration, func(time.Time) tea.Msg) tea.Cmd { return nil }
+	renderNow = func() time.Time { return docsCaptureFixedNow }
+	kataVersion = normalizedDocsVersion
 
 	tuiOpts := Options{
 		Workspace:       opts.Workspace,
@@ -83,6 +95,7 @@ func CaptureDocsScreenshots(ctx context.Context, opts DocsCaptureOptions) ([]Doc
 	// Force dark palette after initialModel() runs applyDefaultColorMode().
 	applyColorMode(colorDark, true)
 	m.connGen = 1
+	m.toastNow = func() time.Time { return docsCaptureFixedNow }
 	// Disconnect the SSE bridge so waitForSSE terminates immediately and no
 	// background SSE toast races with captured frames.
 	m.sseCh = nil
@@ -99,14 +112,14 @@ func CaptureDocsScreenshots(ctx context.Context, opts DocsCaptureOptions) ([]Doc
 		return nil, err
 	}
 
-	if newest := newestIssueTime(m.list.issues); !newest.IsZero() {
-		renderNow = func() time.Time { return newest }
-	}
+	// Keep row ordering independent of sub-millisecond wall-clock ties during seeding.
+	slices.SortStableFunc(m.list.issues, compareDocsCaptureIssues)
+	m.list = m.list.restoreCursorToSelection()
 
 	frames := make([]DocsCaptureFrame, 0, 6)
 	capture := func(name string, cur Model) {
-		raw := cur.viewContent()
-		normalized := normalizeDocsCaptureANSI(raw, opts.HubAuthority, opts.Width, opts.Height)
+		raw := normalizeDocsCaptureModel(cur).viewContent()
+		normalized := normalizeDocsCaptureANSI(raw, opts.HubAuthority, opts.SpokeAuthority, opts.Width, opts.Height)
 		frames = append(frames, DocsCaptureFrame{Name: name, ANSI: normalized})
 	}
 
@@ -373,20 +386,122 @@ func drainDocsCmds(ctx context.Context, m Model, initial tea.Cmd) (Model, error)
 	return m, nil
 }
 
-func newestIssueTime(issues []Issue) time.Time {
-	var newest time.Time
-	for _, iss := range issues {
-		if iss.UpdatedAt.After(newest) {
-			newest = iss.UpdatedAt
-		}
+func compareDocsCaptureIssues(a, b Issue) int {
+	if c := cmp.Compare(b.Revision, a.Revision); c != 0 {
+		return c
 	}
-	return newest
+	if c := cmp.Compare(b.ID, a.ID); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Title, b.Title)
 }
 
-func normalizeDocsCaptureANSI(raw, hubAuthority string, width, height int) string {
+func normalizeDocsCaptureModel(m Model) Model {
+	m.toastNow = func() time.Time { return docsCaptureFixedNow }
+
+	if len(m.list.issues) > 0 {
+		order := make([]int, len(m.list.issues))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortFunc(order, func(a, b int) int {
+			ia, ib := m.list.issues[a], m.list.issues[b]
+			if c := cmp.Compare(ia.ID, ib.ID); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(ia.Title, ib.Title); c != 0 {
+				return c
+			}
+			return cmp.Compare(ia.UID, ib.UID)
+		})
+
+		shortByKey := make(map[issueKey]string, len(m.list.issues))
+		shortByUID := make(map[string]string, len(m.list.issues))
+		for rank, idx := range order {
+			iss := m.list.issues[idx]
+			stable := fmt.Sprintf("k%03d", rank+1)
+			shortByKey[issueKey{projectID: iss.ProjectID, shortID: iss.ShortID}] = stable
+			if iss.UID != "" {
+				shortByUID[iss.UID] = stable
+			}
+		}
+
+		issues := slices.Clone(m.list.issues)
+		for i := range issues {
+			iss := issues[i]
+			oldShort := iss.ShortID
+			if stable, ok := shortByKey[issueKey{projectID: iss.ProjectID, shortID: oldShort}]; ok {
+				iss.ShortID = stable
+				iss.QualifiedID = replaceQualifiedShortID(iss.QualifiedID, oldShort, stable)
+			}
+			if iss.Parent != nil {
+				parent := *iss.Parent
+				oldParentShort := parent.ShortID
+				if stable, ok := shortByUID[parent.UID]; ok {
+					parent.ShortID = stable
+					parent.QualifiedID = replaceQualifiedShortID(parent.QualifiedID, oldParentShort, stable)
+				}
+				iss.Parent = &parent
+			}
+			iss.CreatedAt = docsCaptureFixedNow
+			iss.UpdatedAt = docsCaptureFixedNow
+			if iss.ClosedAt != nil {
+				iss.ClosedAt = new(docsCaptureFixedNow)
+			}
+			issues[i] = iss
+		}
+		m.list.issues = issues
+
+		if len(m.list.expanded) > 0 {
+			expanded := make(expansionSet, len(m.list.expanded))
+			for key, ok := range m.list.expanded {
+				if stable, mapped := shortByKey[key]; mapped {
+					key.shortID = stable
+				}
+				expanded[key] = ok
+			}
+			m.list.expanded = expanded
+		}
+	}
+
+	if len(m.federation.statuses) > 0 {
+		statuses := slices.Clone(m.federation.statuses)
+		for i := range statuses {
+			if statuses[i].LastSuccessfulSyncAt != nil {
+				statuses[i].LastSuccessfulSyncAt = new(docsCaptureFixedNow)
+			}
+			if len(statuses[i].ActiveQuarantines) > 0 {
+				qs := slices.Clone(statuses[i].ActiveQuarantines)
+				for j := range qs {
+					qs[j].CreatedAt = docsCaptureFixedNow
+				}
+				statuses[i].ActiveQuarantines = qs
+			}
+		}
+		m.federation.statuses = statuses
+	}
+
+	return m
+}
+
+func replaceQualifiedShortID(qualified, oldShort, newShort string) string {
+	if qualified == "" || oldShort == "" {
+		return qualified
+	}
+	suffix := "#" + oldShort
+	if prefix, ok := strings.CutSuffix(qualified, suffix); ok {
+		return prefix + "#" + newShort
+	}
+	return qualified
+}
+
+func normalizeDocsCaptureANSI(raw, hubAuthority, spokeAuthority string, width, height int) string {
 	out := raw
 	if hubAuthority != "" {
 		out = strings.ReplaceAll(out, hubAuthority, normalizedDocsHubAuthority)
+	}
+	if spokeAuthority != "" {
+		out = strings.ReplaceAll(out, spokeAuthority, normalizedDocsSpokeAuthority)
 	}
 	out = docsCaptureULIDPattern.ReplaceAllString(out, normalizedDocsULID)
 

@@ -2,6 +2,8 @@
 # Capture the production Web UI against disposable synthetic Kata state.
 set -euo pipefail
 
+export TZ=UTC
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 output_dir="$repo_root/docs/assets/screenshots"
