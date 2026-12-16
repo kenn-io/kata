@@ -40,9 +40,10 @@ func TestIssueSyncHandlersRejectAmbiguousProvider(t *testing.T) {
 				require.NoError(t, reqErr)
 			} else {
 				body := map[string]any{}
-				if action == "enable" {
+				switch action {
+				case "enable":
 					body["config"] = map[string]any{"owner": "example", "repo": "example"}
-				} else if action == "publish" {
+				case "publish":
 					body["issue_ref"], body["actor"] = issue.ShortID, "worker"
 				}
 				resp, raw = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", action), body)
