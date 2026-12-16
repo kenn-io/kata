@@ -36,28 +36,31 @@ func checkCommentEmbeddingContent(t *testing.T, store db.Storage) error {
 		{ID: a.ID, UID: a.UID, IssueUID: first.Issue.UID, ProjectUID: last.Project.UID, Body: a.Body},
 		{ID: e.ID, UID: e.UID, IssueUID: last.Issue.UID, ProjectUID: last.Project.UID, Body: e.Body},
 	}
-	check := func() {
-		page, err := store.ListCommentContent(ctx, nil, 1)
-		require.NoError(t, err)
-		require.Equal(t, want[:1], page)
-		page, err = store.ListCommentContent(ctx, &a.ID, 0)
-		require.NoError(t, err)
-		require.Equal(t, want[1:], page)
-		batch, err := store.CommentContentByUIDs(ctx, []string{a.UID, b.UID, c.UID, d.UID, e.UID})
-		require.NoError(t, err)
-		require.ElementsMatch(t, want, batch)
-		comments, err := store.CommentsByIssue(ctx, spoke.Issue.ID)
-		require.NoError(t, err)
-		require.Len(t, comments, 1)
-		require.Equal(t, d.UID, comments[0].UID)
-	}
-	check()
+	page, err := store.ListCommentContent(ctx, nil, 1)
+	require.NoError(t, err)
+	require.Equal(t, want[:1], page)
+	page, err = store.ListCommentContent(ctx, &a.ID, 0)
+	require.NoError(t, err)
+	require.Equal(t, want[1:], page)
+	batch, err := store.CommentContentByUIDs(ctx, []string{a.UID, b.UID, c.UID, d.UID, e.UID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, batch)
+
 	const root = "00000000000000000000000002"
 	public, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: spoke.Project.UID, AuthorityUID: root, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 	_, err = store.SetRelayBindingConfig(ctx, spoke.Project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000003", AuthorityUID: root, UpstreamInstanceUID: root, HubPath: []string{root, store.InstanceUID()}, LocalActor: "tester", ResetEpoch: 1})
 	require.NoError(t, err)
-	check()
+	page, err = store.ListCommentContent(ctx, nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, want, page)
+	batch, err = store.CommentContentByUIDs(ctx, []string{d.UID})
+	require.NoError(t, err)
+	require.Empty(t, batch)
+	comments, err := store.CommentsByIssue(ctx, spoke.Issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, d.UID, comments[0].UID)
 	return nil
 }

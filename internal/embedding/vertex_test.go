@@ -151,8 +151,11 @@ func TestVertexIssueRequestGrouping(t *testing.T) {
 	cfg := config.EmbeddingsConfig{API: embedconfig.APIVertex, BaseURL: endpoint.URL + "/publishers/google/models", Model: "text-embedding-005", Dims: 2, BatchSize: 251}
 	client, err := New(ClientConfig(cfg))
 	require.NoError(t, err)
+	require.Equal(t, cfg.BatchSize, client.BatchSize())
 	client.google = endpoint.Client()
-	chunks := make([]kitvec.Chunk, 502)
+	// Kit splits each issue batch at the wire limit. Capping the encoder
+	// itself would regroup these requests into 250, 250, 2.
+	chunks := make([]kitvec.Chunk, 2*cfg.BatchSize)
 	for i := range chunks {
 		chunks[i] = kitvec.Chunk{Index: i, Text: "question"}
 	}

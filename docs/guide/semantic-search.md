@@ -372,10 +372,10 @@ projects. An edit can match its old wording until the next refresh.
 ## Privacy and federation
 
 Configuring an embedding endpoint sends issue titles and bodies to that
-endpoint. Comment bodies require the separate opt-in above. For sensitive projects,
+endpoint on every embed. That is the consent boundary. For sensitive projects,
 prefer a local endpoint such as Ollama on loopback so issue text never leaves
 the host. Kata sends the embedding API key only to the configured `base_url`
-origin.
+origin. Comment bodies require the separate opt-in above.
 
 Before each call to the encoder, Kata checks project access and verifies
 that the comment is still live and unchanged. The provider client can retry

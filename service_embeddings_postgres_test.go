@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestServicePostgresEmbeddingSearch(t *testing.T) {
@@ -168,16 +169,41 @@ func TestServicePostgresCommentSearch(t *testing.T) {
 	issue := createAccessIssue(t, server, projectID, "worker pool")
 	postJSON(t, server.Client(), fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", server.URL, projectID, issue.Issue.UID),
 		`{"actor":"tester","body":"use bounded concurrency"}`, nil)
+	client, err := generated.NewDefaultClient(server.URL)
+	require.NoError(t, err)
 	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- service.RunSemanticIndex(runCtx) }()
-	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
-	//nolint:kennlint // sleeptest: the worker reads PostgreSQL and calls a loopback provider.
-	require.Eventually(t, func() bool {
-		status, titles, _ := searchTitles(ctx, server, projectID, "avoid overload", "semantic")
-		return status == http.StatusOK && len(titles) == 1 && titles[0] == "worker pool"
-	}, 10*time.Second, 100*time.Millisecond)
-	status, titles, bodyText := searchTitles(ctx, server, projectID, "avoid overload", "hybrid")
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = service.RunSemanticIndex(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		require.NoError(t, runErr)
+	})
+
+	// Only a completed cycle guarantees the comment vectors are visible.
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			t.Fatalf("indexer exited before the first cycle completed: %v", runErr)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-tick.C:
+		}
+		health, err := client.Health(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, health.Embeddings)
+		require.False(t, health.Embeddings.ErrorPresent != nil && *health.Embeddings.ErrorPresent, "indexing failed: %+v", health.Embeddings)
+		if health.Embeddings.LastSuccessAt != nil {
+			break
+		}
+	}
+	status, titles, bodyText := searchTitles(ctx, server, projectID, "avoid overload", "semantic")
 	require.Equal(t, http.StatusOK, status, bodyText)
 	require.Equal(t, []string{"worker pool"}, titles)
 }

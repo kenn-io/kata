@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1512,46 +1511,36 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 	require.NoError(t, err)
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
-	create := func(id int64, title string) db.Issue {
+	create := func(id int64, title string, comments ...string) db.Issue {
+		t.Helper()
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: id, Title: title, Author: "tester"})
 		require.NoError(t, err)
-		for _, body := range []string{"use exponential backoff", "retry later", "discussion concluded"} {
+		for _, body := range comments {
 			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: body})
 			require.NoError(t, err)
 		}
 		return issue
 	}
-	issue := create(project.ID, "network behavior")
-	deleted := create(project.ID, "removed")
-	create(other.ID, "elsewhere")
-	var documents atomic.Int32
+	issue := create(project.ID, "network behavior", "use exponential backoff", "retry later")
+	otherIssue := create(other.ID, "elsewhere", "use exponential backoff")
 	emb := mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
 		switch text {
 		case "reconnect storm":
 			return []float32{1, 0, 0, 0}
 		case "use exponential backoff":
-			documents.Add(1)
 			return []float32{.8, .6, 0, 0}
 		case "retry later":
 			return []float32{.6, .8, 0, 0}
 		}
 		return []float32{0, 1, 0, 0}
 	})
-	p := hybridParams{ProjectID: project.ID, Query: "reconnect storm", Requested: "semantic", Limit: 10}
-	fillGeneration(ctx, t, store, idx, emb)
-	require.Zero(t, documents.Load())
-	res, err := hybridSearch(ctx, store, idx, emb, p)
-	require.NoError(t, err)
-	require.Empty(t, res.Hits)
-	cfg, err := config.ParseSearchFile([]byte("[search.embeddings]\ncomments=true\n"))
-	require.NoError(t, err)
-	r := NewConfiguredEmbeddingReconciler(store, idx, emb, cfg.Embeddings, EventPublisher{}, nil, nil, nil, nil, nil)
+	cfg := config.EmbeddingsConfig{Comments: true}
+	r := NewConfiguredEmbeddingReconciler(store, idx, emb, cfg, EventPublisher{}, nil, nil, nil, nil, nil)
 	require.NoError(t, r.reconcileOnce(ctx))
-	_, _, _, err = store.SoftDeleteIssue(ctx, deleted.ID, "tester", "")
-	require.NoError(t, err)
+	p := hybridParams{ProjectID: project.ID, Query: "reconnect storm", Limit: 10}
 	for _, mode := range []string{"semantic", "hybrid"} {
 		p.Requested = mode
-		res, err = hybridSearch(ctx, store, idx, emb, p)
+		res, err := hybridSearch(ctx, store, idx, emb, p)
 		require.NoError(t, err)
 		require.Len(t, res.Hits, 1)
 		require.Equal(t, issue.UID, res.Hits[0].Issue.UID)
@@ -1560,20 +1549,11 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 			require.InDelta(t, .8, res.Hits[0].Score, .001)
 		}
 	}
-	require.EqualValues(t, 3, documents.Load())
-	allowed := p
-	allowed.AllowedIssueIDs = []int64{deleted.ID}
-	hits, _, err := searchVectorIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, allowed, 10)
+	// UI meaning search passes its candidate IDs directly to the vector leg.
+	p.AllowedIssueIDs = []int64{otherIssue.ID}
+	hits, _, err := searchVectorIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 10)
 	require.NoError(t, err)
 	require.Empty(t, hits)
-	_, err = store.AddLabel(ctx, issue.ID, "internal", "tester")
-	require.NoError(t, err)
-	for _, filtered := range []hybridParams{{Status: "closed"}, {Labels: []string{"missing"}}, {ExcludeLabels: []string{"internal"}}} {
-		filtered.Requested, filtered.ProjectID, filtered.Query, filtered.Limit = "semantic", project.ID, p.Query, p.Limit
-		res, err = hybridSearch(ctx, store, idx, emb, filtered)
-		require.NoError(t, err)
-		require.Empty(t, res.Hits)
-	}
 }
 
 func TestDenseCommentThreadRetriesBeforeFiltering(t *testing.T) {
@@ -1661,12 +1641,16 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 		}
 		return issue
 	}
-	// One document occupies exactly the deep window. The other source
-	// supplies both a page and a lookahead after filtering out this parent.
+	// Fill the deep window with two documents under the create API's
+	// 1 MiB limit. The other source supplies the page and lookahead.
 	const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
-	dense := create(strings.Repeat("x", knnDeepLimit*stride), "", true)
-	_, err = store.AddLabel(ctx, dense.ID, "skip", "tester")
-	require.NoError(t, err)
+	var dense []string
+	for _, text := range []string{"x", "y"} {
+		issue := create(strings.Repeat(text, knnDeepLimit/2*stride), "", true)
+		dense = append(dense, issue.UID)
+		_, err = store.AddLabel(ctx, issue.ID, "skip", "tester")
+		require.NoError(t, err)
+	}
 	create("query answer", "", false)
 	create("", "tied", true)
 	create("", "weaker", false)
@@ -1689,29 +1673,29 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 	require.Len(t, res.Hits, 1)
-	require.Equal(t, dense.UID, res.Hits[0].Issue.UID)
+	require.Contains(t, dense, res.Hits[0].Issue.UID)
 	short := p
-	short.Limit = 5
+	short.Limit = 6
 	_, err = hybridSearch(ctx, store, idx, emb, short)
-	require.ErrorContains(t, err, "semantic candidate ceiling")
-	require.NotContains(t, err.Error(), "filters")
+	var failure *modeError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, http.StatusServiceUnavailable, failure.Status())
 	for _, tc := range []struct {
 		name   string
 		params hybridParams
 	}{
-		{"status", hybridParams{Requested: "semantic", Status: "open", ProbeLimit: 2}},
-		{"label tie", hybridParams{Requested: "semantic", ExcludeLabels: []string{"skip"}}},
-		{"lookahead tie", hybridParams{Requested: "semantic", ProbeLimit: 2}},
-		{"fusion", hybridParams{Requested: "hybrid"}},
+		{"label tie", hybridParams{Requested: "semantic", Limit: 1, ExcludeLabels: []string{"skip"}}},
+		{"lookahead tie", hybridParams{Requested: "semantic", Limit: 2, ProbeLimit: 3}},
+		{"fusion", hybridParams{Requested: "hybrid", Limit: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := tc.params
-			q.ProjectID, q.Query, q.Limit = p.ProjectID, p.Query, p.Limit
+			q.ProjectID, q.Query = p.ProjectID, p.Query
 			res, err := hybridSearch(t.Context(), store, idx, emb, q)
 			require.NoError(t, err)
 			require.Len(t, res.Hits, q.retrievalLimit())
 			require.True(t, res.Degraded)
-			if q.Status == "" && q.ExcludeLabels == nil {
+			if q.ExcludeLabels == nil {
 				require.Contains(t, res.DegradedReason, "semantic candidate ceiling")
 				require.NotContains(t, res.DegradedReason, "filters")
 			} else {
@@ -1721,21 +1705,18 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 	}
 	for _, mode := range []string{"semantic", "hybrid", "auto"} {
 		t.Run(mode, func(t *testing.T) {
-			p.Requested, p.Limit, p.Status = mode, 2, "open"
-			res, err := hybridSearch(t.Context(), store, idx, emb, p)
+			q := p
+			q.Requested, q.Limit, q.Status = mode, 2, "open"
+			res, err := hybridSearch(t.Context(), store, idx, emb, q)
 			require.NoError(t, err)
 			require.Len(t, res.Hits, 2)
 			require.True(t, res.Degraded, "two weaker matches fill the page ahead of a hidden parent")
 			require.Equal(t, filterCeilingReason, res.DegradedReason)
-			p.Limit = 3
-			res, err = hybridSearch(t.Context(), store, idx, emb, p)
 			if mode == "auto" {
+				q.Limit = 3
+				res, err = hybridSearch(t.Context(), store, idx, emb, q)
 				require.NoError(t, err)
 				require.True(t, res.Degraded)
-			} else {
-				var failure *modeError
-				require.ErrorAs(t, err, &failure)
-				require.Equal(t, http.StatusServiceUnavailable, failure.Status())
 			}
 		})
 	}

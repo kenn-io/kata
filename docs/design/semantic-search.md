@@ -55,8 +55,10 @@ Federated projects do not each embed everything they store:
 ## Trust, privacy, and credentials
 
 Configuring an embedding endpoint sends issue titles and bodies to that
-endpoint. Sending comment bodies requires `[search.embeddings].comments = true`.
-For sensitive projects, use a local endpoint such as Ollama on loopback.
+endpoint. That is the consent boundary: the operator who writes the config
+section is authorizing that data flow. The docs recommend a local endpoint
+(for example Ollama on loopback) for sensitive projects.
+Sending comment bodies also requires `[search.embeddings].comments = true`.
 
 Credential handling follows the existing bearer-token trust model:
 
@@ -293,25 +295,34 @@ Failure classes:
   extending the delay. An explicit credential reload retries immediately.
 - 429: honor `Retry-After` when present, otherwise normal backoff.
 - 5xx / timeouts / connection errors: exponential backoff, 1s doubling to a
-  5m cap. The backlog gauge is published before each issue fill, decreases
-  after each persisted issue, and refreshes on issue fill failure or success.
+  5m cap. The backlog gauge is published before each issue fill starts, decreases
+  after each successfully persisted issue document, and is refreshed on
+  failure or success. `/health` therefore exposes live progress during a long
+  issue backfill without reporting stale zero across an outage.
 
-The `/health` response counts issues only for coverage, progress timing and
-ETA. A rejected comment is stamped without vectors for its current revision
-and generation and does not increase the issue skip count. A successful
-cycle updates `last_success_at` after the optional comment pass. An error
-in that pass fails the cycle even if issue coverage is complete.
+Reconciler health includes current-generation embedded, skipped, and pending
+coverage plus progress timing and ETA alongside provider status. It joins the
+`/health` payload (following the `api_schema_version` reporting precedent) and
+is the operator's view of index freshness.
+
+Coverage, progress timing and ETA count issues only. A rejected comment is
+stamped without vectors for its current revision and generation and does not
+increase the issue skip count. A successful cycle updates `last_success_at`
+after the optional comment pass. An error in that pass fails the cycle even if
+issue coverage is complete.
 
 ### Freshness contract
 
 - **Lexical: same-commit.** FTS triggers fire in the writing transaction;
   create-then-search (including the agent duplicate-check pattern) behaves
   exactly as today.
-- **Semantic: eventual.** The usual delay is the nudge debounce plus one
-  batch call. A large backfill or provider outage can delay the next cycle.
-  A new document contributes to lexical search immediately and to semantic
-  search after its first embedding. An edit can still match the old vector
-  until the mirror refreshes.
+- **Semantic: eventual, seconds.** Nudge debounce plus one batch call,
+  typically under ~5s against a local endpoint, somewhat more against a
+  cloud API, unbounded only while the embedder is down (visible in
+  `/health`). Until a row is (re-)embedded it contributes nothing to the
+  vector leg and is carried by the FTS leg; an edited issue serves its old
+  vector for the lag window while FTS already ranks the new text.
+  A large comment backfill delays the next cycle until it finishes.
 
 An issue is therefore never unsearchable because of embedding lag; only its
 semantic recall lags.
@@ -332,17 +343,24 @@ by re-embedding on the next cycle. It is therefore excluded from backup
 guidance and not part of the JSONL export contract (see "JSONL export/import"
 below).
 
-Kata owns `vector_meta` (the schema-version guard), `issue_mirror` and
-`comment_mirror` in the sidecar. Both mirrors store `project_uid`, `content`,
-`content_revision` and Kit's nullable generation stamp `embed_gen`. The
-issue mirror uses `issue_uid` as its key and stores the full issue recipe.
-The comment mirror uses `comment_uid` as its key and stores the comment
-body and its parent `issue_uid`.
+kata owns two tables in the sidecar: `vector_meta` (the schema-version guard
+above) and `issue_mirror(issue_uid TEXT PRIMARY KEY, project_uid TEXT,
+content TEXT, content_revision INTEGER, embed_gen TEXT)`. `content` is the
+rendered recipe (`title + "\n\n" + body`, untruncated), and `embed_gen` is
+kit's nullable per-row generation stamp. kit's `sqlitevec.Store` owns the
+rest, prefix-qualified from `vectorsPrefix = "issue_vectors"`:
+`issue_vectors_generations`, `issue_vectors_chunks`, `issue_vectors_stamps`,
+and one `vec0` virtual table per generation (`issue_vectors_v<ordinal>`,
+cosine metric) created via `sqlitevec.New[string, string]`. Doc keys are
+issue UIDs; kata never writes chunk rows directly. `kitvec.Fill` chunks
+content (`vector.Split`, 2000 runes with 200-rune overlap) and writes chunks,
+stamps, and vec0 rows together.
 
-Kit's `sqlitevec.Store` owns the generation, chunk and stamp tables and one
-`vec0` cosine index per generation. The two stores use the prefixes
-`issue_vectors` and `comment_vectors`. `kitvec.Fill` writes chunks, stamps
-and vec0 rows together.
+Comment embeddings add a third kata table, `comment_mirror(comment_uid TEXT
+PRIMARY KEY, issue_uid TEXT, project_uid TEXT, content TEXT, content_revision
+INTEGER, embed_gen TEXT)`, whose `content` is the comment body, and a second
+kit store prefixed `comment_vectors` with the same table layout. Its doc keys
+are comment UIDs.
 
 When pgvector 0.7 or later is available in `public`, PostgreSQL keeps the
 corresponding mirror, generation, stamp, and chunk rows in its selected Kata
