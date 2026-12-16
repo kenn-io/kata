@@ -228,10 +228,12 @@ Search rows append owner, priority, revision, and a body excerpt when present.
 The body `excerpt` is at most 160 characters and centers the first query match when
 possible, folding case and diacritics the same way lexical search does.
 
-When a local lexical hit has `matched=comments` alone, the row also gives
+When a local hit has `matched=comments` alone, the row also gives
 the same comment handle as `kata show` and up to 160 characters of plain
 text around a matched term. Even if the terms span several comments, the
 issue keeps one row with one matching comment and its original body excerpt.
+If the selected comment no longer matches, disappears, or becomes ineligible
+before it is read, the comment fields are omitted; the search row and its order stay intact.
 
 ```text
 OK search count=1 query=zephyr mode=lexical complete=true

@@ -989,7 +989,7 @@ kata create "fix login race" \
 ```
 
 Search results include owner, priority, revision, and a short body excerpt when
-present. For a local lexical hit found only in comments, read `comment_excerpt`
+present. For a local hit found only in comments, read `comment_excerpt`
 and use the `comment=c:…` handle to locate the matching comment. In JSON,
 look for `matched_comment.handle` and `matched_comment.excerpt`.
 Run `kata show <ref> --agent` for the full record. Both `list` and

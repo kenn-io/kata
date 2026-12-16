@@ -112,7 +112,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 SELECT `+issueColumns+`,
        candidates.score,
        flags.in_title, flags.in_body, candidates.comment_id IS NOT NULL,
-       coalesce(c.id, 0), coalesce(c.uid, ''),
+       coalesce(c.uid, ''),
        CASE WHEN c.id IS NULL THEN '' ELSE ts_headline('kata_simple_unaccent', c.body,
          (SELECT string_agg(quote_literal(word), ' | ')::tsquery FROM terms),
          'StartSel=`+db.SearchMatchStart+`, StopSel=`+db.SearchMatchEnd+`, MaxFragments=1, MinWords=8, MaxWords=16') END
@@ -142,7 +142,7 @@ SELECT `+issueColumns+`,
 		var inTitle, inBody, inComments bool
 		var match db.SearchCommentMatch
 		destinations := append(issueDestinations(&issue, &assignmentExpiresOn, &closedAt, &deletedAt),
-			&score, &inTitle, &inBody, &inComments, &match.ID, &match.UID, &match.Excerpt)
+			&score, &inTitle, &inBody, &inComments, &match.UID, &match.Excerpt)
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, fmt.Errorf("scan search candidate: %w", mapSQLError(err, nil))
 		}

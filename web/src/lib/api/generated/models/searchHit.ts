@@ -7,7 +7,7 @@ import type { SearchComment } from './searchComment.ts'
 
 export interface SearchHit {
   issue: Issue
-  /** One matching comment for a local lexical hit found only in comments. */
+  /** One matching comment for a local hit found only in comments. */
   matched_comment?: SearchComment
   matched_in: string[]
   score: number

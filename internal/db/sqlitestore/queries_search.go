@@ -174,7 +174,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					return nil, err
 				}
 				hydrationArgs := append([]any{string(encoded), r.params.ProjectID}, filterArgs...)
-				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, NULL
+				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, NULL, NULL
  FROM issues i JOIN projects p ON p.id = i.project_id
  WHERE i.id IN (SELECT value FROM json_each(?)) AND i.project_id = ? `+rowFilter, hydrationArgs...)
 				if err != nil {
@@ -297,7 +297,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
  )
  SELECT `+issueColumns+`,
         candidates.score,
-        candidates.comment_id
+        candidates.comment_id,
+        (SELECT uid FROM comments WHERE id=candidates.comment_id)
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
@@ -319,8 +320,10 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			continue
 		}
 		var body string
-		err := searchQ.QueryRowContext(ctx, `SELECT uid, body FROM comments WHERE id=? AND issue_id=?`,
-			match.ID, hit.Issue.ID).Scan(&match.UID, &body)
+		checkArgs := append([]any{match.ID, match.UID, hit.Issue.ID, r.params.ProjectID}, filterArgs...)
+		err := searchQ.QueryRowContext(ctx, `SELECT c.body FROM comments c
+ JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id
+ WHERE c.id=? AND c.uid=? AND i.id=? AND i.project_id=? AND p.deleted_at IS NULL `+rowFilter, checkArgs...).Scan(&body)
 		if err == nil {
 			match.Excerpt, err = commentExcerpt(ctx, colPhrase, body)
 		}
@@ -373,15 +376,16 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 	var out []db.SearchCandidate
 	for rows.Next() {
 		var (
-			i         db.Issue
-			score     float64
-			commentID sql.NullInt64
+			i          db.Issue
+			score      float64
+			commentID  sql.NullInt64
+			commentUID sql.NullString
 		)
 		if err := rows.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status,
 			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision,
 			&i.RecurrenceID, &i.OccurrenceKey,
 			&i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView,
-			&score, &commentID); err != nil {
+			&score, &commentID, &commentUID); err != nil {
 			return nil, fmt.Errorf("scan search row: %w", err)
 		}
 		handle, _ := db.IssueTeammate(i.Metadata)
@@ -390,7 +394,7 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 		hit := db.SearchCandidate{Issue: i, Score: score}
 		if commentID.Valid {
 			hit.MatchedIn = []string{"comments"}
-			hit.MatchedComment = &db.SearchCommentMatch{ID: commentID.Int64}
+			hit.MatchedComment = &db.SearchCommentMatch{ID: commentID.Int64, UID: commentUID.String}
 		}
 		out = append(out, hit)
 	}

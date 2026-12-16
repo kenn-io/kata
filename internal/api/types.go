@@ -1546,7 +1546,7 @@ type SearchHit struct {
 	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
 	Score          float64        `json:"score"`
 	MatchedIn      []string       `json:"matched_in"`
-	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local lexical hit found only in comments."`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`
 }
 
 // SearchComment identifies one comment that contributed to a lexical hit.

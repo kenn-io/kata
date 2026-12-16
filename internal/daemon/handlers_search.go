@@ -204,7 +204,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
 			}
-			if m := c.MatchedComment; res.Mode == modeLexical && !c.Remote && c.Issue.ID != 0 &&
+			if m := c.MatchedComment; !c.Remote && c.Issue.ID != 0 &&
 				slices.Equal(c.MatchedIn, []string{"comments"}) && m != nil && m.UID != "" && m.Excerpt != "" {
 				if suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]; suffix != "" {
 					hit.MatchedComment = &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}

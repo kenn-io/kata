@@ -96,10 +96,10 @@ func ReadCommentGraphTx(
 	}
 	commentGraphSelect := `SELECT c.id,c.uid,c.issue_id,c.author,c.body,c.created_at,c.teammate,c.reply_to_uid,c.reply_kind,c.edited_at,` + attributionExpr + `,i.uid,i.short_id,i.project_id,p.uid,p.name` + commentGraphFrom
 	args := []any{query.ProjectID}
-	where := " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND i.deleted_at IS NULL"
+	where := " WHERE i.project_id=" + bind(1) + " AND i.deleted_at IS NULL"
 	if query.IncludeDeletedSourceIssueID > 0 {
 		args = append(args, query.IncludeDeletedSourceIssueID)
-		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
+		where = " WHERE i.project_id=" + bind(1) + " AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
 	if query.AllowedIssueIDs != nil {
 		predicate, _ := allowedIssueIDs(query.AllowedIssueIDs, func(value any) string {
@@ -108,7 +108,7 @@ func ReadCommentGraphTx(
 		})
 		where += " AND " + predicate
 	}
-	where += " AND " + projectPredicate(&args)
+	where += " AND " + commentGraphVisibleProject(ctx, &args, bind)
 	if query.Reference != nil {
 		ref := query.Reference
 		if ref.UID != "" {
@@ -295,10 +295,19 @@ func commentGraphSuffixScope(where string, args []any, issueID int64, closure bo
  SELECT lower(substr(uid,21)) FROM chain`
 	}
 	// CROSS JOIN keeps SQLite on the suffix index without planner statistics.
-	return where + ` AND i.id=c.issue_id AND p.id=i.project_id AND lower(substr(c.uid,21)) IN (
+	return where + ` AND ` + commentGraphJoins + ` AND lower(substr(c.uid,21)) IN (
  ` + own + `
  UNION SELECT lower(substr(reply_to_uid,21)) FROM comments WHERE issue_id=` + next() + ` AND reply_to_uid IS NOT NULL
  UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + next() + `)`, args
+}
+
+const commentGraphJoins = `i.id=c.issue_id AND p.id=i.project_id`
+
+func commentGraphVisibleProject(ctx context.Context, args *[]any, bind func(int) string) string {
+	return "p.deleted_at IS NULL AND " + AuthorizedProjectPredicate(ctx, "p.uid", func(value any) string {
+		*args = append(*args, value)
+		return bind(len(*args))
+	})
 }
 
 // SearchCommentPeers uses the same six-character suffix index and visibility
@@ -308,16 +317,13 @@ func SearchCommentPeers(ctx context.Context, q commentUIDQuerier, issue Issue, u
 	var where strings.Builder
 	where.WriteString(` FROM comments c CROSS JOIN issues i CROSS JOIN projects p
  WHERE lower(substr(c.uid,21))=lower(substr($1,21))
- AND i.id=c.issue_id AND p.id=i.project_id AND i.project_id=$2
- AND p.deleted_at IS NULL AND (i.id=$3 OR (i.deleted_at IS NULL`)
+ AND ` + commentGraphJoins + ` AND i.project_id=$2
+ AND (i.id=$3 OR (i.deleted_at IS NULL`)
 	// The search already admitted the source issue. Check other issues
 	// against the caller's scope, independent of search filters and paging.
 	appendScope(&where, &args)
 	where.WriteString(")) AND ")
-	where.WriteString(AuthorizedProjectPredicate(ctx, "p.uid", func(value any) string {
-		args = append(args, value)
-		return fmt.Sprintf("$%d", len(args))
-	}))
+	where.WriteString(commentGraphVisibleProject(ctx, &args, func(n int) string { return fmt.Sprintf("$%d", n) }))
 	return queryCommentUIDs(ctx, q, where.String(), args)
 }
 

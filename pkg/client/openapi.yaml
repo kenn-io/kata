@@ -8318,7 +8318,7 @@ components:
           $ref: "#/components/schemas/Issue"
         matched_comment:
           $ref: "#/components/schemas/SearchComment"
-          description: One matching comment for a local lexical hit found only in comments.
+          description: One matching comment for a local hit found only in comments.
         matched_in:
           items:
             type: string

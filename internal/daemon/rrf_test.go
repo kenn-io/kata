@@ -153,3 +153,12 @@ func TestMergeRRFKeepsSurvivingRowSource(t *testing.T) {
 	}
 	require.Equal(t, map[int64]bool{1: false, 2: true}, got, "the lexical leg's local row wins a shared UID")
 }
+
+func TestMergeRRFPreservesMatchingComment(t *testing.T) {
+	match := &db.SearchCommentMatch{UID: "comment", Excerpt: "zephyr"}
+	lex := cand(1, 1, "comments")
+	lex.MatchedComment = match
+	got, err := mergeRRF([]db.SearchCandidate{lex}, nil, 10)
+	require.NoError(t, err)
+	require.Same(t, match, got[0].MatchedComment)
+}
