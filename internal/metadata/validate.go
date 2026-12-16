@@ -62,7 +62,8 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 	case TypeString:
 		return validateString(raw)
 	case TypeChecklist:
-		return validateChecklist(raw)
+		_, err := ParseChecklist(raw)
+		return err
 	case TypeTimezoneIANA:
 		return validateTimezoneIANA(raw)
 	case TypeSchedule:
@@ -136,31 +137,33 @@ func validateString(raw jsontext.Value) error {
 	return nil
 }
 
-// checklistItem is one entry in a TypeChecklist array.
-type checklistItem struct {
-	ID   string  `json:"id"`
-	Text *string `json:"text"`
-	Done *bool   `json:"done"`
+// ChecklistItem is one entry in a TypeChecklist array.
+type ChecklistItem struct {
+	ID    string         `json:"id"`
+	Text  *string        `json:"text"`
+	Done  *bool          `json:"done"`
+	Extra jsontext.Value `json:",embed"`
 }
 
-func validateChecklist(raw jsontext.Value) error {
-	var items []checklistItem
+// ParseChecklist validates the reserved array and retains unrecognized item fields.
+func ParseChecklist(raw jsontext.Value) ([]ChecklistItem, error) {
+	var items []ChecklistItem
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return fmt.Errorf("%w: checklist must be an array of items: %v", ErrInvalidValue, err)
+		return nil, fmt.Errorf("%w: checklist must be an array of items: %v", ErrInvalidValue, err)
 	}
 	for i, it := range items {
 		if !reULID.MatchString(it.ID) {
-			return fmt.Errorf("%w: item[%d].id must be a 26-char ULID, got %q",
+			return nil, fmt.Errorf("%w: item[%d].id must be a 26-char ULID, got %q",
 				ErrInvalidValue, i, it.ID)
 		}
 		if it.Text == nil {
-			return fmt.Errorf("%w: item[%d].text required", ErrInvalidValue, i)
+			return nil, fmt.Errorf("%w: item[%d].text required", ErrInvalidValue, i)
 		}
 		if it.Done == nil {
-			return fmt.Errorf("%w: item[%d].done required", ErrInvalidValue, i)
+			return nil, fmt.Errorf("%w: item[%d].done required", ErrInvalidValue, i)
 		}
 	}
-	return nil
+	return items, nil
 }
 
 func validateTimezoneIANA(raw jsontext.Value) error {

@@ -37,7 +37,7 @@ It never fetches PR state or closes issues based on it. By convention,
 agents write only their own work.* keys on open issues. On closed issues,
 ignore work.* except work.pr_url and work.pr_state. A designated tool
 with forge access can still refresh work.pr_state after close.
-Planning dates use kata schedule and kata deadline.`,
+Planning dates use kata schedule and kata deadline. Edit checklist items with kata checklist.`,
 	}
 	cmd.AddCommand(newMetaSetCmd(), newMetaUnsetCmd(), newMetaGetCmd())
 	return cmd
@@ -366,8 +366,6 @@ func runMetaPatchGuarded(
 		}
 		options.Header = &generated.PatchIssueMetadataHeaders{IfMatch: &etag}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	options.Body.Actor = &actor
 	if guard != nil {
 		encoded, err := json.Marshal(guard)
 		if err != nil {
@@ -378,22 +376,31 @@ func runMetaPatchGuarded(
 			return err
 		}
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	bs, err := sendMetaPatch(ctx, client, baseURL, options)
 	if err != nil {
 		return err
 	}
+	return printMetaPatch(cmd, bs, verb, key, ref.ProjectName)
+}
+
+func sendMetaPatch(ctx context.Context, client *http.Client, baseURL string, options *generated.PatchIssueMetadataRequestOptions) ([]byte, error) {
+	actor, _ := resolveActor(ctx, flags.As, nil)
+	options.Body.Actor = &actor
+	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	if err != nil {
+		return nil, err
+	}
 	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, options)
 	if response == nil {
-		return callErr
+		return nil, callErr
 	}
 	if response.StatusCode >= 400 {
-		return metaAPIError(response.StatusCode, response.Body)
+		return nil, metaAPIError(response.StatusCode, response.Body)
 	}
 	if callErr != nil {
-		return callErr
+		return nil, callErr
 	}
-	bs := response.Body
-	return printMetaPatch(cmd, bs, verb, key, ref.ProjectName)
+	return response.Body, nil
 }
 
 func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (metaIssueWire, error) {

@@ -285,6 +285,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 func registerIssueMutationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
+	addContributionTool(server, handlers, "kata.checklist", "Edit checklist item", "Add, mark done or undone, rename, or remove one step inside an issue. Use item IDs from kata_show. Each add creates a new ID. On revision conflict, review the issue before retrying.", nonIdempotent(toolHints(false, true, false)), handlers.checklist)
 	addContributionTool(server, handlers, "kata.claim", "Claim issue", "Claim an issue for the bound actor. Without force the call fails when another owner already holds it; force replaces that owner. Pass ttl_seconds to expire the claim, and renew it before expiry by claiming again with ttl_seconds, without if_unowned.", mutating, handlers.claim)
 	addTool(server, "kata.comment", "Add comment", "Append a finding a later reader needs using a required idempotency key. Keep live status in work.attention_msg.", additive, handlers.comment)
 	addTool(server, "kata.create", "Create issue", "Create project work after searching for duplicates. A stable idempotency key is required.", additive, handlers.create)
@@ -545,6 +546,13 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 			field.Minimum = &minimum
 		}
 		setCondition(planningDateCondition("deadline", "clear_deadline"))
+	case "kata.checklist":
+		setStringBounds("ref", 1, 256)
+		setEnum("action", "add", "done", "undone", "rename", "remove")
+		setStringBounds("item_id", 26, 26)
+		setStringBounds("text", 1, 0)
+		property("revision").Minimum = new(0.0)
+		setCondition(checklistCondition())
 	case "kata.set_metadata":
 		setStringBounds("ref", 1, 256)
 		if field := property("revision"); field != nil {

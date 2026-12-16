@@ -1,0 +1,71 @@
+package mcpserver
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	kataclient "go.kenn.io/kata/pkg/client"
+)
+
+func TestChecklistRoundTrip(t *testing.T) {
+	session, _ := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Review export", "idempotency_key": "checklist"})
+	ref := created["issue"].(map[string]any)["ref"]
+	add := map[string]any{"ref": ref, "action": "add", "text": "Read report"}
+	first := callAdministrationTool(t, session, "kata_checklist", add)
+	id := first["item_id"]
+	require.NotEmpty(t, id)
+	second := callAdministrationTool(t, session, "kata_checklist", add)
+	require.NotEqual(t, id, second["item_id"])
+	callToolError(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "remove", "item_id": id, "revision": first["issue"].(map[string]any)["revision"]})
+	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "done", "item_id": id})
+	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "rename", "item_id": id, "text": "Review logs"})
+	items := func() []any {
+		shown := callAdministrationTool(t, session, "kata_show", map[string]any{"ref": ref})
+		return shown["issue"].(map[string]any)["metadata"].(map[string]any)["checklist"].([]any)
+	}
+	require.Equal(t, []any{
+		map[string]any{"id": id, "text": "Review logs", "done": true},
+		map[string]any{"id": second["item_id"], "text": "Read report", "done": false},
+	}, items())
+	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "undone", "item_id": id})
+	require.Equal(t, false, items()[0].(map[string]any)["done"])
+	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "remove", "item_id": id})
+	callToolError(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "done", "item_id": id})
+	require.Len(t, items(), 1)
+}
+
+func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
+	var writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/projects/42/issues/abc1/metadata", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"issue":{"short_id":"abc1","revision":7,"metadata":{"other":"keep","checklist":[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","text":"Read","done":false,"extra":{"n":9007199254740993}}]}}}`))
+			return
+		}
+		writes.Add(1)
+		assert.Equal(t, `"rev-7"`, r.Header.Get("If-Match"))
+		var body struct{ Patch map[string]json.RawMessage }
+		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
+			assert.Len(t, body.Patch, 1)
+			assert.Contains(t, string(body.Patch["checklist"]), "9007199254740993")
+			assert.JSONEq(t, `[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","text":"Read","done":true,"extra":{"n":9007199254740993}}]`, string(body.Patch["checklist"]))
+		}
+		http.Error(w, `{"error":"revision conflict"}`, http.StatusPreconditionFailed)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithClient(t, client)
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Equal(t, int32(1), writes.Load())
+}

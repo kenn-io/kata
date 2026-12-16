@@ -10,7 +10,7 @@ import (
 // coding agent sees. Coordination detail lives in the quickstart fragments.
 const Contract = `Use kata for changes, not questions, explanations, or no-change reviews.
 
-Before a change, search for an issue:
+Search first:
 
     kata search "<one or two distinctive words>" --agent
 
@@ -23,14 +23,18 @@ Use --priority, not p0-p4 or priority: labels.
 Reuse look-alikes unless the work differs (--force-new).
 Link related work with --related <ref> or its parent with --parent <ref>.
 
+` + checklistRules + `
 ` + ClaimRules + `When asked only to record something, create the issue and stop.
 
 ` + CommentRules + `
 ` + CloseRules + `
 Run kata delete or kata purge only when the user asks for that exact action.
 
-For subagents, inboxes, attention signals, scheduling, and relationship rules,
-run kata quickstart.
+Run kata quickstart for scheduling, links and coordination.
+`
+
+const checklistRules = `Use a checklist for small steps inside one issue. Make a child issue for
+work that needs its own owner, claim or close evidence.
 `
 
 // CloseRules describes the evidence needed to close verified work.
@@ -216,6 +220,11 @@ const fragSearchCreateUpdate = `3. Search before creating:
 	EOF
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
+
+` + checklistRules + `
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
 
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use

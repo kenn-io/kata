@@ -50,6 +50,7 @@ var kataCommandGroups = map[string]string{
 	"unassign":            "change",
 	"label":               "change",
 	"meta":                "change",
+	"checklist":           "change",
 	"docbank":             "change",
 	"schedule":            "change",
 	"deadline":            "change",

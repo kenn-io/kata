@@ -409,7 +409,7 @@ require startup flags and fall outside these default catalogs.
 | Loader | Detailed tools |
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_brief`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
-| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
+| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_checklist`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
 | `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close` (also in the first list), `kata_file_evidence`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
@@ -812,6 +812,24 @@ If the deadline arrives without a match and an issue initially had a permanent
 lookup error, it returns that error.
 Before the deadline, a status wait returns a lookup error even if another issue
 matched.
+
+## Issue checklists
+
+Load `kata_load_issue_mutation` and call `kata_checklist` with an issue
+`ref` and an `action`. Use a child issue for work that needs its own owner,
+claim, or close evidence.
+
+| Action | Additional arguments |
+| --- | --- |
+| `add` | `text` |
+| `done`, `undone`, `remove` | `item_id` |
+| `rename` | `item_id` and `text` |
+
+The result includes `item_id`. Each `add` generates a fresh ID. If the
+response is lost, inspect `issue.metadata.checklist` in `kata_show` before
+adding again. Every action guards the write with the revision it read.
+Supply `revision` to also require an earlier observation to still be current.
+On conflict, review the latest issue before retrying.
 
 ## Scheduling and someday
 

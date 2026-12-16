@@ -7,7 +7,9 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -327,11 +330,26 @@ func printShowHuman(
 			}
 		}
 	}
-	if len(b.Issue.Metadata) > 0 {
+	items, md := splitShowMetadata(b.Issue.Metadata)
+	if len(items) > 0 {
+		if _, err := fmt.Fprintln(out, "\n--- checklist ---"); err != nil {
+			return err
+		}
+		for _, item := range items {
+			mark := " "
+			if *item.Done {
+				mark = "x"
+			}
+			if _, err := fmt.Fprintf(out, "[%s] %s %s\n", mark, item.ID, textsafe.Line(*item.Text)); err != nil {
+				return err
+			}
+		}
+	}
+	if len(md) > 0 {
 		if _, err := fmt.Fprintln(out, "\n--- metadata ---"); err != nil {
 			return err
 		}
-		for _, kv := range sortedMetadata(b.Issue.Metadata) {
+		for _, kv := range sortedMetadata(md) {
 			if _, err := fmt.Fprintf(out, "%s = %s\n",
 				textsafe.Line(kv.key), textsafe.Line(kv.value)); err != nil {
 				return err
@@ -356,6 +374,21 @@ func writeRenderedPrefixedLines(w io.Writer, prefix string, lines []string) erro
 		}
 	}
 	return nil
+}
+
+// splitShowMetadata keeps malformed checklists visible as raw metadata.
+func splitShowMetadata(md map[string]jsontext.Value) ([]metadata.ChecklistItem, map[string]jsontext.Value) {
+	raw, ok := md["checklist"]
+	if !ok {
+		return nil, md
+	}
+	items, err := metadata.ParseChecklist(raw)
+	if err != nil {
+		return nil, md
+	}
+	rest := maps.Clone(md)
+	delete(rest, "checklist")
+	return items, rest
 }
 
 // metadataKV is one rendered metadata entry: the flat key and its value as
@@ -649,11 +682,26 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 			return err
 		}
 	}
-	if len(b.Issue.Metadata) > 0 {
+	items, md := splitShowMetadata(b.Issue.Metadata)
+	if len(items) > 0 {
+		if _, err := fmt.Fprintln(w, "Checklist:"); err != nil {
+			return err
+		}
+		for _, item := range items {
+			if err := writeAgentKVRow(w,
+				agentRowField("id", item.ID),
+				agentRowField("done", strconv.FormatBool(*item.Done)),
+				agentRowField("text", *item.Text),
+			); err != nil {
+				return err
+			}
+		}
+	}
+	if len(md) > 0 {
 		if _, err := fmt.Fprintln(w, "Metadata:"); err != nil {
 			return err
 		}
-		for _, kv := range sortedMetadata(b.Issue.Metadata) {
+		for _, kv := range sortedMetadata(md) {
 			if err := writeAgentKVRow(w,
 				agentRowField("key", kv.key),
 				agentRowField("value", kv.value),
