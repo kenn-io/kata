@@ -844,6 +844,12 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: checkClaimNextConcurrent},
+	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: checkClaimNextSelection},
+	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: checkClaimNextLeases},
+	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
+	{name: "claim next ready receipts", methods: []string{"ClaimNextReady", "LookupIssueMutationIdempotency"}, runWithBackend: checkClaimNextReceipts},
+	{name: "claim next ready authority", methods: []string{"ClaimNextReady"}, run: checkClaimNextAuthority},
 	{
 		name:    "concurrent owner claim",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject"},

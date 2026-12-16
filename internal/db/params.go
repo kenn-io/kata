@@ -276,7 +276,20 @@ type ClaimOwnerParams struct {
 	HandoffActor string
 }
 
-// ClaimResult contains the result of a ClaimOwner operation. Event is the
+// ClaimNextReadyParams selects unowned work in priority order at Now.
+// The caller holds the idempotency lock and checks for a receipt before
+// selection. Only the operation-specific digest may enter the event log.
+type ClaimNextReadyParams struct {
+	Actor                  string
+	Principal              ClaimPrincipal
+	TTL                    time.Duration
+	Now                    time.Time
+	Filter                 ReadyIssuesFilter
+	IdempotencyKeyDigest   string
+	IdempotencyFingerprint string
+}
+
+// ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
 	Issue         Issue

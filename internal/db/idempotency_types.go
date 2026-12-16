@@ -1,6 +1,18 @@
 package db
 
-import "fmt"
+import (
+	"crypto/sha256"
+	"fmt"
+)
+
+// ClaimNextReadyKeyDigest scopes a retry key to this operation and keeps
+// the original key out of replicated assignment payloads.
+func ClaimNextReadyKeyDigest(key string) string {
+	if key == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00"+key)))
+}
 
 // IdempotentMutationTypeLiteral returns the SQL string literal for an issue
 // event type that carries idempotency receipts. Receipt lookups write the type
@@ -12,6 +24,8 @@ func IdempotentMutationTypeLiteral(eventType string) (string, error) {
 	switch eventType {
 	case "issue.created":
 		return "'issue.created'", nil
+	case "issue.assigned":
+		return "'issue.assigned'", nil
 	case "issue.closed":
 		return "'issue.closed'", nil
 	case "issue.commented":
@@ -19,4 +33,20 @@ func IdempotentMutationTypeLiteral(eventType string) (string, error) {
 	default:
 		return "", fmt.Errorf("idempotency lookup: unsupported event type %q", eventType)
 	}
+}
+
+// IdempotentMutationPredicate restricts receipt lookups on events AS e.
+// A replicated assignment must never reserve a local selection key, even
+// if its issue has since been materialized. Filter before choosing the
+// newest event so an import cannot shadow an earlier local assignment.
+func IdempotentMutationPredicate(eventType string) (string, error) {
+	literal, err := IdempotentMutationTypeLiteral(eventType)
+	if err != nil {
+		return "", err
+	}
+	predicate := "e.type = " + literal
+	if eventType == "issue.assigned" {
+		predicate += ` AND e.issue_id IS NOT NULL AND e.origin_instance_uid = (SELECT value FROM meta WHERE key = 'instance_uid')`
+	}
+	return predicate, nil
 }

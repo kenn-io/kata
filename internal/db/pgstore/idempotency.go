@@ -43,20 +43,16 @@ func (s *Store) LookupIssueMutationIdempotencyByIssue(
 
 // issueMutationIdempotencyQuery selects the newest keyed receipt of one event
 // type within a scope. scopeColumn is supplied only by the two fixed internal
-// wrappers above. The event type is written into the statement rather than
-// bound, so a generic prepared plan can still prove the partial-index
-// predicate. The project-scoped form reads idx_events_idempotency for
-// issue.created and idx_events_close_idempotency for issue.closed, so a new key
-// does not read the project's whole history. The close index holds the key's
-// first 256 characters, which bounds its entries whatever the key length
-// without depending on a digest function a FIPS build may disable; the full
-// equality keeps the match exact.
+// wrappers above. A literal event type lets the planner use the partial
+// indexes for keyed creates, closes and assignments. The latter two index
+// only the first 256 characters to bound entry size. Full equality still
+// distinguishes keys with the same prefix.
 func issueMutationIdempotencyQuery(scopeColumn, eventType string) (string, error) {
-	typeLiteral, err := db.IdempotentMutationTypeLiteral(eventType)
+	predicate, err := db.IdempotentMutationPredicate(eventType)
 	if err != nil {
 		return "", err
 	}
-	return eventSelect + ` WHERE e.type = ` + typeLiteral + `
+	return eventSelect + ` WHERE ` + predicate + `
 	      AND ` + scopeColumn + ` = $1
 	      AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
 	      AND e.payload::jsonb ->> 'idempotency_key' = $2

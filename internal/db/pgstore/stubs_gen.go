@@ -22,6 +22,8 @@
 package pgstore
 
 import (
+	"context"
+
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -29,3 +31,7 @@ import (
 // here so a missing or mistyped method is caught at build time; the inventory
 // test separately requires every method to have shared conformance coverage.
 var _ db.Storage = (*Store)(nil)
+
+func (s *Store) ClaimNextReady(_ context.Context, _ int64, _ db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	return db.ClaimResult{}, ErrNotImplemented
+}

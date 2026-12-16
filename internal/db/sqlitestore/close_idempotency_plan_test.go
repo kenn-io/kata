@@ -23,8 +23,9 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 	require.NoError(t, err)
 	since := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	for eventType, index := range map[string]string{
-		"issue.created": "idx_events_idempotency",
-		"issue.closed":  "idx_events_close_idempotency",
+		"issue.created":  "idx_events_idempotency",
+		"issue.closed":   "idx_events_close_idempotency",
+		"issue.assigned": "idx_events_assignment_idempotency",
 	} {
 		query, err := sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
 		require.NoError(t, err)

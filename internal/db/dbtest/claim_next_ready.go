@@ -1,0 +1,319 @@
+package dbtest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+)
+
+func nextClaim(store db.Storage, actor string) db.ClaimNextReadyParams {
+	return db.ClaimNextReadyParams{
+		Actor: actor, Now: time.Date(2035, 1, 2, 12, 0, 0, 0, time.UTC),
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: actor, ClientKind: "agent"},
+	}
+}
+
+func checkClaimNextConcurrent(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "concurrent-queue")
+	require.NoError(t, err)
+	var want []int64
+	for i := range 4 {
+		issue, err := createFixtureIssue(ctx, store, project.ID, fmt.Sprintf("work %d", i), "author", nil)
+		require.NoError(t, err)
+		want = append(want, issue.ID)
+	}
+	type attempt struct {
+		result db.ClaimResult
+		err    error
+	}
+	var attempts [7]attempt
+	var workers sync.WaitGroup
+	start := make(chan struct{})
+	for i := range attempts {
+		workers.Go(func() {
+			p := nextClaim(store, fmt.Sprintf("worker-%d", i))
+			<-start
+			attempts[i].result, attempts[i].err = store.ClaimNextReady(ctx, project.ID, p)
+		})
+	}
+	close(start)
+	workers.Wait()
+	var got []int64
+	for i, a := range attempts {
+		require.NoError(t, a.err)
+		if !a.result.Changed {
+			require.Zero(t, a.result)
+			continue
+		}
+		require.NotNil(t, a.result.Issue.Owner)
+		require.Equal(t, fmt.Sprintf("worker-%d", i), *a.result.Issue.Owner)
+		require.Len(t, a.result.Events, 1)
+		require.NotContains(t, a.result.Event.Payload, "idempotency_key")
+		got = append(got, a.result.Issue.ID)
+	}
+	require.ElementsMatch(t, want, got)
+	return nil
+}
+
+func checkClaimNextSelection(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "selection")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.Filter = db.ReadyIssuesFilter{Owner: "worker", Labels: []string{"Queue", "urgent"}, ExcludeLabels: []string{"paused"}, At: p.Now.AddDate(1, 0, 0)}
+	add := func(title string, priority int64, labels ...string) db.Issue {
+		t.Helper()
+		if labels == nil {
+			labels = []string{"queue", "urgent"}
+		}
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "author", Priority: &priority, Labels: labels})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second := add("first", 1), add("second", 3)
+	blocked := add("blocked", 0)
+	_, err = store.CreateLink(ctx, db.CreateLinkParams{FromIssueID: first.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "author"})
+	require.NoError(t, err)
+	for key, value := range map[string]string{"scheduled_on": `"2035-01-03"`, "someday": "true"} {
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: add(key, 0).ID, Actor: "author", Patch: map[string]jsontext.Value{key: jsontext.Value(value)}})
+		require.NoError(t, err)
+	}
+	for _, owner := range []string{"worker", "other"} {
+		_, _, _, err = store.UpdateOwner(ctx, add("owned by "+owner, 0).ID, &owner, "worker")
+		require.NoError(t, err)
+	}
+	add("excluded", 0, "queue", "urgent", "paused")
+	add("missing", 0, "queue")
+	outside := add("outside", 0)
+	p.Filter.AllowedIssueIDs = []int64{first.ID, second.ID}
+	p.Filter.IssueScope = &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: outside.UID}
+	empty, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.Zero(t, empty)
+	p.Filter.IssueScope = nil
+	p.Filter.AllowedIssueIDs = nil
+	_, err = store.AddLabel(ctx, outside.ID, "paused", "author")
+	require.NoError(t, err)
+	for _, id := range []int64{first.ID, second.ID, 0} {
+		result, err := store.ClaimNextReady(ctx, project.ID, p)
+		require.NoError(t, err)
+		require.Equal(t, id, result.Issue.ID)
+	}
+	return nil
+}
+
+func checkClaimNextLeases(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "hub-project", "leased", "author", nil)
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, f.Project.ID, "author")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.Principal.AuthenticatedHost = true
+	priority := int64(0)
+	_, _, _, err = store.UpdatePriority(ctx, f.Issue.ID, &priority, "author")
+	require.NoError(t, err)
+	previous, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: f.Issue.ID, Actor: "previous", TTL: time.Hour, Now: p.Now.Add(-time.Hour)})
+	require.NoError(t, err)
+	lease, err := store.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: f.Project.ID, IssueRef: f.Issue.UID, Principal: p.Principal, ClaimKind: "timed", TTL: time.Hour, Now: p.Now})
+	require.NoError(t, err)
+	require.True(t, lease.Granted)
+	other := p
+	other.Principal.ClientKind = "other-host"
+	before, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	empty, err := store.ClaimNextReady(ctx, f.Project.ID, other)
+	require.NoError(t, err)
+	require.Zero(t, empty)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	// Allow a different holder to take the next due row, without even
+	// expiring the assignment on the skipped one.
+	next, err := createFixtureIssue(ctx, store, f.Project.ID, "next", "author", nil)
+	require.NoError(t, err)
+	other.Principal = p.Principal
+	other.Principal.HolderInstanceUID = mustUID(t)
+	result, err := store.ClaimNextReady(ctx, f.Project.ID, other)
+	require.NoError(t, err)
+	require.Equal(t, next.ID, result.Issue.ID)
+	unchanged, err := store.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, previous.Issue, unchanged)
+	// The exact holder is eligible immediately.
+	result, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, f.Issue.ID, result.Issue.ID)
+	timed, err := createFixtureIssue(ctx, store, f.Project.ID, "timed", "author", nil)
+	require.NoError(t, err)
+	lease, err = store.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: f.Project.ID, IssueRef: timed.UID, Principal: p.Principal, ClaimKind: "timed", TTL: time.Hour, Now: p.Now})
+	require.NoError(t, err)
+	require.True(t, lease.Granted)
+	other.Now = p.Now.Add(time.Hour)
+	result, err = store.ClaimNextReady(ctx, f.Project.ID, other)
+	require.NoError(t, err)
+	require.Equal(t, timed.ID, result.Issue.ID)
+	return nil
+}
+
+func checkClaimNextRollback(t *testing.T, store db.Storage, b Backend) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "rollback", "expired", "author", nil)
+	require.NoError(t, err)
+	_, err = createFixtureIssue(ctx, store, f.Project.ID, "fallback", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	priority := int64(0)
+	_, _, _, err = store.UpdatePriority(ctx, f.Issue.ID, &priority, "author")
+	require.NoError(t, err)
+	previous, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: f.Issue.ID, Actor: "previous", TTL: time.Hour, Now: p.Now.Add(-time.Hour)})
+	require.NoError(t, err)
+	before, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	// Install inside the transaction so rollback also removes the fault.
+	fenced := db.WithTransactionFence(ctx, func(ctx context.Context, tx db.Transaction) error {
+		stmt := `CREATE TRIGGER reject_assignment BEFORE INSERT ON events WHEN NEW.type='issue.assigned' BEGIN SELECT RAISE(FAIL,'reject assignment'); END`
+		if b.Name == "postgres" {
+			if _, err := tx.ExecContext(ctx, `CREATE FUNCTION reject_assignment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reject assignment'; END $$`); err != nil {
+				return err
+			}
+			stmt = `CREATE TRIGGER reject_assignment BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.type='issue.assigned') EXECUTE FUNCTION reject_assignment()`
+		}
+		_, err := tx.ExecContext(ctx, stmt)
+		return err
+	})
+	result, err := store.ClaimNextReady(fenced, f.Project.ID, p)
+	if b.Name == "postgres" {
+		require.ErrorContains(t, err, "SQLSTATE P0001")
+	} else {
+		require.ErrorContains(t, err, "reject assignment")
+	}
+	require.Empty(t, result.Events)
+	current, err := store.IssueByID(ctx, f.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, previous.Issue, current)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	result, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, f.Issue.ID, result.Issue.ID)
+	require.Len(t, result.Events, 2)
+	return nil
+}
+
+func checkClaimNextReceipts(t *testing.T, store db.Storage, b Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "receipts")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL = time.Hour
+	p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest("retry-key")
+	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00retry-key"))), p.IdempotencyKeyDigest)
+	p.IdempotencyFingerprint = "fingerprint"
+	since := time.Now().Add(-7 * 24 * time.Hour)
+	lookup := func(key string, cutoff time.Time) *db.IdempotencyMatch {
+		t.Helper()
+		match, err := store.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", key, cutoff)
+		require.NoError(t, err)
+		return match
+	}
+	empty, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.Zero(t, empty)
+	require.Nil(t, lookup(p.IdempotencyKeyDigest, since))
+	issue, err := createFixtureIssue(ctx, store, project.ID, "expired", "author", nil)
+	require.NoError(t, err)
+	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "previous", TTL: time.Hour, Now: p.Now.Add(-time.Hour)})
+	require.NoError(t, err)
+	result, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.True(t, result.Changed)
+	require.NotNil(t, result.PreviousOwner)
+	require.NotNil(t, result.Issue.AssignmentExpiresOn)
+	require.Equal(t, "previous", *result.PreviousOwner)
+	require.Equal(t, p.Now.Add(p.TTL), *result.Issue.AssignmentExpiresOn)
+	require.Len(t, result.Events, 2)
+	require.Equal(t, "issue.assignment_expired", result.Events[0].Type)
+	require.NotContains(t, result.Events[0].Payload, "idempotency_key")
+	require.Same(t, &result.Events[1], result.Event)
+	require.Equal(t, "issue.assigned", result.Event.Type)
+	require.NotContains(t, result.Event.Payload, "retry-key")
+	require.Nil(t, lookup("retry-key", since))
+	require.Nil(t, lookup(p.IdempotencyKeyDigest, result.Event.CreatedAt.Add(time.Second)))
+	// A newer, imported event with the same key cannot shadow the local one.
+	remote := newRemoteEvent(t, project, &issue.UID, "issue.assigned", "worker", mustUID(t), result.Event.HLCPhysicalMS+1, jsontext.Value(result.Event.Payload))
+	remote.CreatedAt = result.Event.CreatedAt
+	remote.ContentHash = remoteEventHash(t, remote)
+	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remote)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	// Materialized replicas can have a local row ID too. Origin must still
+	// exclude this receipt, independently of the detached row case below.
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET issue_id=$1 WHERE uid=$2`, issue.ID, remote.EventUID)
+	require.NoError(t, err)
+	other := "other"
+	_, _, _, err = store.UpdateOwner(ctx, issue.ID, &other, "author")
+	require.NoError(t, err)
+	match := lookup(p.IdempotencyKeyDigest, since)
+	require.NotNil(t, match)
+	require.Equal(t, issue.UID, match.IssueUID)
+	require.Equal(t, result.Event.UID, match.Event.UID)
+	require.Equal(t, p.IdempotencyFingerprint, match.Fingerprint)
+	require.NoError(t, b.DetachEventIssueID(ctx, store, result.Event.ID))
+	require.Nil(t, lookup(p.IdempotencyKeyDigest, since))
+	return nil
+}
+
+func checkClaimNextAuthority(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "spoke-project", "work", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	revoked := errors.New("project access revoked")
+	denied := db.WithProjectAccessTransactionCheck(ctx, func(_ context.Context, _ db.Transaction, uid string) error {
+		require.Equal(t, f.Project.UID, uid)
+		return revoked
+	})
+	_, err = store.ClaimNextReady(denied, f.Project.ID, p)
+	require.ErrorIs(t, err, revoked)
+	archived, err := store.CreateProject(ctx, "archived")
+	require.NoError(t, err)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "author"})
+	require.NoError(t, err)
+	_, err = store.ClaimNextReady(ctx, archived.ID, p)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	binding := db.FederationBinding{ProjectID: f.Project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: f.Project.UID, Enabled: true}
+	for _, push := range []bool{false, true} {
+		binding.PushEnabled = push
+		if push {
+			binding.Actor = "worker"
+		}
+		_, err = store.UpsertFederationBinding(ctx, binding)
+		require.NoError(t, err)
+		_, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+		if push {
+			require.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+		} else {
+			require.ErrorIs(t, err, db.ErrFederatedReadOnly)
+			require.NotErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+		}
+	}
+	binding.Enabled = false
+	_, err = store.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	result, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, f.Issue.ID, result.Issue.ID)
+	return nil
+}
