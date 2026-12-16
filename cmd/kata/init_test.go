@@ -166,6 +166,14 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		if f.onRequest != nil {
 			f.onRequest()
 		}
+		if f.apiVersion == "0.132.0" {
+			for _, field := range []string{"explicit_name", "name_candidates"} {
+				if _, ok := body[field]; ok {
+					http.Error(w, `{"error":{"code":"validation","message":"unexpected property"}}`, http.StatusBadRequest)
+					return
+				}
+			}
+		}
 		name, _ := body["name"].(string)
 		if alias, ok := body["alias"].(map[string]any); name == "" && ok && alias["kind"] == "git" {
 			identity, _ := alias["identity"].(string)
