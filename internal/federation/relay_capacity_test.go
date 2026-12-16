@@ -96,6 +96,7 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				}
 				if scenario == "interrupt" {
 					require.ErrorContains(t, err, "interrupted before activation")
+					require.ErrorContains(t, err, "root hub lost 1 acknowledged relay edit; resending")
 					grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, project.ID, "pull")
 					require.NoError(t, err)
 					require.Less(t, grant.RelayResetEpoch, checkpoint.Translation.Authority.Epoch)

@@ -116,7 +116,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		next := handshake.ResetEpoch + 1
 		rewound, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
 		if err != nil {
-			return err
+			return errors.Join(err, relayLostAcknowledgements(rewound))
 		}
 		if next < c.ResetEpoch {
 			turn.remaining = true
