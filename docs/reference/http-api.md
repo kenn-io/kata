@@ -885,9 +885,17 @@ successful claim, the same project, key, effective actor and holder, TTL and
 normalized label sets return the issue with `changed: false` and no new events
 only if it remains open in the requested project, accessible to the caller
 and assigned to the original actor with no expiry or a future expiry.
-Otherwise replay returns `409 idempotency_unavailable`. Replay never renews
-the assignment or selects another issue. A different request under the same
-key for a live claim returns `409 idempotency_mismatch`.
+Otherwise replay returns `409 idempotency_unavailable`.
+
+The replay check is conservative. After the claim, any new ownership record
+for the issue (except a renewal) or any author rewrite in the project makes
+the key unavailable, even if the same actor still owns the issue. This
+includes older federated events that the daemon records after the claim.
+The check leaves the claim untouched. Use `kata show <ref>` to check the
+current assignment.
+
+Replay never renews the assignment or selects another issue. A different
+request under the same key for a live claim returns `409 idempotency_mismatch`.
 A hard purge removes the receipt. After purge or seven days, the key can
 claim a different issue.
 
