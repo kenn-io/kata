@@ -262,7 +262,7 @@ func blockingCycleScope(cmd *cobra.Command, project *projectMutation) map[string
 	switch {
 	case cmd.Flags().Changed("workspace"):
 		scope["workspace"] = project.start
-	case target.Name != "" && target.Source != client.DaemonSourceNamedCatalog:
+	case target.Name != "":
 		scope["daemon"] = target.Name
 	case target.Source == client.DaemonSourceLocalConfig || target.Source == client.DaemonSourceLocalRuntime:
 		scope["workspace"] = project.start
