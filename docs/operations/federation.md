@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-08
+last_edited: 2026-12-16
 ---
 
 # Federation
@@ -967,7 +967,8 @@ of up to 32 retained artifact identities:
   recipe (`recipe_mismatch`), or an artifact this daemon skipped because it
   failed validation (`invalid_artifact`).
 - `stored_unindexed` means the complete artifact stays portable, but this
-  daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
+  daemon cannot index it. On PostgreSQL this includes recipes above 16,000
+  dimensions.
 - `limited` means the window is full and may omit older artifacts. The headline
   uses it when every checked issue has a healthy copy. Issues outside the window
   may still have problems.

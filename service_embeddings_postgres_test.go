@@ -27,6 +27,7 @@ func TestServicePostgresEmbeddingSearch(t *testing.T) {
 	var deniedQueryCalls atomic.Int32
 	var allowDenied atomic.Bool
 	var deniedUID atomic.Value
+	const dims = 4096
 	endpoint := testenv.NewEmbeddingServer(t, func(input string) []float32 {
 		if strings.Contains(input, "private indexing example") {
 			deniedTextCalls.Add(1)
@@ -34,15 +35,18 @@ func TestServicePostgresEmbeddingSearch(t *testing.T) {
 		if input == "private semantic query" {
 			deniedQueryCalls.Add(1)
 		}
+		// Only the last component distinguishes the documents and queries.
+		v := make([]float32, dims)
+		v[0] = 1
 		switch {
 		case input == "database contention" || strings.Contains(input, "serialize concurrent writers"):
-			return []float32{1, 0}
+			v[dims-1] = 1
 		case strings.Contains(input, "deadlock"):
-			return []float32{0, 1}
+			v[dims-1] = -1
 		}
-		return []float32{1, 1}
+		return v
 	}, func() { providerCalls.Add(1) })
-	cfg := kata.Config{DSN: dsn, Auth: kata.AuthConfig{TrustCallerAuthentication: true}, Embeddings: kata.EmbeddingsConfig{BaseURL: endpoint.URL, Model: "test-model", Dims: 2, TrustPrivateNetwork: true}, EmbeddingProjectAllowed: func(_ context.Context, uid string) (bool, error) {
+	cfg := kata.Config{DSN: dsn, Auth: kata.AuthConfig{TrustCallerAuthentication: true}, Embeddings: kata.EmbeddingsConfig{BaseURL: endpoint.URL, Model: "test-model", Dims: dims, TrustPrivateNetwork: true}, EmbeddingProjectAllowed: func(_ context.Context, uid string) (bool, error) {
 		return uid != deniedUID.Load() || allowDenied.Load(), nil
 	}}
 	service, err := kata.New(ctx, cfg)
@@ -114,7 +118,10 @@ func TestServicePostgresEmbeddingSearch(t *testing.T) {
 		return json.NewDecoder(resp.Body).Decode(&health) == nil && health.Embeddings != nil && health.Embeddings.LastSuccessAt != nil
 	}, 15*time.Second, 100*time.Millisecond)
 	require.Equal(t, beforeRestart, providerCalls.Load())
-	require.True(t, topResult("database contention", "semantic", "serialize concurrent writers")())
+	status, titles, body := searchTitles(ctx, server, projectID, "database contention", "semantic")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, []string{"serialize concurrent writers", "refresh dashboard"}, titles)
+	require.True(t, topResult("deadlock", "semantic", "fix deadlock")())
 }
 
 // searchTitles reports status 0 on transport errors so it can poll inside
