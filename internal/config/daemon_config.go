@@ -1100,8 +1100,8 @@ func validateAuthProxy(p ProxyConfig) error {
 // is documented; multiple credential sources are allowed.
 // The numeric knobs are sizes/durations, so negatives are invalid.
 func ValidateEmbeddings(e EmbeddingsConfig) error {
-	if e.API != "" && e.API != embedconfig.APIOpenAI && e.API != embedconfig.APIVertex && e.API != embedconfig.APIKit {
-		return errors.New("search.embeddings: api must be openai, vertex, or kit")
+	if e.API != "" && e.API != embedconfig.APIOpenAI && e.API != embedconfig.APIVertex {
+		return errors.New("search.embeddings: api must be openai or vertex")
 	}
 	if e.API == embedconfig.APIVertex && (e.Local || e.APIKey != "" || e.APIKeyFile != "" || e.APIKeyEnv != "") {
 		return errors.New("search.embeddings: vertex cannot use local or an API key")

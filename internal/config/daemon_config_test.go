@@ -1686,8 +1686,3 @@ request_dimensions = true
 	assert.Equal(t, " query end ", ec.QuerySuffix)
 	assert.True(t, ec.RequestDimensions)
 }
-
-func TestValidateEmbeddingsKit(t *testing.T) {
-	require.NoError(t, config.ValidateEmbeddings(config.EmbeddingsConfig{API: "kit", BaseURL: "http://127.0.0.1:12345", Model: "example", Dims: 384}))
-	require.Error(t, config.ValidateEmbeddings(config.EmbeddingsConfig{API: "unknown"}))
-}

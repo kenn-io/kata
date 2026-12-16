@@ -116,6 +116,9 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			return err
 		}
 
+		if named != nil {
+			model = named.Model
+		}
 		switch currentOutputMode() {
 		case outputJSON:
 			return emitJSON(cmd.OutOrStdout(), struct {
@@ -125,13 +128,13 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			}{index, "kata health --json", model})
 		case outputAgent:
 			if named != nil {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, agentValue("kata health --json"), agentValue(model))
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, agentValue("kata health --json"), agentValue(named.Model))
 			} else {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
 			}
 		case outputHuman:
 			if named != nil {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", model, index)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", named.Model, index)
 			} else {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
 			}
@@ -211,7 +214,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		return "", err
 	}
 	if run.server != nil {
-		return switchNamedEmbeddings(ctx, run, path, data, exists, saved.Embeddings)
+		return switchNamedEmbeddings(ctx, run, path, data, exists)
 	}
 	if saved.Embeddings.Off {
 		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
@@ -242,15 +245,8 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	path, original, originalExists := prepared.path, prepared.original, prepared.originalExists
 	proposed, next, index := prepared.proposed, prepared.next, prepared.index
-	if index != "new" {
-		if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
-			return "", err
-		}
-		if index == "rebuilt" {
-			if err := run.notice("Daemons sharing embeddings need the same model and settings before reusing them."); err != nil {
-				return "", err
-			}
-		}
+	if err := noticeEmbeddingsIndex(run, index); err != nil {
+		return "", err
 	}
 	confirmed := false
 	confirm := func(ctx context.Context, size int64) (bool, error) {
@@ -283,10 +279,22 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	return index, nil
 }
 
-func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool, saved config.EmbeddingsConfig) (string, error) {
-	for _, name := range []string{"API", "BASE_URL", "MODEL", "DIMS", "API_KEY_FILE", "DOCUMENT_PREFIX", "DOCUMENT_SUFFIX", "QUERY_PREFIX", "QUERY_SUFFIX", "REQUEST_DIMENSIONS"} {
-		key := "KATA_SEARCH_EMBEDDINGS_" + name
-		if strings.TrimSpace(os.Getenv(key)) != "" {
+func noticeEmbeddingsIndex(run localEmbeddingsRun, index string) error {
+	if index == "new" {
+		return nil
+	}
+	if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
+		return err
+	}
+	if index == "rebuilt" {
+		return run.notice("Daemons sharing embeddings need the same model and settings before reusing them.")
+	}
+	return nil
+}
+
+func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
+	for _, key := range config.SearchEmbeddingsEnvNames {
+		if _, set := os.LookupEnv(key); set {
 			return "", fmt.Errorf("unset %s, then rerun to switch embedding servers", key)
 		}
 	}
@@ -294,38 +302,48 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if err != nil {
 		return "", searchConfigError{err}
 	}
+	if current.Embeddings.Off {
+		return "", errors.New("search embeddings are disabled; enable them before switching servers")
+	}
+	resolved, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	if resolved.API != embedconfig.APIKit {
+		return "", errors.New("no shared embedding server is recorded for Kata on this database")
+	}
+	endpoint, err := embedconfig.CanonicalEndpoint(run.server.URL, false)
+	if err != nil {
+		return "", fmt.Errorf("invalid requested embedding server: %w", err)
+	}
+	if endpoint != resolved.BaseURL || run.server.Model != resolved.Model || run.server.Dimensions != resolved.Dims {
+		return "", errors.New("requested server, model, or dimension does not match the shared embedding server recorded for Kata")
+	}
 	active, err := applySharedEmbeddingChoice(ctx, current.Embeddings, run.dsn)
 	if err != nil {
 		return "", err
 	}
-	saved.DocumentPrefix, saved.DocumentSuffix = "", ""
-	saved.QueryPrefix, saved.QuerySuffix = "", ""
-	saved.FingerprintSalt = ""
-	next, err := namedServerEmbeddings(*run.server, saved)
+	proposed, err := namedServerConfig(data)
 	if err != nil {
 		return "", err
 	}
-	proposed, err := namedServerConfig(data, next)
+	index, err := localEmbeddingsIndex(active, resolved)
 	if err != nil {
 		return "", err
 	}
-	parsed, err := config.ParseSearchConfig(proposed)
+	client, err := embedding.New(embedding.ClientConfig(resolved))
 	if err != nil {
-		return "", searchConfigError{err}
+		return "", fmt.Errorf("configure shared embedding server: %w", err)
 	}
-	index, err := localEmbeddingsIndex(active, parsed.Embeddings)
+	vecs, err := client.Embed(ctx, []string{"probe"})
 	if err != nil {
+		return "", fmt.Errorf("probe shared embedding server: %w", err)
+	}
+	if len(vecs) != 1 || len(vecs[0]) != resolved.Dims {
+		return "", fmt.Errorf("probe shared embedding server: expected one vector with %d dimensions", resolved.Dims)
+	}
+	if err := noticeEmbeddingsIndex(run, index); err != nil {
 		return "", err
-	}
-	if index != "new" {
-		if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
-			return "", err
-		}
-		if index == "rebuilt" {
-			if err := run.notice("Daemons sharing embeddings need the same model and settings before reusing them."); err != nil {
-				return "", err
-			}
-		}
 	}
 	confirmed, err := run.confirm(ctx, 0)
 	if err != nil {
@@ -337,32 +355,19 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
 		return "", err
 	}
+	run.server.Model = resolved.Model
 	return index, nil
 }
 
-func namedServerConfig(data []byte, next config.EmbeddingsConfig) ([]byte, error) {
+func namedServerConfig(data []byte) ([]byte, error) {
 	parsed, err := parseEmbeddingsFields(data)
 	if err != nil {
 		return nil, err
 	}
 	fields := parsed.fields
 	previous := maps.Clone(fields)
-	for _, key := range []string{"off", "local", "api_key", "api_key_file", "api_key_env", "fingerprint_salt", "request_dimensions", "document_prefix", "document_suffix", "query_prefix", "query_suffix"} {
+	for _, key := range []string{"api", "base_url", "model", "dims", "local", "api_key", "api_key_file", "api_key_env", "fingerprint_salt", "request_dimensions", "document_prefix", "document_suffix", "query_prefix", "query_suffix"} {
 		delete(fields, key)
-	}
-	delete(previous, "api_key")
-	fields["api"], fields["base_url"], fields["model"], fields["dims"] = string(next.API), next.BaseURL, next.Model, next.Dims
-	if next.DocumentPrefix != "" {
-		fields["document_prefix"] = next.DocumentPrefix
-	}
-	if next.QueryPrefix != "" {
-		fields["query_prefix"] = next.QueryPrefix
-	}
-	if next.BatchSize > 0 {
-		fields["batch_size"] = next.BatchSize
-	}
-	if next.TimeoutSeconds > 0 {
-		fields["timeout_seconds"] = next.TimeoutSeconds
 	}
 	return writeEmbeddingsFields(parsed.data, parsed.document, parsed.search, fields, previous, parsed.hasBOM)
 }

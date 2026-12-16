@@ -2549,12 +2549,13 @@ built-in server, run the command again. Otherwise, it shows the missing download
 size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
-To switch to a named Kit embedding server, pass `--server`, `--model`, and
-`--dimension` together. The command asks for confirmation, or accepts `--yes`,
-then restarts running daemons. It removes the previous provider's credentials and
-reports the selected model. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment
-overrides before switching; service environment settings can still override the
-saved configuration after restart.
+To follow the shared embedding server recorded for Kata, pass `--server`,
+`--model`, and `--dimension` matching that choice. Search must already be enabled
+and the database must use SQLite. The command probes the server, asks for
+confirmation (or accepts `--yes`), removes the active provider settings, and
+restarts running daemons. It reports the selected model and follows subsequent
+shared model choices. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment overrides
+before switching; service environment settings can still override the choice.
 
 The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
