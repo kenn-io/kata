@@ -718,3 +718,91 @@ func checkClaimNextDelayedOwnership(t *testing.T, store db.Storage) error {
 	check(false)
 	return nil
 }
+
+func checkClaimNextFold(t *testing.T, store db.Storage) error {
+	p := nextClaim(store, "worker")
+	p.TTL, p.IdempotencyKey = time.Hour, "selection"
+	p.Principal.AuthenticatedHost = true
+	const layout = "2006-01-02T15:04:05.000Z"
+	expiry := p.Now.Add(p.TTL).Format(layout)
+	later := p.Now.Add(2 * p.TTL).Format(layout)
+	lease := func(owner, until string) string {
+		return fmt.Sprintf(`{"owner":%q,"assignment_expires_on":%q}`, owner, until)
+	}
+	original := lease(p.Actor, expiry)
+	other := lease("other", expiry)
+	// Restore the original values after every interruption. A comparison
+	// against only the final projection cannot distinguish these histories.
+	for i, tc := range []struct {
+		name, kind, payload string
+		current             bool
+	}{
+		{"snapshot owner", "issue.snapshot", other, false},
+		{"snapshot lease", "issue.snapshot", lease(p.Actor, later), false},
+		{"unchanged snapshot", "issue.snapshot", original, true},
+		{"creation", "issue.created", other, false},
+		{"restatement", db.RepeatedImportEventType, other, false},
+		{"update owner", "issue.updated", other, false},
+		{"update lease", "issue.updated", `{"assignment_expires_on":null}`, false},
+		{"status only", "issue.updated", `{"status":"closed"}`, true},
+		{"assignment", "issue.assigned", other, false},
+		{"rewrite", "project.author_rewritten", `{"project_uid":%q,"from":"worker","to":"other"}`, false},
+		{"release", "issue.unassigned", `{"owner":null}`, false},
+		{"expiry", "issue.assignment_expired", fmt.Sprintf(`{"previous_owner":"worker","assignment_expires_on":%q}`, expiry), false},
+		{"renewal", "issue.assignment_renewed", fmt.Sprintf(`{"owner":"worker","old_assignment_expires_on":%q,"assignment_expires_on":%q}`, expiry, later), true},
+		{"close", "issue.closed", `{"reason":"done"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f, err := createIssueFixture(ctx, store, fmt.Sprintf("hub-project-%d", i), "work", p.Actor, nil)
+			require.NoError(t, err)
+			_, err = store.EnableProjectFederation(ctx, f.Project.ID, p.Actor)
+			require.NoError(t, err)
+			claim, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+			require.NoError(t, err)
+			require.NotNil(t, claim.Event)
+			insert := func(offset int64, kind, body string) db.Issue {
+				t.Helper()
+				payload := jsontext.Value(body)
+				if kind == "issue.snapshot" || kind == "issue.created" || kind == db.RepeatedImportEventType {
+					payload = IssueDocument(t, f.Issue.UID, payload)
+				}
+				issueUID := &f.Issue.UID
+				if kind == "project.author_rewritten" {
+					issueUID = nil
+					payload = jsontext.Value(fmt.Sprintf(body, f.Project.UID))
+				}
+				event := newRemoteEvent(t, f.Project, issueUID, kind, p.Actor, "00000000000000000000000006", claim.Event.HLCPhysicalMS+offset, payload)
+				inserted, err := store.InsertRemoteEvent(ctx, f.Project.ID, event)
+				require.NoError(t, err)
+				require.True(t, inserted)
+				require.NoError(t, store.MaterializeFederatedProject(ctx, f.Project.ID))
+				current, err := store.IssueByID(ctx, f.Issue.ID)
+				require.NoError(t, err)
+				return current
+			}
+			current := insert(1, tc.kind, tc.payload)
+			if !tc.current {
+				if current.Owner != nil && *current.Owner == p.Actor {
+					require.NotEqual(t, claim.Issue.AssignmentExpiresOn, current.AssignmentExpiresOn)
+				}
+				current = insert(2, "issue.snapshot", original)
+			}
+			require.Equal(t, claim.Issue.Owner, current.Owner)
+			want := expiry
+			if tc.kind == "issue.assignment_renewed" {
+				want = later
+			}
+			require.NotNil(t, current.AssignmentExpiresOn)
+			require.Equal(t, want, current.AssignmentExpiresOn.Format(layout))
+			replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+			require.NoError(t, err)
+			require.NotNil(t, replay.Receipt)
+			require.Equal(t, claim.Event.UID, replay.Receipt.AssignmentEventUID)
+			require.Equal(t, current.Owner, replay.Issue.Owner)
+			require.Equal(t, current.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+			require.Equal(t, tc.current, replay.AssignmentCurrent)
+		})
+	}
+	return nil
+}

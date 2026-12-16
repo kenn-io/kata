@@ -97,7 +97,7 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		// Receipts use the event clock, independent of the readiness cutoff.
 		since = time.Now().UTC().Add(-db.IdempotencyWindow).Format(sqliteTimeFormat)
 		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID, since)
-		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimRewritesQuery, func(uid string) (db.Issue, error) {
 			return eventIssueByUID(ctx, tx, uid)
 		})
 		if err != nil || replay.Receipt != nil {
@@ -171,8 +171,8 @@ const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     AND (e.created_at >= $4 OR (` + emptyNextClaim + `) IS NOT TRUE)
     ORDER BY e.id DESC LIMIT 1`
 
-const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (
-    SELECT 1 FROM events AS e WHERE type = 'project.author_rewritten'
+const nextClaimRewritesQuery = db.NextClaimEventSelect + `
+    WHERE e.type = 'project.author_rewritten'
     AND json_extract(payload, '$.project_uid') = $1
     AND json_extract(payload, '$.from') = $2 AND json_extract(payload, '$.to') <> $2
-    AND id > $3)`
+    AND e.hlc_physical_ms >= $3`

@@ -40,7 +40,7 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 			query = sqlitestore.ExpiredNextClaimsForTest
 			args = []any{project.ID, since, db.NextClaimPruneBatch}
 		case "project.author_rewritten":
-			query = sqlitestore.NextClaimOwnerUnchangedQueryForTest
+			query = sqlitestore.NextClaimRewritesQueryForTest
 			args = []any{project.UID, "worker", 1}
 		default:
 			query, err = sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
