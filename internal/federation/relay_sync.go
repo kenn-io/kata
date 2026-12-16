@@ -206,7 +206,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 func recoveryRelayReset(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64) (db.RelayResetCheckpoint, error) {
 	var identity string
 	if epoch == binding.RelayConfig.ResetEpoch {
-		if reader, ok := store.(db.RelayInstalledResetStore); ok {
+		if reader, ok := store.(db.RelayResetStore); ok {
 			installed, err := reader.InstalledRelayReset(ctx, binding.HubProjectUID)
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return db.RelayResetCheckpoint{}, err

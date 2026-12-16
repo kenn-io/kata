@@ -1572,7 +1572,7 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				_, _, err = relay.store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.account, Body: "Dependent comment"})
 				require.NoError(t, err)
 			}
-			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), RelayInstalledResetStore: relay.store.(db.RelayInstalledResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
 			for range 8 {
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -1719,7 +1719,6 @@ type failRelayRewind struct {
 	db.Storage
 	db.RelayArtifactStorage
 	db.RelayResetStore
-	db.RelayInstalledResetStore
 	epoch   int64
 	enabled bool
 	failed  bool

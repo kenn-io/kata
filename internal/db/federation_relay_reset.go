@@ -137,10 +137,6 @@ func ValidateRelayResetTranslation(authority RelayHopAuthority, manifest RootRes
 type RelayResetStore interface {
 	CreateRelayReset(context.Context, string, RootAttributionSigner) (RelayResetCheckpoint, error)
 	InstallRelayReset(context.Context, string, RootResetManifest, RootResetSnapshot, RelayResetTranslation) error
-}
-
-// RelayInstalledResetStore reads the checkpoint installed on an upstream hop.
-type RelayInstalledResetStore interface {
 	InstalledRelayReset(context.Context, string) (RelayResetCheckpoint, error)
 }
 
