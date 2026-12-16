@@ -135,6 +135,11 @@ type IssueStatusWriter interface {
 // and the open or closed status it set there, which is how a status change from
 // one binding reaches the issue's other bindings.
 func IssueStatusEventDesired(eventType string, payload []byte) (string, bool) {
+	return IssueStatusEventDesiredForSource(eventType, payload, "")
+}
+
+// IssueStatusEventDesiredForSource also rejects an inbound event at its origin.
+func IssueStatusEventDesiredForSource(eventType string, payload []byte, source string) (string, bool) {
 	switch eventType {
 	case "issue.closed":
 		return "closed", true
@@ -145,7 +150,7 @@ func IssueStatusEventDesired(eventType string, payload []byte) (string, bool) {
 			Source string `json:"source"`
 			Status string `json:"status"`
 		}
-		if json.Unmarshal(payload, &change) != nil || change.Source == "" || (change.Status != "open" && change.Status != "closed") {
+		if json.Unmarshal(payload, &change) != nil || change.Source == "" || change.Source == source || (change.Status != "open" && change.Status != "closed") {
 			return "", false
 		}
 		return change.Status, true
@@ -167,7 +172,7 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 		if current.PendingEvent == nil {
 			return false, false, invalidIssueStatusState()
 		}
-		if desired, ok := IssueStatusEventDesired(current.PendingEvent.Type, []byte(current.PendingEvent.Payload)); !ok || desired != p.Status {
+		if desired, ok := IssueStatusEventDesiredForSource(current.PendingEvent.Type, []byte(current.PendingEvent.Payload), current.Mapping.Source); !ok || desired != p.Status {
 			return false, false, invalidIssueStatusState()
 		}
 	}

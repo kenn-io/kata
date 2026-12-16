@@ -26,20 +26,24 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 		binding db.IssueSyncBinding
 		mapping db.ImportMapping
 	}
-	bind := func(provider, remote string) target {
+	bind := func(provider, remote, mode string) target {
 		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
 			ProjectID: fixture.Project.ID, Provider: provider, SourceKey: provider + ":" + remote,
 			RemoteID: remote, DisplayName: "Example tasks", AddSource: true,
-			Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60,
+			Config: jsontext.Value(`{"status_sync":"` + mode + `"}`), IntervalSeconds: 60,
 		})
 		require.NoError(t, err)
 		mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ExternalID: provider + "-item", ObjectType: "issue", IssueID: &issue.ID})
 		require.NoError(t, err)
 		return target{binding: binding, mapping: mapping}
 	}
-	origin := bind("notion", "first")
-	sibling := bind("github", "example-source")
-	undelivered := bind("notion", "second")
+	origin := bind("notion", "first", "two-way")
+	sibling := bind("github", "example-source", "two-way")
+	undelivered := bind("notion", "second", "two-way")
+	oneWay := bind("linear", "example-source", "one-way")
+	paused := bind("plane", "example-source", "two-way")
+	_, err = store.DisableIssueSyncBindingByID(ctx, paused.binding.ID)
+	require.NoError(t, err)
 	pending := func(tg target) string {
 		var uid *string
 		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, tg.mapping.ID).Scan(&uid))
@@ -72,6 +76,19 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	require.Empty(t, pending(origin), "the originating mapping gets no intent, so there is no echo")
 	require.Equal(t, inbound.UID, pending(sibling), "a two-way sibling receives the inbound close")
 	require.Equal(t, inbound.UID, pending(undelivered), "a second source of the originating provider also receives the close")
+	require.Empty(t, pending(oneWay), "one-way siblings receive no intent")
+	require.Equal(t, inbound.UID, pending(paused), "paused two-way siblings retain intent")
+
+	// Corrupt state must not deliver an inbound event back to its source.
+	sqlWriter := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = sqlWriter.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1 WHERE id=$2`, inbound.UID, origin.mapping.ID)
+	require.NoError(t, err)
+	_, err = reader.IssueStatusMappingByID(ctx, originGuard, origin.mapping.ID)
+	require.ErrorIs(t, err, db.ErrImportValidation)
+	_, err = sqlWriter.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE id=$1`, origin.mapping.ID)
+	require.NoError(t, err)
 
 	// The sibling's worker sees the inbound event as its pending status write,
 	// and its acknowledgement clears only that mapping; a sibling whose write
@@ -99,7 +116,7 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	// Content imported through another two-way binding closes the issue; the
 	// other mappings receive that change and the importer's own does not. Its
 	// mapping is added after the reopen so only the import can fill it.
-	importer := bind("todoist", "example-source")
+	importer := bind("todoist", "example-source", "two-way")
 	reopenedIssue, err := store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	importerGuard := claim(importer, base)
@@ -115,6 +132,32 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	require.Equal(t, imported[0].UID, pending(sibling))
 	require.Equal(t, imported[0].UID, pending(undelivered))
 	require.Empty(t, pending(importer), "the importing mapping gets no intent, so there is no echo")
+	require.Empty(t, pending(oneWay))
+	require.Equal(t, imported[0].UID, pending(paused))
+
+	// An unguarded import can accept a newer status even with an older local
+	// write pending on its own mapping. The accepted status supersedes it.
+	_, _, changed, err = store.ReopenIssue(ctx, issue.ID, "worker")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NotEmpty(t, pending(importer))
+	openIssue, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	closedAt = openIssue.UpdatedAt.Add(time.Minute)
+	item.UpdatedAt, item.ClosedAt = closedAt, &closedAt
+	prior := pending(importer)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: fixture.Project.ID, Source: importer.binding.SourceKey, Actor: "todoist-sync", IssueSyncGuard: &importerGuard, ManageStatusSeparately: true, Items: []db.ImportItem{item}})
+	require.NoError(t, err)
+	require.Equal(t, prior, pending(importer), "a guarded two-way import preserves pending precedence")
+	closedAt = closedAt.Add(time.Minute)
+	item.UpdatedAt, item.ClosedAt = closedAt, &closedAt
+	_, imported, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: fixture.Project.ID, Source: importer.binding.SourceKey, Actor: "todoist-sync", Items: []db.ImportItem{item}})
+	require.NoError(t, err)
+	require.Len(t, imported, 1)
+	require.Empty(t, pending(importer), "accepted inbound status clears stale origin intent")
+	require.Equal(t, imported[0].UID, pending(sibling))
+	require.Equal(t, imported[0].UID, pending(paused))
+	require.Empty(t, pending(oneWay))
 	return nil
 }
 

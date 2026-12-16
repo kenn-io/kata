@@ -53,7 +53,7 @@ func loadIssueStatusMappingTx(ctx context.Context, tx *sql.Tx, binding db.IssueS
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, *mapping.IssueID).Scan(&issueUID); err != nil {
 			return db.IssueStatusMapping{}, err
 		}
-		_, desires := db.IssueStatusEventDesired(event.Type, []byte(event.Payload))
+		_, desires := db.IssueStatusEventDesiredForSource(event.Type, []byte(event.Payload), mapping.Source)
 		if event.ProjectID != binding.ProjectID || db.EventIssueUID(event.IssueUID) != issueUID || !desires {
 			return db.IssueStatusMapping{}, fmt.Errorf("%w: pending status event belongs to a different identity or mutation", db.ErrImportValidation)
 		}
