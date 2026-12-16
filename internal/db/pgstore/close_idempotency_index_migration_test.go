@@ -195,9 +195,9 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, projectID int6
 	}
 }
 
-// A schema 62 database may already contain replicated assignment payloads
-// with arbitrarily long keys. Upgrading must preserve exact matches, even
-// when the indexed prefixes collide.
+// Local claims write 64-character digests. Only replicated assignment
+// payloads can supply keys as long as the 8 KiB fixture below. Upgrading
+// must preserve exact matches even when the indexed prefixes collide.
 func TestAssignmentIdempotencyIndexMigrationUpgradeVersion62(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")

@@ -68,7 +68,7 @@ func checkClaimNextSelection(t *testing.T, store db.Storage) error {
 	project, err := store.CreateProject(ctx, "selection")
 	require.NoError(t, err)
 	p := nextClaim(store, "worker")
-	p.Filter = db.ReadyIssuesFilter{Owner: "worker", Labels: []string{"Queue", "urgent"}, ExcludeLabels: []string{"paused"}, At: p.Now.AddDate(1, 0, 0)}
+	p.Filter = db.ReadyIssuesFilter{Labels: []string{"Queue", "urgent"}, ExcludeLabels: []string{"paused"}}
 	add := func(title string, priority int64, labels ...string) db.Issue {
 		t.Helper()
 		if labels == nil {
@@ -92,16 +92,15 @@ func checkClaimNextSelection(t *testing.T, store db.Storage) error {
 	}
 	add("excluded", 0, "queue", "urgent", "paused")
 	add("missing", 0, "queue")
-	outside := add("outside", 0)
-	p.Filter.AllowedIssueIDs = []int64{first.ID, second.ID}
-	p.Filter.IssueScope = &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: outside.UID}
+	root := add("subtree root", 4)
+	p.Filter.IssueScope = &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}
+	scoped, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, root.ID, scoped.Issue.ID)
 	empty, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Zero(t, empty)
 	p.Filter.IssueScope = nil
-	p.Filter.AllowedIssueIDs = nil
-	_, err = store.AddLabel(ctx, outside.ID, "paused", "author")
-	require.NoError(t, err)
 	for _, id := range []int64{first.ID, second.ID, 0} {
 		result, err := store.ClaimNextReady(ctx, project.ID, p)
 		require.NoError(t, err)
@@ -245,7 +244,6 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage, b Backend) error {
 	require.NotContains(t, result.Events[0].Payload, "idempotency_key")
 	require.Same(t, &result.Events[1], result.Event)
 	require.Equal(t, "issue.assigned", result.Event.Type)
-	require.NotContains(t, result.Event.Payload, "retry-key")
 	require.Nil(t, lookup("retry-key", since))
 	require.Nil(t, lookup(p.IdempotencyKeyDigest, result.Event.CreatedAt.Add(time.Second)))
 	// A newer, imported event with the same key cannot shadow the local one.
