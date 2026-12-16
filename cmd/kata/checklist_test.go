@@ -66,12 +66,12 @@ func TestChecklistRejectsAmbiguousItemAndBlankText(t *testing.T) {
 	raw := fmt.Sprintf(`[{"id":%q,"text":"One","done":true},{"id":%q,"text":"Two","done":false}]`, id, id)
 	runCLI(t, env, dir, "meta", "set", ref, "checklist", raw, "--json-value")
 	_, stderr, err := runCLIWithErr(t, env, dir, "checklist", "remove", ref, id)
-	requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, id)
 	assert.Contains(t, stderr, "duplicate")
 	_, _, err = runCLIWithErr(t, env, dir, "checklist", "add", ref, "  ")
-	requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "text must not be blank")
 	_, _, err = runCLIWithErr(t, env, dir, "checklist", "add", ref, "New", "--if-match", " ")
-	requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "--if-match must be a revision")
 	assert.JSONEq(t, raw, runCLI(t, env, dir, "meta", "get", ref, "checklist"))
 }
 
