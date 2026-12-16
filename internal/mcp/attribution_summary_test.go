@@ -9,6 +9,26 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
+func TestSummaryRefsByScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode ScopeMode
+		want string
+	}{
+		{"bound", ScopeBound, "abcd"},
+		{"all", ScopeAll, "example-project#abcd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := summaryFromGlobalIssue(tc.mode, generated.ListGlobalIssueOut{ShortID: "abcd", QualifiedID: "example-project#abcd"})
+			ready := summaryFromReadyGlobalIssue(tc.mode, generated.ReadyGlobalIssueOut{ShortID: "abcd", QualifiedID: "example-project#abcd"})
+			peer := linkPeerSummary(tc.mode, &generated.LinkPeer{ShortID: "abcd", QualifiedID: "example-project#abcd"})
+			require.Equal(t, tc.want, list.Ref)
+			require.Equal(t, tc.want, ready.Ref)
+			require.Equal(t, tc.want, peer.Ref)
+		})
+	}
+}
+
 // R3/R9: every MCP issue and comment surface keeps accountable identity separate
 // from original attribution. Pending/legacy labels must never become verified.
 func TestMCPAttributionSummaries(t *testing.T) {
@@ -26,8 +46,8 @@ func TestMCPAttributionSummaries(t *testing.T) {
 			summaries := map[string]any{
 				"mutation":     h.summaryFromIssue(project, generated.Issue{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.IssueVerification(state)), UpdatedAt: time.Now()}),
 				"project_list": h.summaryFromIssueOut(project, generated.IssueOut{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.IssueOutVerification(state)), UpdatedAt: time.Now()}),
-				"global_list":  summaryFromGlobalIssue(generated.ListGlobalIssueOut{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.ListGlobalIssueOutVerification(state)), UpdatedAt: time.Now()}),
-				"global_ready": summaryFromReadyGlobalIssue(generated.ReadyGlobalIssueOut{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.ReadyGlobalIssueOutVerification(state)), UpdatedAt: time.Now()}),
+				"global_list":  summaryFromGlobalIssue(ScopeBound, generated.ListGlobalIssueOut{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.ListGlobalIssueOutVerification(state)), UpdatedAt: time.Now()}),
+				"global_ready": summaryFromReadyGlobalIssue(ScopeBound, generated.ReadyGlobalIssueOut{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.ReadyGlobalIssueOutVerification(state)), UpdatedAt: time.Now()}),
 				"comment":      commentSummary(generated.Comment{Author: raw, AccountableActor: verifiedAccountable, SourceActor: &source, AuthorityUID: &authority, Teammate: &teammate, Verification: new(generated.CommentVerification(state)), CreatedAt: time.Now()}),
 			}
 			for name, summary := range summaries {

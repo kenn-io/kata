@@ -6167,6 +6167,7 @@ type LocalEmbeddingsJob struct {
 	ErrorData  *string `json:"error,omitempty"`
 	State      string  `json:"state" validate:"required"`
 	Total      int64   `json:"total"`
+	TurningOff *bool   `json:"turning_off,omitempty"`
 }
 
 func (l LocalEmbeddingsJob) Validate() error {
@@ -6176,6 +6177,7 @@ func (l LocalEmbeddingsJob) Validate() error {
 type LocalEmbeddingsStatus struct {
 	CanChange         bool                          `json:"can_change"`
 	CanRestart        *bool                         `json:"can_restart,omitempty"`
+	CanTurnOff        *bool                         `json:"can_turn_off,omitempty"`
 	Dimensions        *int64                        `json:"dimensions,omitempty"`
 	DownloadBytes     int64                         `json:"download_bytes"`
 	Endpoint          *string                       `json:"endpoint,omitempty"`

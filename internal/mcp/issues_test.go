@@ -51,6 +51,27 @@ func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 	require.Empty(t, *requests)
 }
 
+func TestCreateRefCanBeClaimed(t *testing.T) {
+	f := newCronFixture(t)
+	allowlist, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		session *sdkmcp.ClientSession
+	}{
+		{"allowlist", connectTestServerWithOptions(t, Options{Client: f.client, Scope: allowlist, Actor: "example-agent", Version: "test"})},
+		{"bound", f.session},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created := cronOK(t, tc.session, "create", map[string]any{"project": f.project.Name, "title": tc.name, "idempotency_key": tc.name})
+			issue := created["issue"].(map[string]any)
+			ref := issue["ref"].(string)
+			claimed := cronOK(t, tc.session, "claim", map[string]any{"ref": ref})
+			require.Equal(t, "example-agent", claimed["issue"].(map[string]any)["owner"])
+		})
+	}
+}
+
 func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
 	session, requests := connectMultiProjectServer(t, nil)
 
@@ -285,7 +306,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		sent    bool
-	}{{"0.131.0", false}, {"0.132.0", true}} {
+	}{{"0.132.0", false}, {"0.133.0", true}} {
 		t.Run(tc.version, func(t *testing.T) {
 			var creates [][]byte
 			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -312,7 +333,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 			require.NoError(t, err)
 			if !tc.sent {
 				require.True(t, result.IsError)
-				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.132.0 or newer")
+				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.133.0 or newer")
 				require.Empty(t, creates)
 				return
 			}

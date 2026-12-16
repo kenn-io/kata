@@ -21,10 +21,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   in code can pass `--boilerplate-body` to compare titles only,
   `--lookalike-exclude-label` to leave their own issues out, or
   `--lookalikes report` to create anyway and get the matches back; these need
-  daemon API `0.132.0` or newer. Matches come sorted by score, each with its
+  daemon API `0.133.0` or newer. Matches come sorted by score, each with its
   status, owner, labels, metadata, lease holder, and close message. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the exact rule, what
   counts as a word, and the limits of the search.
+
+- `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 
 ## 0.27.0
 <small>2026-12-14</small>

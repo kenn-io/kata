@@ -288,6 +288,28 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 	})
 }
 
+func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
+	var calls atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(hub.Close)
+	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.EmbeddingsOff = true })
+	project, err := spoke.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "pending zebra", Author: "tester"})
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "test-token", AllowInsecure: true}))
+	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra", project.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "pending zebra")
+	require.Equal(t, "false", resp.Header.Get("X-Kata-Embeddings-Configured"))
+	require.Zero(t, calls.Load())
+}
+
 func TestDirectSpokeSearchLocalWords(t *testing.T) {
 	ctx := t.Context()
 	spoke, replica, _, _ := newDirectSpokeSearchFixture(t)

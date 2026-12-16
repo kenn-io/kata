@@ -34,7 +34,7 @@ jobs:
             go:
               - '!{*.md,docs/**,web/**,packages/**}'
               - '**/*.go'
-              - 'docs/screenshots/*.sh'
+              - 'docs/screenshots/**'
             embedded-docs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
@@ -86,7 +86,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -153,7 +153,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -281,7 +281,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -314,7 +314,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@38d8cc63f9e5bb94b5f25d89ebf0b2ec9470e273  # main
+        uses: kenn-io/actions/first-paint@9fe2d4bf9eaadb857b43f9ba0f49c0d586fd2afc  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -384,7 +384,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -395,11 +395,37 @@ jobs:
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
+      - name: Install Freeze for docs TUI screenshot tests
+        run: |
+          case "${{ runner.arch }}" in
+            ARM64)
+              freeze_arch=arm64
+              freeze_sha256=ba1164c2e6d573af32df13ddc5868f7cdfc8b9992f26f53695787ca5f4274023
+              ;;
+            *)
+              freeze_arch=x86_64
+              freeze_sha256=012fdbdd16c0c19570f9052aac34d16d93d7d0d3b565b05374cc59492f53539b
+              ;;
+          esac
+          archive="$RUNNER_TEMP/freeze.tar.gz"
+          kit-download \
+            "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Linux_${freeze_arch}.tar.gz" \
+            "$archive" "$freeze_sha256"
+          mkdir -p "$RUNNER_TEMP/freeze-unpack" "$RUNNER_TEMP/freeze-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/freeze-unpack"
+          mv "$RUNNER_TEMP"/freeze-unpack/freeze_*/freeze "$RUNNER_TEMP/freeze-bin/freeze"
+          printf '%s\n' "$RUNNER_TEMP/freeze-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/freeze-bin/freeze" --version
+
+      - name: Test ANSI screenshot normalizer
+        run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
+
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
+          KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
@@ -490,7 +516,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -569,7 +595,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Fetch OpenAPI client generator
         run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
@@ -641,7 +667,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -872,7 +898,7 @@ jobs:
           env: false
 
       - &kit-retry
-        uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+        uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - &install-mise-tools
         name: Install mise tools

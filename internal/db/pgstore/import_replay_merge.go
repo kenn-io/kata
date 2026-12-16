@@ -171,7 +171,7 @@ func refusePGProjectMergeUIDCollisions(ctx context.Context, tx *sql.Tx, records 
 			return fmt.Errorf("check project merge %s UID: %w", check.kind, mapSQLError(err, nil))
 		}
 		if exists {
-			return fmt.Errorf("project merge refused: %s UID %q already exists", check.kind, check.uid)
+			return &db.ProjectMergeUIDCollisionError{Kind: check.kind, UID: check.uid}
 		}
 	}
 	return nil

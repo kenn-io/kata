@@ -7,7 +7,6 @@
   import ListTodoIcon from '@lucide/svelte/icons/list-todo'
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
-  import StarIcon from '@lucide/svelte/icons/star'
   import UsersIcon from '@lucide/svelte/icons/users'
   import { ScrollBox, showFlash, Tooltip } from '@kenn-io/kit-ui'
 
@@ -66,7 +65,6 @@
   }> = [
     { name: 'inbox', label: 'Inbox', icon: InboxIcon },
     { name: 'attention', label: 'Needs attention', icon: BellRingIcon },
-    { name: 'today', label: 'Today', icon: StarIcon },
     { name: 'scheduled', label: 'Scheduled', icon: AlarmClockIcon },
     { name: 'delegated', label: 'Delegated', icon: UsersIcon },
     { name: 'all', label: 'All open', icon: ListTodoIcon },
@@ -103,7 +101,7 @@
   // disagrees with the rows beneath it (Inbox holds future start dates back).
   function viewCount(name: KataTaskViewName): number | undefined {
     if (
-      (name === 'inbox' || name === 'today' || name === 'attention') &&
+      (name === 'inbox' || name === 'attention') &&
       currentView.name === name &&
       searchFilters.scope.kind === 'all'
     ) {

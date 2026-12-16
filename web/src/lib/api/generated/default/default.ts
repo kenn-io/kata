@@ -1110,6 +1110,60 @@ export const doctor = async (
   })
 }
 
+export type turnOffLocalEmbeddingsResponse202 = {
+  data: LocalEmbeddingsStatus
+  status: 202
+}
+
+export type turnOffLocalEmbeddingsResponse403 = {
+  data: ErrorEnvelope
+  status: 403
+}
+
+export type turnOffLocalEmbeddingsResponse404 = {
+  data: ErrorEnvelope
+  status: 404
+}
+
+export type turnOffLocalEmbeddingsResponse409 = {
+  data: ErrorEnvelope
+  status: 409
+}
+
+export type turnOffLocalEmbeddingsResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type turnOffLocalEmbeddingsResponseSuccess = turnOffLocalEmbeddingsResponse202 & {
+  headers: Headers
+}
+export type turnOffLocalEmbeddingsResponseError = (
+  | turnOffLocalEmbeddingsResponse403
+  | turnOffLocalEmbeddingsResponse404
+  | turnOffLocalEmbeddingsResponse409
+  | turnOffLocalEmbeddingsResponse500
+) & {
+  headers: Headers
+}
+
+export type turnOffLocalEmbeddingsResponse =
+  | turnOffLocalEmbeddingsResponseSuccess
+  | turnOffLocalEmbeddingsResponseError
+
+export const getTurnOffLocalEmbeddingsUrl = () => {
+  return `/api/v1/embeddings/local`
+}
+
+export const turnOffLocalEmbeddings = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<turnOffLocalEmbeddingsResponse> => {
+  return orvalFetch<turnOffLocalEmbeddingsResponse>(getTurnOffLocalEmbeddingsUrl(), {
+    ...options,
+    method: 'DELETE',
+  })
+}
+
 export type getLocalEmbeddingsResponse200 = {
   data: LocalEmbeddingsStatus
   status: 200

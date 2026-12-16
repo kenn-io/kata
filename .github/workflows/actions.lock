@@ -17,9 +17,9 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.3.2'
         - 'jdx/mise-action@v5.2.4'
-        - 'kenn-io/actions@38d8cc63f9e5bb94b5f25d89ebf0b2ec9470e273'
+        - 'kenn-io/actions@9fe2d4bf9eaadb857b43f9ba0f49c0d586fd2afc'
         - 'kenn-io/actions@main'
-        - 'kenn-io/kit@v0.67.0'
+        - 'kenn-io/kit@v0.68.1'
         - 'step-security/setup-bun@v2.1.3'
     '.github/workflows/workflow-validation.yml':
         - 'actions/cache@v6.1.0'
@@ -27,7 +27,7 @@ workflows:
         - 'actions/setup-go@v7.0.0'
         - 'actions/setup-node@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'kenn-io/kit@v0.67.0'
+        - 'kenn-io/kit@v0.68.1'
         - 'step-security/goreleaser-action@v7.3.0'
         - 'step-security/jactionlint@v2.2.0'
         - 'step-security/setup-buildx-action@v4.4.1'
@@ -74,9 +74,9 @@ dependencies:
         commit: 'sha1-6be3c7ed4c21d4f76b208d351d95aac273ebb76d'
         owner_id: 216188
         repo_id: 738284564
-    'kenn-io/actions@38d8cc63f9e5bb94b5f25d89ebf0b2ec9470e273':
+    'kenn-io/actions@9fe2d4bf9eaadb857b43f9ba0f49c0d586fd2afc':
         ref: 'main'
-        commit: 'sha1-38d8cc63f9e5bb94b5f25d89ebf0b2ec9470e273'
+        commit: 'sha1-9fe2d4bf9eaadb857b43f9ba0f49c0d586fd2afc'
         owner_id: 259885253
         repo_id: 1427332808
         uses:
@@ -90,9 +90,9 @@ dependencies:
             - 'actions/checkout@v7.0.1'
             - 'actions/setup-go@v7.0.0'
             - 'step-security/paths-filter@v4.0.3'
-    'kenn-io/kit@v0.67.0':
-        ref: 'v0.67.0'
-        commit: 'sha1-0719f40b2852c9584b538d2b0889041e93334c8b'
+    'kenn-io/kit@v0.68.1':
+        ref: 'v0.68.1'
+        commit: 'sha1-357b9cbb82c8da2952af84f6c0e4f40b066b1421'
         owner_id: 259885253
         repo_id: 1238000987
     'step-security/goreleaser-action@v7.3.0':

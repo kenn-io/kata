@@ -36,7 +36,7 @@ const (
 	apiVersionCommentLinks              = "0.28.0"
 	apiVersionNotifyGuards              = "0.78.0"
 	apiVersionNotifyFollowUp            = "0.120.0"
-	apiVersionLookalikeOptions          = "0.132.0"
+	apiVersionLookalikeOptions          = "0.133.0"
 	apiVersionReadyAndSearchFilters     = "0.8.0"
 	apiVersionReadyPrioritySort         = "0.41.0"
 	apiVersionGlobalListFilters         = "0.9.0"
