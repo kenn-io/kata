@@ -320,7 +320,7 @@ func flagConsumesValue(cmd *cobra.Command, name string) bool {
 	if flag == nil {
 		flag = cmd.InheritedFlags().Lookup(name)
 	}
-	return flag != nil && flag.Value.Type() != "bool"
+	return flag != nil && flag.NoOptDefVal == ""
 }
 
 func splitLongFlag(arg string) (name, value string, hasValue bool, ok bool) {

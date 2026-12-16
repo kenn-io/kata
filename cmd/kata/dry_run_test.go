@@ -25,6 +25,8 @@ func TestResolveDryRunFlags(t *testing.T) {
 		{name: "repeated mixed", args: []string{"--dry-run=false", "--dry-run=true"}, wantErr: true},
 		{name: "repeated mixed reverse", args: []string{"--dry-run=true", "--dry-run=false"}, wantErr: true},
 		{name: "legacy mixed", args: []string{"--dry", "--dry=false"}, wantErr: true},
+		{name: "invalid canonical", args: []string{"--dry-run=maybe"}, wantErr: true},
+		{name: "invalid legacy", args: []string{"--dry=maybe"}, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := &cobra.Command{}
@@ -33,6 +35,9 @@ func TestResolveDryRunFlags(t *testing.T) {
 			err := cmd.ParseFlags(tc.args)
 			if tc.wantErr {
 				require.Error(t, err)
+				if tc.name == "conflict" || tc.name == "repeated mixed" {
+					require.ErrorContains(t, err, "all occurrences of --dry-run and --dry must agree")
+				}
 				return
 			}
 			require.NoError(t, err)

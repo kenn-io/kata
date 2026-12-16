@@ -50,7 +50,7 @@ func registerDryRunFlags(cmd *cobra.Command, dryRun *bool, description string) {
 			return err
 		}
 		if seen && *dryRun != value {
-			return errors.New("flag conflict: all --dry-run and --dry values must agree")
+			return errors.New("conflicting values: all occurrences of --dry-run and --dry must agree")
 		}
 		*dryRun, seen = value, true
 		return nil
