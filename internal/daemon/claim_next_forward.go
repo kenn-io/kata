@@ -138,6 +138,14 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	body := in.Body
 	body.Actor = cred.Actor
 	body.ForwardedClientKind = boundSpokeClaimPrincipal(b, principal, cfg.DB.InstanceUID()).ClientKind
+	// Direct identity tokens and trusted proxies share the CLI lease kind.
+	// Bind their authenticated actor separately, without forwarding a name
+	// or trusting any caller-supplied digest. Host and relay kinds already
+	// carry the bound holder identity.
+	body.ForwardedActorDigest = ""
+	if caller, ok := PrincipalFromContext(ctx); ok && relay == nil && (caller.Kind == PrincipalDBToken || caller.Kind == PrincipalTrustedProxy) {
+		body.ForwardedActorDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("kata:next-claim-actor:v1\x00"+principal.Holder)))
+	}
 	body.IdempotencyKeyDigest = nextSigningDigest(p.UID, in.IdempotencyKey)
 	trace, sent := traceClaimSend(ctx)
 	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)
@@ -184,7 +192,7 @@ func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project
 	if local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
 		return nil, nextPending()
 	}
-	if !reflect.DeepEqual(local.Owner, a.Owner) || !equalNextExpiry(local.AssignmentExpiresOn, a.AssignmentExpiresOn) {
+	if !reflect.DeepEqual(local.Owner, a.Owner) || !db.SameOptionalTimestamp(local.AssignmentExpiresOn, a.AssignmentExpiresOn) {
 		return nil, nextPending()
 	}
 	// The spoke can observe a later expiry or closure, but cannot extend
@@ -215,8 +223,6 @@ func checkNextPush(ctx context.Context, store db.Storage, b db.FederationBinding
 	}
 	return nil
 }
-
-func equalNextExpiry(a, b *time.Time) bool { return a == b || a != nil && b != nil && a.Equal(*b) }
 
 func nextHubError(err error, sent bool) error {
 	if sent && isAmbiguousClaimError(err) {

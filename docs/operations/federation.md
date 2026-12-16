@@ -2577,10 +2577,13 @@ and the same duration you requested. If another worker wins, preview again.
 A connection failure before sending returns `federation_offline` with
 `sent: false`. If the reply or catch-up fails after sending, the hub may
 have assigned an issue. On `claim_pending` with `sent: true`, **retry the
-same command with the same key** from the same spoke. The hub reserves each key
-for one selection in that project, including an empty result. Keys do not
-expire. Retry with the same filters and duration. The hub checks the
-enrollment's actor, holder and instance UID before replaying the result.
+same command with the same key** from the same spoke as the same user.
+Keep the filters and duration unchanged. The hub checks the enrollment's
+actor, holder and instance UID and the caller's identity on the spoke.
+
+A successful claim reserves its key in the original project indefinitely.
+An empty result reserves its key for seven days. After that, retrying an
+empty result can claim new work. Use a fresh key for each new poll.
 
 A retry returns the [current issue and lease state](../reference/http-api.md#select-and-claim-a-ready-issue)
 with `changed=false`. Work only when `held=true`. The original assignment
@@ -2594,8 +2597,9 @@ in the audit log. A page of receipts alone advances the cursor without
 rebuilding project state, firing hooks or notifying MCP subscribers.
 
 After rejoining the same hub project with the same instance and actor,
-you can replay the hub receipt. A replacement spoke with a new instance UID
-gets `409 idempotency_mismatch`, even with the same actor. Use a new key
+the original caller can replay a retained hub receipt. A different user on
+the same spoke or a replacement spoke with a new instance UID gets
+`409 idempotency_mismatch`, even with the same enrollment actor. Use a new key
 only to request another selection. While detached, the project decides
 locally and retrying a hub request can claim another issue.
 

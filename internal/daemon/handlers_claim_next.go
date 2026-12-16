@@ -26,6 +26,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if err != nil {
 			return nil, err
 		}
+		var caller *forwardedNextCaller
 		if principal.Enrollment {
 			// Signing capabilities are alternatives. Require a second positive
 			// decision, including host policy and the pull transaction fence.
@@ -46,6 +47,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 				principal.ClientKind = kind
 			}
 			principal.RequireExactClientKind = true
+			caller = &forwardedNextCaller{ClientKind: principal.ClientKind, ActorDigest: in.Body.ForwardedActorDigest}
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {
@@ -113,7 +115,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		} else if binding.Enabled && binding.Role != db.FederationRoleHub {
 			return nil, claimNextUnsupported(project.Name, params.Filter)
 		}
-		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
+		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey, caller)
 		if err != nil {
 			return nil, err
 		}
@@ -162,10 +164,14 @@ func claimNextResponseError(uid string) error {
 		map[string]any{"issue_uid": uid})
 }
 
-func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
+func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string, caller *forwardedNextCaller) (db.ClaimResult, error) {
 	if key != "" {
 		p.IdempotencyKey = key
-		p.IdempotencyFingerprint = claimNextFingerprint(project.UID, p)
+		fingerprint, err := claimNextFingerprint(project.UID, p, caller)
+		if err != nil {
+			return db.ClaimResult{}, internalAPIError(err)
+		}
+		p.IdempotencyFingerprint = fingerprint
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
@@ -240,20 +246,31 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 	return nil
 }
 
-func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {
+// forwardedNextCaller distinguishes users sharing an enrollment. Local
+// claims already bind the holder and keep their original fingerprint.
+type forwardedNextCaller struct {
+	ClientKind  string
+	ActorDigest string
+}
+
+func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams, caller *forwardedNextCaller) (string, error) {
 	normalize := func(labels []string) []string {
 		normalized := lowerAll(labels)
 		slices.Sort(normalized)
 		return slices.Compact(normalized)
 	}
-	encoded, _ := json.Marshal(struct {
+	encoded, err := json.Marshal(struct {
 		Version                                      int
 		ProjectUID, Actor, Holder, HolderInstanceUID string
 		TTLSeconds                                   int64
 		Labels, ExcludeLabels                        []string
-	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+		Caller                                       *forwardedNextCaller `json:",omitempty"`
+	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels), caller})
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {

@@ -6,10 +6,17 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // NextClaimResolved is the project audit event for a keyed selection.
 const NextClaimResolved = "project.next_claim_resolved"
+
+// IdempotencyWindow is the lookback for time-limited retries (spec §3.6).
+const IdempotencyWindow = 7 * 24 * time.Hour
+
+// NextClaimPruneBatch caps the cleanup work in one keyed selection.
+const NextClaimPruneBatch = 16
 
 const nextClaimReceiptVersion = 1
 

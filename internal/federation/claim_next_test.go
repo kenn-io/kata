@@ -358,6 +358,36 @@ func TestForwardNextHostLease(t *testing.T) {
 	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, spoke, "other", http.StatusOK)))
 	asSubject("first")
 	require.Equal(t, issue.UID, nextHit(t, spoke, true))
+	asSubject("second")
+	raw := requestNext(t, spoke, "shared", http.StatusConflict)
+	require.Contains(t, string(raw), "idempotency_mismatch")
+	require.NotContains(t, string(raw), issue.UID)
+	asSubject("first")
+	require.Equal(t, issue.UID, nextHit(t, spoke, false))
+}
+
+func TestForwardNextUserIdentity(t *testing.T) {
+	for _, route := range []string{"direct", "relay"} {
+		t.Run(route, func(t *testing.T) {
+			root, spoke, _, issue := newRelayClaimChain(t)
+			if route == "direct" {
+				spoke = directNextSpoke(t, root, nil)
+			}
+			first := spoke.userToken
+			const second = "second-user-token"
+			_, _, err := spoke.store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+				Actor: "other-member", AdminActor: db.BootstrapActor, PlaintextToken: second,
+			})
+			require.NoError(t, err)
+			require.Equal(t, issue.UID, nextHit(t, spoke, true))
+			spoke.userToken = second
+			raw := requestNext(t, spoke, "shared", http.StatusConflict)
+			require.Contains(t, string(raw), "idempotency_mismatch")
+			require.NotContains(t, string(raw), issue.UID)
+			spoke.userToken = first
+			require.Equal(t, issue.UID, nextHit(t, spoke, false))
+		})
+	}
 }
 
 func TestForwardNextRelaySkipsLeafLease(t *testing.T) {
@@ -592,9 +622,17 @@ func TestForwardNextEmptyReplay(t *testing.T) {
 	const empty = `{"issue":null,"changed":false,"held":false,"events":[]}`
 	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
 	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
-	_, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
+	second, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
 	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+
+	// Once the empty receipt ages out, the hub can select again. A
+	// successful selection from the same period must still replay.
+	_, err = root.store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z'
+		WHERE project_id=$1 AND type='project.next_claim_resolved'`, root.project.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.UID, nextHitWithKey(t, n, "empty", true))
+	require.Equal(t, issue.UID, nextHit(t, n, false))
 }
 
 func TestForwardNextDeleted(t *testing.T) {

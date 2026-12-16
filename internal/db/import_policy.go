@@ -122,7 +122,7 @@ func ImportKeepsNativeWorkflow(existing Issue, item ImportItem, newObservation b
 func ImportedWorkflowStatusDiffers(existing Issue, item ImportItem) bool {
 	return item.Status != existing.Status ||
 		!equalImportOptionalString(item.ClosedReason, existing.ClosedReason) ||
-		!equalImportOptionalTime(item.ClosedAt, existing.ClosedAt)
+		!SameOptionalTimestamp(item.ClosedAt, existing.ClosedAt)
 }
 
 // ImportOwnsSameSourceVersionTitle reports whether an importer may correct a
@@ -228,7 +228,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if !equalImportOptionalString(existing.ClosedReason, item.ClosedReason) {
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)
 	}
-	if !equalImportOptionalTime(existing.ClosedAt, item.ClosedAt) {
+	if !SameOptionalTimestamp(existing.ClosedAt, item.ClosedAt) {
 		payload["closed_at"] = optionalFormattedTime(item.ClosedAt)
 	}
 	if item.Status == "closed" && existing.AssignmentExpiresOn != nil {
@@ -383,7 +383,8 @@ func equalImportOptionalInt64(left, right *int64) bool {
 	return *left == *right
 }
 
-func equalImportOptionalTime(left, right *time.Time) bool {
+// SameOptionalTimestamp compares nullable timestamps at stored millisecond precision.
+func SameOptionalTimestamp(left, right *time.Time) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}

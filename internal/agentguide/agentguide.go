@@ -227,9 +227,9 @@ const NextClaimVersions = "Claiming requires daemon API " + api.NextClaimAPIVers
 
 const fragClaiming = `6. Find and claim available work (multi-agent environments):
 
+   # Reuse the run ID only for retries. Start work only when held=true.
    # A writable spoke forwards the claim to its hub and requires --idempotency-key.
    # ` + NextClaimVersions + `
-   # Use a fresh key per run. Retry a lost reply with the same key and options. Work only when held=true.
    kata next --claim --ttl 2h --idempotency-key <run-id> --agent
 
    # Preview without claiming

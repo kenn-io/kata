@@ -171,7 +171,7 @@ func TestClaimNextPublicFields(t *testing.T) {
 	for _, typ := range []reflect.Type{reflect.TypeFor[generated.ClaimNextReadyIssueRequestBody](), reflect.TypeFor[generated.ClaimNextReadyIssueResponseBody]()} {
 		for _, field := range reflect.VisibleFields(typ) {
 			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-			require.NotContains(t, []string{"idempotency_key_digest", "forwarded_client_kind", "assignment"}, name)
+			require.NotContains(t, []string{"idempotency_key_digest", "forwarded_client_kind", "forwarded_actor_digest", "assignment"}, name)
 		}
 	}
 }

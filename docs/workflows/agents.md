@@ -1017,21 +1017,16 @@ transaction. Give each run its own key.
 kata next --claim --ttl 30m --idempotency-key run-123 --agent
 ```
 
-If the reply is lost, retry with the same key and options. The result
-stays tied to the original selection, even after purge. An empty queue
-stays empty for that key. Use a new key for the next poll.
-
 Start work only when the command succeeds and reports `held=true`.
-A replay reports `changed=false`. If the lease has ended, Kata prints the
-current issue and exits with a conflict. An unavailable issue returns
-`idempotency_unavailable`. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
+Retry a lost reply with the same key and options. Use a new key for each
+poll. See the [claim and retry rules](../reference/cli.md#select-and-claim-in-one-step).
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
 keep both `--ttl` and `--idempotency-key`. The hub makes the selection.
 Both daemons need API `0.134.0` or newer. Check both versions if you see
 `federated_claim_next_unsupported`. If the spoke reports `federation_offline`,
 restore the connection. On `claim_pending`, retry the same command on the
-same spoke to recover the result.
+same spoke as the same user to recover the result.
 
 To inspect the candidate first, use two commands. Substitute the reference
 from the preview for `abc4` and keep the same duration you requested

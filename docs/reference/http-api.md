@@ -890,14 +890,16 @@ Check the assignment before requesting more work.
 
 Send a fresh `Idempotency-Key` per selection. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
-label sets. Keys belong to the original project and have no time limit.
-Merging projects preserves the target project’s keys. Replay never selects another issue or
-renews an assignment. A successful replay returns HTTP 200 with
+label sets. Keys belong to the original project. A claim reserves its key
+indefinitely. An empty result reserves it for seven days, after which the same
+key starts a fresh selection. Merging projects preserves the target project's
+keys. Replay never selects another issue or renews an assignment.
+A successful replay returns HTTP 200 with
 `changed: false`, `events: []` and no `event`.
 
 | Original outcome or current state | Replay |
 | --- | --- |
-| Empty queue, even if work has arrived | `issue: null`, `held: false` |
+| Empty queue within seven days, even if work has arrived | `issue: null`, `held: false` |
 | Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
 | Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
 | Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
@@ -1420,12 +1422,15 @@ pending or conflicted, so hub availability does not control spoke readiness.
 ### Forwarding a ready claim
 
 Starting with API `0.134.0`, a hub advertises `claim_next_ready` in project
-federation metadata. An enrollment with both `claim` and `pull` can call
+federation metadata. Forwarding requires `claim`, `pull` and `push` on the
+spoke's enrollment. The spoke calls
 `POST /api/v1/projects/{project_id}/ready/actions/claim` with `ttl_seconds`
-and `Idempotency-Key`. The hub scopes the key to the project and checks the
-authenticated enrollment's actor, holder and instance UID on replay.
-Another spoke using that key gets `409 idempotency_mismatch`, even with
-the same actor. Signed requests bind the key through the signed body.
+and `Idempotency-Key`. The hub applies the [same retention rules](#select-and-claim-a-ready-issue)
+as a local claim. It checks the enrollment's actor, holder and instance UID
+and the caller's identity on the spoke. A different user on that spoke or
+a different spoke reusing a reserved key gets `409 idempotency_mismatch`,
+even with the same enrollment actor. Signed requests bind the key through
+the signed body.
 
 The hub sends the spoke the assignment state, the original assignment UID
 and a pull position for a selected issue. The spoke pulls through that event,

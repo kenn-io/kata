@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -26,6 +27,7 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 		"issue.created":               "idx_events_idempotency",
 		"issue.closed":                "idx_events_close_idempotency",
 		"project.next_claim_resolved": "idx_events_next_claim_receipt",
+		"expired empty receipts":      "idx_events_next_claim_empty",
 		"project.author_rewritten":    "idx_events_author_rewrite",
 	} {
 		args := []any{project.ID, "retry-key"}
@@ -33,7 +35,10 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 		switch eventType {
 		case "project.next_claim_resolved":
 			query = sqlitestore.NextClaimReceiptQueryForTest
-			args = append(args, project.UID)
+			args = append(args, project.UID, since)
+		case "expired empty receipts":
+			query = sqlitestore.ExpiredNextClaimsForTest
+			args = []any{project.ID, since, db.NextClaimPruneBatch}
 		case "project.author_rewritten":
 			query = sqlitestore.NextClaimOwnerUnchangedQueryForTest
 			args = []any{project.UID, "worker", 1}

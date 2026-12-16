@@ -33,6 +33,14 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	p.IdempotencyFingerprint = "request"
 	_, err = store.ClaimNextReady(writeCtx, project.ID, p)
 	require.NoError(t, err)
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z' WHERE type='project.next_claim_resolved'`)
+	require.NoError(t, err)
+	p.IdempotencyKey = "next-poll"
+	_, err = store.ClaimNextReady(writeCtx, project.ID, p)
+	require.NoError(t, err)
+	polls, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, polls, 1, "expired polls can be pruned with an active relay")
 	queued, err := store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Empty(t, queued, "project receipts must stay out of the relay")

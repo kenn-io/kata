@@ -851,6 +851,7 @@ var storageScenarios = []scenario{
 	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: checkClaimNextSelection},
 	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: checkClaimNextLeases},
 	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
+	{name: "claim next ready retention", methods: []string{"ClaimNextReady", "ReadFederation"}, run: checkClaimNextRetention},
 	{name: "claim next ready receipts", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceipts},
 	{name: "claim next ready continuity", methods: []string{"ClaimNextReady", "NextClaimAssignment"}, run: checkClaimNextContinuity},
 	{name: "claim next ready receipt version", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceiptVersion},

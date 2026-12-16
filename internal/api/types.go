@@ -1369,6 +1369,7 @@ type ClaimNextReadyIssueRequest struct {
 type ClaimNextReadyIssueRequestBody struct {
 	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" hidden:"true"`
 	ForwardedClientKind  string   `json:"forwarded_client_kind,omitempty" hidden:"true"`
+	ForwardedActorDigest string   `json:"forwarded_actor_digest,omitempty" hidden:"true"`
 	Actor                string   `json:"actor,omitempty"`
 	TTLSeconds           int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
 	Labels               []string `json:"labels,omitempty"`

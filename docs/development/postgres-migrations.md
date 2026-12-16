@@ -684,13 +684,16 @@ matching older binary.
 
 Migration 63 indexes `project.next_claim_resolved` events by project ID,
 original project UID and the first 256 characters of the raw key.
-Replay uses `idx_events_next_claim_receipt` to compare the full key without a
-time limit. It uses `idx_events_author_rewrite` to find later rewrites of the
+Replay uses `idx_events_next_claim_receipt` to compare the full key.
+Claims replay indefinitely. Empty results replay for seven days.
+`idx_events_next_claim_empty` supports cleanup by project and creation time.
+Replay uses `idx_events_author_rewrite` to find later rewrites of the
 original owner in that project. The migration finishes with `ANALYZE events`.
 
 Stop serving daemons and imports, back up the database and run
-`kata storage postgres migrate` as the schema owner. Both index builds scan
-`events` and block writes to it. Existing runtime grants suffice. Start the
-matching schema 63 binary after migration. SQLite builds both indexes in place.
+`kata storage postgres migrate` as the schema owner. All three index builds
+scan `events` and block writes to it. Existing runtime grants suffice. Start
+the matching schema 63 binary after migration. SQLite builds all three
+indexes in place.
 Older binaries cannot open schema 63. To roll back, restore the pre-upgrade
 backup and run the matching older binary.

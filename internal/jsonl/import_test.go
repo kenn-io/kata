@@ -722,6 +722,10 @@ func TestClaimNextReceiptRoundTrip(t *testing.T) {
 	t.Cleanup(func() { _ = src.Close() })
 	project, err := src.CreateProject(ctx, "receipt-project")
 	require.NoError(t, err)
+	_, err = src.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "tester", IdempotencyKey: "expired"})
+	require.NoError(t, err)
+	_, err = src.ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z' WHERE type='project.next_claim_resolved'`)
+	require.NoError(t, err)
 	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "work", Author: "tester"})
 	require.NoError(t, err)
 	p := db.ClaimNextReadyParams{Actor: "tester", TTL: time.Hour, IdempotencyKey: "raw-key", IdempotencyFingerprint: "request"}
@@ -729,6 +733,9 @@ func TestClaimNextReceiptRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	check := func(store db.Storage) {
 		t.Helper()
+		receipts, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 2})
+		require.NoError(t, err)
+		require.Len(t, receipts, 1)
 		replay, err := store.ClaimNextReady(ctx, project.ID, p)
 		require.NoError(t, err)
 		require.NotNil(t, replay.Receipt)

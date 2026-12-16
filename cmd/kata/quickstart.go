@@ -26,11 +26,10 @@ If create refuses a look-alike, reuse it; --force-new only if the work truly dif
 Related but different work: create it and link each hit with --parent <ref> or --related <ref>.
 No bound workspace: use <project>#<id> refs or --project <project>.
 Preview one unclaimed issue with kata next --unowned --agent.
-Select and claim in one step with
-kata next --claim --ttl 2h --idempotency-key <run-id> --agent.
+Claim with a fresh run ID. Work only when held=true.
+kata next --claim --ttl 2h --idempotency-key <run-id> --agent
 A writable spoke forwards the claim to its hub and requires --idempotency-key.
 ` + agentguide.NextClaimVersions + `
-Use a fresh key per run. Retry a lost reply with the same key and options. Work only when held=true.
 Inspect a filtered queue with kata ready --unowned --label bug --no-label blocked --agent.
 ` + agentguide.ClaimRules + `Default to --agent for ordinary kata reads and mutations in agent logs.
 Use --json only when your script needs complete structured data.
