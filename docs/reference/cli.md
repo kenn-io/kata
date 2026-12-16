@@ -1287,8 +1287,7 @@ versions, offline closes, and stable retries, see
 
 `--dry-run` validates the close without changing the issue, reports the close
 event it would record, and skips posting `--comment`, though an empty
-`--comment` is still rejected. Releases before 0.19.0 spelled this flag
-`--dry-run`.
+`--comment` is still rejected.
 
 `-m` is short for `--message`, and `--body` is accepted as an alias, matching
 `kata comment`. Without `--dry-run`, `--comment` posts a separate follow-up comment.

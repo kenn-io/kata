@@ -55,9 +55,21 @@ func registerDryRunFlags(cmd *cobra.Command, dryRun *bool, description string) {
 		*dryRun, seen = value, true
 		return nil
 	}
-	cmd.Flags().BoolFunc("dry-run", description, set)
-	cmd.Flags().BoolFunc("dry", "alias for --dry-run", set)
+	registerDryRunFlag(cmd, "dry-run", description, set)
+	registerDryRunFlag(cmd, "dry", "alias for --dry-run", set)
 	_ = cmd.Flags().MarkHidden("dry")
+}
+
+type dryRunValue func(string) error
+
+func (v dryRunValue) Set(s string) error { return v(s) }
+func (dryRunValue) String() string       { return "" }
+func (dryRunValue) Type() string         { return "bool" }
+func (dryRunValue) IsBoolFlag() bool     { return true }
+
+func registerDryRunFlag(cmd *cobra.Command, name, description string, set func(string) error) {
+	flag := cmd.Flags().VarPF(dryRunValue(set), name, "", description)
+	flag.NoOptDefVal = "true"
 }
 
 // gitUserFn is a function signature for resolveActor's git fallback so tests

@@ -45,3 +45,23 @@ func TestResolveDryRunFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestDryRunHelpBooleanValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  *cobra.Command
+	}{
+		{"close", newCloseCmd()},
+		{"move", newMoveCmd()},
+		{"instructions install", newAgentInstructionsActionCmd("install")},
+		{"instructions uninstall", newAgentInstructionsActionCmd("uninstall")},
+		{"native install", newNativeAgentHooksMutationCmd(false)},
+		{"native uninstall", newNativeAgentHooksMutationCmd(true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Contains(t, tc.cmd.Flags().FlagUsages(), "--dry-run[=true|false]")
+			require.NoError(t, tc.cmd.ParseFlags([]string{"--dry-run", "false"}))
+			require.Equal(t, []string{"false"}, tc.cmd.Flags().Args())
+		})
+	}
+}
