@@ -163,6 +163,29 @@ Reserving a key in the daemon's registry by adding a validator is a heavier
 second step, taken only when the daemon starts attaching real semantics to the
 key.
 
+## Project metadata from the CLI
+
+```sh
+kata projects meta set <project> <key> <value> [--json-value] [--json]
+kata projects meta get <project> <key> [--json]
+kata projects meta unset <project> <key> [--json]
+```
+
+Name a project by name, numeric ID, or alias. These commands use Kata's normal
+daemon selection and authentication. They act on one key at a time and leave
+other metadata alone. A value is a string unless you pass `--json-value` to
+store a JSON number, boolean, object, or array. Use `unset` to clear a key.
+
+```sh
+kata projects meta set example-project custom.group research
+kata projects meta get example-project custom.group --json
+```
+
+With `--json`, the result includes the project ID and name, its revision, the
+key, and its JSON value. Writes also report `changed`. A missing key prints
+nothing in text mode or returns `value: null` in JSON. A missing project is an
+error.
+
 ## Project Inbox designation
 
 Setting the project metadata value `"role": "inbox"` designates a project as
