@@ -305,7 +305,12 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if current.Embeddings.Off {
 		return "", errors.New("search embeddings are disabled; enable them before switching servers")
 	}
-	resolved, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, run.dsn)
+	kept := config.EmbeddingsConfig{
+		BatchSize: current.Embeddings.BatchSize, ModelContextTokens: current.Embeddings.ModelContextTokens,
+		MaxBatchTokens: current.Embeddings.MaxBatchTokens, TimeoutSeconds: current.Embeddings.TimeoutSeconds,
+		TrustPrivateNetwork: current.Embeddings.TrustPrivateNetwork,
+	}
+	resolved, err := applySharedEmbeddingChoice(ctx, kept, run.dsn)
 	if err != nil {
 		return "", err
 	}
@@ -349,7 +354,7 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if !confirmed {
 		return "", errors.New("embedding server switch cancelled")
 	}
-	latest, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, run.dsn)
+	latest, err := applySharedEmbeddingChoice(ctx, kept, run.dsn)
 	if err != nil {
 		return "", err
 	}
