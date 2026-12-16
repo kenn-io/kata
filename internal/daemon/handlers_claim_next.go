@@ -39,11 +39,6 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err
 			}
-			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
-			digest := in.Body.IdempotencyKeyDigest
-			if (signed || digest != "") && digest != db.ClaimNextReadyKeyDigest(in.IdempotencyKey) {
-				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
-			}
 		}
 		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {
@@ -56,6 +51,10 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		actor, err := attributedActor(ctx, principal.Holder)
 		if err != nil {
 			return nil, err
+		}
+		invalidLabel := func(label string) bool { return !db.ValidLabel(strings.ToLower(label)) }
+		if slices.ContainsFunc(in.Body.Labels, invalidLabel) || slices.ContainsFunc(in.Body.ExcludeLabels, invalidLabel) {
+			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
 		}
 		params := db.ClaimNextReadyParams{
 			Actor: actor, Principal: principal.ClaimPrincipal,
@@ -73,15 +72,22 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		// Sync hooks acquire their own admission. The forwarder takes ownership
 		// of this one when the binding is an enabled spoke.
+		key := in.IdempotencyKey
 		var namespace string
 		if principal.Enrollment {
 			defer finish()
+			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
+			digest := in.Body.IdempotencyKeyDigest
+			if (signed || digest != "") && digest != db.ClaimNextReadyKeyDigest(project.UID, in.IdempotencyKey) {
+				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
+			}
 			if err := requireHubClaimBinding(ctx, cfg.DB, project.ID); err != nil {
 				return nil, err
 			}
 			// HTTP header values cannot contain NUL. Keep local key space
 			// distinct even for two enrollments with the same bound actor.
 			namespace = "claimNextReadyIssue\x00" + project.UID + "\x00" + principal.HolderInstanceUID + "\x00"
+			key = principal.HolderInstanceUID + "\x00" + key
 		} else {
 			binding, err := cfg.DB.FederationBindingByProject(budgetCtx, project.ID)
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
@@ -97,7 +103,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			}
 		}
 
-		result, err := claimNextReady(ctx, cfg, in.ProjectID, params, in.IdempotencyKey, namespace)
+		result, err := claimNextReady(ctx, cfg, project, params, key, namespace)
 		if err != nil {
 			return nil, err
 		}
@@ -133,17 +139,16 @@ func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimRes
 	return out, nil
 }
 
-func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db.ClaimNextReadyParams, key, namespace string) (db.ClaimResult, error) {
+func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key, namespace string) (db.ClaimResult, error) {
 	if key != "" {
-		key = namespace + key
-		release, err := cfg.DB.AcquireIdempotencyLock(ctx, projectID, "issue.assigned\x00"+key)
+		release, err := cfg.DB.AcquireIdempotencyLock(ctx, project.ID, "issue.assigned\x00"+key)
 		if err != nil {
 			return db.ClaimResult{}, internalAPIError(err)
 		}
 		defer func() { _ = release() }()
-		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(key)
+		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(project.UID, key)
 		p.IdempotencyFingerprint = claimNextFingerprint(p, namespace)
-		match, err := cfg.DB.LookupIssueMutationIdempotency(ctx, projectID, "issue.assigned", p.IdempotencyKeyDigest, time.Now().Add(-idempotencyWindow))
+		match, err := cfg.DB.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", p.IdempotencyKeyDigest, time.Now().Add(-idempotencyWindow))
 		if errors.Is(err, db.ErrNotFound) {
 			return db.ClaimResult{}, claimNextUnavailable()
 		}
@@ -153,7 +158,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db
 		if match != nil {
 			// A receipt can predate a switch to a spoke. Misses check authority
 			// inside the selection transaction, but replay never enters it.
-			binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
+			binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return db.ClaimResult{}, internalAPIError(err)
 			}
@@ -163,13 +168,13 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db
 				}
 				return db.ClaimResult{}, claimNextUnsupported()
 			}
-			return replayNextClaim(ctx, cfg.DB, match, p.IdempotencyFingerprint)
+			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint)
 		}
 	}
 	var result db.ClaimResult
 	err := cfg.DB.RetryTransient(ctx, func() error {
 		var err error
-		result, err = cfg.DB.ClaimNextReady(ctx, projectID, p)
+		result, err = cfg.DB.ClaimNextReady(ctx, project.ID, p)
 		return err
 	})
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
@@ -192,7 +197,13 @@ func claimNextUnavailable() error {
 	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
 }
 
-func replayNextClaim(ctx context.Context, store db.Storage, match *db.IdempotencyMatch, fingerprint string) (db.ClaimResult, error) {
+func nextClaimHeld(issue db.Issue, projectID int64, actor string) bool {
+	return issue.ProjectID == projectID && issue.Status == "open" &&
+		issue.Owner != nil && *issue.Owner == actor &&
+		(issue.AssignmentExpiresOn == nil || issue.AssignmentExpiresOn.After(time.Now()))
+}
+
+func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.IdempotencyMatch, fingerprint string) (db.ClaimResult, error) {
 	current, err := store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) {
 		return db.ClaimResult{}, claimNextUnavailable()
@@ -203,7 +214,10 @@ func replayNextClaim(ctx context.Context, store db.Storage, match *db.Idempotenc
 	if match.Event.IssueUID == nil || *match.Event.IssueUID != current.UID || current.ID != match.IssueID {
 		return db.ClaimResult{}, claimNextUnavailable()
 	}
-	// Reauthorize the current location before even revealing a mismatch.
+	if !nextClaimHeld(current, projectID, match.Event.Actor) {
+		return db.ClaimResult{}, claimNextUnavailable()
+	}
+	// Reauthorize the current issue before even revealing a mismatch.
 	ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
 	if err == nil {
 		_, err = activeProjectByID(ctx, store, current.ProjectID)
@@ -241,8 +255,15 @@ func claimNextFingerprint(p db.ClaimNextReadyParams, namespace string) string {
 }
 
 func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {
-	if in.Body.TTLSeconds == nil || strings.TrimSpace(in.IdempotencyKey) == "" {
-		return api.NewError(400, "validation", "forwarded claim-next requires a TTL and an idempotency key", "Supply --ttl and --idempotency-key. Retry with the same key.", nil)
+	var missing []string
+	if in.Body.TTLSeconds == nil {
+		missing = append(missing, "--ttl")
+	}
+	if strings.TrimSpace(in.IdempotencyKey) == "" {
+		missing = append(missing, "--idempotency-key")
+	}
+	if len(missing) > 0 {
+		return api.NewError(400, "validation", "next --claim on a spoke requires "+strings.Join(missing, " and "), "", nil)
 	}
 	return nil
 }

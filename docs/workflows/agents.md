@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Agent workflows
@@ -1010,7 +1010,28 @@ kata edit abc4 --blocks d4ex --agent
 
 ## Claim work
 
-In multi-agent environments, pick one unowned ready issue and claim it:
+Let the daemon pick and assign one unowned ready issue in a single
+transaction. Give each run its own key.
+
+```sh
+kata next --claim --ttl 30m --idempotency-key run-123 --agent
+```
+
+If the reply is lost, retry with the same key and options within seven days.
+A retry returns the same issue only while it is open in the same project
+and you still hold the assignment. If you get `idempotency_unavailable`,
+stop that run. The retry did not claim another issue. A hard purge frees
+the key, and an empty queue leaves it unused. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
+
+On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
+keep both `--ttl` and `--idempotency-key`. The hub makes the selection.
+Both daemons need API `0.134.0` or newer. Upgrade an older hub if you see
+`federated_claim_next_unsupported`. If the spoke reports `federation_offline`,
+restore the connection. On `claim_pending`, retry the same command on the
+same spoke to recover the result.
+
+To inspect the candidate first, use two commands. Substitute the reference
+from the preview for `abc4`.
 
 ```sh
 kata next --unowned --agent

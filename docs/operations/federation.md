@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-08
+last_edited: 2026-12-16
 ---
 
 # Federation
@@ -2548,7 +2548,10 @@ spoke instead of retrying forever.
 
 ## Claim the next ready issue
 
-On a writable spoke, give each selection a unique key and a TTL.
+A hub or unfederated daemon selects and claims locally. A writable spoke
+forwards the request to its hub. Pass both `--ttl` and `--idempotency-key`
+on the spoke and give each selection a unique key. Pull-only spokes return
+`federated_read_only`.
 
 ```bash
 kata next --claim --ttl 2h --idempotency-key run-42 --json
@@ -2571,8 +2574,11 @@ A connection failure before sending returns `federation_offline` with
 have assigned an issue. On `claim_pending` with `sent: true`, **retry the
 same command with the same key** from the same spoke. The hub remembers
 a successful selection for seven days while the assignment event survives.
-A hard purge removes that protection. A retry returns the current issue
-even if its owner changed. An empty result leaves the key available.
+A hard purge removes that protection. Each receipt belongs to one project
+and authenticated spoke instance. A retry returns the issue only while it
+remains open in that project and the original actor still holds the claim.
+Otherwise the hub returns `409 idempotency_unavailable` without selecting
+another issue. An empty result leaves the key available.
 
 ## Leases and write gates
 

@@ -67,6 +67,25 @@ func TestClaimNextReadyValidation(t *testing.T) {
 	}
 }
 
+func TestClaimNextReadyInvalidLabels(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "waiting", Author: "tester", Labels: []string{"blocked"},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"labels", "exclude_labels"} {
+		t.Run(field, func(t *testing.T) {
+			body := map[string]any{"actor": "alice", field: []string{"blocked "}}
+			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", body, nil)
+			assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+		})
+	}
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Nil(t, current.Owner)
+}
+
 func TestClaimNextReadyReplay(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
@@ -104,18 +123,50 @@ func TestClaimNextReadyReplay(t *testing.T) {
 		assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_mismatch")
 		body[field] = old
 	}
-	_, err = env.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "bob", Force: true, Now: time.Now()})
-	require.NoError(t, err)
-	retry = claim()
-	require.False(t, retry.Changed)
-	require.NotNil(t, retry.Issue.Owner)
-	require.Equal(t, "bob", *retry.Issue.Owner)
-	require.Nil(t, retry.Issue.AssignmentExpiresOn)
-	_, _, _, err = env.DB.CloseIssue(t.Context(), issue.ID, "done", "bob", "", nil)
-	require.NoError(t, err)
-	retry = claim()
-	require.False(t, retry.Changed)
-	require.Equal(t, "closed", retry.Issue.Status)
+}
+
+func TestClaimNextReadyLostClaim(t *testing.T) {
+	for _, state := range []string{"reassigned", "released", "expired", "closed", "moved"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t)
+			pid := mkProject(t, env, "", "example-project")
+			issue := mkIssue(t, env, pid, "first")
+			path := projectPath(pid) + "/ready/actions/claim"
+			headers := map[string]string{"Idempotency-Key": "run"}
+			body := map[string]string{"actor": "alice"}
+			resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
+			require.Equal(t, 200, resp.StatusCode, string(raw))
+			current, err := env.DB.IssueByID(ctx, issue.ID)
+			require.NoError(t, err)
+			switch state {
+			case "reassigned":
+				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, new("bob"), "alice")
+			case "released":
+				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, nil, "alice")
+			case "expired":
+				_, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
+					IssueID: issue.ID, Actor: "alice", TTL: time.Minute, Now: time.Now().Add(-time.Hour),
+				})
+			case "closed":
+				_, _, _, err = env.DB.CloseIssue(ctx, issue.ID, "done", "alice", "", nil)
+			case "moved":
+				_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+					IssueID: issue.ID, FromProjectID: pid, ToProjectID: mkProject(t, env, "", "other-project"),
+					IfMatchRev: current.Revision, Actor: "alice",
+				})
+			}
+			require.NoError(t, err)
+			mkIssue(t, env, pid, "second")
+			before, err := env.DB.MaxEventID(ctx)
+			require.NoError(t, err)
+			resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
+			assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
+			after, err := env.DB.MaxEventID(ctx)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
 }
 
 func TestClaimNextReadyUnavailable(t *testing.T) {
@@ -217,22 +268,38 @@ func TestClaimNextReadyFederation(t *testing.T) {
 		}
 		require.Equal(t, position, out.Assignment["event_uid"])
 	}
-	reassigned, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "another", Force: true, Now: time.Now()})
+	// The hub stores a project- and spoke-specific receipt, even though
+	// the enrollment actor can be shared by several spokes.
+	digest := db.ClaimNextReadyKeyDigest(hp.UID, spoke.DB.InstanceUID()+"\x00same")
+	receipt, err := hub.DB.LookupIssueMutationIdempotency(t.Context(), hp.ID, "issue.assigned", digest, time.Now().Add(-time.Hour))
 	require.NoError(t, err)
-	require.NotNil(t, reassigned.Event)
+	require.NotNil(t, receipt)
+	require.Equal(t, position, receipt.Event.UID)
+
+	renewed, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: time.Now()})
+	require.NoError(t, err)
+	require.NotNil(t, renewed.Event)
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var replay api.ClaimNextReadyIssueResponseBody
 	require.NoError(t, json.Unmarshal(raw, &replay))
 	require.NotNil(t, replay.Assignment)
-	require.Equal(t, reassigned.Event.UID, replay.Assignment.EventUID)
-	require.Equal(t, reassigned.Issue.Owner, replay.Assignment.Owner)
-	require.Nil(t, replay.Assignment.AssignmentExpiresOn)
+	require.Equal(t, renewed.Event.UID, replay.Assignment.EventUID)
+	require.Equal(t, renewed.Issue.Owner, replay.Assignment.Owner)
+	require.Equal(t, renewed.Issue.AssignmentExpiresOn, replay.Assignment.AssignmentExpiresOn)
+	_, err = hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "another", Force: true, Now: time.Now()})
+	require.NoError(t, err)
+	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
+	assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
 	path = projectPath(sp.ID) + "/ready/actions/claim"
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
 	require.Contains(t, string(raw), "--idempotency-key")
-	require.Contains(t, string(raw), "--ttl")
+	for _, field := range []string{"labels", "exclude_labels"} {
+		invalid := map[string]any{"actor": "tester", "ttl_seconds": 300, field: []string{"blocked "}}
+		resp, raw = envDoRaw(t, spoke, http.MethodPost, path, invalid, map[string]string{"Idempotency-Key": "invalid"})
+		assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+	}
 	binding, err := spoke.DB.FederationBindingByProject(t.Context(), sp.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = false

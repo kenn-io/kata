@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Data model and durability
@@ -252,6 +252,11 @@ constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
 partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 and schema 62 adds the partial index `idx_events_close_idempotency`.
+Schema 63 adds `idx_events_assignment_idempotency` for keyed `issue.assigned`
+events. The event carries a SHA-256 digest of the operation and key so
+replicas never receive the raw key. Only locally issued assignments with a
+local issue ID count as receipts. [Replay](../reference/http-api.md#select-and-claim-a-ready-issue)
+uses a seven-day window and depends on the event surviving purge.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

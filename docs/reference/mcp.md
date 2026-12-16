@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Model Context Protocol server
@@ -420,6 +420,10 @@ require startup flags and fall outside these default catalogs.
 | `kata_load_external_roots` | `kata_connectors`, `kata_connector_fields`, `kata_connector_field_map`, `kata_connector_field_unmap`, `kata_bridge_bind`, `kata_bridge_show`, `kata_bridge_reconcile`, `kata_bridge_pause`, `kata_bridge_resume`, `kata_bridge_resolve_field`, `kata_bridge_resolve_comment`, `kata_bridge_unbind` |
 | `kata_load_storage` | `kata_storage_export`, `kata_storage_import` when host storage is enabled |
 | `kata_load_docs` | `kata_search_docs`, `kata_read_doc` |
+
+`kata_next` is read-only, and atomic claiming is currently available only through
+[`kata next --claim`](cli.md#select-and-claim-in-one-step) and
+[HTTP](http-api.md#select-and-claim-a-ready-issue).
 
 `kata_connectors`, `kata_connector_fields`, `kata_connector_field_map`,
 `kata_connector_field_unmap`, and `kata_bridge_bind` require the `--all`

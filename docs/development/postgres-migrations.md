@@ -679,3 +679,19 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 63: assignment idempotency index
+
+Migration 63 adds `idx_events_assignment_idempotency` for `issue.assigned`
+events with an `idempotency_key`, then runs `ANALYZE events`. This lets
+`kata next --claim` check a key without scanning the project's history.
+Like the close index, it uses the project ID, the first 256 characters of
+the stored key and the creation time. Lookup compares the full value.
+New claims store a SHA-256 digest in that field.
+
+Stop serving daemons and imports, back up the database and run
+`kata storage postgres migrate` as the schema owner. The index build scans
+`events` and blocks writes to it. Existing runtime grants suffice. Start the
+matching schema 63 binary after migration. SQLite builds its index in place.
+Older binaries cannot open schema 63. To roll back, restore the pre-upgrade
+backup and run the matching older binary.

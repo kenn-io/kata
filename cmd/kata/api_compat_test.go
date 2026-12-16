@@ -322,3 +322,45 @@ func TestAPIVersionAtLeast(t *testing.T) {
 		})
 	}
 }
+
+func TestNextClaimDaemonCompatibility(t *testing.T) {
+	for _, version := range []string{"0.132.0", "0.133.0"} {
+		t.Run(version, func(t *testing.T) {
+			var claims atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": version})
+				case "/api/v1/projects/resolve":
+					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project","uid":"01TESTPROJECTAAAAAAAAAAAAAA"}}`))
+				case "/api/v1/projects/1/ready/actions/claim":
+					claims.Add(1)
+					assert.Equal(t, http.MethodPost, r.Method)
+					assert.Equal(t, "job-2", r.Header.Get("Idempotency-Key"))
+					var body struct {
+						TTL int64 `json:"ttl_seconds"`
+					}
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					assert.Equal(t, int64(86400), body.TTL)
+					_, _ = w.Write([]byte(`{"changed":false,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "next", "--project", "example-project", "--claim", "--ttl", "24h", "--idempotency-key", "job-2")
+			if version == "0.132.0" {
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				assert.Equal(t, "daemon_api_too_old", cliErr.Code)
+				assert.Zero(t, claims.Load())
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out, "○ abc4")
+			assert.Contains(t, out, "work (alice)")
+			assert.Equal(t, int32(1), claims.Load())
+		})
+	}
+}

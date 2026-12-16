@@ -130,6 +130,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	progress("hub_claim")
 	body := in.Body
 	body.Actor = cred.Actor
+	body.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(p.UID, in.IdempotencyKey)
 	trace, sent := traceClaimSend(ctx)
 	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)
 	if err != nil {
@@ -139,7 +140,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	if a == nil {
 		return &api.ClaimNextReadyIssueResponse{Body: api.ClaimNextReadyIssueResponseBody{Events: []db.Event{}}}, nil
 	}
-	if a.ProjectUID != p.UID || a.IssueUID == "" || a.EventUID == "" || (reply.Changed && (a.Owner == nil || a.AssignmentExpiresOn == nil)) {
+	if a.ProjectUID != p.UID || a.IssueUID == "" || a.EventUID == "" || a.Owner == nil || (reply.Changed && a.AssignmentExpiresOn == nil) {
 		return nil, nextPending()
 	}
 	progress("apply_local")
@@ -168,6 +169,9 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 
 func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, a *api.ClaimNextAssignment, changed bool) (*api.ClaimNextReadyIssueResponse, error) {
 	local, err := cfg.DB.IssueByUID(ctx, a.IssueUID, db.IncludeDeletedNo)
+	if err == nil && !changed && a.Owner != nil && !nextClaimHeld(local, p.ID, *a.Owner) {
+		return nil, claimNextUnavailable()
+	}
 	if err != nil || local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
 		return nil, nextPending()
 	}

@@ -250,7 +250,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		// Idempotency-Key is not covered by the signature. The body binds it.
 		for _, key := range []string{"substituted", "signed"} {
-			payload := fmt.Sprintf(`{"ttl_seconds":300,"idempotency_key_digest":%q}`, db.ClaimNextReadyKeyDigest("signed"))
+			payload := fmt.Sprintf(`{"ttl_seconds":300,"idempotency_key_digest":%q}`, db.ClaimNextReadyKeyDigest(project.UID, "signed"))
 			r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(payload))
 			require.NoError(t, err)
 			r.Header.Set("Authorization", "Bearer "+enrollment.Token)

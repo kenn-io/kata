@@ -90,6 +90,44 @@ func TestForwardNextRace(t *testing.T) {
 	}
 }
 
+func TestForwardNextLostClaim(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	_, _, _, err := root.store.UpdateOwner(ctx, issue.ID, nil, root.account)
+	require.NoError(t, err)
+	raw := requestNext(t, n, "shared", http.StatusConflict)
+	var envelope api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	require.Equal(t, "idempotency_unavailable", envelope.Error.Code)
+	current, err := root.store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Nil(t, current.Owner)
+}
+
+// Catch-up can see a close that happened after the hub checked the receipt.
+func TestForwardNextClosedDuringReplay(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		pull := cfg.FederationPullOnce
+		turn := 0
+		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			turn++
+			if turn == 2 {
+				hubCtx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+				if _, _, _, err := root.store.CloseIssue(hubCtx, issue.ID, "done", root.account, "", nil); err != nil {
+					return err
+				}
+			}
+			return pull(ctx, b, c)
+		}
+	})
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	raw := requestNext(t, n, "shared", http.StatusConflict)
+	require.Contains(t, string(raw), "idempotency_unavailable")
+}
+
 func TestForwardNextRelay(t *testing.T) {
 	root, relay, leaf, issue := newRelayClaimChain(t)
 	require.Contains(t, string(requestNext(t, leaf, "key", 409)), "federated_claim_next_unsupported")

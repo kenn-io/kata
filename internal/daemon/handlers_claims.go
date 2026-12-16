@@ -1156,7 +1156,6 @@ func (c *claimHubClient) ClaimIssue(
 
 func (c *claimHubClient) ClaimNextReadyIssue(ctx context.Context, projectID int64, body api.ClaimNextReadyIssueRequestBody, key string) (api.ClaimNextReadyIssueResponseBody, error) {
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/ready/actions/claim", c.baseURL, projectID)
-	body.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(key)
 	var result api.ClaimNextReadyIssueResponseBody
 	err := c.assignmentRequest(ctx, endpoint, body, "", key, &result)
 	if err == nil && (result.Events == nil || result.Issue != nil || result.Event != nil || len(result.Events) != 0 || (result.Changed && result.Assignment == nil)) {

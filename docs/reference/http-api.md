@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -452,6 +452,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.134.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
+| `0.133.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
@@ -859,7 +861,35 @@ value returns 400.
 To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
-the full queue and selecting on the client.
+the full queue and selecting on the client. This fallback applies only to reads.
+
+## Select and claim a ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.133.0`,
+`claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
+arrays, and optional integer `ttl_seconds` (60 through 86400, permanent if
+omitted). A hub or unfederated daemon selects the first eligible issue in
+priority order within the caller's scope and assigns it in one transaction.
+It skips live assignments and other holders' live federation leases.
+Invalid labels in either filter return `400 validation` before selection.
+A writable spoke [forwards the request](#forwarding-a-ready-claim) with
+a required `ttl_seconds` and `Idempotency-Key`. Pull-only spokes return
+`409 federated_read_only`.
+
+A new local assignment returns `changed: true`, the `issue`, ordered `events`, and the
+final assignment `event`. An empty queue returns HTTP 200 with `issue: null`,
+`changed: false` and `events: []`. It records no key.
+
+Send `Idempotency-Key` to retry a lost reply safely. For seven days after a
+successful claim, the same project, key, effective actor and holder, TTL and
+normalized label sets return the issue with `changed: false` and no new events
+only if it remains open in the requested project, accessible to the caller
+and assigned to the original actor with no expiry or a future expiry.
+Otherwise replay returns `409 idempotency_unavailable`. Replay never renews
+the assignment or selects another issue. A different request under the same
+key for a live claim returns `409 idempotency_mismatch`.
+A hard purge removes the receipt. After purge or seven days, the key can
+claim a different issue.
 
 ## Temporary assignments
 
@@ -1380,13 +1410,19 @@ Starting with API `0.134.0`, a hub advertises `claim_next_ready` in project
 federation metadata. An enrollment with both `claim` and `pull` can call
 `POST /api/v1/projects/{project_id}/ready/actions/claim` with `ttl_seconds`
 and `Idempotency-Key`. Signed requests also include `idempotency_key_digest`,
-the lowercase hex SHA-256 of `claimNextReadyIssue`, a NUL byte and the key.
+the lowercase hex SHA-256 of `claimNextReadyIssue`, the project UID and
+the key joined by NUL bytes. The hub also scopes the stored receipt to
+the authenticated spoke instance. Two spokes can use the same key
+independently, even when they share an actor.
 
 The hub returns `issue: null` and an empty `events` array to enrollments.
 A hit includes `assignment` with `issue_uid`, `project_uid`, `owner`,
 `assignment_expires_on` and `event_uid`. The spoke pulls through that event
-and returns the local issue. On `claim_pending` with `sent: true`, retry
-with the same key and filters. See [federated selection](../operations/federation.md#claim-the-next-ready-issue).
+and returns the local issue with `events: []`. An older hub that lacks
+the capability yields `409 federated_claim_next_unsupported`. An outage
+before sending yields `503 federation_offline` with `sent: false`. On
+`504 claim_pending` with `sent: true`, retry from the same spoke with the
+same key, TTL and filters. See [federated selection](../operations/federation.md#claim-the-next-ready-issue).
 
 ## Comment Endpoints
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -286,4 +287,88 @@ func TestNext_HasNoLimitFlag(t *testing.T) {
 	_, err := runCLICapture(t, env, dir, "next", "--limit", "1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown flag: --limit")
+}
+
+func TestNextClaim(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	createNextTestIssue(t, env, pid, "other queue", new(int64(0)))
+	skipped := createNextTestIssue(t, env, pid, "excluded", new(int64(0)))
+	runCLI(t, env, dir, "label", "add", skipped, "bug")
+	runCLI(t, env, dir, "label", "add", skipped, "held")
+	ref := createFullNextTestIssue(t, env, dir, "first task")
+	args := []string{"next", "--claim", "--unowned", "--as", "alice", "--label", "bug", "--no-label", "held", "--ttl", "1m", "--idempotency-key", "job-1"}
+	out := runCLI(t, env, dir, append(args, "--json")...)
+	var got map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Len(t, got, 2)
+	assert.Contains(t, got, "kata_api_version")
+	var issue map[string]any
+	require.NoError(t, json.Unmarshal(got["issue"], &issue))
+	require.Equal(t, ref, issue["short_id"])
+	assert.Equal(t, "alice", issue["owner"])
+	assert.Equal(t, "Detailed issue context.", issue["body"])
+	expiry, ok := issue["assignment_expires_on"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, expiry)
+	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice assignment-expires-on="+expiry+` title="first task"`,
+		runCLI(t, env, dir, append(args, "--agent")...))
+	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice)")
+	assert.Empty(t, runCLI(t, env, dir, append(args, "--quiet")...))
+
+	runCLI(t, env, dir, "unassign", ref)
+	out, err := runCLICapture(t, env, dir, args...)
+	require.ErrorContains(t, err, "previously claimed issue is unavailable")
+	assert.Empty(t, out)
+}
+
+func TestNextClaimEmptyAndPermanent(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	assert.Equal(t, "No ready issues.", runCLI(t, env, dir, "next", "--claim"))
+	assert.Equal(t, "OK next found=false", runCLI(t, env, dir, "next", "--claim", "--agent"))
+	assert.JSONEq(t, `{"kata_api_version":1,"issue":null}`, runCLI(t, env, dir, "next", "--claim", "--json"))
+	ref := createIssue(t, env, pid, "new task")
+	assert.Equal(t, "OK next issue="+ref+` owner=alice title="new task"`, runCLI(t, env, dir, "next", "--claim", "--agent", "--as", "alice"))
+}
+
+func TestNextClaimFlags(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--claim", "--all"}, "none of the others"},
+		{[]string{"--claim", "--owner", "alice"}, "none of the others"},
+		{[]string{"--claim", "--full"}, "none of the others"},
+		{[]string{"--ttl", "0s"}, "--claim"},
+		{[]string{"--idempotency-key", "key"}, "--claim"},
+		{[]string{"--claim", "--idempotency-key", "  "}, "must not be blank"},
+		{[]string{"--claim", "--ttl", "59s"}, "between 1m and 24h"},
+		{[]string{"--claim", "--ttl", "24h1s"}, "between 1m and 24h"},
+		{[]string{"--claim", "--ttl", "60.5s"}, "whole number"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			_, err := runCLICapture(t, env, dir, append([]string{"next"}, tc.args...)...)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestNextClaimSpokeRequiresFlags(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	project, err := env.DB.ProjectByID(t.Context(), pid)
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: pid, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+		HubProjectID: 42, HubProjectUID: project.UID, Actor: "tester", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct{ flag, value, missing string }{
+		{"--ttl", "5m", "--idempotency-key"},
+		{"--idempotency-key", "run", "--ttl"},
+	} {
+		out, err := runCLICapture(t, env, dir, "next", "--claim", tc.flag, tc.value)
+		require.Empty(t, out)
+		require.ErrorContains(t, err, tc.missing)
+		require.NotContains(t, err.Error(), tc.flag)
+	}
 }
