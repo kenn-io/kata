@@ -426,8 +426,8 @@ func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPat
 	return &info, nil
 }
 
-// nameInitFields returns the request fields that name the project. A field the
-// daemon's API version doesn't know is left out, so older daemons accept it.
+// nameInitFields returns the request fields that name the project. Older daemons
+// receive an explicit name for git remotes and reject automatic local naming.
 func nameInitFields(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (map[string]any, error) {
 	fields := map[string]any{}
 	auto := opts.Project == "" && (in.ExistingToml == nil || strings.TrimSpace(in.ExistingToml.Project.Name) == "") &&

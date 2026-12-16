@@ -1222,12 +1222,8 @@ func initProject(
 		if aliasInfo.Kind == "local" {
 			candidates = config.LocalNameCandidates(aliasWorkspaceRoot(disc))
 		}
-		derived, err := derivedInitName(ctx, store, aliasInfo, candidates)
-		if err != nil {
+		if name, err = derivedInitName(ctx, store, aliasInfo, candidates); err != nil {
 			return nil, projectInitMutation{}, false, err
-		}
-		if derived != "" {
-			name = derived
 		}
 	}
 	// Preflight alias conflict before mutating anything: without this, a fresh

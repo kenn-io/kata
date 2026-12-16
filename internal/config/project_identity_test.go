@@ -417,11 +417,9 @@ func TestLocalNameCandidates(t *testing.T) {
 		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
 		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
 	}
-}
 
-func TestLocalNameCandidatesControlCharacterParent(t *testing.T) {
-	root := filepath.Join(string(filepath.Separator), "work\nspace", "api")
-	candidates := config.LocalNameCandidates(root)
+	controlRoot := filepath.Join(string(filepath.Separator), "work\nspace", "api")
+	candidates := config.LocalNameCandidates(controlRoot)
 	require.GreaterOrEqual(t, len(candidates), 2)
 	assert.Equal(t, "api", candidates[0])
 	assert.Equal(t, "work-space-api", candidates[1])

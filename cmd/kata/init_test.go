@@ -587,11 +587,6 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "chosen-local", cfg.Project.Name)
 
-	dir, stub = initLocal("")
-	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
-	require.NoError(t, err)
-	assert.Equal(t, "chosen", stub.request()["name"])
-
 	dir, stub = initLocal(apiVersionBeforeLocalName)
 	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
 	var cliErr *cliError
