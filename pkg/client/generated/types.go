@@ -4973,10 +4973,13 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
-	Name     *string `json:"name,omitempty"`
-	Reassign *bool   `json:"reassign,omitempty"`
-	Replace  *bool   `json:"replace,omitempty"`
+	// Name project name; when start_path is empty it may be omitted only if alias metadata is supplied
+	Name *string `json:"name,omitempty"`
+
+	// NameCandidates client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+	NameCandidates []string `json:"name_candidates,omitempty"`
+	Reassign       *bool    `json:"reassign,omitempty"`
+	Replace        *bool    `json:"replace,omitempty"`
 
 	// StartPath absolute path on the daemon's filesystem; omit for path-free init
 	StartPath *string `json:"start_path,omitempty"`

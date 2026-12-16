@@ -48,6 +48,7 @@
   import { closedReasonLabel } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
+  import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
 
   interface Props {
@@ -111,7 +112,13 @@
     /** Collapses or expands a column; collapse is offered for Closed and empty columns. */
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
     /** Creates an issue from the Open column. */
-    onAddCard?: ((title: string) => Promise<boolean>) | undefined
+    onAddCard?:
+      | ((title: string, forceNew?: boolean) => Promise<boolean | { candidates: MatchingTask[] }>)
+      | undefined
+    /** Links a matching task's title to its page. */
+    taskHref: (uid: string) => string
+    /** Opens a matching task in this app. */
+    onOpenMatch: (uid: string) => void
     /** Flash cards that someone else moved or added while the board is open. */
     highlightRemoteChanges?: boolean | undefined
     /** Identifies what the board shows (project, filters); a change resets remote tracking. */
@@ -134,6 +141,8 @@
     busy = false,
     draftFenceGeneration = 0,
     onOpenLogbook = undefined,
+    taskHref,
+    onOpenMatch,
     newCardHidden = undefined,
     mutationMessage = undefined,
     today = localDateString(),
@@ -476,6 +485,7 @@
     askMessage = ''
     addingTo = null
     addDraft = ''
+    addMatches = undefined
   })
 
   function openAsk(issue: KataTaskSummary): void {
@@ -678,6 +688,11 @@
   let addingTo = $state<BoardColumnID | null>(null)
   let addDraft = $state('')
   let addSaving = $state(false)
+  // Tasks the daemon matched to the refused draft; Add again creates it anyway.
+  let addMatches = $state<{ title: string; tasks: MatchingTask[] } | undefined>(undefined)
+  $effect(() => {
+    if (addMatches && addDraft.trim() !== addMatches.title) addMatches = undefined
+  })
   // The last card added that the current filters hide.
   let hiddenAdd = $state<string | null>(null)
 
@@ -694,6 +709,7 @@
   function closeAddCard(column: BoardColumn<KataTaskSummary>): void {
     addingTo = null
     addDraft = ''
+    addMatches = undefined
     hiddenAdd = null
     queueMicrotask(() =>
       boardElement?.querySelector<HTMLElement>(`[data-add-card="${column.id}"]`)?.focus(),
@@ -705,12 +721,22 @@
     if (!title || addSaving || busy || !onAddCard) return
     addSaving = true
     // The new card arrives in a refresh before its ID is known, so match its title.
+    // That refresh lands before the request returns, so the title is claimed first.
     ownTitles.add(title)
-    setTimeout(() => ownTitles.delete(title), 10_000)
+    let created = false
     try {
-      if (await onAddCard(title)) {
+      // Add again, with the warning still showing for this title, creates it anyway.
+      const result =
+        addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
+      if (typeof result === 'object') {
+        addMatches = { title, tasks: result.candidates }
+        // The warning's own status role announces the match.
+        announcement = ''
+      } else if (result === true) {
+        created = true
         // Stay open so several cards can be added in a row.
         addDraft = ''
+        addMatches = undefined
         hiddenAdd = newCardHidden?.(title) ? title : null
         // The new card can sort past the cards shown on a large board, so
         // confirm it where everyone sees it. A hidden card has its own note.
@@ -720,6 +746,9 @@
         announcement = `Could not add ${title}.`
       }
     } finally {
+      // A refused or failed Add created nothing, so another viewer's card with this title still flashes.
+      if (created) setTimeout(() => ownTitles.delete(title), 10_000)
+      else ownTitles.delete(title)
       addSaving = false
       queueMicrotask(() => addInput()?.focus())
     }
@@ -1095,6 +1124,9 @@
                 disabled={addSaving}
                 onkeydown={(event) => handleAddKeydown(event, column)}
               ></textarea>
+              {#if addMatches}
+                <MatchingTasks tasks={addMatches.tasks} {taskHref} onOpenIssue={onOpenMatch} />
+              {/if}
               <div class="add-card-actions">
                 <Button
                   size="sm"

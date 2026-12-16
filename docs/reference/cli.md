@@ -1866,7 +1866,7 @@ the same key returns `idempotency_mismatch` for a visible issue.
 Without `--idempotency-key`, retrying after a lost reply can claim a second issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions
-before `0.133.0` return `daemon_api_too_old` from the CLI. There is no
+before `0.134.0` return `daemon_api_too_old` from the CLI. There is no
 read-then-claim fallback. On a writable spoke, `federated_claim_next_unsupported`
 means you must [preview and claim by reference](../workflows/agents.md#claim-work).
 

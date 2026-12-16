@@ -324,7 +324,7 @@ func TestAPIVersionAtLeast(t *testing.T) {
 }
 
 func TestNextClaimDaemonCompatibility(t *testing.T) {
-	for _, version := range []string{"0.132.0", "0.133.0"} {
+	for _, version := range []string{"0.132.0", "0.133.0", "0.134.0"} {
 		t.Run(version, func(t *testing.T) {
 			var claims atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -350,7 +350,7 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "next", "--project", "example-project", "--claim", "--ttl", "24h", "--idempotency-key", "job-2")
-			if version == "0.132.0" {
+			if version != "0.134.0" {
 				var cliErr *cliError
 				require.ErrorAs(t, err, &cliErr)
 				assert.Equal(t, "daemon_api_too_old", cliErr.Code)
