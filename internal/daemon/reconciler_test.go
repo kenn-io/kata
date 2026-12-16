@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -1001,6 +1002,32 @@ func TestCommentBackfillCompletesAndPurgesBeforeIssueFailure(t *testing.T) {
 	window, err := idx.QueryCommentsWithProbe(ctx, emb.Generation().Fingerprint(), kitvec.Vector{1, 0}, 10)
 	require.NoError(t, err)
 	require.Empty(t, window.Hits)
+}
+
+func TestVertexCommentDispatchBatches(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	cfg := config.EmbeddingsConfig{API: "vertex", BaseURL: "http://127.0.0.1:1234/publishers/google/models", Model: "text-embedding-005", Dims: 2, BatchSize: 251}
+	client, err := embedding.New(embedding.ClientConfig(cfg))
+	require.NoError(t, err)
+	emb := &reconcilerArtifactEmbedder{client: client}
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: cfg.BatchSize, BatchOptions: embedding.BatchOptions(cfg, client.BatchSize())})
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	for i := range cfg.BatchSize {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("question %d", i), Author: "tester"})
+		require.NoError(t, err)
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: fmt.Sprintf("answer %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	require.NoError(t, r.reconcileOnce(ctx))
+	require.Equal(t, 1, len(emb.inputs()), "preserve the original issue encoder batch")
+	idx.SetCommentEmbeddings(true)
+	require.NoError(t, r.reconcileOnce(ctx))
+	calls := emb.inputs()
+	require.Equal(t, 3, len(calls))
+	require.Equal(t, 250, len(calls[1]))
+	require.Equal(t, 1, len(calls[2]))
 }
 
 func TestCommentConsentKeepsIssueArtifacts(t *testing.T) {

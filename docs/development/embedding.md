@@ -1,6 +1,7 @@
 ---
 title: Embedding kata in Go
 description: Mount kata's HTTP service inside a Go application.
+last_edited: 2026-12-16
 ---
 
 # Embedding kata in Go
@@ -37,7 +38,9 @@ later attempts. A nil callback allows every project. For excluded projects,
 explicit semantic and hybrid searches return unavailable, while auto search
 falls back to keyword search.
 Daemons sharing a PostgreSQL schema must return the same decision for each
-project because they share the mirror, vector index, and reconciler lease.
+project and use the same `[search.embeddings].comments` value. They share
+the mirror, vector index, and reconciler lease. The lease holder's setting
+determines whether the shared index contains comment vectors.
 The Postgres database needs the pgvector extension. Without it, lexical search
 remains available and semantic search reports the missing extension. After
 installing pgvector, have the schema owner open the service once with

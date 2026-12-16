@@ -78,8 +78,12 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}
-	if cfg.API == embedconfig.APIVertex && parts.Model.Name == "gemini-embedding-001" {
-		parts.Batch.Items = 1
+	if cfg.API == embedconfig.APIVertex {
+		// Match Kit's Vertex request cap before the worker checks a batch.
+		parts.Batch.Items = min(parts.Batch.Items, 250)
+		if parts.Model.Name == "gemini-embedding-001" {
+			parts.Batch.Items = 1
+		}
 	}
 	parts.Model.RequestDimensions = cfg.RequestDimensions
 	parts.Roles.DocumentPrefix = cfg.DocumentPrefix

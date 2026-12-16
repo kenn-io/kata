@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
@@ -105,7 +106,8 @@ func issueMirrorKey(ic db.IssueContent) (int64, string, mirrorKey) {
 // syncMirror consumes known as it pages the live feed. Leftovers are safe to
 // remove only after every page has been read successfully.
 func syncMirror[T any](ctx context.Context, list func(context.Context, int64, int) ([]T, error), identify func(T) (int64, string, mirrorKey), known map[string]mirrorKey, allowed func(context.Context, string) (bool, error), upsert func([]T) (int, error)) (changed int, leftovers []string, err error) {
-	var afterID int64
+	// JSONL replay preserves zero and negative primary keys.
+	afterID := int64(math.MinInt64)
 	for {
 		page, err := list(ctx, afterID, mirrorPageSize)
 		if err != nil {

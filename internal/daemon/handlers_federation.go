@@ -159,7 +159,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if mode == "auto" && res.Mode == modeLexical && !res.Degraded {
 			out.Body.DegradedReason = "semantic search is unavailable; results are keyword-only"
 		}
-		out.Body.Bounded = res.DegradedReason == filterCeilingReason
+		out.Body.Bounded = res.DegradedReason == filterCeilingReason || res.DegradedReason == candidateCeilingReason
 		return out, nil
 	})
 	registerFederationSigningHandlers(humaAPI, cfg)

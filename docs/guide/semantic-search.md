@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Semantic search
@@ -333,11 +333,22 @@ restart the daemon. **This sends existing and new comment bodies to the
 configured provider.** The default is false. The setting alone does not
 enable a provider.
 
+Every daemon sharing a PostgreSQL schema must use the same `comments`
+value. The daemon holding the reconciler lease decides whether to build
+or remove comment vectors for all of them.
+
 The daemon indexes comments in batches after the configured issue index
 becomes active. You can search while it catches up. The progress bar and
-health counters, rate and ETA cover issues only. The reconciler updates
-`last_success_at` after the comment pass finishes. New issue edits may wait
-for a large comment backfill to finish.
+health counters, rate and ETA cover issues only. A zero backlog can still
+mean comments are indexing. The reconciler updates `last_success_at` after
+the comment pass finishes and reports a failure if that pass fails, even
+when issue search works. New issue edits may wait for a large comment
+backfill to finish.
+
+If the model rejects a comment as too long or refuses its content, Kata
+skips that comment without increasing the issue `skipped` count. Word
+search still finds it. For the current index, Kata retries it when the
+comment changes.
 
 A matching comment returns its issue once, using the best
 similarity across the issue and all its comments. This applies to semantic and
@@ -350,8 +361,10 @@ Kata marks even an unfiltered search as degraded. A full page carries that
 warning too. When the page falls short, auto mode returns the available hits
 with the warning and explicit `--semantic` or `--hybrid` returns HTTP 503.
 
-With the provider still configured, set `comments = false` and restart to stop
-using comment vectors immediately. The next index refresh removes the mirrored
+To opt out, leave the provider configured and set `comments = false` in the
+file. If `KATA_SEARCH_EMBEDDINGS_COMMENTS` is set, unset it or set it to
+`false` too, because it overrides the file. Restart the daemon to stop using
+comment vectors immediately. The next index refresh removes the mirrored
 comment text and vectors. Turning the setting back on rebuilds only comment
 vectors. A refresh also removes comments of deleted issues and archived
 projects. An edit can match its old wording until the next refresh.
@@ -363,6 +376,11 @@ endpoint. Comment bodies require the separate opt-in above. For sensitive projec
 prefer a local endpoint such as Ollama on loopback so issue text never leaves
 the host. Kata sends the embedding API key only to the configured `base_url`
 origin.
+
+Before each call to the encoder, Kata checks project access and verifies
+that the comment is still live and unchanged. The provider client can retry
+or split that call internally, for example after a timeout or HTTP 413.
+Those requests reuse the original check.
 
 The hub's setting controls comment matches for direct spokes. Relay spokes
 keep issue-only vectors for relayed projects. Shared embedding artifacts

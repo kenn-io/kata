@@ -1,3 +1,7 @@
+---
+last_edited: 2026-12-16
+---
+
 # PostgreSQL migrations
 
 Kata installs a new PostgreSQL database from the current canonical schema. The

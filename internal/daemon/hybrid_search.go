@@ -56,11 +56,16 @@ const (
 // L2-normalized, so the dot product is cosine similarity in [-1, 1].
 const cosineFloor = 0.3
 
-// filterCeilingReason labels the one degrade that is not a leg failure. Search
-// filters run after the KNN, so a narrow filter can consume the whole
-// knnDeepLimit candidate ceiling and leave matching issues ranked beyond it.
-// The results returned are real; the caller is told they may be incomplete.
+// Many chunks can map to the same issue even without search filters.
+const candidateCeilingReason = "semantic candidate ceiling reached. Results may be incomplete"
 const filterCeilingReason = "search filters exhausted the semantic candidate ceiling; semantic results may be incomplete"
+
+func (p hybridParams) ceilingReason() string {
+	if p.Status != "" || len(p.Labels)+len(p.ExcludeLabels) > 0 {
+		return filterCeilingReason
+	}
+	return candidateCeilingReason
+}
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
@@ -162,7 +167,7 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	// the vector leg cannot fill the requested page. A one-row retrieval probe
 	// may still fall short while the requested page itself is usable.
 	if vecBounded && strict && len(vector) < p.Limit {
-		return hybridResult{}, &modeError{status: 503, msg: filterCeilingReason}
+		return hybridResult{}, &modeError{status: 503, msg: p.ceilingReason()}
 	}
 
 	var res hybridResult
@@ -190,7 +195,7 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	// has more matches beyond its candidate window.
 	if vecBounded {
 		res.Degraded = true
-		res.DegradedReason = filterCeilingReason
+		res.DegradedReason = p.ceilingReason()
 	}
 	return res, nil
 }

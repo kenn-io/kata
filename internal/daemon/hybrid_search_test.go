@@ -134,7 +134,7 @@ func TestHybridSearchHubDeletedHitsExhaustCap(t *testing.T) {
 		return hits[:min(fetch, len(hits))], false, nil
 	}}
 	_, err = hybridSearch(ctx, store, nil, nil, params)
-	require.ErrorContains(t, err, filterCeilingReason)
+	require.ErrorContains(t, err, candidateCeilingReason)
 	var modeErr *modeError
 	require.ErrorAs(t, err, &modeErr)
 	require.Equal(t, http.StatusServiceUnavailable, modeErr.Status())
@@ -1611,22 +1611,26 @@ func TestUISnapshotSearchByCommentMeaning(t *testing.T) {
 	require.Contains(t, snapshot.titles, issue.Title)
 }
 
+// OpenReconcilerIndexForTest opens the backend's index with a writer lease.
+func OpenReconcilerIndexForTest(t *testing.T, store db.Storage) *vector.Index {
+	t.Helper()
+	pg, ok := store.(*pgstore.Store)
+	if !ok {
+		return openTestVectorIndex(t)
+	}
+	idx, err := vector.OpenPostgres(t.Context(), pg.DB)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, idx.Close()) })
+	release, err := idx.AcquireReconcilerLease(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, release()) })
+	return idx
+}
+
 // CheckCombinedVectorCeiling runs against the same backends as embedding status.
 func CheckCombinedVectorCeiling(t *testing.T, store db.Storage) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	ctx := t.Context()
-	var idx *vector.Index
-	if pg, ok := store.(*pgstore.Store); ok {
-		var err error
-		idx, err = vector.OpenPostgres(ctx, pg.DB)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, idx.Close()) })
-		release, err := idx.AcquireReconcilerLease(ctx)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, release()) })
-	} else {
-		idx = openTestVectorIndex(t)
-	}
+	idx := OpenReconcilerIndexForTest(t, store)
 	idx.SetCommentEmbeddings(true)
 	for _, source := range []string{"issue", "comment"} {
 		t.Run(source, func(t *testing.T) {
@@ -1686,6 +1690,11 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 	require.False(t, res.Degraded)
 	require.Len(t, res.Hits, 1)
 	require.Equal(t, dense.UID, res.Hits[0].Issue.UID)
+	short := p
+	short.Limit = 5
+	_, err = hybridSearch(ctx, store, idx, emb, short)
+	require.ErrorContains(t, err, "semantic candidate ceiling")
+	require.NotContains(t, err.Error(), "filters")
 	for _, tc := range []struct {
 		name   string
 		params hybridParams
@@ -1702,7 +1711,12 @@ func checkHiddenParent(t *testing.T, store db.Storage, idx *vector.Index, source
 			require.NoError(t, err)
 			require.Len(t, res.Hits, q.retrievalLimit())
 			require.True(t, res.Degraded)
-			require.Equal(t, filterCeilingReason, res.DegradedReason)
+			if q.Status == "" && q.ExcludeLabels == nil {
+				require.Contains(t, res.DegradedReason, "semantic candidate ceiling")
+				require.NotContains(t, res.DegradedReason, "filters")
+			} else {
+				require.Equal(t, filterCeilingReason, res.DegradedReason)
+			}
 		})
 	}
 	for _, mode := range []string{"semantic", "hybrid", "auto"} {

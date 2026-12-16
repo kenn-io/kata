@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -396,11 +397,18 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 	var fillErr error
 	var eligibilityDeferred int
 	if portableRecipe != nil {
+		// Preserve issue batch boundaries for oversized Vertex configurations.
+		// Kit already splits those requests. Comments need a fresh check at
+		// each boundary, so they keep the client's capped batch options.
+		issueOptions := r.cfg.BatchOptions
+		if portableRecipe.Provider == "vertex" && portableRecipe.Model != "gemini-embedding-001" && r.cfg.BatchSize > 250 {
+			issueOptions = append(slices.Clip(issueOptions), kitvec.WithBatchSize(r.cfg.BatchSize))
+		}
 		// Reconcile each project's upstream artifacts once per fill. A failed
 		// connection defers its remaining documents until the next fill, while
 		// successful connections still revalidate live authority per document.
 		checked := make(map[string]bool)
-		_, eligibilityDeferred, fillErr = r.idx.FillWithArtifactsDetailed(ctx, key, r.store, *portableRecipe, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, r.markDocumentFilled, r.cfg.EmbeddingProjectAllowed, func(ctx context.Context, projectUID string) (bool, error) {
+		_, eligibilityDeferred, fillErr = r.idx.FillWithArtifactsDetailed(ctx, key, r.store, *portableRecipe, r.emb.EncodeFunc(), r.cfg.BatchSize, issueOptions, r.markDocumentFilled, r.cfg.EmbeddingProjectAllowed, func(ctx context.Context, projectUID string) (bool, error) {
 			previous, exists := checked[projectUID]
 			if exists && !previous {
 				return false, nil

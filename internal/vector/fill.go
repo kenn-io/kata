@@ -96,6 +96,8 @@ func (s *dispatchPage) resetPage(size int) {
 	s.deferred = make(map[string]bool)
 }
 
+// beforeDispatch checks each encoder call, including isolated document
+// retries. Retries and splits inside the provider client reuse that check.
 func beforeDispatch(enc kitvec.EncodeFunc, check func(context.Context, []string) error) kitvec.EncodeFunc {
 	if enc == nil {
 		return nil

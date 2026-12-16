@@ -38,8 +38,12 @@ type commentFillStore struct {
 }
 
 func (s *commentFillStore) PendingForGeneration(ctx context.Context, key string, after *string, limit int) ([]kitvec.Pending[string], error) {
-	s.resetPage(limit)
-	return s.Store.PendingForGeneration(ctx, key, after, limit)
+	pending, err := s.Store.PendingForGeneration(ctx, key, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	s.resetPage(len(pending))
+	return pending, nil
 }
 
 func (s *commentFillStore) checkBatch(ctx context.Context, texts []string) error {
@@ -80,7 +84,7 @@ func (s *commentFillStore) checkBatch(ctx context.Context, texts []string) error
 	if err != nil {
 		return err
 	}
-	if len(current) != len(ids) || !s.index.commentsEnabled.Load() {
+	if len(current) != len(ids) {
 		return errDispatchDeferred
 	}
 	for _, c := range current {

@@ -151,7 +151,14 @@ text directly catches edits that share a millisecond timestamp on SQLite.
 Unchanged comments keep their vectors.
 
 Spoke bindings, including relays, are excluded from the comment feed.
-Before dispatch the worker checks live content and project authority again.
+An issue can be deleted or a comment edited during a long backfill. Before
+each encoder call, including retries that isolate individual documents, the
+worker rechecks project authority, the live parent and the exact body.
+For Vertex, Kata caps comment batches at 250 inputs and sends one at a
+time for `gemini-embedding-001`. Kit also sends individual requests for
+Vertex models it does not recognize as batch-capable. Requests within
+one encoder call reuse the same check, including retries and splits after
+a timeout, HTTP 413, a server batch hint or a provider input limit.
 Kit passes the encoder only chunk text. If identical text in a prepared page
 could belong to a revoked project, the worker defers those documents until
 the next refresh removes the revoked rows.
@@ -281,8 +288,10 @@ Failure classes:
   after each persisted issue, and refreshes on issue fill failure or success.
 
 The `/health` response counts issues only for coverage, progress timing and
-ETA. A successful cycle updates `last_success_at` after the optional comment
-pass.
+ETA. A rejected comment is stamped without vectors for its current revision
+and generation and does not increase the issue skip count. A successful
+cycle updates `last_success_at` after the optional comment pass. An error
+in that pass fails the cycle even if issue coverage is complete.
 
 ### Freshness contract
 
