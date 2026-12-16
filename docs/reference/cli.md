@@ -2556,6 +2556,7 @@ confirmation (or accepts `--yes`), removes the active provider settings, and
 restarts running daemons. It reports the selected model and follows subsequent
 shared model choices. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment overrides
 before switching; service environment settings can still override the choice.
+The command edits the shared `config.toml`, so a PostgreSQL daemon using the same Kata home loses its provider on its next restart unless you set it again.
 
 The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
