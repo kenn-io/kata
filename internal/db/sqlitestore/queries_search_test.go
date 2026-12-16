@@ -120,6 +120,21 @@ func TestSearchFTS_MatchedIn_Comments(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, []string{"comments"}, got[0].MatchedIn,
 		"term appears only in a comment")
+
+	// A collision outside the caller's subtree must not extend the handle.
+	other := createTesterIssueWithBody(ctx, t, d, p.ID, "other", "")
+	for i, issueID := range []int64{issue.ID, other.ID} {
+		comment, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: issueID, Author: "tester", Body: "amber crates"})
+		require.NoError(t, err)
+		uid := []string{"01AAAAAAAAAAAAAAAAAAABCDEF", "01BBBBBBBBBBBBBBBBBBABCDEF"}[i]
+		_, err = d.ExecContext(ctx, "UPDATE comments SET uid=? WHERE id=?", uid, comment.ID)
+		require.NoError(t, err)
+	}
+	scoped, err := d.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "amber", IssueScope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: other.UID}})
+	require.NoError(t, err)
+	require.Len(t, scoped, 1)
+	require.NotNil(t, scoped[0].MatchedComment)
+	assert.Equal(t, []string{"01BBBBBBBBBBBBBBBBBBABCDEF"}, scoped[0].MatchedComment.SuffixPeerUIDs)
 }
 
 func TestSearchFTS_MatchedIn_AllThreeColumns(t *testing.T) {

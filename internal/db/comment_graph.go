@@ -312,7 +312,7 @@ func commentGraphVisibleProject(ctx context.Context, args *[]any, bind func(int)
 
 // SearchCommentPeers uses the same six-character suffix index and visibility
 // as show, including the source issue when searching deleted issues.
-func SearchCommentPeers(ctx context.Context, q commentUIDQuerier, issue Issue, uid string, appendScope func(*strings.Builder, *[]any)) ([]string, error) {
+func SearchCommentPeers(ctx context.Context, q SpokeNameReader, issue Issue, uid string, appendScope func(*strings.Builder, *[]any)) ([]string, error) {
 	args := []any{uid, issue.ProjectID, issue.ID}
 	var where strings.Builder
 	where.WriteString(` FROM comments c CROSS JOIN issues i CROSS JOIN projects p
@@ -327,10 +327,6 @@ func SearchCommentPeers(ctx context.Context, q commentUIDQuerier, issue Issue, u
 	return queryCommentUIDs(ctx, q, where.String(), args)
 }
 
-type commentUIDQuerier interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
 func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, closure bool, bind func(int) string) ([]string, error) {
 	from := commentGraphFrom
 	if selectedIssueID > 0 {
@@ -340,7 +336,7 @@ func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []
 	return queryCommentUIDs(ctx, tx, from+where, args)
 }
 
-func queryCommentUIDs(ctx context.Context, q commentUIDQuerier, fromWhere string, args []any) ([]string, error) {
+func queryCommentUIDs(ctx context.Context, q SpokeNameReader, fromWhere string, args []any) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.uid`+fromWhere, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
 	if err != nil {
 		return nil, err

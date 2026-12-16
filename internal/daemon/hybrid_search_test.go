@@ -1507,22 +1507,12 @@ func TestSearchEndpointHybridCommentOnly(t *testing.T) {
 	store := newReconcilerTestStore(t)
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	semantic, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zephyr", Author: "tester"})
-	require.NoError(t, err)
-	vectorOnly, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Unrelated", Author: "tester"})
-	require.NoError(t, err)
 	semanticComment, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Indexed", Author: "tester"})
 	require.NoError(t, err)
 	idx := openTestVectorIndex(t)
 	emb := fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
 	fillGeneration(ctx, t, store, idx, emb)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: semantic.ID, Author: "tester", Body: "zephyr comment"})
-	require.NoError(t, err)
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: semanticComment.ID, Author: "tester", Body: "zephyr comment"})
-	require.NoError(t, err)
-	bodyHit, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Body", Body: "zephyr", Author: "tester"})
-	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: bodyHit.ID, Author: "tester", Body: "zephyr comment"})
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Packing", Body: "Order blue boxes", Author: "tester"})
 	require.NoError(t, err)
@@ -1543,7 +1533,7 @@ func TestSearchEndpointHybridCommentOnly(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, "hybrid", got.Mode)
-	require.Len(t, got.Results, 5)
+	require.Len(t, got.Results, 2)
 	for _, hit := range got.Results {
 		switch hit.Issue.ID {
 		case issue.ID:
@@ -1552,8 +1542,6 @@ func TestSearchEndpointHybridCommentOnly(t *testing.T) {
 			require.Contains(t, hit.MatchedComment.Excerpt, "zephyr")
 		case semanticComment.ID:
 			require.Equal(t, []string{"comments", "semantic"}, hit.MatchedIn)
-			require.Nil(t, hit.MatchedComment)
-		case semantic.ID, vectorOnly.ID, bodyHit.ID:
 			require.Nil(t, hit.MatchedComment)
 		default:
 			t.Fatalf("unexpected issue %d", hit.Issue.ID)

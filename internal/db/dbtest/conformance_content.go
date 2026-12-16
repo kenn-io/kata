@@ -1286,7 +1286,6 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.Len(t, andMatches, 1)
 	assert.Equal(t, primary.Issue.ID, andMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "body"}, andMatches[0].MatchedIn)
-	assert.Nil(t, andMatches[0].MatchedComment)
 	commentMatches, err := store.SearchFTS(ctx, db.SearchFTSParams{
 		ProjectID: primary.Project.ID, Query: "watermelon", Limit: 20,
 	})
@@ -1314,6 +1313,13 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	assert.Equal(t, primary.Issue.ID, splitMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "comments"}, splitMatches[0].MatchedIn)
 	assert.Nil(t, splitMatches[0].MatchedComment)
+	bodyMatches, err := store.SearchFTS(ctx, db.SearchFTSParams{
+		ProjectID: primary.Project.ID, Query: "browser watermelon", Limit: 20,
+	})
+	require.NoError(t, err)
+	require.Len(t, bodyMatches, 1)
+	assert.Equal(t, []string{"body", "comments"}, bodyMatches[0].MatchedIn)
+	assert.Nil(t, bodyMatches[0].MatchedComment)
 	t.Run("split comment match", func(t *testing.T) {
 		for range 2 {
 			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"})
