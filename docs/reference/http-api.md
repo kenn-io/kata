@@ -347,7 +347,8 @@ parents, and when the advisory lookup fails.
 Starting in API `0.134.0`, a successful issue PATCH can include
 `blocking_cycles`. Each `path` starts with the blocker and blocked issue of
 a newly added link. Each issue blocks the next, and the last blocks the
-first. The daemon reports up to one visible path per such link through open
+first. Each member includes the immutable `project_uid` of its project.
+The daemon reports up to one visible path per such link through open
 issues, as seen after commit. Concurrent edits can change that result.
 Repeated links and paths through closed or hidden issues do not qualify.
 The search skips branches a mounted host denies. Each returned path must

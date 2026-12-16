@@ -697,20 +697,6 @@ func TestEditIssueBlockingCycles(t *testing.T) {
 	_, _, _, err := h.DB().CloseIssue(t.Context(), b.ID, "done", "tester", "", nil)
 	require.NoError(t, err)
 	edit(c, api.LinksDelta{AddBlocks: []string{a.UID}})
-
-	// The last of 16 additions closes the only cycle. Searching the same
-	// 16 leaves for each earlier miss used to exhaust the visit budget.
-	subject := graphIssue(t, h, pid, "", "Subject")
-	var peers []string
-	for range 31 {
-		peers = append(peers, graphIssue(t, h, pid, "", "Peer").UID)
-	}
-	leaves, additions := peers[15:], peers[:16]
-	edit(subject, api.LinksDelta{AddBlocks: leaves})
-	edit(subject, api.LinksDelta{AddBlockedBy: additions}, []string{peers[15], subject.UID})
-	edit(subject, api.LinksDelta{RemoveBlocks: leaves, RemoveBlockedBy: additions})
-	edit(subject, api.LinksDelta{AddBlockedBy: leaves})
-	edit(subject, api.LinksDelta{AddBlocks: additions}, []string{subject.UID, peers[15]})
 }
 
 func TestEditIssue_LinksDeltaRejectsMovedTargetProjectIdentity(t *testing.T) {

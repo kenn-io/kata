@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 type mcpMoveBeforeWriteStore struct {
@@ -93,8 +94,9 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 	session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "worker", Version: "test"})
 	return store, wrapped, session, source, target, excluded, issue
 }
+
 func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
-	store, _, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
+	store, wrapped, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
 	create := func(project db.Project) db.Issue {
 		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "worker"})
 		require.NoError(t, err)
@@ -114,8 +116,8 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 	require.Equal(t, true, out["changed"])
 	require.NotContains(t, string(mustJSON(t, out)), hidden.UID)
 	require.Equal(t, []any{map[string]any{"path": []any{
-		map[string]any{"uid": subject.UID, "ref": subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
-		map[string]any{"uid": visible.UID, "ref": visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
+		map[string]any{"uid": subject.UID, "ref": source.Name + "#" + subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
+		map[string]any{"uid": visible.UID, "ref": target.Name + "#" + visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
 	}}}, out["blocking_cycles"])
 
 	// Only the changed peers need UID lookups. Reusing that filter for
@@ -124,6 +126,39 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 	defer wrapped.requestsMu.Unlock()
 	for _, member := range []db.Issue{subject, hidden} {
 		require.NotContains(t, wrapped.requests, "GET /api/v1/issues/"+member.UID, "cycle projection must not load issue details")
+	}
+}
+
+func TestBlockingCycleRequiresActiveProjectUID(t *testing.T) {
+	active := ProjectIdentity{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example"}
+	archived := ProjectIdentity{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "archived"}
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/projects" {
+			t.Errorf("unexpected request for %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"projects": []any{projectJSON(active.ID, active.UID, active.Name)}})
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{active, archived})
+	require.NoError(t, err)
+	bound, err := NewBoundScope(ProjectIdentity{ID: active.ID, Name: active.Name})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		scope *Scope
+		ref   string
+	}{{scope, "example#def2"}, {bound, "def2"}} {
+		h := toolHandlers{options: Options{Client: client, Scope: tc.scope}}
+		response := &generated.EditIssueResponse{}
+		for _, uid := range []string{active.UID, archived.UID, ""} {
+			response.BlockingCycles = append(response.BlockingCycles, generated.BlockingCycle{Path: []generated.BlockingCycleMember{
+				{ShortID: "abc1", QualifiedID: "example#abc1", ProjectUID: active.UID},
+				{ShortID: "def2", QualifiedID: "example#def2", ProjectUID: uid},
+			}})
+		}
+		_, cycles := h.scopedEditLinks(t.Context(), response)
+		require.Len(t, cycles, 1)
+		require.Equal(t, tc.ref, cycles[0].Path[1].Ref)
 	}
 }
 

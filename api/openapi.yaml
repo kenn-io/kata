@@ -370,10 +370,33 @@ components:
         path:
           description: The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
           items:
-            $ref: "#/components/schemas/IssueRef"
+            $ref: "#/components/schemas/BlockingCycleMember"
           type: array
       required:
         - path
+      type: object
+    BlockingCycleMember:
+      additionalProperties: true
+      properties:
+        project_uid:
+          type: string
+        qualified_id:
+          type: string
+        short_id:
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        uid:
+          type: string
+      required:
+        - project_uid
+        - uid
+        - short_id
+        - qualified_id
+        - title
+        - status
       type: object
     CaptureTelemetryEventRequestBody:
       additionalProperties: false

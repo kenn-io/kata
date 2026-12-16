@@ -444,7 +444,7 @@ func (b BindExternalRootRequestBody) Validate() error {
 
 type BlockingCycle struct {
 	// Path The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
-	Path []IssueRef `json:"path" validate:"required"`
+	Path []BlockingCycleMember `json:"path" validate:"required"`
 }
 
 func (b BlockingCycle) Validate() error {
@@ -463,6 +463,19 @@ func (b BlockingCycle) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type BlockingCycleMember struct {
+	ProjectUID  string `json:"project_uid" validate:"required"`
+	QualifiedID string `json:"qualified_id" validate:"required"`
+	ShortID     string `json:"short_id" validate:"required"`
+	Status      string `json:"status" validate:"required"`
+	Title       string `json:"title" validate:"required"`
+	UID         string `json:"uid" validate:"required"`
+}
+
+func (b BlockingCycleMember) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
 type CaptureTelemetryEventRequestBody struct {
