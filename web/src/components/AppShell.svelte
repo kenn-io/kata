@@ -84,6 +84,7 @@
   import IssueFilters from './IssueFilters.svelte'
   import IssueGraph from './IssueGraph.svelte'
   import KataDaemonSwitcher from './KataDaemonSwitcher.svelte'
+  import type { MatchingTask } from './MatchingTasks.svelte'
   import QuickCapture from './QuickCapture.svelte'
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
@@ -207,7 +208,7 @@
           projectID: number,
           title: string,
           forceNew?: boolean,
-        ) => Promise<boolean | { candidates: { uid: string; short_id: string; title: string }[] }>)
+        ) => Promise<boolean | { candidates: MatchingTask[] }>)
       | undefined
     /** Loads the next page of the board's closed issues from the server. */
     onShowMoreBoardDone?: (() => void) | undefined
