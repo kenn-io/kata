@@ -99,7 +99,11 @@ func claimNextResponseError(uid string) error {
 func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
 	if key != "" {
 		p.IdempotencyKey = key
-		p.IdempotencyFingerprint = claimNextFingerprint(project.UID, p)
+		fingerprint, err := claimNextFingerprint(project.UID, p)
+		if err != nil {
+			return db.ClaimResult{}, internalAPIError(err)
+		}
+		p.IdempotencyFingerprint = fingerprint
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
@@ -170,18 +174,21 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 	return nil
 }
 
-func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {
+func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string, error) {
 	normalize := func(labels []string) []string {
 		normalized := lowerAll(labels)
 		slices.Sort(normalized)
 		return slices.Compact(normalized)
 	}
-	encoded, _ := json.Marshal(struct {
+	encoded, err := json.Marshal(struct {
 		Version                                      int
 		ProjectUID, Actor, Holder, HolderInstanceUID string
 		TTLSeconds                                   int64
 		Labels, ExcludeLabels                        []string
 	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }

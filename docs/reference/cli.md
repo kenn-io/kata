@@ -1845,15 +1845,20 @@ Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
 the current assignment expiry on claims and retries. Use `--quiet` to suppress it.
 
 Use a fresh, nonblank key for each job. Retry a lost reply with the same
-project, key and options. There is no time limit. A retry returns the same
-issue in its current state with `changed=false` and never renews the lease.
+project, key and options. If the first call claimed an issue, the key has
+no time limit. A retry returns that issue in its current state with
+`changed=false` and never renews the lease.
+
 Work only when `held=true`. Renewing the lease preserves it, but releasing
 and reclaiming the issue ends the original lease even for the same actor.
 Moving the issue away and back or rewriting the owner away and back also
 ends the original lease for replay purposes.
 If the issue is returned with `held=false`,
-the command prints the result and exits with a conflict. An empty result
-stays empty and exits successfully even if new work arrives.
+the command prints the result and exits with a conflict.
+
+An empty result exits successfully. For seven days the same key returns
+an empty result even if work arrives. After seven days the daemon makes
+a fresh selection and may claim an issue. Use a new key for each new poll.
 
 Purge, deletion, a move out of the project or loss of access leaves the key
 reserved and returns `idempotency_unavailable`. Changing the request under

@@ -231,9 +231,9 @@ Schema 61 adds the `cron_access_policies` and `cron_access_teams` tables; see th
 Schema 62 adds the partial index `idx_events_close_idempotency` so a keyed
 close checks its key without reading the project's event history; see the
 [schema 62 migration requirements](../development/postgres-migrations.md#schema-62-close-idempotency-index).
-Schema 63 adds `idx_events_next_claim_receipt` and `idx_events_author_rewrite`
-for keyed `kata next --claim` requests. Allow time for both index builds on
-`events` while writes are stopped. See the
+Schema 63 adds `idx_events_next_claim_receipt`, `idx_events_next_claim_empty`
+and `idx_events_author_rewrite` for keyed `kata next --claim` requests.
+Allow time for all three index builds on `events` while writes are stopped. See the
 [schema 63 migration requirements](../development/postgres-migrations.md#schema-63-next-claim-receipt-index).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those

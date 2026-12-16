@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -52,8 +53,11 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		}
 	}
 
+	var since string
 	if p.IdempotencyKey != "" {
-		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID)
+		// Receipts use the event clock, independent of the readiness cutoff.
+		since = formatStoredTime(time.Now().Add(-db.IdempotencyWindow))
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID, since)
 		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
 			return eventIssueByUID(ctx, tx, uid)
 		})
@@ -73,6 +77,11 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 		Type: db.NextClaimResolved, Actor: p.Actor, Payload: payload,
 	})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	// Write first so even a pruned journal head has a successor at commit.
+	_, err = tx.ExecContext(ctx, pruneNextClaimReceipts, projectID, since, db.NextClaimPruneBatch)
 	return result, err
 }
 
@@ -106,11 +115,22 @@ func (s *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
+// Match only known empty receipts. Unknown versions must reach the decoder.
+const emptyNextClaim = `payload::jsonb -> 'version' = '1'::jsonb
+    AND payload::jsonb -> 'issue_uid' IS NULL AND payload::jsonb -> 'assignment_event_uid' IS NULL`
+
+const expiredNextClaims = `SELECT id FROM events AS e
+    WHERE project_id = $1 AND type = 'project.next_claim_resolved' AND ` + emptyNextClaim + `
+    AND created_at < $2 ORDER BY created_at, id LIMIT $3`
+
+const pruneNextClaimReceipts = `DELETE FROM events WHERE id IN (` + expiredNextClaims + `)`
+
 const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
     AND e.payload::jsonb ->> 'idempotency_key' = $2
     AND e.payload::jsonb ->> 'project_uid' = $3
+    AND (e.created_at >= $4 OR (` + emptyNextClaim + `) IS NOT TRUE)
     ORDER BY e.id DESC LIMIT 1`
 
 const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (

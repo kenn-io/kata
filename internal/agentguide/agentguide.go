@@ -222,8 +222,8 @@ const fragSearchCreateUpdate = `3. Search before creating:
 
 const fragClaiming = `6. Find and claim available work (multi-agent environments):
 
-   # On a hub or unfederated project, select and claim in one step.
-   # Use a fresh key per run. Retry a lost reply with the same key and options. Work only when held=true.
+   # On a hub or unfederated project, reuse the run ID only for retries.
+   # Start work only when held=true.
    kata next --claim --ttl 2h --idempotency-key <run-id> --agent
 
    # To preview instead, or to choose work on a writable spoke:

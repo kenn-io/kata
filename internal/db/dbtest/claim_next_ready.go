@@ -592,9 +592,73 @@ func checkClaimNextReceiptVersion(t *testing.T, store db.Storage) error {
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":999,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z', payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":999,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
 	require.NoError(t, err)
 	_, err = store.ClaimNextReady(ctx, project.ID, p)
 	require.ErrorContains(t, err, "unsupported next claim receipt version 999")
+	return nil
+}
+
+func checkClaimNextRetention(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "receipt-retention")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.IdempotencyFingerprint = "request"
+	p.TTL = time.Hour
+	claim := func(key string) db.ClaimResult {
+		t.Helper()
+		p.IdempotencyKey = key
+		result, err := store.ClaimNextReady(ctx, project.ID, p)
+		require.NoError(t, err)
+		return result
+	}
+	receipts := func() []db.Event {
+		t.Helper()
+		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 100})
+		require.NoError(t, err)
+		return rows
+	}
+	_, err = createFixtureIssue(ctx, store, project.ID, "first", "author", nil)
+	require.NoError(t, err)
+	first := claim("claimed")
+	require.True(t, first.Changed)
+	for i := range db.NextClaimPruneBatch {
+		require.False(t, claim(fmt.Sprint(i)).Changed)
+	}
+	require.False(t, claim("expired").Changed)
+	require.False(t, claim("recent").Changed)
+	rows := receipts()
+	require.Len(t, rows, db.NextClaimPruneBatch+3)
+	expired, recent := rows[len(rows)-2], rows[len(rows)-1]
+	age := func(days int) string {
+		return time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z")
+	}
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at=CASE WHEN id=$1 THEN $2 ELSE $3 END
+		WHERE project_id=$4 AND type='project.next_claim_resolved'`, recent.ID, age(6), age(8), project.ID)
+	require.NoError(t, err)
+	second, err := createFixtureIssue(ctx, store, project.ID, "second", "author", nil)
+	require.NoError(t, err)
+	require.NotNil(t, claim("recent").Receipt, "recent empty result still replays")
+	require.Len(t, receipts(), len(rows), "replay does not run cleanup")
+	// The requested key lies beyond the first cleanup batch.
+	require.Equal(t, second.UID, claim("expired").Issue.UID)
+	remaining := receipts()
+	require.Len(t, remaining, 4)
+	require.Equal(t, expired.ID, remaining[1].ID)
+	require.Equal(t, first.Issue.UID, claim("claimed").Issue.UID)
+	require.Equal(t, second.UID, claim("expired").Issue.UID)
+	// A direct pull from an expired receipt must still reach the next event.
+	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: rows[1].ID, Limit: 1, Features: db.SupportedEventFeatures})
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	require.Equal(t, expired.UID, page.Events[0].UID)
+	claim("empty")
+	remaining = receipts()
+	require.Len(t, remaining, 4)
+	require.Equal(t, recent.ID, remaining[1].ID)
+	require.NotNil(t, claim("recent").Receipt)
 	return nil
 }

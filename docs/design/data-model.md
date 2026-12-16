@@ -262,7 +262,13 @@ payload version `1` and reject unknown versions. A successful
 selection also records the issue and assignment event UIDs in the payload.
 The receipt has no issue reference in its event header, so issue purge
 preserves it. [Replay](../reference/http-api.md#select-and-claim-a-ready-issue)
-has no time limit. Removing the project removes its receipts.
+has no time limit for a claimed issue. An empty result expires after seven
+days, even if the receipt is still present. Each transaction that writes a
+receipt uses `idx_events_next_claim_empty` to remove up to 16 expired empty
+receipts from that project, oldest first. Empty receipts never appear in
+public event streams or change issue state, so removing them requires no
+stream reset. Direct federation pulls can resume from a removed receipt's
+ID. Removing the project removes its receipts.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

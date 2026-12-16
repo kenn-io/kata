@@ -184,7 +184,10 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, project db.Pro
 	switch eventType {
 	case "project.next_claim_resolved":
 		query = pgstore.NextClaimReceiptQueryForTest
-		args = append(args, project.UID)
+		args = append(args, project.UID, since.UTC().Format("2006-01-02T15:04:05.000Z"))
+	case "expired empty receipts":
+		query = pgstore.ExpiredNextClaimsForTest
+		args = []any{project.ID, since.UTC().Format("2006-01-02T15:04:05.000Z"), db.NextClaimPruneBatch}
 	case "project.author_rewritten":
 		query = pgstore.NextClaimOwnerUnchangedQueryForTest
 		args = []any{project.UID, "worker", 1}
@@ -237,7 +240,7 @@ func TestNextClaimReceiptIndexMigrationUpgradeVersion62(t *testing.T) {
 uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash
 ) VALUES ($1,$2,$3,$4,'project.next_claim_resolved','worker',$5,1,0,$6)`,
 			eventUID, store.InstanceUID(), project.ID, project.Name,
-			fmt.Sprintf(`{"project_uid":"%s","idempotency_key":"%s","idempotency_fingerprint":"%s"}`, project.UID, key+suffix, suffix), strings.Repeat("a", 64))
+			fmt.Sprintf(`{"version":1,"project_uid":"%s","idempotency_key":"%s","idempotency_fingerprint":"%s"}`, project.UID, key+suffix, suffix), strings.Repeat("a", 64))
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.Close())
@@ -249,9 +252,10 @@ uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_
 	require.Equal(t, db.CurrentSchemaVersion(), version)
 	for _, suffix := range []string{"a", "b"} {
 		var payload string
-		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix, project.UID).Scan(&payload))
+		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix, project.UID, "2000-01-01T00:00:00.000Z").Scan(&payload))
 		require.Contains(t, payload, `"idempotency_fingerprint":"`+suffix+`"`)
 	}
 	checkReceiptIndexPlan(t, upgraded, project, "project.next_claim_resolved", "idx_events_next_claim_receipt", time.Time{})
+	checkReceiptIndexPlan(t, upgraded, project, "expired empty receipts", "idx_events_next_claim_empty", time.Time{})
 	checkReceiptIndexPlan(t, upgraded, project, "project.author_rewritten", "idx_events_author_rewrite", time.Time{})
 }

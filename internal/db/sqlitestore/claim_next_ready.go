@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -91,8 +92,11 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 	if err != nil {
 		return db.ClaimResult{}, err
 	}
+	var since string
 	if p.IdempotencyKey != "" {
-		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID)
+		// Receipts use the event clock, independent of the readiness cutoff.
+		since = time.Now().UTC().Add(-db.IdempotencyWindow).Format(sqliteTimeFormat)
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID, since)
 		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
 			return eventIssueByUID(ctx, tx, uid)
 		})
@@ -112,6 +116,11 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 		Type: db.NextClaimResolved, Actor: p.Actor, Payload: payload,
 	})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	// Write first so even a pruned journal head has a successor at commit.
+	_, err = tx.ExecContext(ctx, pruneNextClaimReceipts, projectID, since, db.NextClaimPruneBatch)
 	return result, err
 }
 
@@ -145,10 +154,21 @@ func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
+// Match only known empty receipts. Unknown versions must reach the decoder.
+const emptyNextClaim = `json_extract(payload, '$.version') = 1
+    AND json_type(payload, '$.issue_uid') IS NULL AND json_type(payload, '$.assignment_event_uid') IS NULL`
+
+const expiredNextClaims = `SELECT id FROM events AS e
+    WHERE project_id = $1 AND type = 'project.next_claim_resolved' AND ` + emptyNextClaim + `
+    AND created_at < $2 ORDER BY created_at, id LIMIT $3`
+
+const pruneNextClaimReceipts = `DELETE FROM events WHERE id IN (` + expiredNextClaims + `)`
+
 const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND json_extract(e.payload, '$.idempotency_key') = $2
     AND json_extract(e.payload, '$.project_uid') = $3
+    AND (e.created_at >= $4 OR (` + emptyNextClaim + `) IS NOT TRUE)
     ORDER BY e.id DESC LIMIT 1`
 
 const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (

@@ -33,12 +33,11 @@ func newNextCmd() *cobra.Command {
 		Short: "show or claim the highest-priority ready issue",
 		Long: `Print the single highest-priority issue from kata ready, with the same
 filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
---json returns a null issue. Use --claim to select and assign an unowned
-issue in one transaction on a hub or unfederated project (daemon API 0.133.0+).
-A claim requires --ttl (1m to 24h). Use a fresh --idempotency-key per run.
-Retry a lost reply with the same key and options. An empty result stays empty.
-A retry reports current ownership without renewing the lease. If an issue is
-returned with held=false, the command exits with a conflict.`,
+--json returns a null issue.
+
+On a hub or unfederated project, --claim assigns the next unowned issue
+in one transaction. Supply --ttl (1m to 24h). Retry a lost reply with the
+same key and options. Work only when held=true.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
   kata next --claim --ttl 2h --idempotency-key run-123 --agent`,

@@ -888,14 +888,16 @@ Check the assignment before requesting more work.
 
 Send a fresh `Idempotency-Key` per selection. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
-label sets. Keys belong to the original project and have no time limit.
-Merging projects preserves the target project’s keys. Replay never selects another issue or
-renews an assignment. A successful replay returns HTTP 200 with
+label sets. Keys belong to the original project. A claim reserves its key
+indefinitely. An empty result reserves it for seven days, after which the same
+key starts a fresh selection. Merging projects preserves the target project's
+keys. Replay never selects another issue or renews an assignment.
+A successful replay returns HTTP 200 with
 `changed: false`, `events: []` and no `event`.
 
 | Original outcome or current state | Replay |
 | --- | --- |
-| Empty queue, even if work has arrived | `issue: null`, `held: false` |
+| Empty queue within seven days, even if work has arrived | `issue: null`, `held: false` |
 | Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
 | Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
 | Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
