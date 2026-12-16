@@ -13,14 +13,15 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // registerAuditHandlers installs /api/v1/audit/closes, a read-only
 // projection of issue.closed events that surfaces per-close audit rows
 // with derived flags. The endpoint is project-scoped via ?project_id;
 // callers identify the project the same way `kata list` does. The
-// handler reuses EventsInWindow for the time / actor filter, then
-// applies in-process filters for reason, parent, and no-evidence.
+// handler reads the time window with EventsInWindow and applies row
+// filters after accounting for throttle markers.
 // Close.throttled events in the same window decorate the matching
 // close rows with the "throttled" flag so reviewers can see which
 // closes the agent retried past a refusal.
@@ -46,7 +47,20 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+	var issueUID string
+	if in.Issue != "" {
+		// An audit can include historical closes of a soft-deleted issue.
+		// Host-controlled reads hide deleted history, as in event polling.
+		include := db.IncludeDeletedYes
+		if hostAccessGoverns(ctx) {
+			include = db.IncludeDeletedNo
+		}
+		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Issue, include)
+		if err != nil {
+			return nil, err
+		}
+		issueUID = issue.UID
+	} else if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 		return nil, err
 	}
 	if issueScopeFromContext(ctx) != nil && in.Parent != "" {
@@ -79,7 +93,7 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := buildAuditRows(ctx, cfg, in, events)
+	rows, err := buildAuditRows(ctx, cfg, in, issueUID, events)
 	if err != nil {
 		return nil, err
 	}
@@ -144,12 +158,13 @@ type closeEventPayload struct {
 	Evidence []struct {
 		Type api.EvidenceType `json:"type"`
 	} `json:"evidence,omitempty"`
-	ParentUID     *string `json:"parent_uid,omitempty"`
-	ParentShortID *string `json:"parent_short_id,omitempty"`
+	Transcript    *transcript.Transcript `json:"transcript,omitempty"`
+	ParentUID     *string                `json:"parent_uid,omitempty"`
+	ParentShortID *string                `json:"parent_short_id,omitempty"`
 }
 
 // buildAuditRows projects close events into AuditCloseRow shape and
-// applies the reason / parent / no-evidence filters. Parent context
+// applies the requested filters. Parent context
 // comes from the close event's frozen parent_uid (resolved to the
 // CURRENT short_id at read time so a project-merge collision rewrite
 // is reflected) with parent_short_id as a fallback when the UID has
@@ -164,7 +179,7 @@ type closeEventPayload struct {
 // reopen → close cycles start fresh.
 func buildAuditRows(
 	ctx context.Context, cfg ServerConfig,
-	in *api.AuditClosesRequest, events []db.Event,
+	in *api.AuditClosesRequest, issueUID string, events []db.Event,
 ) ([]api.AuditCloseRow, error) {
 	parentFilter, err := resolveAuditParentFilter(ctx, cfg, in.ProjectID, in.Parent)
 	if err != nil {
@@ -222,6 +237,12 @@ func buildAuditRows(
 				delete(pendingThrottle, *ev.IssueShortID)
 			}
 		}
+		if issueUID != "" && db.EventIssueUID(ev.IssueUID) != issueUID {
+			continue
+		}
+		if in.Session != "" && (p.Transcript == nil || p.Transcript.SessionID != in.Session) {
+			continue
+		}
 		if in.Actor != "" && ev.Actor != in.Actor {
 			continue
 		}
@@ -229,11 +250,12 @@ func buildAuditRows(
 			continue
 		}
 		row := api.AuditCloseRow{
-			Time:    ev.CreatedAt.UTC().Format(time.RFC3339),
-			Actor:   ev.Actor,
-			Reason:  p.Reason,
-			Message: p.Message,
-			EventID: ev.ID,
+			Time:       ev.CreatedAt.UTC().Format(time.RFC3339),
+			Actor:      ev.Actor,
+			Reason:     p.Reason,
+			Message:    p.Message,
+			Transcript: p.Transcript,
+			EventID:    ev.ID,
 		}
 		if ev.IssueShortID != nil {
 			row.Issue = *ev.IssueShortID

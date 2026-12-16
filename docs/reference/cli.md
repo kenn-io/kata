@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -2220,7 +2220,7 @@ keeping the binding's history.
 kata events [--after N] [--limit N] [--project-id N | --all]
 kata events --tail [--last-event-id N] [--project-id N | --all]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
-kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
+kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
@@ -2236,7 +2236,23 @@ behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes.
+close discipline and find lazy or duplicate closes. Each close has its own
+row, so reopening and closing an issue again preserves earlier sessions.
+
+```sh
+kata audit closes --issue spoke-project#abc4 --json
+kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent
+```
+
+Use `--issue` to find the sessions that closed an issue. A qualified ref
+selects its project. Use `--session` with the exact recorded session ID to
+find the issues it closed in the selected project. Both filters require
+daemon API `0.137.0` or newer and combine with the other audit filters.
+
+When the close [recorded a session](configuration.md#closing-session-transcripts),
+the JSON row includes `transcript` with `agent`, `session_id` and an optional
+`url`. The `--agent` row prints those fields directly. Kata reads only the
+stored details and never fetches the chat.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

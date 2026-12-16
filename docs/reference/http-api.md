@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-15
 ---
 
 # HTTP API schema
@@ -323,6 +323,13 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.137.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. Check the daemon version before using these
+filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -452,6 +459,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.137.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |

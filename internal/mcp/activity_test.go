@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/transcript"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -167,4 +169,43 @@ func callWorkflowTool(t *testing.T, session *sdkmcp.ClientSession, name string, 
 	structured, ok := result.StructuredContent.(map[string]any)
 	require.True(t, ok, "%T", result.StructuredContent)
 	return structured
+}
+
+func TestAuditClosesTranscriptFilters(t *testing.T) {
+	f := newCronFixture(t)
+	session := transcript.Transcript{Agent: "pi", SessionID: "session-A", URL: "https://agentsview.example/sessions/pi/session-A"}
+	var refs []string
+	for _, title := range []string{"First", "Second"} {
+		issue, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: title, Author: "operator"})
+		require.NoError(t, err)
+		_, _, _, err = f.store.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+			IssueID: issue.ID, Actor: "operator", Reason: "done", Transcript: &session,
+		})
+		require.NoError(t, err)
+		refs = append(refs, issue.ShortID)
+	}
+	args := map[string]any{"issue": f.project.Name + "#" + refs[1], "session": session.SessionID, "limit": 1}
+	page := callWorkflowTool(t, f.session, "kata_audit_closes", args)
+	rows := page["rows"].([]any)
+	require.Len(t, rows, 1)
+	row := rows[0].(map[string]any)
+	require.Equal(t, refs[1], row["issue"])
+	require.Equal(t, map[string]any{"agent": session.Agent, "session_id": session.SessionID, "url": session.URL}, row["transcript"])
+	require.NotContains(t, page, "next_cursor")
+	args["session"] = "session-B"
+	require.Empty(t, callWorkflowTool(t, f.session, "kata_audit_closes", args)["rows"])
+}
+
+func TestAuditClosesFiltersRequireDaemonAPI(t *testing.T) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/health", r.URL.Path)
+		writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.132.0"})
+	})
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "tester", Version: "test"})
+	for _, key := range []string{"issue", "session"} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_audit_closes", Arguments: map[string]any{key: "abc4"}})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API 0.137.0 or newer")
+	}
 }

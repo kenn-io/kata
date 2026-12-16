@@ -322,3 +322,33 @@ func TestAPIVersionAtLeast(t *testing.T) {
 		})
 	}
 }
+
+func TestFilteredAuditClosesRejectsOldDaemonBeforeQuery(t *testing.T) {
+	var auditCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.132.0"}`))
+		case "/api/v1/projects/resolve":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
+		case "/api/v1/audit/closes":
+			auditCalls.Add(1)
+			_, _ = w.Write([]byte(`{"rows":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	for _, filter := range []string{"--issue", "--session"} {
+		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+			"--project", "example-project", "audit", "closes", filter, "abc4")
+		require.ErrorContains(t, err, "requires daemon API 0.137.0 or newer")
+	}
+	require.Zero(t, auditCalls.Load())
+
+	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+		"--project", "example-project", "audit", "closes", "--actor", "tester")
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), auditCalls.Load())
+}

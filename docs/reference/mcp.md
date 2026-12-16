@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Model Context Protocol server
@@ -462,6 +462,13 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+Use `kata_audit_closes` with `issue` to find the sessions that closed an issue
+or with `session` to match an exact session ID. A qualified issue ref can
+select a project within the server's scope. Both filters require daemon API
+`0.137.0` or newer and apply before pagination. Each close that recorded a
+session returns its stored `transcript` with `agent`, `session_id` and an
+optional `url` [as in the CLI](cli.md#events-and-audit).
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

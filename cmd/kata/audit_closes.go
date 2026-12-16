@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -21,6 +22,8 @@ func newAuditClosesCmd() *cobra.Command {
 		since      string
 		until      string
 		actor      string
+		issue      string
+		session    string
 		parent     string
 		reason     string
 		noEvidence bool
@@ -29,36 +32,48 @@ func newAuditClosesCmd() *cobra.Command {
 		Use:   "closes",
 		Short: "list close events, with filters",
 		Long: `kata audit closes prints one row per issue.closed event in the
-current project. Filter by actor, reason, time window, parent, or
-"no-evidence" to spot agents closing en masse, closing without
-evidence, or reusing the same prose across siblings.
+selected project. Use --issue to find the sessions that closed an issue,
+or --session to find issues closed by that session. Both filters require
+daemon API ` + api.AuditClosesFiltersAPIVersion + ` or newer and combine with actor, reason, time window,
+parent and no-evidence filters.
 
-The default JSON shape is stable; pipe it through jq for ad-hoc
-analysis. The text output is a wide table; pass --json for tooling.`,
+Use --json for the stored transcript with agent, session_id and optional url.`,
+		Example: `  kata audit closes --issue spoke-project#abc4 --json
+  kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
 			start, err := resolveStartPath(flags.Workspace)
 			if err != nil {
 				return err
 			}
-			ctx, baseURL, err := ensureDaemonContext(ctx)
+			a, err := dialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			pid, err := resolveProjectID(ctx, baseURL, start)
+			if issue != "" || session != "" {
+				if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.AuditClosesFiltersAPIVersion, "audit closes by issue or session"); err != nil {
+					return err
+				}
+			}
+			var pid int64
+			var ref resolvedIssueRef
+			if issue != "" {
+				pid, ref, err = lookupIssueRef(cmd, a, start, issue, false)
+			} else {
+				pid, _, err = resolveProjectIDAndNameWithClient(a, start)
+			}
 			if err != nil {
 				return err
 			}
-			client, err := httpClientFor(ctx, baseURL)
+			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.AuditClosesWithResponse(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{ProjectID: pid, Since: &since, Until: &until, Actor: &actor, Parent: &parent, Reason: &reason, NoEvidence: &noEvidence}})
+			response, callErr := apiClient.AuditClosesWithResponse(a.ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
+				ProjectID: pid, Since: &since, Until: &until, Actor: &actor,
+				Issue: optionalString(ref.RefForAPI), Session: optionalString(session),
+				Parent: &parent, Reason: &reason, NoEvidence: &noEvidence,
+			}})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
@@ -86,6 +101,8 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 	cmd.Flags().StringVar(&until, "until", "",
 		"RFC3339 timestamp; default = now")
 	cmd.Flags().StringVar(&actor, "actor", "", "filter by actor")
+	cmd.Flags().StringVar(&issue, "issue", "", "filter by issue ref (a qualified ref selects its project)")
+	cmd.Flags().StringVar(&session, "session", "", "filter by exact recorded session ID")
 	cmd.Flags().StringVar(&parent, "parent", "",
 		"filter to closes of children of this parent ref")
 	cmd.Flags().StringVar(&reason, "reason", "",
@@ -107,8 +124,12 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 		return err
 	}
 	w := cmd.OutOrStdout()
+	lastHeader := "FLAGS"
+	if slices.ContainsFunc(resp.Rows, func(row api.AuditCloseRow) bool { return row.Transcript != nil }) {
+		lastHeader = fmt.Sprintf("%-22s  SESSION", lastHeader)
+	}
 	if _, err := fmt.Fprintf(w, "%-20s  %-12s  %-6s  %-7s  %-15s  %-15s  %s\n",
-		"TIME", "ACTOR", "ISSUE", "PARENT", "REASON", "EVIDENCE", "FLAGS"); err != nil {
+		"TIME", "ACTOR", "ISSUE", "PARENT", "REASON", "EVIDENCE", lastHeader); err != nil {
 		return err
 	}
 	for _, r := range resp.Rows {
@@ -121,6 +142,12 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 			if f == "throttled" || f == "rapid-burst" {
 				flagsCol = "!! " + flagsCol
 				break
+			}
+		}
+		if tr := r.Transcript; tr != nil {
+			flagsCol = fmt.Sprintf("%-22s  %s %s", flagsCol, tr.Agent, tr.SessionID)
+			if tr.URL != "" {
+				flagsCol += " " + tr.URL
 			}
 		}
 		if _, err := fmt.Fprintf(w, "%-20s  %-12s  %-6s  %-7s  %-15s  %-15s  %s\n",
@@ -159,6 +186,12 @@ func printAuditClosesAgent(cmd *cobra.Command, bs []byte) error {
 			agentRowListField("flags", r.Flags),
 			agentRowField("actor_filter", r.Actor),
 		)
+		if tr := r.Transcript; tr != nil {
+			fields = append(fields, agentRowField("agent", tr.Agent), agentRowField("session_id", tr.SessionID))
+			if tr.URL != "" {
+				fields = append(fields, agentRowField("url", tr.URL))
+			}
+		}
 		if err := writeAgentKVRow(out, fields...); err != nil {
 			return err
 		}

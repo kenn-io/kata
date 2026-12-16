@@ -18,6 +18,12 @@ type AuditClosesQuery struct {
 	Until *string `json:"until,omitempty"`
 	Actor *string `json:"actor,omitempty"`
 
+	// Issue Issue reference in the audited project
+	Issue *string `json:"issue,omitempty"`
+
+	// Session Exact session_id recorded on the close
+	Session *string `json:"session,omitempty"`
+
 	// Parent filter to closes of children of parent <ref>
 	Parent     *string `json:"parent,omitempty"`
 	Reason     *string `json:"reason,omitempty"`
