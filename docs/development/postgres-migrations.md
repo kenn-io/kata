@@ -680,14 +680,11 @@ building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
 
-## Schema 63: assignment idempotency index
+## Schema 63: next claim receipt index
 
-Migration 63 adds `idx_events_assignment_idempotency` for `issue.assigned`
-events with an `idempotency_key`, then runs `ANALYZE events`. This lets
-`kata next --claim` check a key without scanning the project's history.
-Like the close index, it uses the project ID, the first 256 characters of
-the stored key and the creation time. Lookup compares the full value.
-New claims store a SHA-256 digest in that field.
+Migration 63 indexes `project.next_claim_resolved` events by project and the
+first 256 characters of the raw key, then runs `ANALYZE events`. Lookup uses
+`idx_events_next_claim_receipt` and compares the full key without a time limit.
 
 Stop serving daemons and imports, back up the database and run
 `kata storage postgres migrate` as the schema owner. The index build scans

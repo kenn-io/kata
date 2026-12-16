@@ -2447,7 +2447,7 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{}, err
 	}
 
-	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName, nil)
+	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName)
 	if err != nil {
 		return result, err
 	}
@@ -2461,7 +2461,7 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 // The caller commits only after the entire batch succeeds.
 func (d *Store) claimOwnerTx(
 	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
-	issue db.Issue, projectName string, next *db.ClaimNextReadyParams,
+	issue db.Issue, projectName string,
 ) (db.ClaimResult, error) {
 	p.Actor = strings.TrimSpace(p.Actor)
 	now := p.Now
@@ -2541,10 +2541,6 @@ func (d *Store) claimOwnerTx(
 
 	eventType := "issue.assigned"
 	payload := map[string]any{"owner": p.Actor, "updated_at": nowText}
-	if next != nil && next.IdempotencyKeyDigest != "" {
-		payload["idempotency_key"] = next.IdempotencyKeyDigest
-		payload["idempotency_fingerprint"] = next.IdempotencyFingerprint
-	}
 	if newExpiry != nil {
 		payload["assignment_expires_on"] = newExpiry.UTC().Format(sqliteTimeFormat)
 	}
@@ -2614,6 +2610,9 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
 	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
 
+	// Skip distant schedules before hydration. Go resolves the exact timezone.
+	q.WriteString(` AND COALESCE(json_extract(i.metadata, '$.scheduled_on'), '') <= ?`)
+	args = append(args, metadata.ScheduleDueCutoff(at))
 	// Apply owner filters
 	if filter.Unowned {
 		q.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ?)`)
@@ -2908,7 +2907,8 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType {
+	// Project receipts carry no shared change that needs an attribution delivery.
+	if in.Type != db.ProjectScopeResetEventType && in.Type != db.NextClaimResolved {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err

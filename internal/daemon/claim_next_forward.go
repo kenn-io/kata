@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"reflect"
@@ -12,6 +13,11 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
 )
+
+// The signature covers the body but not the Idempotency-Key header.
+func nextSigningDigest(projectUID, key string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00"+projectUID+"\x00"+key)))
+}
 
 func nextOffline(message string) error {
 	return api.NewError(503, "federation_offline", message, "Check the connection and retry with the same key.", map[string]any{"sent": false})
@@ -131,7 +137,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	body := in.Body
 	body.Actor = cred.Actor
 	body.ForwardedClientKind = boundSpokeClaimPrincipal(b, principal, cfg.DB.InstanceUID()).ClientKind
-	body.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(p.UID, in.IdempotencyKey)
+	body.IdempotencyKeyDigest = nextSigningDigest(p.UID, in.IdempotencyKey)
 	trace, sent := traceClaimSend(ctx)
 	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)
 	if err != nil {
@@ -141,7 +147,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	if a == nil {
 		return &api.ClaimNextReadyIssueResponse{Body: api.ClaimNextReadyIssueResponseBody{Events: []db.Event{}}}, nil
 	}
-	if a.ProjectUID != p.UID || a.IssueUID == "" || a.EventUID == "" || a.Owner == nil || (reply.Changed && a.AssignmentExpiresOn == nil) {
+	if a.ProjectUID != p.UID || a.IssueUID == "" || a.EventUID == "" || (reply.Held && (a.Owner == nil || a.AssignmentExpiresOn == nil)) {
 		return nil, nextPending()
 	}
 	progress("apply_local")
@@ -159,7 +165,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 			if ev.IssueUID == nil || *ev.IssueUID != a.IssueUID || !enrollmentAssignmentEventTypes[ev.Type] {
 				return nil, nextPending()
 			}
-			return materializeNextResponse(ctx, cfg, p, a, ev.ID, reply.Changed)
+			return materializeNextResponse(ctx, cfg, p, reply, cred.Actor)
 		}
 		if relay != nil || b.PullCursorEventID <= cursor {
 			return nil, nextPending()
@@ -167,24 +173,11 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	}
 }
 
-func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, a *api.ClaimNextAssignment, positionID int64, changed bool) (*api.ClaimNextReadyIssueResponse, error) {
+func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, reply api.ClaimNextReadyIssueResponseBody, actor string) (*api.ClaimNextReadyIssueResponse, error) {
+	a := reply.Assignment
 	local, err := cfg.DB.IssueByUID(ctx, a.IssueUID, db.IncludeDeletedNo)
 	if err != nil {
 		return nil, nextPending()
-	}
-	if a.Owner != nil {
-		if !nextClaimHeld(local, p.ID, *a.Owner) {
-			return nil, claimNextUnavailable()
-		}
-		// Pull may already include a later claim by the same actor. Use the
-		// local ID of the hub's confirmed assignment or renewal as the boundary.
-		replaced, err := cfg.DB.AssignmentChangedAfter(ctx, local.UID, *a.Owner, positionID)
-		if err != nil {
-			return nil, nextPending()
-		}
-		if replaced {
-			return nil, claimNextUnavailable()
-		}
 	}
 	if local.ProjectID != p.ID || local.ProjectUID != p.UID || authorizeIssueScopedIssue(ctx, cfg.DB, local) != nil {
 		return nil, nextPending()
@@ -192,7 +185,10 @@ func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project
 	if !reflect.DeepEqual(local.Owner, a.Owner) || !equalNextExpiry(local.AssignmentExpiresOn, a.AssignmentExpiresOn) {
 		return nil, nextPending()
 	}
-	out, err := localNextResponse(ctx, cfg, db.ClaimResult{Issue: local, Changed: changed})
+	// The spoke can observe a later expiry or closure, but cannot extend
+	// a lease that the hub already considers over.
+	held := reply.Held && nextClaimHeld(local, actor, time.Now())
+	out, err := localNextResponse(ctx, cfg, db.ClaimResult{Issue: local, Changed: reply.Changed}, held)
 	if err != nil {
 		return nil, nextPending()
 	}

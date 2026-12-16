@@ -95,6 +95,10 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
   read its findings for the setup problems and suggested fixes.
 - When present, an optional second line, `Hint: <next step>`, suggests a
   command or flag that can resolve the error. It is always a single line.
+- When open children block `kata close`, the hint lists up to 10 open child
+  refs in shell-quoted `project#short_id` form. If more remain,
+  the hint gives the remaining count and a `kata show` command for all child
+  links. Scoped credentials receive only the general refusal.
 - If a top-level parse error happens before any subcommand runs, the command
   token is `kata`, as in `ERR kata usage: unknown command "cretae"`.
 - In `--format json`, errors include daemon-provided details in `error.data`
@@ -273,33 +277,22 @@ you filter by `--owner`. Only a [claim](cli.md#select-and-claim-in-one-step)
 with a timed assignment includes `assignment-expires-on`.
 
 ```text
-OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z title="Fix callback race"
+OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z changed=true held=true title="Fix callback race"
 ```
 
 Fields appear in the order shown. Kata omits absent `priority` and `owner`
-values. A keyed replay prints the issue only while
-it remains open in the same project and you still hold the original
-assignment. Renewals keep the key valid. If you lose the assignment, even
-if you later reclaim the issue, `--agent` prints this line without the daemon
-error code.
-
-```text
-ERR next conflict: the previously claimed issue is unavailable
-```
-
-Use `--json` to check whether `error.code` is `idempotency_unavailable`.
+values. Claims include `changed` and `held`. A keyed replay reports
+`changed=false` and the current issue. Work only when `held=true`.
+If the issue is no longer held, the result precedes a conflict error
+naming the issue and its status. An unavailable issue returns only a
+conflict error. See [replay outcomes](http-api.md#select-and-claim-a-ready-issue).
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
-pass `--ttl` and `--idempotency-key`. The spoke and hub need API `0.134.0` or
-newer. The `owner` is the enrollment's actor. If another spoke claims the
-issue after release or expiry, the old key produces the same conflict line
-even when both spokes use the same actor.
+the owner is the enrollment's actor. After `claim_pending`, retry on the
+same spoke with the same key and options.
 
-In JSON, `error.code` is `federated_claim_next_unsupported` for an older hub
-or `federation_offline` if the spoke cannot reach the hub before sending.
-On `claim_pending`, retry the same command from the same spoke.
-
-An empty ready set is still a successful single record:
+An empty claim prints `OK next found=false changed=false held=false` and
+exits successfully. An empty preview prints the following record.
 
 ```text
 OK next found=false

@@ -1356,7 +1356,10 @@ short ID resolves in the project selected for the close command.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply.
+comment itself, not the `confirm` or `refute` reply. A successful `--agent`
+close lists evidence in the returned close event. Claim citations use the full
+claim UID. File evidence shows only the source alias and relative path, without
+the local root path or file contents.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
@@ -1789,7 +1792,7 @@ kata ready --all
 kata next [--unowned] [--owner NAME]
 kata next [--label LABEL] [--no-label LABEL]
 kata next [--all] [--full]
-kata next --claim [--ttl D] [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
+kata next --claim --ttl D [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
 ```
 
 `kata ready` returns open issues with no open blocking predecessor. It also
@@ -1836,27 +1839,21 @@ live federation lease. It implies `--unowned` and accepts both label filters.
 You can pass `--unowned` explicitly. You cannot combine `--claim` with
 `--all`, `--owner`, or `--full`.
 
-Only `--claim` accepts `--ttl` and `--idempotency-key`. Use a duration from
-`1m` through `24h` in whole seconds. On a hub or an unfederated project,
-omitting `--ttl` makes the assignment permanent.
-The usual compact outputs apply. JSON includes the returned issue with its
-owner and any `assignment_expires_on`. In human mode `--quiet` suppresses output.
+`--claim` requires `--ttl` from `1m` through `24h` in whole seconds.
+Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
+`changed` and `held`. Agent mode includes both flags. In human mode
+`--quiet` suppresses output.
 
-Use a fresh, nonblank key for each job. After a lost reply, the only safe
-retry is the same key and options against the same project within seven days
-of the claim. Replay returns the issue only while it remains open in that
-project and you still hold the assignment. If the assignment expires or you
-lose the claim or access to the issue, replay fails with
-`idempotency_unavailable`.
+Use a fresh, nonblank key for each job. Retry a lost reply with the same
+project, key and options. There is no time limit. A retry returns the same
+issue in its current state with `changed=false` and never renews the lease.
+Work only when `held=true`. If the issue is returned with `held=false`,
+the command prints the result and exits with a conflict. An empty result
+stays empty and exits successfully even if new work arrives.
 
-The daemon also rejects replay if it later records a close, reopen, project
-move or ownership event (except a renewal) for the issue, or any author
-rewrite in the project. This includes older federated events that arrive
-after the claim. This conservative check leaves the claim untouched. Run
-`kata show <ref>` to check the current owner.
-Replay never renews the assignment or selects another issue while the
-receipt exists. A hard purge frees the key early.
-An empty queue records nothing, so a later retry can take work.
+Purge, deletion, a move out of the project or loss of access leaves the key
+reserved and returns `idempotency_unavailable`. Changing the request under
+the same key returns `idempotency_mismatch` for a visible issue.
 Without a key, repeating the command can claim another issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions
@@ -1865,7 +1862,7 @@ read-then-claim fallback.
 
 On a writable spoke, supply both `--ttl` and `--idempotency-key`. The
 [spoke and hub](../operations/federation.md#claim-the-next-ready-issue)
-need API `0.134.0` or newer. An older hub returns
+need API `0.134.0` or newer. A spoke on API `0.133.0` or an older hub returns
 `federated_claim_next_unsupported`. If the spoke cannot reach the hub
 before sending, it reports `federation_offline`. After `claim_pending`,
 retry the same command on the same spoke. The hub may already have assigned

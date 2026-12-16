@@ -698,29 +698,11 @@ func (c ClaimActionResponseBody) Validate() error {
 	return errors
 }
 
-type ClaimNextAssignment struct {
-	AssignmentExpiresOn *time.Time `json:"assignment_expires_on" validate:"required"`
-	EventUID            string     `json:"event_uid" validate:"required"`
-	IssueUID            string     `json:"issue_uid" validate:"required"`
-	Owner               *string    `json:"owner" validate:"required"`
-	ProjectUID          string     `json:"project_uid" validate:"required"`
-}
-
-func (c ClaimNextAssignment) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(c))
-}
-
 type ClaimNextReadyIssueRequestBody struct {
 	Actor         *string  `json:"actor,omitempty"`
 	ExcludeLabels []string `json:"exclude_labels,omitempty"`
-
-	// ForwardedClientKind Lease client kind derived by the forwarding spoke. Ignored on local requests.
-	ForwardedClientKind *string `json:"forwarded_client_kind,omitempty"`
-
-	// IdempotencyKeyDigest Federation signature binding for Idempotency-Key.
-	IdempotencyKeyDigest *string  `json:"idempotency_key_digest,omitempty"`
-	Labels               []string `json:"labels,omitempty"`
-	TTLSeconds           *int64   `json:"ttl_seconds,omitempty" validate:"omitempty,gte=60,lte=86400"`
+	Labels        []string `json:"labels,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" validate:"gte=60,lte=86400"`
 }
 
 func (c ClaimNextReadyIssueRequestBody) Validate() error {
@@ -728,22 +710,15 @@ func (c ClaimNextReadyIssueRequestBody) Validate() error {
 }
 
 type ClaimNextReadyIssueResponseBody struct {
-	Assignment *ClaimNextAssignment `json:"assignment,omitempty"`
-	Changed    bool                 `json:"changed"`
-	Event      *Event               `json:"event,omitempty"`
-	Events     []Event              `json:"events" validate:"required"`
-	Issue      *IssueOut            `json:"issue"`
+	Changed bool      `json:"changed"`
+	Event   *Event    `json:"event,omitempty"`
+	Events  []Event   `json:"events" validate:"required"`
+	Held    bool      `json:"held"`
+	Issue   *IssueOut `json:"issue"`
 }
 
 func (c ClaimNextReadyIssueResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
-	if c.Assignment != nil {
-		if v, ok := any(c.Assignment).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Assignment", err)
-			}
-		}
-	}
 	if c.Event != nil {
 		if v, ok := any(c.Event).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

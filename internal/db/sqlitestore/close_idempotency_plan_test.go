@@ -23,13 +23,18 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 	require.NoError(t, err)
 	since := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	for eventType, index := range map[string]string{
-		"issue.created":  "idx_events_idempotency",
-		"issue.closed":   "idx_events_close_idempotency",
-		"issue.assigned": "idx_events_assignment_idempotency",
+		"issue.created":               "idx_events_idempotency",
+		"issue.closed":                "idx_events_close_idempotency",
+		"project.next_claim_resolved": "idx_events_next_claim_receipt",
 	} {
-		query, err := sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
-		require.NoError(t, err)
-		rows, err := store.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, project.ID, "retry-key", since)
+		args := []any{project.ID, "retry-key"}
+		query := sqlitestore.NextClaimReceiptQueryForTest
+		if eventType != "project.next_claim_resolved" {
+			query, err = sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
+			require.NoError(t, err)
+			args = append(args, since)
+		}
+		rows, err := store.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 		require.NoError(t, err)
 		var plan []string
 		for rows.Next() {

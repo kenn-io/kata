@@ -2548,7 +2548,8 @@ spoke instead of retrying forever.
 
 ## Claim the next ready issue
 
-A hub or unfederated daemon selects and claims locally. A writable spoke
+A hub or unfederated daemon needs API `0.133.0` or newer to select and claim
+locally. A writable spoke
 forwards the request to its hub. Pass both `--ttl` and `--idempotency-key`
 on the spoke and give each selection a unique key. Pull-only spokes return
 `federated_read_only`.
@@ -2564,7 +2565,8 @@ the issue to its bound actor. Only visible blockers count. Unsent changes
 on other spokes cannot affect the decision. The spoke syncs again to
 return the issue from its own database.
 
-Both daemons need API `0.134.0` or newer and the enrollment needs `claim`,
+Forwarding requires API `0.134.0` or newer on the spoke and hub. A spoke on
+API `0.133.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
 `pull` and `push`. Spokes reject subtree credentials before forwarding.
 Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
 There is no local fallback or offline queue. If you see that error and
@@ -2575,25 +2577,21 @@ and the same duration you requested. If another worker wins, preview again.
 A connection failure before sending returns `federation_offline` with
 `sent: false`. If the reply or catch-up fails after sending, the hub may
 have assigned an issue. On `claim_pending` with `sent: true`, **retry the
-same command with the same key** from the same spoke. The hub remembers
-a successful selection for seven days while the assignment event survives.
-A hard purge removes that protection. Each receipt belongs to one project
-and authenticated spoke instance. A retry returns the issue only while it
-remains open in that project and the original actor still holds the claim.
-Closing, reopening or moving the issue interrupts the claim, even if the
-same actor still owns it. If the hub detects an interruption on replay or
-the spoke sees one during catch-up, the request returns
-`409 idempotency_unavailable` without selecting another issue. An empty
-result leaves the key available.
+same command with the same key** from the same spoke. The hub reserves each key
+for one selection in that project, including an empty result. Keys do not
+expire. Retry with the same filters and duration. The hub checks the
+enrollment's actor, holder and instance UID before replaying the result.
 
-Keys do not carry over when a project joins or leaves federation. Retrying
-after detaching or rejoining starts a new request and can claim another issue.
+A retry returns the [current issue and lease state](../reference/http-api.md#select-and-claim-a-ready-issue)
+with `changed=false`. Work only when `held=true`. If the original issue is
+unavailable, the key stays reserved. The spoke must pull the assignment
+or renewal before it can confirm the result, even after a replica reset.
 
-After a replica reset, retrying the same key with the original spoke
-instance UID returns the still-held issue or `claim_pending` if the
-assignment or renewal event is missing locally, while a new instance UID
-starts a fresh selection that can claim another issue. The reset leaves
-the claim intact. Use `kata show <ref>` to check who holds it.
+After rejoining the same hub project with the same instance and actor,
+you can replay the hub receipt. A replacement spoke with a new instance UID
+gets `409 idempotency_mismatch`, even with the same actor. Use a new key
+only to request another selection. While detached, the project decides
+locally and retrying a hub request can claim another issue.
 
 ## Leases and write gates
 

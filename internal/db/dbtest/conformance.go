@@ -19,6 +19,7 @@ import (
 // scenario must fail with the configured error, and unexpectedly passing it
 // fails the suite until the stale entry is removed.
 type Backend struct {
+	ReadyQuery                          func(context.Context, int64, db.ReadyIssuesFilter, time.Time) (string, []any)
 	Name                                string
 	SearchIndexesEmoji                  bool
 	Open                                func(t *testing.T) db.Storage
@@ -470,7 +471,7 @@ var storageScenarios = []scenario{
 	{name: "external import mapping target repair", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "ImportReplay"}, runWithBackend: checkImportMappingTargetRepair},
 	{name: "external import unchanged mapping", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "LabelsByIssue"}, runWithBackend: checkImportUnchangedMapping},
 	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
-	{name: "external import status expiry after mode switch", methods: []string{"AssignmentChangedAfter", "ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
+	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
 	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
 	{name: "external import status keeps local closure", methods: []string{"CloseIssueWithEvents", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusKeepsLocalClosure},
 	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
@@ -844,15 +845,14 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready empty", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextEmpty},
+	{name: "claim next ready schedule", methods: []string{"ClaimNextReady", "ReadyIssues"}, runWithBackend: checkClaimNextSchedule},
 	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: checkClaimNextConcurrent},
 	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: checkClaimNextSelection},
 	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: checkClaimNextLeases},
 	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
-	{name: "claim next ready receipts", methods: []string{"ClaimNextReady", "LookupIssueMutationIdempotency"}, runWithBackend: checkClaimNextReceipts},
-	{name: "claim next ready continuity", methods: []string{"ClaimNextReady", "AssignmentChangedAfter"}, run: checkClaimNextContinuity},
-	{name: "claim next ready lifecycle", methods: []string{"ClaimNextReady", "AssignmentChangedAfter"}, run: checkClaimNextLifecycle},
-	{name: "claim next ready author rewrite", methods: []string{"ClaimNextReady", "AssignmentChangedAfter", "RewriteAuthorIdentity"}, run: checkClaimNextAuthorRewrite},
-	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects", "LookupIssueMutationIdempotency"}, run: checkClaimNextMergedReceipts},
+	{name: "claim next ready receipts", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceipts},
+	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects"}, run: checkClaimNextMergedReceipts},
 	{name: "claim next ready authority", methods: []string{"ClaimNextReady"}, run: checkClaimNextAuthority},
 	{
 		name:    "concurrent owner claim",

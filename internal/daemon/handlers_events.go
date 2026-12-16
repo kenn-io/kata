@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,6 +170,8 @@ func doPollEvents(
 
 	out := &api.PollEventsResponse{}
 	out.Body.ResetRequired = false
+	// Advance past private receipts even when they fill the page.
+	rows = slices.DeleteFunc(rows, func(e db.Event) bool { return e.Type == db.NextClaimResolved })
 	out.Body.Events = toEnvelopes(rows)
 	out.Body.NextAfterID = nextCursor
 	return out, nil
@@ -1144,6 +1147,10 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 func writeRevalidatedEventFrame(
 	ctx context.Context, store db.Storage, w http.ResponseWriter, flusher http.Flusher, event db.Event,
 ) bool {
+	// The durable drain can encounter receipts even though they never publish.
+	if event.Type == db.NextClaimResolved {
+		return true
+	}
 	ctx, err := revalidateEventStreamFrameAuthority(ctx, store)
 	if err != nil {
 		return false

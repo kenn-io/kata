@@ -176,6 +176,58 @@ describe('IssueProperties', () => {
     expect(onRemoveLabel).toHaveBeenCalledWith('issue-1', 'review')
   })
 
+  it('adds a natural label as a lowercase hyphenated label', async () => {
+    const onAddLabel = vi.fn(async () => true)
+    renderProperties({ onAddLabel })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), {
+      target: { value: 'Needs  Review' },
+    })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+
+    expect(onAddLabel).toHaveBeenCalledWith('issue-1', 'needs-review')
+  })
+
+  it.each([
+    ['P1', 2, 'Priority control'],
+    ['Priority: High', undefined, 'Add menu'],
+  ])('points a %s label to where priority is set', async (value, priority, place) => {
+    const onAddLabel = vi.fn(async () => true)
+    renderProperties({ issue: makeIssue({ priority }), onAddLabel })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+
+    expect(onAddLabel).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toContain(place)
+    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe(value)
+  })
+
+  it('clears the priority label notice when typing or once priority is set', async () => {
+    const onSetPriority = vi.fn(async () => true)
+    renderProperties({ issue: makeIssue({ priority: 2 }), onSetPriority })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+    expect(screen.getByRole('status')).toBeTruthy()
+
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'urgent' } })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+    expect(screen.getByRole('status')).toBeTruthy()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Priority: P2' }))
+    await fireEvent.click(await screen.findByRole('menuitemradio', { name: 'P1' }))
+
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(screen.queryByLabelText('New label')).toBeNull()
+  })
+
   it('keeps the label draft visible when label creation fails', async () => {
     renderProperties({
       onAddLabel: vi.fn(async () => false),

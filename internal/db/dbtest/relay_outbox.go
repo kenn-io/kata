@@ -27,6 +27,15 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "outbox-relay-test-token"})
 	require.NoError(t, err)
 	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
+	p := nextClaim(store, "member")
+	p.Principal.AuthenticatedHost = true
+	p.IdempotencyKey = "empty-queue"
+	p.IdempotencyFingerprint = "request"
+	_, err = store.ClaimNextReady(writeCtx, project.ID, p)
+	require.NoError(t, err)
+	queued, err := store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
+	require.NoError(t, err)
+	require.Empty(t, queued, "project receipts must stay out of the relay")
 	issue, creation, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Queued with source", Author: "assistant"})
 	require.NoError(t, err)
 	comment, commentEvent, err := store.CreateComment(writeCtx, db.CreateCommentParams{IssueID: issue.ID, Author: "comment-assistant", Body: "Queued comment", Teammate: "reviewer"})

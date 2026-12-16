@@ -86,7 +86,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -153,7 +153,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -281,7 +281,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -384,7 +384,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -516,7 +516,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -595,7 +595,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Fetch OpenAPI client generator
         run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
@@ -667,7 +667,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -898,7 +898,7 @@ jobs:
           env: false
 
       - &kit-retry
-        uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+        uses: kenn-io/kit/.github/actions/kit-retry@v0.69.0
 
       - &install-mise-tools
         name: Install mise tools

@@ -482,31 +482,6 @@ components:
         - granted
         - holder
       type: object
-    ClaimNextAssignment:
-      additionalProperties: true
-      properties:
-        assignment_expires_on:
-          format: date-time
-          type:
-            - string
-            - "null"
-        event_uid:
-          type: string
-        issue_uid:
-          type: string
-        owner:
-          type:
-            - string
-            - "null"
-        project_uid:
-          type: string
-      required:
-        - issue_uid
-        - project_uid
-        - owner
-        - assignment_expires_on
-        - event_uid
-      type: object
     ClaimNextReadyIssueRequestBody:
       additionalProperties: false
       properties:
@@ -516,12 +491,6 @@ components:
           items:
             type: string
           type: array
-        forwarded_client_kind:
-          description: Lease client kind derived by the forwarding spoke. Ignored on local requests.
-          type: string
-        idempotency_key_digest:
-          description: Federation signature binding for Idempotency-Key.
-          type: string
         labels:
           items:
             type: string
@@ -531,13 +500,12 @@ components:
           maximum: 86400
           minimum: 60
           type: integer
+      required:
+        - ttl_seconds
       type: object
     ClaimNextReadyIssueResponseBody:
       additionalProperties: true
       properties:
-        assignment:
-          $ref: "#/components/schemas/ClaimNextAssignment"
-          description: Enrollment only. Replaces the hydrated issue and event payloads.
         changed:
           type: boolean
         event:
@@ -546,6 +514,8 @@ components:
           items:
             $ref: "#/components/schemas/Event"
           type: array
+        held:
+          type: boolean
         issue:
           additionalProperties: true
           properties:
@@ -678,6 +648,7 @@ components:
             - "null"
           x-omitempty: false
       required:
+        - held
         - issue
         - events
         - changed

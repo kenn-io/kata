@@ -537,7 +537,9 @@ func TestIssueScopedCloseResponseAndRefusalHideOutsideRelationships(t *testing.T
 		"evidence": []map[string]any{{"type": "test", "command": "go test ./..."}},
 	}
 	resp, body := envDoRaw(t, env, http.MethodPost, closePath, closeBody, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "parent_has_open_children")
+	refusal := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "parent_has_open_children")
+	require.Empty(t, refusal.Error.Hint)
+	require.Equal(t, "issue has open children; close them before closing the parent", refusal.Error.Message)
 	require.NotRegexp(t, `\b`+hiddenChild.ShortID+`\b`, string(body))
 	for _, secret := range []string{hiddenChild.UID, hiddenChild.Title, otherProject.Name} {
 		require.NotContains(t, string(body), secret)

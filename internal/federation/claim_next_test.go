@@ -66,10 +66,18 @@ func requestNextBody(t *testing.T, n *relayMatrixNode, key string, status int, b
 
 func nextHit(t *testing.T, n *relayMatrixNode, changed bool) string {
 	t.Helper()
-	raw := requestNext(t, n, "shared", 200)
+	return nextHitWithKey(t, n, "shared", changed)
+}
+
+func nextHitWithKey(t *testing.T, n *relayMatrixNode, key string, changed bool) string {
+	t.Helper()
+	raw := requestNext(t, n, key, 200)
 	var out api.ClaimNextReadyIssueResponseBody
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.Equal(t, changed, out.Changed, string(raw))
+	require.True(t, out.Held)
+	require.Empty(t, out.Events)
+	require.Nil(t, out.Event)
 	require.Nil(t, out.Assignment)
 	require.NotNil(t, out.Issue)
 	require.NotEmpty(t, out.Issue.Title)
@@ -83,17 +91,17 @@ func TestForwardNextRace(t *testing.T) {
 	root, _, _, first := newRelayClaimChain(t)
 	second, _, err := root.store.CreateIssue(db.WithRootAttribution(t.Context(), root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
-	// Both start without either create event, using the same actor and key.
+	// Both start without either create event, using the same actor but independent keys.
 	nodes := []*relayMatrixNode{directNextSpoke(t, root, nil), directNextSpoke(t, root, nil)}
 	results := make([]string, len(nodes))
 	var wg sync.WaitGroup
 	for i, node := range nodes {
-		wg.Go(func() { results[i] = nextHit(t, node, true) })
+		wg.Go(func() { results[i] = nextHitWithKey(t, node, node.store.InstanceUID(), true) })
 	}
 	wg.Wait()
 	require.ElementsMatch(t, []string{first.UID, second.UID}, results)
 	for i, node := range nodes {
-		require.Equal(t, results[i], nextHit(t, node, false))
+		require.Equal(t, results[i], nextHitWithKey(t, node, node.store.InstanceUID(), false))
 	}
 }
 
@@ -104,10 +112,8 @@ func TestForwardNextLostClaim(t *testing.T) {
 	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
 	_, _, _, err := root.store.UpdateOwner(ctx, issue.ID, nil, root.account)
 	require.NoError(t, err)
-	raw := requestNext(t, n, "shared", http.StatusConflict)
-	var envelope api.ErrorEnvelope
-	require.NoError(t, json.Unmarshal(raw, &envelope))
-	require.Equal(t, "idempotency_unavailable", envelope.Error.Code)
+	out := replayUnheld(t, n, issue.UID)
+	require.Nil(t, out.Owner)
 	current, err := root.store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Nil(t, current.Owner)
@@ -136,20 +142,22 @@ func TestForwardNextReclaimedByAnotherSpoke(t *testing.T) {
 				require.Len(t, events, 1)
 				require.Equal(t, "issue.assignment_expired", events[0].Type)
 			}
-			require.Equal(t, issue.UID, nextHit(t, second, true))
-			raw := requestNext(t, first, "shared", http.StatusConflict)
-			var envelope api.ErrorEnvelope
-			require.NoError(t, json.Unmarshal(raw, &envelope))
-			require.Equal(t, "idempotency_unavailable", envelope.Error.Code)
-			require.Equal(t, issue.UID, nextHit(t, second, false))
+			replayUnheld(t, first, issue.UID)
+			require.Equal(t, issue.UID, nextHitWithKey(t, second, "another", true))
+			// The receipt actor now holds a new timed assignment.
+			require.Equal(t, issue.UID, nextHit(t, first, false))
+			require.Equal(t, issue.UID, nextHitWithKey(t, second, "another", false))
 		})
 	}
 }
 
 func TestForwardNextRenewal(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
-	n := directNextSpoke(t, root, nil)
+	n, advance := nextSpokeWithPartialPull(t, root)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
+	// A partial pull can reach the original assignment before the renewal.
+	// The retry must keep pulling through the new position.
+	advance()
 	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
 	renewed, err := root.store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: root.account, TTL: time.Hour})
 	require.NoError(t, err)
@@ -200,8 +208,7 @@ func TestForwardNextReclaimedDuringPull(t *testing.T) {
 			if turn == 2 {
 				require.Equal(t, issue.UID, nextHit(t, n, true))
 			}
-			raw := requestNext(t, n, "shared", http.StatusConflict)
-			require.Contains(t, string(raw), "idempotency_unavailable")
+			require.Equal(t, issue.UID, nextHit(t, n, turn == 1))
 		})
 	}
 }
@@ -224,8 +231,9 @@ func TestForwardNextClosedDuringReplay(t *testing.T) {
 		}
 	})
 	require.Equal(t, issue.UID, nextHit(t, n, true))
-	raw := requestNext(t, n, "shared", http.StatusConflict)
-	require.Contains(t, string(raw), "idempotency_unavailable")
+	// Owner or expiry no longer matches the hub snapshot. Retry to confirm.
+	require.Contains(t, string(requestNext(t, n, "shared", 504)), "claim_pending")
+	require.Equal(t, "closed", replayUnheld(t, n, issue.UID).Status)
 }
 
 // Import a provider close and reopen without advancing the content version.
@@ -276,19 +284,16 @@ func TestForwardNextStatusOnlyReplay(t *testing.T) {
 	})
 	require.Equal(t, issue.UID, nextHit(t, n, true))
 
-	// The hub accepted replay before the import. Catch-up must reject it.
-	raw := requestNext(t, n, "shared", http.StatusConflict)
-	require.Contains(t, string(raw), "idempotency_unavailable")
+	// The pull saw a newer expiry than the hub response.
+	require.Contains(t, string(requestNext(t, n, "shared", 504)), "claim_pending")
 	local, err := n.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, "open", local.Status)
 	require.Equal(t, &n.credential.Actor, local.Owner)
 	require.Nil(t, local.AssignmentExpiresOn)
 
-	// On the next retry the hub itself sees the interruption.
-	raw = requestNext(t, n, "shared", http.StatusConflict)
-	require.Contains(t, string(raw), "idempotency_unavailable")
-	require.Equal(t, int32(2), pulls.Load(), "hub must reject before another pull")
+	require.Nil(t, replayUnheld(t, n, issue.UID).AssignmentExpiresOn)
+	require.Equal(t, int32(3), pulls.Load())
 }
 
 func TestForwardNextRelay(t *testing.T) {
@@ -296,7 +301,7 @@ func TestForwardNextRelay(t *testing.T) {
 	require.Contains(t, string(requestNext(t, leaf, "key", 409)), "federated_claim_next_unsupported")
 	require.Equal(t, issue.UID, nextHit(t, relay, true))
 	require.Equal(t, issue.UID, nextHit(t, relay, false))
-	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, relay, "empty", 200)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, relay, "empty", 200)))
 	require.NotEqual(t, relay.account, root.account)
 }
 
@@ -344,7 +349,7 @@ func TestForwardNextHostLease(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, acquired.Granted)
 	asSubject("second")
-	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, spoke, "other", http.StatusOK)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, spoke, "other", http.StatusOK)))
 	asSubject("first")
 	require.Equal(t, issue.UID, nextHit(t, spoke, true))
 }
@@ -354,13 +359,13 @@ func TestForwardNextRelaySkipsLeafLease(t *testing.T) {
 	status, acquired := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, acquired.Granted)
-	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, relay, "key", http.StatusOK)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, relay, "key", http.StatusOK)))
 	// A local caller cannot supply the downstream holder's bound identity.
 	lease, err := root.store.ClaimStatus(t.Context(), root.project.ID, issue.UID, time.Now())
 	require.NoError(t, err)
 	require.NotEmpty(t, lease.Holder.ClientKind)
 	body := fmt.Sprintf(`{"ttl_seconds":300,"forwarded_client_kind":%q}`, lease.Holder.ClientKind)
-	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNextBody(t, relay, "spoof", http.StatusOK, body)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNextBody(t, relay, "spoof", http.StatusOK, body)))
 }
 
 func TestForwardNextBlocker(t *testing.T) {
@@ -374,7 +379,7 @@ func TestForwardNextBlocker(t *testing.T) {
 	_, _, err = n.store.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: local.ID, Type: "blocks", Author: n.account}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: blocker.ID, FromShortID: blocker.ShortID, FromUID: blocker.UID, ToShortID: local.ShortID, ToUID: local.UID, Actor: n.account})
 	require.NoError(t, err)
 	require.Equal(t, blocker.UID, nextHit(t, n, true))
-	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, n, "again", 200)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, n, "again", 200)))
 }
 
 func TestForwardNextFailure(t *testing.T) {
@@ -476,11 +481,20 @@ func TestForwardNextFailure(t *testing.T) {
 // available. EventsByUIDs reports ErrNotFound until the next turn.
 func TestForwardNextPartialPull(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
-	var through int64
+	n, advance := nextSpokeWithPartialPull(t, root)
+	syncRelayMatrixNode(t, n)
+	advance()
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+}
+
+func nextSpokeWithPartialPull(t *testing.T, root *relayMatrixNode) (*relayMatrixNode, func()) {
+	t.Helper()
+	var partial atomic.Int64
 	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
 		pull := cfg.FederationPullOnce
 		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
-			if b.PullCursorEventID < through {
+			// Simulate consuming a page containing only another project's event.
+			if through := partial.Load(); b.PullCursorEventID < through {
 				b.PullCursorEventID = through
 				_, err := cfg.DB.UpsertFederationBinding(ctx, b)
 				return err
@@ -488,10 +502,120 @@ func TestForwardNextPartialPull(t *testing.T) {
 			return pull(ctx, b, c)
 		}
 	})
-	syncRelayMatrixNode(t, n)
-	_, _, err := root.store.CreateProjectWithUIDAndEvent(t.Context(), "other-project", n.store.InstanceUID(), root.account)
+	return n, func() {
+		t.Helper()
+		_, _, err := root.store.CreateProjectWithUIDAndEvent(t.Context(), "other-project", n.store.InstanceUID(), root.account)
+		require.NoError(t, err)
+		through, err := root.store.MaxEventID(t.Context())
+		require.NoError(t, err)
+		partial.Store(through)
+	}
+}
+
+func TestForwardNextProjectKey(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	first := directNextSpoke(t, root, nil)
+	other := directNextSpoke(t, root, nil)
+	require.Equal(t, first.credential.Actor, other.credential.Actor)
+	require.Equal(t, issue.UID, nextHit(t, first, true))
+	require.Equal(t, issue.UID, nextHit(t, first, false))
+	second, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
-	through, err = root.store.MaxEventID(t.Context())
+	raw := requestNext(t, other, "shared", 409)
+	require.Contains(t, string(raw), "idempotency_mismatch")
+	require.NotContains(t, string(raw), issue.UID)
+	current, err := root.store.IssueByID(ctx, second.ID)
 	require.NoError(t, err)
+	require.Nil(t, current.Owner)
+}
+
+func TestForwardNextRejoin(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
+	binding, err := n.store.FederationBindingByProject(t.Context(), n.project.ID)
+	require.NoError(t, err)
+	_, err = n.store.LeaveFederationReplica(t.Context(), n.project.ID)
+	require.NoError(t, err)
+	_, err = n.store.UpsertFederationBinding(t.Context(), binding)
+	require.NoError(t, err)
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	replacement := directNextSpoke(t, root, nil)
+	raw := requestNext(t, replacement, "shared", 409)
+	require.Contains(t, string(raw), "idempotency_mismatch")
+}
+
+func TestForwardNextClosed(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	_, _, _, err := root.store.CloseIssue(ctx, issue.ID, "done", root.account, "", nil)
+	require.NoError(t, err)
+	require.Equal(t, "closed", replayUnheld(t, n, issue.UID).Status)
+}
+
+func replayUnheld(t *testing.T, n *relayMatrixNode, issueUID string) *api.IssueOut {
+	t.Helper()
+	raw := requestNext(t, n, "shared", 200)
+	var out api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.False(t, out.Held)
+	require.False(t, out.Changed)
+	require.Empty(t, out.Events)
+	require.Nil(t, out.Event)
+	require.Nil(t, out.Assignment)
+	require.NotNil(t, out.Issue)
+	require.Equal(t, issueUID, out.Issue.UID)
+	return out.Issue
+}
+
+func TestForwardNextEmptyReplay(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	const empty = `{"issue":null,"changed":false,"held":false,"events":[]}`
+	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	_, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
+	require.NoError(t, err)
+	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+}
+
+func TestForwardNextDeleted(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
+	_, _, _, err := root.store.SoftDeleteIssue(ctx, issue.ID, root.account, "removed")
+	require.NoError(t, err)
+	raw := requestNext(t, n, "shared", 409)
+	require.Contains(t, string(raw), "idempotency_unavailable")
+	require.NotContains(t, string(raw), issue.UID)
+}
+
+// The authority's clock may reach expiry before the spoke's clock.
+func TestForwardNextHubNoLongerHolds(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	original := root.handler.Load()
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
+			(*original).ServeHTTP(w, r)
+			return
+		}
+		recorder := httptest.NewRecorder()
+		(*original).ServeHTTP(recorder, r)
+		var reply api.ClaimNextReadyIssueResponseBody
+		if err := json.Unmarshal(recorder.Body.Bytes(), &reply); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		reply.Held = false
+		_ = json.MarshalWrite(w, reply)
+	}))
+	root.handler.Store(&h)
+	replayUnheld(t, n, issue.UID)
 }

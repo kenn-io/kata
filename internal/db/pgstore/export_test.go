@@ -181,3 +181,7 @@ func AttachQueryRecorderForTest(t testing.TB, store *Store, dsn string, pgConfig
 func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, error) {
 	return issueMutationIdempotencyQuery("e.project_id", eventType)
 }
+
+const NextClaimReceiptQueryForTest = nextClaimReceiptQuery
+
+var ReadyQueryForTest = buildReadyIssuesQuery

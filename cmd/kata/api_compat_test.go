@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon"
 )
 
 func TestFilteredReadyAllRejectsOldDaemonBeforeQuery(t *testing.T) {
@@ -342,7 +346,7 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 					}
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 					assert.Equal(t, int64(86400), body.TTL)
-					_, _ = w.Write([]byte(`{"changed":false,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
+					_, _ = w.Write([]byte(`{"changed":false,"held":true,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 					http.NotFound(w, r)
@@ -362,5 +366,15 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 			assert.Contains(t, out, "work (alice)")
 			assert.Equal(t, int32(1), claims.Load())
 		})
+	}
+}
+
+func TestNextClaimVersionOrder(t *testing.T) {
+	for _, pair := range [][2]string{{daemon.APISchemaVersion, api.NextClaimForwardAPIVersion}, {api.NextClaimForwardAPIVersion, api.NextClaimAPIVersion}} {
+		ok, valid := apiVersionAtLeast(pair[0], pair[1])
+		require.True(t, valid && ok, "%s must support %s", pair[0], pair[1])
+	}
+	for _, version := range []string{api.NextClaimAPIVersion, api.NextClaimForwardAPIVersion} {
+		require.Equal(t, 1, strings.Count(newNextCmd().Long, version))
 	}
 }

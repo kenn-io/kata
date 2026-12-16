@@ -55,8 +55,14 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if err != nil {
 			return nil, err
 		}
-		actor, err := attributedActor(ctx, principal.Holder)
-		if err != nil {
+		actor := strings.TrimSpace(principal.Holder)
+		if principal.AuthenticatedHost {
+			actor, err = attributedActor(ctx, in.Body.Actor)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := validateActor(actor); err != nil {
 			return nil, err
 		}
 		invalidLabel := func(label string) bool { return !db.ValidLabel(strings.ToLower(label)) }
@@ -65,70 +71,64 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		params := db.ClaimNextReadyParams{
 			Actor: actor, Principal: principal.ClaimPrincipal,
+			TTL: time.Duration(in.Body.TTLSeconds) * time.Second,
 			Filter: db.ReadyIssuesFilter{Labels: in.Body.Labels, ExcludeLabels: in.Body.ExcludeLabels,
 				DefaultTimezone: cfg.defaultTimezone(), IssueScope: issueScopeFromContext(ctx)},
 		}
-		if in.Body.TTLSeconds != nil {
-			params.TTL = time.Duration(*in.Body.TTLSeconds) * time.Second
+
+		binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return nil, internalAPIError(err)
 		}
-		budgetCtx, cancel := context.WithTimeout(ctx, forwardClaimBudget(ctx))
-		defer cancel()
-		finish, err := beginClaimFederationTransport(budgetCtx, cfg, project.ID)
-		if err != nil {
-			return nil, nextOffline("cannot coordinate claim with federation sync")
-		}
-		// Sync hooks acquire their own admission. The forwarder takes ownership
-		// of this one when the binding is an enabled spoke.
-		key := in.IdempotencyKey
-		var namespace string
-		if principal.Enrollment {
-			defer finish()
-			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
-			digest := in.Body.IdempotencyKeyDigest
-			if (signed || digest != "") && digest != db.ClaimNextReadyKeyDigest(project.UID, in.IdempotencyKey) {
-				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
+		if principal.Enrollment || (binding.Enabled && binding.Role == db.FederationRoleSpoke) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, forwardClaimBudget(ctx))
+			defer cancel()
+			finish, err := beginClaimFederationTransport(ctx, cfg, project.ID)
+			if err != nil {
+				return nil, nextOffline("cannot coordinate claim with federation sync")
 			}
-			if err := requireHubClaimBinding(ctx, cfg.DB, project.ID); err != nil {
-				return nil, err
-			}
-			// HTTP header values cannot contain NUL. Keep local key space
-			// distinct even for two enrollments with the same bound actor.
-			namespace = "claimNextReadyIssue\x00" + project.UID + "\x00" + principal.HolderInstanceUID + "\x00"
-			key = principal.HolderInstanceUID + "\x00" + key
-		} else {
-			binding, err := cfg.DB.FederationBindingByProject(budgetCtx, project.ID)
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				finish()
-				return nil, internalAPIError(err)
-			}
-			if binding.Enabled && binding.Role == db.FederationRoleSpoke {
-				out, err := forwardNextClaim(budgetCtx, cfg, project, binding, principal.ClaimPrincipal, in, finish)
+			if !principal.Enrollment {
+				// The route may have changed while waiting for admission.
+				binding, err = cfg.DB.FederationBindingByProject(ctx, project.ID)
+				if err != nil || !binding.Enabled || binding.Role != db.FederationRoleSpoke {
+					finish()
+					return nil, nextOffline("federation route changed before forwarding")
+				}
+				out, err := forwardNextClaim(ctx, cfg, project, binding, principal.ClaimPrincipal, in, finish)
 				if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 					return nil, claimNextUnsupported(project.Name, params.Filter)
 				}
 				return out, err
 			}
 			defer finish()
-			if binding.Enabled && binding.Role != db.FederationRoleHub {
-				return nil, claimNextUnsupported(project.Name, params.Filter)
+			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
+			digest := in.Body.IdempotencyKeyDigest
+			if (signed || digest != "") && digest != nextSigningDigest(project.UID, in.IdempotencyKey) {
+				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
 			}
+			if err := requireHubClaimBinding(ctx, cfg.DB, project.ID); err != nil {
+				return nil, err
+			}
+		} else if binding.Enabled && binding.Role != db.FederationRoleHub {
+			return nil, claimNextUnsupported(project.Name, params.Filter)
 		}
-
-		result, err := claimNextReady(ctx, cfg, project, params, key, namespace)
+		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
 		if err != nil {
 			return nil, err
 		}
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
 		}
+		held := result.Changed || nextClaimHeld(result.Issue, actor, time.Now())
 		if principal.Enrollment {
-			return enrollmentNextResponse(in.ProjectID, result)
+			return enrollmentNextResponse(ctx, cfg.DB, project.ID, result, held)
 		}
-		return localNextResponse(ctx, cfg, result)
+		return localNextResponse(ctx, cfg, result, held)
 	}
 }
 
-func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
+func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
 	events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 	if err != nil {
 		return nil, err
@@ -136,13 +136,21 @@ func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimRes
 	out := &api.ClaimNextReadyIssueResponse{}
 	out.Body.Events = nonNilEvents(events)
 	out.Body.Changed = result.Changed
+	out.Body.Held = held
 	if len(events) > 0 {
 		out.Body.Event = &events[len(events)-1]
 	}
 	if result.Issue.ID != 0 {
-		issues, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), result.Issue.ProjectID, []db.Issue{result.Issue})
-		if err != nil {
-			return nil, internalAPIError(err)
+		var issues []api.IssueOut
+		err := cfg.DB.RetryTransient(ctx, func() error {
+			var err error
+			issues, err = hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), result.Issue.ProjectID, []db.Issue{result.Issue})
+			return err
+		})
+		if err != nil || len(issues) != 1 {
+			return nil, api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
+				"Check the current assignment with kata show "+result.Issue.UID+" before requesting more work.",
+				map[string]any{"issue_uid": result.Issue.UID})
 		}
 		addIssueWebURLs(cfg, issues)
 		out.Body.Issue = &issues[0]
@@ -150,44 +158,12 @@ func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimRes
 	return out, nil
 }
 
-func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key, namespace string) (db.ClaimResult, error) {
+func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
 	if key != "" {
-		release, err := cfg.DB.AcquireIdempotencyLock(ctx, project.ID, "issue.assigned\x00"+key)
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		defer func() { _ = release() }()
-		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(project.UID, key)
-		p.IdempotencyFingerprint = claimNextFingerprint(p, namespace)
-		match, err := cfg.DB.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", p.IdempotencyKeyDigest, time.Now().Add(-idempotencyWindow))
-		if errors.Is(err, db.ErrNotFound) {
-			return db.ClaimResult{}, claimNextUnavailable()
-		}
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		if match != nil {
-			// A receipt can predate a switch to a spoke. Misses check authority
-			// inside the selection transaction, but replay never enters it.
-			binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return db.ClaimResult{}, internalAPIError(err)
-			}
-			if binding.Enabled && binding.Role != db.FederationRoleHub {
-				if !binding.PushEnabled {
-					return db.ClaimResult{}, federationReadOnlyError(db.ErrFederatedReadOnly)
-				}
-				return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
-			}
-			return replayNextClaim(ctx, cfg.DB, project.ID, match, p.IdempotencyFingerprint, namespace != "")
-		}
+		p.IdempotencyKey = key
+		p.IdempotencyFingerprint = claimNextFingerprint(project.UID, p)
 	}
-	var result db.ClaimResult
-	err := cfg.DB.RetryTransient(ctx, func() error {
-		var err error
-		result, err = cfg.DB.ClaimNextReady(ctx, project.ID, p)
-		return err
-	})
+	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 		return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
 	}
@@ -197,7 +173,15 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		}
 		return db.ClaimResult{}, internalAPIError(err)
 	}
+	if result.Receipt != nil {
+		return replayNextClaim(ctx, cfg.DB, project.ID, result.Receipt, p.IdempotencyFingerprint)
+	}
 	return result, nil
+}
+
+func nextClaimHeld(issue db.Issue, actor string, now time.Time) bool {
+	return issue.Status == "open" && issue.Owner != nil && *issue.Owner == actor &&
+		issue.AssignmentExpiresOn != nil && issue.AssignmentExpiresOn.After(now)
 }
 
 const claimNextUnsupportedCode = "federated_claim_next_unsupported"
@@ -222,89 +206,60 @@ func claimNextUnavailable() error {
 	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
 }
 
-func nextClaimHeld(issue db.Issue, projectID int64, actor string) bool {
-	return issue.ProjectID == projectID && issue.Status == "open" &&
-		issue.Owner != nil && *issue.Owner == actor &&
-		(issue.AssignmentExpiresOn == nil || issue.AssignmentExpiresOn.After(time.Now()))
-}
-
-func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.IdempotencyMatch, fingerprint string, forwarded bool) (db.ClaimResult, error) {
-	current, err := store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
-	if errors.Is(err, db.ErrNotFound) {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	if err != nil {
-		return db.ClaimResult{}, internalAPIError(err)
-	}
-	if match.Event.IssueUID == nil || *match.Event.IssueUID != current.UID || current.ID != match.IssueID {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	if !nextClaimHeld(current, projectID, match.Event.Actor) {
-		return db.ClaimResult{}, claimNextUnavailable()
-	}
-	// Reauthorize the current issue before even revealing a mismatch.
-	ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
-	if err == nil {
-		_, err = activeProjectByID(ctx, store, current.ProjectID)
-	}
-	if err == nil {
-		err = authorizeIssueScopedIssue(ctx, store, current)
-	}
-	if err != nil {
-		if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
+func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.NextClaimReceipt, fingerprint string) (db.ClaimResult, error) {
+	var current db.Issue
+	if match.IssueUID != "" {
+		var err error
+		current, err = store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
 			return db.ClaimResult{}, claimNextUnavailable()
 		}
-		return db.ClaimResult{}, err
-	}
-	// Resolve the spoke's pull position before checking continuity. A reclaim
-	// during that read must invalidate the original receipt, even for the same actor.
-	position := match.Event
-	if forwarded {
-		position, err = nextReplayPosition(ctx, store, projectID, current.UID, position)
 		if err != nil {
 			return db.ClaimResult{}, internalAPIError(err)
 		}
-	}
-	changed, err := store.AssignmentChangedAfter(ctx, current.UID, match.Event.Actor, match.Event.ID)
-	if err != nil {
-		return db.ClaimResult{}, internalAPIError(err)
-	}
-	if changed {
-		return db.ClaimResult{}, claimNextUnavailable()
+		if current.ProjectID != projectID {
+			return db.ClaimResult{}, claimNextUnavailable()
+		}
+		// Reauthorize the current issue before even revealing a mismatch.
+		ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
+		if err == nil {
+			_, err = activeProjectByID(ctx, store, current.ProjectID)
+		}
+		if err == nil {
+			err = authorizeIssueScopedIssue(ctx, store, current)
+		}
+		if err != nil {
+			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
+				return db.ClaimResult{}, claimNextUnavailable()
+			}
+			return db.ClaimResult{}, err
+		}
 	}
 	if match.Fingerprint != fingerprint {
 		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current, Event: &position}, nil
+	return db.ClaimResult{Issue: current, Receipt: match}, nil
 }
 
-func claimNextFingerprint(p db.ClaimNextReadyParams, namespace string) string {
+func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {
 	normalize := func(labels []string) []string {
 		normalized := lowerAll(labels)
 		slices.Sort(normalized)
 		return slices.Compact(normalized)
 	}
 	encoded, _ := json.Marshal(struct {
-		Version               int
-		Actor, Holder         string
-		Namespace             string `json:",omitempty"`
-		TTLSeconds            int64
-		Labels, ExcludeLabels []string
-	}{1, p.Actor, p.Principal.Holder, namespace, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+		Version                                      int
+		ProjectUID, Actor, Holder, HolderInstanceUID string
+		TTLSeconds                                   int64
+		Labels, ExcludeLabels                        []string
+	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
 
 func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {
-	var missing []string
-	if in.Body.TTLSeconds == nil {
-		missing = append(missing, "--ttl")
-	}
 	if strings.TrimSpace(in.IdempotencyKey) == "" {
-		missing = append(missing, "--idempotency-key")
-	}
-	if len(missing) > 0 {
-		return api.NewError(400, "validation", "next --claim on a spoke requires "+strings.Join(missing, " and "), "", nil)
+		return api.NewError(400, "validation", "next --claim on a spoke requires --idempotency-key", "", nil)
 	}
 	return nil
 }
@@ -328,7 +283,7 @@ func nextReplayPosition(ctx context.Context, store db.Storage, projectID int64, 
 	}
 }
 
-func enrollmentNextResponse(projectID int64, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
+func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
 	out := &api.ClaimNextReadyIssueResponse{}
 	out.Body.Events = []db.Event{}
 	out.Body.Changed = result.Changed
@@ -336,9 +291,33 @@ func enrollmentNextResponse(projectID int64, result db.ClaimResult) (*api.ClaimN
 	if issue.ID == 0 {
 		return out, nil
 	}
-	if issue.ProjectID != projectID || result.Event == nil {
+	out.Body.Held = held
+	var eventUID string
+	if receipt := result.Receipt; receipt != nil {
+		eventUID = receipt.AssignmentEventUID
+		if out.Body.Held {
+			events, err := store.EventsByUIDs(ctx, projectID, []string{eventUID})
+			if errors.Is(err, db.ErrNotFound) {
+				return nil, claimNextUnavailable()
+			}
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			if len(events) != 1 {
+				return nil, claimNextUnavailable()
+			}
+			position, err := nextReplayPosition(ctx, store, projectID, issue.UID, events[0])
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			eventUID = position.UID
+		}
+	} else if result.Event != nil {
+		eventUID = result.Event.UID
+	}
+	if issue.ProjectID != projectID || eventUID == "" {
 		return nil, claimNextUnavailable()
 	}
-	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: result.Event.UID}
+	out.Body.Assignment = &api.ClaimNextAssignment{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Owner: issue.Owner, AssignmentExpiresOn: issue.AssignmentExpiresOn, EventUID: eventUID}
 	return out, nil
 }

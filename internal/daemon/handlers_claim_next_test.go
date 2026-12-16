@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,7 +30,7 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	body := map[string]any{"actor": "alice", "ttl_seconds": 300, "labels": []string{"Queue", "api"}, "exclude_labels": []string{"paused"}}
 	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.JSONEq(t, `{"issue":null,"events":[],"changed":false}`, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
 
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "ready", Author: "tester", Labels: []string{"api", "queue"}})
 	require.NoError(t, err)
@@ -40,6 +41,11 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	require.NoError(t, err)
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
+	headers["Idempotency-Key"] = "run-2"
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"held":true`)
 	var out api.ClaimNextReadyIssueResponseBody
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.True(t, out.Changed)
@@ -60,7 +66,7 @@ func TestClaimNextReadyValidation(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
 	for _, body := range []map[string]any{
-		{"actor": "  "}, {"actor": "alice", "ttl_seconds": 59}, {"actor": "alice", "ttl_seconds": 86401},
+		{"actor": "  ", "ttl_seconds": 300}, {"actor": "alice", "ttl_seconds": 59}, {"actor": "alice", "ttl_seconds": 86401},
 	} {
 		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", body, nil)
 		require.Equal(t, 400, resp.StatusCode, string(raw))
@@ -76,7 +82,7 @@ func TestClaimNextReadyInvalidLabels(t *testing.T) {
 	require.NoError(t, err)
 	for _, field := range []string{"labels", "exclude_labels"} {
 		t.Run(field, func(t *testing.T) {
-			body := map[string]any{"actor": "alice", field: []string{"blocked "}}
+			body := map[string]any{"actor": "alice", "ttl_seconds": 300, field: []string{"blocked "}}
 			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", body, nil)
 			assertAPIError(t, resp.StatusCode, raw, 400, "validation")
 		})
@@ -102,6 +108,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &out))
 		require.NotNil(t, out.Issue)
 		require.Equal(t, issue.UID, out.Issue.UID)
+		require.Contains(t, string(raw), `"held":true`)
 		if !out.Changed {
 			require.Nil(t, out.Event)
 			require.Equal(t, []db.Event{}, out.Events)
@@ -122,6 +129,10 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	retry = claim()
 	require.False(t, retry.Changed)
 	require.Equal(t, renewed.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)
+	rewrite, err := env.DB.RewriteAuthorIdentity(t.Context(), db.RewriteAuthorIdentityParams{ProjectID: pid, Actor: "operator", From: "tester", To: "editor"})
+	require.NoError(t, err)
+	require.True(t, rewrite.Changed)
+	require.False(t, claim().Changed)
 	for field, value := range map[string]any{"actor": "bob", "ttl_seconds": 301, "labels": []string{}, "exclude_labels": []string{"paused"}} {
 		old := body[field]
 		body[field] = value
@@ -208,20 +219,36 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
-			assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
-			if state == "moved" {
+			if state == "moved" || state == "deleted" {
+				assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
 				require.NotContains(t, string(raw), issue.UID)
+			} else {
+				require.Equal(t, 200, resp.StatusCode, string(raw))
+				var out api.ClaimNextReadyIssueResponseBody
+				require.NoError(t, json.Unmarshal(raw, &out))
+				require.NotNil(t, out.Issue)
+				require.Equal(t, issue.UID, out.Issue.UID)
+				require.False(t, out.Changed)
+				require.Empty(t, out.Events)
+				require.Nil(t, out.Event)
+				if state == "released and reclaimed" {
+					require.Contains(t, string(raw), `"held":true`)
+				} else {
+					require.Contains(t, string(raw), `"held":false`)
+				}
 			}
 			after, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			if state == "deleted" {
-				t.Run("hard purge frees the key", func(t *testing.T) {
+				t.Run("hard purge preserves the key", func(t *testing.T) {
 					_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "alice", nil)
 					require.NoError(t, err)
 					resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
-					require.Equal(t, 200, resp.StatusCode, string(raw))
-					require.Contains(t, string(raw), next.UID)
+					assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
+					current, err := env.DB.IssueByID(ctx, next.ID)
+					require.NoError(t, err)
+					require.Nil(t, current.Owner)
 				})
 			}
 		})
@@ -237,7 +264,7 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	newScopedTokens(t, env, project, root)
 	path := projectPath(project.ID) + "/ready/actions/claim"
 	headers := map[string]string{"Authorization": "Bearer worker-token", "Idempotency-Key": "run"}
-	body := map[string]string{"actor": "spoof"}
+	body := map[string]any{"actor": "spoof", "ttl_seconds": 300}
 	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "idempotency_key")
@@ -249,6 +276,11 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	require.Equal(t, "worker-a", *out.Issue.Owner)
 	require.NotNil(t, out.Event)
 	require.Empty(t, out.Event.ContentHash)
+	resp, raw = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0&limit=100", nil, headers)
+	require.Equal(t, 200, resp.StatusCode)
+	require.Contains(t, string(raw), "issue.assigned")
+	require.NotContains(t, string(raw), db.NextClaimResolved)
+	require.NotContains(t, string(raw), "idempotency_key")
 	headers["Authorization"] = "Bearer coordinator-token"
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 	assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_mismatch")
@@ -305,14 +337,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 		}
 		require.Equal(t, position, out.Assignment["event_uid"])
 	}
-	// The hub stores a project- and spoke-specific receipt, even though
-	// the enrollment actor can be shared by several spokes.
-	digest := db.ClaimNextReadyKeyDigest(hp.UID, spoke.DB.InstanceUID()+"\x00same")
-	receipt, err := hub.DB.LookupIssueMutationIdempotency(t.Context(), hp.ID, "issue.assigned", digest, time.Now().Add(-time.Hour))
-	require.NoError(t, err)
-	require.NotNil(t, receipt)
-	require.Equal(t, position, receipt.Event.UID)
-
+	var err error
 	// Two full pages of renewals require a final empty read. Replay must
 	// still point at the last renewal, not the end of the first page.
 	var renewed db.ClaimResult
@@ -335,8 +360,15 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	_, err = hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "another", Force: true, Now: time.Now()})
 	require.NoError(t, err)
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
-	assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &replay))
+	require.False(t, replay.Held)
+	require.NotNil(t, replay.Assignment)
+	require.Equal(t, position, replay.Assignment.EventUID)
+	require.Equal(t, new("another"), replay.Assignment.Owner)
 	path = projectPath(sp.ID) + "/ready/actions/claim"
+	body["labels"] = []string{"x"}
+	body["exclude_labels"] = []string{"paused"}
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
 	require.Contains(t, string(raw), "--idempotency-key")
@@ -350,7 +382,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	binding.PushEnabled = false
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	delete(body, "ttl_seconds")
+
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 	assertAPIError(t, resp.StatusCode, raw, 409, "federated_read_only")
 	current, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
@@ -385,7 +417,8 @@ func TestClaimNextReadyReclaimedWhileResolvingPullPosition(t *testing.T) {
 	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "idempotency_unavailable")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"held":true`)
 }
 
 func TestClaimNextReadyConcurrent(t *testing.T) {
@@ -404,7 +437,7 @@ func TestClaimNextReadyConcurrent(t *testing.T) {
 			var results [5]*httptest.ResponseRecorder
 			ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, ts.Listener.Addr())
 			for i := range results {
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(`{"actor":"alice"}`))
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(`{"actor":"alice","ttl_seconds":300}`))
 				req.RemoteAddr = "127.0.0.1:1234"
 				req.Header.Set("Content-Type", "application/json")
 				if key != "" {
@@ -447,7 +480,7 @@ func TestClaimNextReadyConcurrent(t *testing.T) {
 func TestClaimNextReadySchema(t *testing.T) {
 	schema := daemon.OpenAPIDocument().Components.Schemas.Map()["ClaimNextReadyIssueResponseBody"]
 	require.NotNil(t, schema)
-	require.ElementsMatch(t, []string{"issue", "events", "changed"}, schema.Required)
+	require.ElementsMatch(t, []string{"issue", "events", "changed", "held"}, schema.Required)
 	require.True(t, schema.Properties["issue"].Nullable)
 	require.Contains(t, schema.Properties["issue"].Properties, "qualified_id")
 	require.False(t, schema.Properties["events"].Nullable)
@@ -470,8 +503,10 @@ func TestClaimNextReadyPublishesBeforeHydration(t *testing.T) {
 	_, err := env.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "previous", Now: time.Now().Add(-time.Hour), TTL: time.Minute})
 	require.NoError(t, err)
 	for range 2 {
-		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]string{"actor": "alice"}, map[string]string{"Idempotency-Key": "retry"})
-		assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+		resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]any{"actor": "alice", "ttl_seconds": 300}, map[string]string{"Idempotency-Key": "retry"})
+		failure := assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+		require.Contains(t, failure.Error.Hint, "kata show "+issue.UID)
+		require.Equal(t, issue.UID, failure.Error.Data["issue_uid"])
 	}
 	events := sink.snapshot()
 	require.Len(t, events, 2)
@@ -502,9 +537,88 @@ func TestClaimNextReadyEnrollmentRestrictsBlockerVisibility(t *testing.T) {
 	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
 	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.JSONEq(t, `{"issue":null,"events":[],"changed":false}`, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "key"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), target.UID)
 	require.NotContains(t, string(raw), blocker.UID)
+}
+
+func TestClaimNextReceiptHiddenFromStream(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	mkIssue(t, env, pid, "first")
+	result, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "private-key", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	mkIssue(t, env, pid, "second")
+	resp := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", pid, result.Event.ID), nil)
+	defer func() { _ = resp.Body.Close() }()
+	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.created", frame.event)
+}
+
+func TestClaimNextReadyRequiresTTL(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]string{"actor": "worker"}, nil)
+	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+	require.Contains(t, string(raw), "ttl_seconds")
+}
+
+func TestClaimNextReadyHostActor(t *testing.T) {
+	h := openTestDB(t)
+	project, err := h.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue, _, err := h.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "work", Author: "tester"})
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now, HostAccess: allowAllHostAccess{}})
+	t.Cleanup(func() { _ = server.Close() })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent-a"})
+		server.Handler().ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	response := postWithHeader(t, ts, projectPath(project.ID)+"/ready/actions/claim", nil, map[string]any{"actor": "agent-a", "ttl_seconds": 300})
+	require.Equal(t, http.StatusOK, response.status, string(response.body))
+	current, err := h.db.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, new("agent-a"), current.Owner)
+}
+
+func TestClaimNextEnrollmentKey(t *testing.T) {
+	hub, _, hp, _, issue, token := createClaimForwardingPair(t, "claim,pull,push")
+	mkIssue(t, hub, hp.ID, "another")
+	path := projectPath(hp.ID) + "/ready/actions/claim"
+	body := map[string]any{"actor": "spoof", "ttl_seconds": 300}
+	headers := map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "shared"}
+	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, headers)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	for _, actor := range []string{"tester", "other"} {
+		instance, err := uid.New()
+		require.NoError(t, err)
+		grant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
+			Token: instance + "-token", SpokeInstanceUID: instance, ProjectID: &hp.ID, Capabilities: "claim,pull,push", Actor: actor,
+		})
+		require.NoError(t, err)
+		headers["Authorization"] = "Bearer " + grant.Token
+		resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
+		assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_mismatch")
+		require.NotContains(t, string(raw), issue.UID)
+	}
+}
+
+type nextTransportUnavailable struct{ db.Storage }
+
+func (nextTransportUnavailable) AcquireFederationProjectSharedLock(context.Context, int64) (func(), error) {
+	return nil, errors.New("coordination unavailable")
+}
+
+func TestClaimNextWithoutTransport(t *testing.T) {
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.DB = nextTransportUnavailable{cfg.DB} })
+	pid := mkProject(t, env, "", "example-project")
+	mkIssue(t, env, pid, "ready")
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"changed":true`)
 }

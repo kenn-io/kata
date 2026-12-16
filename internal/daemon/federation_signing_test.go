@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -249,8 +250,9 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		resp, raw = envDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.Project.ID, mirrored.ShortID), map[string]any{"actor": "enrolled-actor", "ttl_seconds": 300}, spokeAuth)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		// Idempotency-Key is not covered by the signature. The body binds it.
+		digest := sha256.Sum256([]byte("claimNextReadyIssue\x00" + project.UID + "\x00signed"))
+		payload := fmt.Sprintf(`{"ttl_seconds":300,"idempotency_key_digest":"%x"}`, digest)
 		for _, key := range []string{"substituted", "signed"} {
-			payload := fmt.Sprintf(`{"ttl_seconds":300,"idempotency_key_digest":%q}`, db.ClaimNextReadyKeyDigest(project.UID, "signed"))
 			r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+projectPath(project.ID)+"/ready/actions/claim", strings.NewReader(payload))
 			require.NoError(t, err)
 			r.Header.Set("Authorization", "Bearer "+enrollment.Token)

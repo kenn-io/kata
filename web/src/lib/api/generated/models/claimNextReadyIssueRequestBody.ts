@@ -5,14 +5,10 @@
 export interface ClaimNextReadyIssueRequestBody {
   actor?: string
   exclude_labels?: string[]
-  /** Lease client kind derived by the forwarding spoke. Ignored on local requests. */
-  forwarded_client_kind?: string
-  /** Federation signature binding for Idempotency-Key. */
-  idempotency_key_digest?: string
   labels?: string[]
   /**
    * @minimum 60
    * @maximum 86400
    */
-  ttl_seconds?: number
+  ttl_seconds: number
 }

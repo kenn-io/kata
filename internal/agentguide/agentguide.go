@@ -4,6 +4,8 @@ package agentguide
 import (
 	"strings"
 	"sync"
+
+	"go.kenn.io/kata/internal/api"
 )
 
 // Contract is the marker-free agent workflow contract: the short core every
@@ -220,11 +222,14 @@ const fragSearchCreateUpdate = `3. Search before creating:
 
 `
 
+// NextClaimVersions describes the two independent daemon requirements.
+const NextClaimVersions = "Claiming requires daemon API " + api.NextClaimAPIVersion + "+. Forwarding requires API " + api.NextClaimForwardAPIVersion + "+ on both the spoke and hub. An older spoke with local claim support returns federated_claim_next_unsupported."
+
 const fragClaiming = `6. Find and claim available work (multi-agent environments):
 
-   # Select and claim in one step. Use a fresh key per run.
-   # A writable spoke forwards the claim to its hub and requires both --ttl and --idempotency-key.
-   # Retry a lost reply on the same daemon with the same key and options.
+   # A writable spoke forwards the claim to its hub and requires --idempotency-key.
+   # ` + NextClaimVersions + `
+   # Use a fresh key per run. Retry a lost reply with the same key and options. Work only when held=true.
    kata next --claim --ttl 2h --idempotency-key <run-id> --agent
 
    # Preview without claiming

@@ -12,6 +12,7 @@ import (
 )
 
 type readyIssueForCLI struct {
+	Status              string         `json:"status,omitempty"`
 	Raw                 jsontext.Value `json:"-"`
 	ProjectID           int64          `json:"project_id"`
 	ProjectName         string         `json:"project_name"`

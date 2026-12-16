@@ -1351,6 +1351,12 @@ type ClaimResponseBody struct {
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
 }
 
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.133.0"
+
+// NextClaimForwardAPIVersion is the first API supporting spoke-to-hub ready claims.
+const NextClaimForwardAPIVersion = "0.134.0"
+
 // ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
 type ClaimNextReadyIssueRequest struct {
 	ProjectID      int64  `path:"project_id" required:"true"`
@@ -1361,10 +1367,10 @@ type ClaimNextReadyIssueRequest struct {
 
 // ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
 type ClaimNextReadyIssueRequestBody struct {
-	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" doc:"Federation signature binding for Idempotency-Key."`
-	ForwardedClientKind  string   `json:"forwarded_client_kind,omitempty" doc:"Lease client kind derived by the forwarding spoke. Ignored on local requests."`
+	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" hidden:"true"`
+	ForwardedClientKind  string   `json:"forwarded_client_kind,omitempty" hidden:"true"`
 	Actor                string   `json:"actor,omitempty"`
-	TTLSeconds           *int64   `json:"ttl_seconds,omitempty" minimum:"60" maximum:"86400"`
+	TTLSeconds           int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
 	Labels               []string `json:"labels,omitempty"`
 	ExcludeLabels        []string `json:"exclude_labels,omitempty"`
 }
@@ -1386,7 +1392,8 @@ type ClaimNextAssignment struct {
 
 // ClaimNextReadyIssueResponseBody reports only events committed by this call.
 type ClaimNextReadyIssueResponseBody struct {
-	Assignment *ClaimNextAssignment `json:"assignment,omitempty" doc:"Enrollment only. Replaces the hydrated issue and event payloads."`
+	Assignment *ClaimNextAssignment `json:"assignment,omitempty" hidden:"true"`
+	Held       bool                 `json:"held"`
 	Issue      *IssueOut            `json:"issue"`
 	Event      *db.Event            `json:"event,omitempty"`
 	Events     []db.Event           `json:"events"`

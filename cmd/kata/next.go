@@ -1,15 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -32,11 +35,12 @@ func newNextCmd() *cobra.Command {
 		Long: `Print the single highest-priority issue from kata ready, with the same
 filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 --json returns a null issue. Use --claim to select and assign an unowned
-issue in one transaction (daemon API 0.133.0+). On a writable spoke, pass
-both --ttl and --idempotency-key. The spoke and hub need API 0.134.0+.
-After a lost reply, retry with the same key and options within seven days.
-Replay requires an open issue in this project that you still own.
-A hard purge frees the key. An empty queue leaves the key unused.`,
+issue in one transaction. A writable spoke forwards the claim to its hub
+and requires --idempotency-key. ` + agentguide.NextClaimVersions + `
+A claim requires --ttl (1m to 24h). Use a fresh --idempotency-key per run.
+Retry a lost reply with the same key and options. An empty result stays empty.
+A retry reports current ownership without renewing the lease. If an issue is
+returned with held=false, the command exits with a conflict.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
   kata next --claim --ttl 2h --idempotency-key run-123 --agent`,
@@ -67,7 +71,7 @@ A hard purge frees the key. An empty queue leaves the key unused.`,
 			}
 			// Only claims include the expiry in compact agent output. JSON uses Raw.
 			selected.AssignmentExpiresOn = nil
-			return printNext(cmd, selected, found)
+			return printNext(cmd, selected, found, nil)
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "select a ready issue across all non-archived projects")
@@ -92,6 +96,9 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	seconds, err := assignmentTTLSeconds(cmd, ttl)
 	if err != nil {
 		return err
+	}
+	if seconds == nil {
+		return externalCLIValidation("--ttl is required with --claim")
 	}
 	start, err := resolveStartPath(flags.Workspace)
 	if err != nil {
@@ -118,7 +125,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	req := &generated.ClaimNextReadyIssueRequestOptions{
 		PathParams: &generated.ClaimNextReadyIssuePath{ProjectID: project.id},
 		Body: &generated.ClaimNextReadyIssueBody{
-			Actor: &actor, TTLSeconds: seconds, Labels: options.Labels, ExcludeLabels: options.NoLabels,
+			Actor: &actor, TTLSeconds: *seconds, Labels: options.Labels, ExcludeLabels: options.NoLabels,
 		},
 	}
 	if key != "" {
@@ -131,9 +138,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 		return err
 	}
-	var result struct {
-		Issue jsontext.Value `json:"issue"`
-	}
+	var result nextClaimOutput
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
 		return err
 	}
@@ -141,17 +146,31 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if err := json.Unmarshal(result.Issue, &issue); err != nil {
 		return err
 	}
-	if flags.Quiet && currentOutputMode() == outputHuman {
-		return nil
+	found := result.Issue.Kind() != 'n'
+	if !flags.Quiet || currentOutputMode() != outputHuman {
+		if err := printNext(cmd, issue, found, &result); err != nil {
+			return err
+		}
 	}
-	issue.Raw = result.Issue
-	return printNext(cmd, issue, result.Issue.Kind() != 'n')
+	if found && !result.Held {
+		return &cliError{Message: fmt.Sprintf("claim on %s is no longer held (status %s)", issue.ShortID, issue.Status), Kind: kindConflict, ExitCode: ExitConflict}
+	}
+	return nil
 }
 
-func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool) error {
+type nextClaimOutput struct {
+	Issue   jsontext.Value `json:"issue"`
+	Changed bool           `json:"changed"`
+	Held    bool           `json:"held"`
+}
+
+func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim *nextClaimOutput) error {
 	out := cmd.OutOrStdout()
 	switch currentOutputMode() {
 	case outputJSON:
+		if claim != nil {
+			return emitJSON(out, claim)
+		}
 		if !found {
 			selected.Raw = jsontext.Value("null")
 		}
@@ -159,17 +178,22 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool) error 
 			Issue jsontext.Value `json:"issue"`
 		}{Issue: selected.Raw})
 	case outputAgent:
-		if !found {
-			_, err := fmt.Fprintln(out, "OK next found=false")
-			return err
+		fields := []agentField{agentRowField("found", "false")}
+		if found {
+			fields = []agentField{
+				agentRowField("issue", selected.ShortID),
+				agentRowIntField("priority", selected.Priority),
+				agentOptionalRowField("owner", selected.Owner),
+				agentOptionalRowField("assignment-expires-on", selected.AssignmentExpiresOn),
+			}
 		}
-		return writeAgentOKLine(out, "next",
-			agentRowField("issue", selected.ShortID),
-			agentRowIntField("priority", selected.Priority),
-			agentOptionalRowField("owner", selected.Owner),
-			agentOptionalRowField("assignment-expires-on", selected.AssignmentExpiresOn),
-			agentRowField("title", selected.Title),
-		)
+		if claim != nil {
+			fields = append(fields, agentRowField("changed", strconv.FormatBool(claim.Changed)), agentRowField("held", strconv.FormatBool(claim.Held)))
+		}
+		if found {
+			fields = append(fields, agentRowField("title", selected.Title))
+		}
+		return writeAgentOKLine(out, "next", fields...)
 	default:
 		if !found {
 			_, err := fmt.Fprintln(out, "No ready issues.")
@@ -181,7 +205,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool) error 
 		}
 		return newRowRenderer(out).renderRows(out, []issueRow{{
 			ID: selected.ShortID, Title: selected.Title, Owner: owner,
-			Priority: selected.Priority, Status: "open",
+			Priority: selected.Priority, Status: cmp.Or(selected.Status, "open"),
 		}})
 	}
 }

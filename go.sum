@@ -434,6 +434,8 @@ go.kenn.io/kit v0.67.1-0.20261214134858-ad8171bbfc0b h1:mWyksftuVZOTxijPIsVPgPQE
 go.kenn.io/kit v0.67.1-0.20261214134858-ad8171bbfc0b/go.mod h1:8kDcbNxFyl72CFPTJxFvg3jAOJscx3nONcTdotakDZg=
 go.kenn.io/kit v0.68.1 h1:2Mj0PPw3MkkFezsi5TF/fEc1nA8IqZrY8RpKNBz3ZDU=
 go.kenn.io/kit v0.68.1/go.mod h1:sx0PKqqMOJZvcmy3tpup1Sz/1nbvXB1SyqTdZzi0mM8=
+go.kenn.io/kit v0.69.0 h1:gCN9805TLNABMl8qaicT3IAbSoigSrDAhn23n9ZJS9I=
+go.kenn.io/kit v0.69.0/go.mod h1:sx0PKqqMOJZvcmy3tpup1Sz/1nbvXB1SyqTdZzi0mM8=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=

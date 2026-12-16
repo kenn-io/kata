@@ -179,12 +179,18 @@ uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_
 func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, projectID int64, eventType, index string, since time.Time) {
 	t.Helper()
 	ctx := t.Context()
-	query, err := pgstore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
-	require.NoError(t, err)
+	query := pgstore.NextClaimReceiptQueryForTest
+	args := []any{projectID, "new-key"}
+	if eventType != "project.next_claim_resolved" {
+		var err error
+		query, err = pgstore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
+		require.NoError(t, err)
+		args = append(args, since.UTC().Format("2006-01-02T15:04:05.000Z"))
+	}
 	conn, err := upgraded.Conn(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	lookup := capturedQuietPollQuery{query: query, args: []any{projectID, "new-key", since.UTC().Format("2006-01-02T15:04:05.000Z")}}
+	lookup := capturedQuietPollQuery{query: query, args: args}
 	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 		plan := explainPreparedPlan(t, conn, "receipt_"+mode, mode, lookup)
 		require.False(t, plan.hasExecutedSeqScan("events"), "%s: a new key must not scan events", mode)
@@ -195,10 +201,8 @@ func checkReceiptIndexPlan(t *testing.T, upgraded *pgstore.Store, projectID int6
 	}
 }
 
-// Local claims write 64-character digests. Only replicated assignment
-// payloads can supply keys as long as the 8 KiB fixture below. Upgrading
-// must preserve exact matches even when the indexed prefixes collide.
-func TestAssignmentIdempotencyIndexMigrationUpgradeVersion62(t *testing.T) {
+// Long keys with identical indexed prefixes must remain distinct.
+func TestNextClaimReceiptIndexMigrationUpgradeVersion62(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -206,29 +210,27 @@ func TestAssignmentIdempotencyIndexMigrationUpgradeVersion62(t *testing.T) {
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
-	const schema = "assignment_upgrade"
+	const schema = "receipt_upgrade"
 	config := pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap}
 	store, err := pgstore.OpenWithConfig(ctx, dsn, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	project, err := store.CreateProject(ctx, "assignment-upgrade")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Work", Author: "worker"})
+	project, err := store.CreateProject(ctx, "receipt-upgrade")
 	require.NoError(t, err)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	stampSchemaVersion(ctx, t, admin, schema, "62")
 	key := incompressibleKey(t, 8192)
-	seedProjectHistory(t, store, project, 256)
+	seedProjectHistory(t, store, project, 3000)
 	for _, suffix := range []string{"a", "b"} {
 		eventUID, err := uid.New()
 		require.NoError(t, err)
 		_, err = store.ExecContext(ctx, `INSERT INTO events(
-uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash
-) VALUES ($1,$2,$3,$4,$5,$6,'issue.assigned','worker',$7,1,0,$8)`,
-			eventUID, store.InstanceUID(), project.ID, project.Name, issue.ID, issue.UID,
-			fmt.Sprintf(`{"owner":"worker","idempotency_key":"%s","idempotency_fingerprint":"%s"}`, key+suffix, suffix), strings.Repeat("a", 64))
+uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash
+) VALUES ($1,$2,$3,$4,'project.next_claim_resolved','worker',$5,1,0,$6)`,
+			eventUID, store.InstanceUID(), project.ID, project.Name,
+			fmt.Sprintf(`{"idempotency_key":"%s","idempotency_fingerprint":"%s"}`, key+suffix, suffix), strings.Repeat("a", 64))
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.Close())
@@ -238,14 +240,10 @@ uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,pa
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	since := time.Now().Add(-time.Hour)
-	match, err := upgraded.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", key+"a", since)
-	require.NoError(t, err)
-	require.NotNil(t, match)
-	require.Equal(t, issue.UID, match.IssueUID)
-	require.Equal(t, "a", match.Fingerprint)
-	miss, err := upgraded.LookupIssueMutationIdempotency(ctx, project.ID, "issue.assigned", key+"c", since)
-	require.NoError(t, err)
-	require.Nil(t, miss)
-	checkReceiptIndexPlan(t, upgraded, project.ID, "issue.assigned", "idx_events_assignment_idempotency", since)
+	for _, suffix := range []string{"a", "b"} {
+		var actor, payload string
+		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix).Scan(&actor, &payload))
+		require.Contains(t, payload, `"idempotency_fingerprint":"`+suffix+`"`)
+	}
+	checkReceiptIndexPlan(t, upgraded, project.ID, "project.next_claim_resolved", "idx_events_next_claim_receipt", time.Time{})
 }
