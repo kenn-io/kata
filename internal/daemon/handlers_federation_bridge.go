@@ -394,7 +394,7 @@ func relayHandshake(ctx context.Context, store db.Storage, projectID int64, peer
 		}
 		expected := signerRootPin(project.UID, signer)
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "wait for a relay that received the rotation to sync, or run kata federation root-key repin --project "+project.Name+" --previous-key-file <path> using the pinned key; if the key is lost, repin without it (strands relays)", nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "wait for a directly connected relay holding the full rotation chain to sync, or run kata federation root-key repin --project "+project.Name+" --previous-key-file <path> using the pinned key; relays pinned to an intermediate key remain stranded; if the key is lost, repin without it (strands relays)", nil)
 		}
 		if errors.Is(err, db.ErrNotFound) && binding.Enabled {
 			// The normal daemon already loaded its owner-only signing key. A
