@@ -2589,9 +2589,11 @@ result leaves the key available.
 Keys do not carry over when a project joins or leaves federation. Retrying
 after detaching or rejoining starts a new request and can claim another issue.
 
-If you reset the spoke's replica, retrying a key from before the reset
-returns `claim_pending`. The reset leaves the claim intact. Use
-`kata show <ref>` to check who holds it.
+After a replica reset, retrying the same key with the original spoke
+instance UID returns the still-held issue or `claim_pending` if the
+assignment or renewal event is missing locally, while a new instance UID
+starts a fresh selection that can claim another issue. The reset leaves
+the claim intact. Use `kata show <ref>` to check who holds it.
 
 ## Leases and write gates
 
