@@ -334,11 +334,10 @@ func TestClaimNextReadyFederation(t *testing.T) {
 		require.Equal(t, position, out.Assignment["event_uid"])
 	}
 	var err error
-	// Two full pages of renewals require a final empty read. Replay must
-	// still point at the last renewal, not the end of the first page.
+	// The pull position follows the latest renewal.
 	var renewed db.ClaimResult
 	now := time.Now()
-	for i := range 200 {
+	for i := range 2 {
 		renewed, err = hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{
 			IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: now.Add(time.Duration(i) * time.Second),
 		})
@@ -389,19 +388,19 @@ func TestClaimNextReadyFederation(t *testing.T) {
 
 type reclaimDuringNextReplay struct{ db.Storage }
 
-func (s reclaimDuringNextReplay) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
-	if p.IssueUID != "" && p.AfterID > 0 {
-		issue, err := s.IssueByUID(ctx, p.IssueUID, db.IncludeDeletedNo)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.ClaimOwner(ctx, db.ClaimOwnerParams{
-			IssueID: issue.ID, Actor: "tester", TTL: time.Hour, Now: *issue.AssignmentExpiresOn,
-		}); err != nil {
-			return nil, err
+func (s reclaimDuringNextReplay) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	result, err := s.Storage.ClaimNextReady(ctx, projectID, p)
+	if err == nil && result.Receipt != nil && result.AssignmentCurrent {
+		// A replacement and its renewal occur after the replay snapshot.
+		// The hub must not hand the spoke a pull position from that lease.
+		at := *result.Issue.AssignmentExpiresOn
+		for _, ttl := range []time.Duration{time.Hour, 2 * time.Hour} {
+			if _, err := s.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: result.Issue.ID, Actor: p.Actor, TTL: ttl, Now: at}); err != nil {
+				return db.ClaimResult{}, err
+			}
 		}
 	}
-	return s.Storage.EventsAfter(ctx, p)
+	return result, err
 }
 
 func TestClaimNextReadyReclaimedWhileResolvingPullPosition(t *testing.T) {
@@ -413,9 +412,13 @@ func TestClaimNextReadyReclaimedWhileResolvingPullPosition(t *testing.T) {
 	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
 	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var first, replay api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(raw, &first))
 	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), `"held":true`)
+	require.NoError(t, json.Unmarshal(raw, &replay))
+	require.True(t, replay.Held)
+	require.Equal(t, first.Assignment, replay.Assignment)
 }
 
 func TestClaimNextReadyConcurrent(t *testing.T) {

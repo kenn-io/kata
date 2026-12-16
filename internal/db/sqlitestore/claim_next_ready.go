@@ -176,7 +176,7 @@ const expiredNextClaims = `SELECT id FROM events AS e
 
 const pruneNextClaimReceipts = `DELETE FROM events WHERE id IN (` + expiredNextClaims + `)`
 
-const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
+const nextClaimReceiptQuery = `SELECT e.payload, e.actor, e.origin_instance_uid FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND json_extract(e.payload, '$.idempotency_key') = $2
     AND json_extract(e.payload, '$.project_uid') = $3

@@ -122,9 +122,12 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
 		}
+		if result.Receipt != nil {
+			actor = result.Receipt.Actor
+		}
 		held := result.Changed || (result.AssignmentCurrent && nextClaimHeld(result.Issue, actor, time.Now()))
 		if principal.Enrollment {
-			return enrollmentNextResponse(ctx, cfg.DB, project.ID, result, held)
+			return enrollmentNextResponse(project.ID, result, held)
 		}
 		return localNextResponse(ctx, cfg, result, held)
 	}
@@ -182,6 +185,18 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 			return db.ClaimResult{}, apiErr
 		}
 		return db.ClaimResult{}, internalAPIError(err)
+	}
+	// After detach, a direct pull may have retained the hub receipt. Rebuild
+	// the forwarded fingerprint with its enrollment actor and this caller's
+	// identity and instance, even if the issue has since changed hands.
+	if r := result.Receipt; r != nil && caller == nil && r.OriginInstanceUID != cfg.DB.InstanceUID() {
+		binding := db.FederationBinding{Role: db.FederationRoleSpoke, Actor: r.Actor}
+		identity := nextForwardedCaller(ctx, binding, p.Principal, cfg.DB.InstanceUID())
+		p.Actor, p.Principal.Holder = r.Actor, r.Actor
+		p.IdempotencyFingerprint, err = claimNextFingerprint(project.UID, p, &identity)
+		if err != nil {
+			return db.ClaimResult{}, internalAPIError(err)
+		}
 	}
 	if err := authorizeNextClaimReplay(ctx, cfg.DB, project.ID, result, p.IdempotencyFingerprint); err != nil {
 		return db.ClaimResult{}, err
@@ -280,26 +295,7 @@ func validateForwardedNext(in *api.ClaimNextReadyIssueRequest) error {
 	return nil
 }
 
-func nextReplayPosition(ctx context.Context, store db.Storage, projectID int64, issueUID string, position db.Event) (db.Event, error) {
-	const pageSize = 100
-	for {
-		page, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			ProjectID: projectID, IssueUID: issueUID, AfterID: position.ID,
-			Types: []string{"issue.assignment_renewed"}, Limit: pageSize,
-		})
-		if err != nil {
-			return db.Event{}, err
-		}
-		if len(page) > 0 {
-			position = page[len(page)-1]
-		}
-		if len(page) < pageSize {
-			return position, nil
-		}
-	}
-}
-
-func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
+func enrollmentNextResponse(projectID int64, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
 	out := &api.ClaimNextReadyIssueResponse{}
 	out.Body.Events = []db.Event{}
 	out.Body.Changed = result.Changed
@@ -311,25 +307,8 @@ func enrollmentNextResponse(ctx context.Context, store db.Storage, projectID int
 	var eventUID, originalUID string
 	if receipt := result.Receipt; receipt != nil {
 		eventUID = receipt.AssignmentEventUID
-		if out.Body.Held {
-			events, err := store.EventsByUIDs(ctx, projectID, []string{eventUID})
-			if errors.Is(err, db.ErrNotFound) {
-				return nil, claimNextUnavailable()
-			}
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-			if len(events) != 1 {
-				return nil, claimNextUnavailable()
-			}
-			position, err := nextReplayPosition(ctx, store, projectID, issue.UID, events[0])
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-			if position.UID != eventUID {
-				originalUID = eventUID
-				eventUID = position.UID
-			}
+		if held && result.RenewalEventUID != "" {
+			originalUID, eventUID = eventUID, result.RenewalEventUID
 		}
 	} else if result.Event != nil {
 		eventUID = result.Event.UID

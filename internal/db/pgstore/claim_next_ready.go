@@ -137,7 +137,7 @@ const expiredNextClaims = `SELECT id FROM events AS e
 
 const pruneNextClaimReceipts = `DELETE FROM events WHERE id IN (` + expiredNextClaims + `)`
 
-const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
+const nextClaimReceiptQuery = `SELECT e.payload, e.actor, e.origin_instance_uid FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
     AND e.payload::jsonb ->> 'idempotency_key' = $2

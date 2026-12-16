@@ -2600,8 +2600,10 @@ After rejoining the same hub project with the same instance and actor,
 the original caller can replay a retained hub receipt. A different user on
 the same spoke or a replacement spoke with a new instance UID gets
 `409 idempotency_mismatch`, even with the same enrollment actor. Use a new key
-only to request another selection. While detached, the project decides
-locally and retrying a hub request can claim another issue.
+only to request another selection. After detaching, a direct spoke replays
+matching hub receipts it has already pulled, with the same seven-day limit
+for empty results. Relay routes do not copy these receipts. Without a
+retained receipt, retrying a hub key locally can claim another issue.
 
 ## Leases and write gates
 

@@ -299,6 +299,7 @@ func (p ClaimNextReadyParams) ReadyFilter(at time.Time) ReadyIssuesFilter {
 // ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
+	RenewalEventUID   string            // Latest renewal in the replay snapshot, for spoke catch-up.
 	AssignmentCurrent bool              // On replay, the original assignment has not been replaced or released.
 	Receipt           *NextClaimReceipt // Set only on replay, including a previously empty queue.
 	Issue             Issue

@@ -24,6 +24,10 @@ const nextClaimReceiptVersion = 1
 // ProjectUID survives merges that rebind the event header to the target.
 // Empty selections omit the issue and assignment UIDs.
 type NextClaimReceipt struct {
+	// The event header identifies a pulled receipt and its enrollment actor.
+	Actor             string `json:"-"`
+	OriginInstanceUID string `json:"-"`
+
 	Version            int    `json:"version"`
 	ProjectUID         string `json:"project_uid"`
 	Key                string `json:"idempotency_key"`
@@ -48,7 +52,7 @@ func NextClaimPayload(projectUID string, p ClaimNextReadyParams, result ClaimRes
 func ReadNextClaimReplay(ctx context.Context, tx *sql.Tx, row *sql.Row, rewriteQuery string, lookup func(string) (Issue, error)) (ClaimResult, error) {
 	var r NextClaimReceipt
 	var payload []byte
-	if err := row.Scan(&payload); errors.Is(err, sql.ErrNoRows) {
+	if err := row.Scan(&payload, &r.Actor, &r.OriginInstanceUID); errors.Is(err, sql.ErrNoRows) {
 		return ClaimResult{}, nil
 	} else if err != nil {
 		return ClaimResult{}, err
@@ -82,26 +86,53 @@ func ReadNextClaimAssignment(ctx context.Context, tx *sql.Tx, projectUID, issueU
 		return result, nil
 	}
 	result.Issue = issue
-	// idx_events_issue_uid_id lets us walk backwards on this issue only.
-	// Renewals extend the original assignment without replacing its UID.
-	var latest, actor string
-	var assignmentID int64
-	err = tx.QueryRowContext(ctx, `SELECT uid, actor, id FROM events WHERE issue_uid=$1
- AND type IN ('issue.assigned','issue.unassigned','issue.assignment_expired','issue.moved')
- ORDER BY id DESC LIMIT 1`, issueUID).Scan(&latest, &actor, &assignmentID)
-	if errors.Is(err, sql.ErrNoRows) {
+	// The materialized owner already reflects conditional expirations: a
+	// delayed expiry for a different lease leaves this assignment intact.
+	if issue.Owner == nil {
 		return result, nil
 	}
+	latest, renewal, err := latestNextClaimBoundary(ctx, tx, issueUID, assignmentUID)
 	if err != nil {
 		return ClaimResult{}, err
 	}
-	if latest != assignmentUID {
+	if latest.UID == "" || latest.UID != assignmentUID {
 		return result, nil
+	}
+	if renewal.UID != "" && compareClock(eventClock(renewal), eventClock(latest)) > 0 {
+		result.RenewalEventUID = renewal.UID
 	}
 	// Rewrites preserve the expiry and do not emit issue events. The first
 	// rewrite away from the original owner breaks continuity even if reversed.
-	if err := tx.QueryRowContext(ctx, rewriteQuery, projectUID, actor, assignmentID).Scan(&result.AssignmentCurrent); err != nil {
+	if err := tx.QueryRowContext(ctx, rewriteQuery, projectUID, latest.Actor, latest.ID).Scan(&result.AssignmentCurrent); err != nil {
 		return ClaimResult{}, err
 	}
 	return result, nil
+}
+
+// A release, reassignment or move breaks continuity, even if the owner later
+// returns. A spoke can deliver older events after the claim, so compare the
+// same clocks as FoldEvents. Renewals keep the original assignment UID.
+func latestNextClaimBoundary(ctx context.Context, tx *sql.Tx, issueUID, assignmentUID string) (Event, Event, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, uid, type, actor, hlc_physical_ms, hlc_counter, origin_instance_uid
+ FROM events WHERE issue_uid=$1 AND type IN ('issue.assigned','issue.unassigned','issue.moved','issue.assignment_renewed')
+ AND hlc_physical_ms >= (SELECT hlc_physical_ms FROM events WHERE uid=$2)`, issueUID, assignmentUID)
+	if err != nil {
+		return Event{}, Event{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	var latest, renewal Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.UID, &e.Type, &e.Actor, &e.HLCPhysicalMS, &e.HLCCounter, &e.OriginInstanceUID); err != nil {
+			return Event{}, Event{}, err
+		}
+		candidate := &latest
+		if e.Type == "issue.assignment_renewed" {
+			candidate = &renewal
+		}
+		if candidate.UID == "" || compareClock(eventClock(e), eventClock(*candidate)) > 0 {
+			*candidate = e
+		}
+	}
+	return latest, renewal, rows.Err()
 }

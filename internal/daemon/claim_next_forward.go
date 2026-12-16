@@ -138,15 +138,9 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	progress("hub_claim")
 	body := in.Body
 	body.Actor = cred.Actor
-	body.ForwardedClientKind = boundSpokeClaimPrincipal(b, principal, cfg.DB.InstanceUID()).ClientKind
-	// Direct identity tokens and trusted proxies share the CLI lease kind.
-	// Bind their authenticated actor separately, without forwarding a name
-	// or trusting any caller-supplied digest. Host and relay kinds already
-	// carry the bound holder identity.
-	body.ForwardedActorDigest = ""
-	if caller, ok := PrincipalFromContext(ctx); ok && relay == nil && (caller.Kind == PrincipalDBToken || caller.Kind == PrincipalTrustedProxy) {
-		body.ForwardedActorDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("kata:next-claim-actor:v1\x00"+principal.Holder)))
-	}
+	identity := nextForwardedCaller(ctx, b, principal, cfg.DB.InstanceUID())
+	body.ForwardedClientKind = identity.ClientKind
+	body.ForwardedActorDigest = identity.ActorDigest
 	body.IdempotencyKeyDigest = nextSigningDigest(p.UID, in.IdempotencyKey)
 	trace, sent := traceClaimSend(ctx)
 	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)
@@ -181,6 +175,18 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 			return nil, nextPending()
 		}
 	}
+}
+
+func nextForwardedCaller(ctx context.Context, b db.FederationBinding, principal db.ClaimPrincipal, instanceUID string) forwardedNextCaller {
+	identity := forwardedNextCaller{ClientKind: boundSpokeClaimPrincipal(b, principal, instanceUID).ClientKind}
+	// Direct identity tokens and trusted proxies share the CLI lease kind.
+	// Bind their authenticated actor separately, without forwarding a name
+	// or trusting any caller-supplied digest. Host and relay kinds already
+	// carry the bound holder identity.
+	if caller, ok := PrincipalFromContext(ctx); ok && b.RelayConfig == nil && (caller.Kind == PrincipalDBToken || caller.Kind == PrincipalTrustedProxy) {
+		identity.ActorDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("kata:next-claim-actor:v1\x00"+principal.Holder)))
+	}
+	return identity
 }
 
 func materializeNextResponse(ctx context.Context, cfg ServerConfig, p db.Project, reply api.ClaimNextReadyIssueResponseBody, actor string) (*api.ClaimNextReadyIssueResponse, error) {

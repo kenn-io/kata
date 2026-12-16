@@ -309,6 +309,9 @@ func TestForwardNextRelay(t *testing.T) {
 	require.Equal(t, issue.UID, nextHit(t, relay, false))
 	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, relay, "empty", 200)))
 	require.NotEqual(t, relay.account, root.account)
+	receipts, err := relay.store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: relay.project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, receipts)
 }
 
 func TestForwardNextDirectCLILease(t *testing.T) {
@@ -575,6 +578,35 @@ func TestForwardNextProjectKey(t *testing.T) {
 	require.Contains(t, string(raw), "idempotency_mismatch")
 	require.NotContains(t, string(raw), issue.UID)
 	current, err := root.store.IssueByID(ctx, second.ID)
+	require.NoError(t, err)
+	require.Nil(t, current.Owner)
+}
+
+func TestForwardNextDetached(t *testing.T) {
+	ctx := t.Context()
+	root, _, _, first := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	require.Equal(t, first.UID, nextHit(t, n, true))
+	const empty = `{"issue":null,"changed":false,"held":false,"events":[]}`
+	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+	second, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
+	require.NoError(t, err)
+	syncRelayMatrixNode(t, n)
+	_, err = n.store.LeaveFederationReplica(ctx, n.project.ID)
+	require.NoError(t, err)
+	receipts, err := n.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: n.project.ID, Types: []string{db.NextClaimResolved}, Limit: 3})
+	require.NoError(t, err)
+	require.Len(t, receipts, 2)
+	require.Equal(t, first.UID, nextHit(t, n, false))
+	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+	require.Contains(t, string(requestNextBody(t, n, "shared", 409, `{"ttl_seconds":600}`)), "idempotency_mismatch")
+	original := n.userToken
+	n.userToken = "other-user-token"
+	_, _, err = n.store.CreateAPIToken(ctx, db.CreateAPITokenParams{Actor: "other-member", AdminActor: db.BootstrapActor, PlaintextToken: n.userToken})
+	require.NoError(t, err)
+	require.Contains(t, string(requestNext(t, n, "shared", 409)), "idempotency_mismatch")
+	n.userToken = original
+	current, err := n.store.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Nil(t, current.Owner)
 }
