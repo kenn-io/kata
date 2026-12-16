@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -217,5 +218,5 @@ func (s *Service) SameTarget(cfg config.ResolvedAgentsView) bool {
 }
 
 func sameTarget(a, b config.ResolvedAgentsView) bool {
-	return a.URL == b.URL && a.BrowserURL == b.BrowserURL
+	return a.URL == b.URL && a.BrowserURL == b.BrowserURL && slices.Equal(a.FormerURLs, b.FormerURLs)
 }

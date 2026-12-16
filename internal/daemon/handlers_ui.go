@@ -14,6 +14,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
@@ -105,6 +106,7 @@ type uiETagBasis struct {
 	Intent          any      `json:"intent"`
 	Cursor          int64    `json:"cursor"`
 	Policy          uiPolicy `json:"policy"`
+	HistoryTargets  []string `json:"history_targets,omitempty"`
 }
 
 func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -212,7 +214,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if err != nil {
 					return nil, internalAPIError(err)
 				}
-				validator, err := makeUIETag(intent, cursor, policy)
+				validator, err := makeUIETag(intent, cursor, policy, cfg.AgentsView.HistoryTargets())
 				if err != nil {
 					return nil, internalAPIError(err)
 				}
@@ -294,12 +296,13 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 					observedCursor = &cursor
 				}
 				if *observedCursor == cachedAuthority.Cursor {
-					validator, err := makeUIETag(intent, cachedResponse.Cursor, policy)
+					validator, err := makeUIETag(intent, cachedResponse.Cursor, policy, cfg.AgentsView.HistoryTargets())
 					if err != nil {
 						return nil, internalAPIError(err)
 					}
 					recordUISnapshotDependencies(ctx, cachedDependencies)
 					out, err := snapshotResponse(ctx, cachedResponse, intent, policy, validator)
+					rewriteUIHistory(out, cfg.AgentsView)
 					if err == nil && out.Body.Selected != nil {
 						out.Body.Selected.EffectiveCloseEvent = cachedCloseEvent
 					}
@@ -339,11 +342,12 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return nil, internalAPIError(err)
 				}
 			}
-			validator, err := makeUIETag(intent, data.Cursor, policy)
+			validator, err := makeUIETag(intent, data.Cursor, policy, cfg.AgentsView.HistoryTargets())
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
 			out, err := snapshotResponseWithClose(buildCtx, cfg.DB, cfg.UIStore, data, intent, policy, validator)
+			rewriteUIHistory(out, cfg.AgentsView)
 			if err != nil {
 				return nil, err
 			}
@@ -982,9 +986,14 @@ func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bo
 	return policy
 }
 
-func makeUIETag(intent any, cursor int64, policy uiPolicy) (string, error) {
+func makeUIETag(intent any, cursor int64, policy uiPolicy, targets ...[]string) (string, error) {
+	var historyTargets []string
+	if len(targets) > 0 {
+		historyTargets = targets[0]
+	}
 	encoded, err := json.Marshal(uiETagBasis{
 		ContractVersion: api.UISnapshotContractVersion,
+		HistoryTargets:  historyTargets,
 		Intent:          intent,
 		Cursor:          cursor,
 		Policy:          policy,
@@ -1142,4 +1151,16 @@ func uiHistoryEvents(events []db.Event) []api.UIHistoryEvent {
 		out = append(out, api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))})
 	}
 	return out
+}
+
+func rewriteUIHistory(out *api.UISnapshotResponse, service *agentsview.Service) {
+	if out == nil || out.Body.Selected == nil {
+		return
+	}
+	for i := range out.Body.Selected.History {
+		event := &out.Body.Selected.History[i].Event
+		if event.Type == "issue.closed" {
+			event.Payload = service.RewriteClosePayload(event.Payload)
+		}
+	}
 }

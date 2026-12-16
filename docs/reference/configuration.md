@@ -1333,6 +1333,7 @@ Kata refuses usage from other API versions until their contracts are supported.
 [agentsview]
 url = "https://agentsview.example/archive"
 browser_url = "https://agentsview.example" # optional; defaults to url
+former_urls = ["https://old.example/archive"] # optional
 token_file = "/etc/kata/agentsview-token"   # optional
 token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
@@ -1349,10 +1350,16 @@ private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
+Set `former_urls` to previous AgentsView base URLs to rebuild matching close
+history links against `browser_url` from the recorded agent and session ID.
+Other recorded URLs remain unchanged, and stored events are never modified.
+A base path matches only that path and its descendants. You can set
+`browser_url` and `former_urls` without `url` when usage is disabled.
+
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
 credential for the same API and browser URLs. Changing
-either URL or turning the source on or off requires a daemon restart; reload
+either URL, the former URLs, or turning the source on or off requires a daemon restart; reload
 keeps the running source. Startup logs the source state and origin host, never
 the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
 

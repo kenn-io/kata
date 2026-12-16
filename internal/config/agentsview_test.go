@@ -73,3 +73,11 @@ func TestAgentsViewConfigResolve(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentsViewFormerURLsWithoutUsage(t *testing.T) {
+	got, err := (AgentsViewConfig{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/base"}}).Resolve(t.Context(), false)
+	require.NoError(t, err)
+	require.False(t, got.Enabled())
+	require.Equal(t, "https://new.example", got.BrowserURL)
+	require.Equal(t, []string{"https://old.example/base"}, got.FormerURLs)
+}
