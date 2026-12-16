@@ -26,10 +26,18 @@ func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
 		"issue.created":               "idx_events_idempotency",
 		"issue.closed":                "idx_events_close_idempotency",
 		"project.next_claim_resolved": "idx_events_next_claim_receipt",
+		"project.author_rewritten":    "idx_events_author_rewrite",
 	} {
 		args := []any{project.ID, "retry-key"}
-		query := sqlitestore.NextClaimReceiptQueryForTest
-		if eventType != "project.next_claim_resolved" {
+		var query string
+		switch eventType {
+		case "project.next_claim_resolved":
+			query = sqlitestore.NextClaimReceiptQueryForTest
+			args = append(args, project.UID)
+		case "project.author_rewritten":
+			query = sqlitestore.NextClaimOwnerUnchangedQueryForTest
+			args = []any{project.UID, "worker", 1}
+		default:
 			query, err = sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
 			require.NoError(t, err)
 			args = append(args, since)

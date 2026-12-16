@@ -1841,14 +1841,16 @@ You can pass `--unowned` explicitly. You cannot combine `--claim` with
 
 `--claim` requires `--ttl` from `1m` through `24h` in whole seconds.
 Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
-`changed` and `held`. Agent mode includes both flags. In human mode
-`--quiet` suppresses output.
+`changed` and `held`. Agent mode includes both flags. Human output shows
+the current assignment expiry on claims and retries. Use `--quiet` to suppress it.
 
 Use a fresh, nonblank key for each job. Retry a lost reply with the same
 project, key and options. There is no time limit. A retry returns the same
 issue in its current state with `changed=false` and never renews the lease.
 Work only when `held=true`. Renewing the lease preserves it, but releasing
 and reclaiming the issue ends the original lease even for the same actor.
+Moving the issue away and back or rewriting the owner away and back also
+ends the original lease for replay purposes.
 If the issue is returned with `held=false`,
 the command prints the result and exits with a conflict. An empty result
 stays empty and exits successfully even if new work arrives.

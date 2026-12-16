@@ -882,13 +882,14 @@ A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
 `events`, and the final assignment `event`. An empty queue returns HTTP 200
 with `issue: null`, `changed: false`, `held: false` and `events: []`.
 
-If the assignment commits but issue details cannot be loaded, the daemon
+If the assignment commits but the daemon cannot prepare scoped events or load issue details, it
 returns `500 internal` with `error.data.issue_uid` and a `kata show` command.
 Check the assignment before requesting more work.
 
 Send a fresh `Idempotency-Key` per selection. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
-label sets. Keys have no time limit. Replay never selects another issue or
+label sets. Keys belong to the original project and have no time limit.
+Merging projects preserves the target project’s keys. Replay never selects another issue or
 renews an assignment. A successful replay returns HTTP 200 with
 `changed: false`, `events: []` and no `event`.
 
@@ -897,6 +898,7 @@ renews an assignment. A successful replay returns HTTP 200 with
 | Empty queue, even if work has arrived | `issue: null`, `held: false` |
 | Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
 | Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
+| Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
 | Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
 | Different request under a used key | `409 idempotency_mismatch` after checking issue visibility |
 

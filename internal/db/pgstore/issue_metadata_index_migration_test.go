@@ -27,8 +27,8 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 63 it drops the assignment
-// receipt index, below 62 the close receipt index, below 61 the cron access tables,
+// stampSchemaVersion marks schema as at version. Below 63 it drops the claim
+// replay indexes, below 62 the close receipt index, below 61 the cron access tables,
 // below 60 the cron summary indexes, and below 59 it returns cron_runs to its shape
 // before schema 59 (the status constraint a fresh schema no longer has, and no
 // skipped-run index), so a fixture cannot leave a newer shape behind an older
@@ -37,7 +37,7 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
 	if n, err := strconv.Atoi(version); err != nil || n < 63 {
-		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_next_claim_receipt`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_next_claim_receipt, %s.idx_events_author_rewrite`, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 62 {

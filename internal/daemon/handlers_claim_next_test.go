@@ -387,6 +387,37 @@ func TestClaimNextReadySchema(t *testing.T) {
 	require.False(t, schema.Properties["events"].Nullable)
 }
 
+type failedNextClaimProjection struct{ db.Storage }
+
+func (failedNextClaimProjection) IssueScopedMembers(context.Context, db.APITokenScope) ([]db.Issue, error) {
+	return nil, errors.New("cannot project")
+}
+
+func TestClaimNextReadyScopedProjectionFailure(t *testing.T) {
+	for _, key := range []string{"", "retry"} {
+		t.Run("key="+key, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+				cfg.DB = failedNextClaimProjection{cfg.DB}
+			})
+			project, err := env.DB.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			root := mkIssue(t, env, project.ID, "visible")
+			newScopedTokens(t, env, project, root)
+			headers := map[string]string{"Authorization": "Bearer worker-token"}
+			if key != "" {
+				headers["Idempotency-Key"] = key
+			}
+			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", map[string]any{"ttl_seconds": 300}, headers)
+			failure := assertAPIError(t, resp.StatusCode, raw, 500, "internal")
+			current, err := env.DB.IssueByID(t.Context(), root.ID)
+			require.NoError(t, err)
+			require.Equal(t, new("worker-a"), current.Owner)
+			require.Contains(t, failure.Error.Hint, "kata show "+root.UID)
+			require.Equal(t, root.UID, failure.Error.Data["issue_uid"])
+		})
+	}
+}
+
 type failedNextClaimHydration struct{ db.Storage }
 
 func (failedNextClaimHydration) LabelsByIssues(context.Context, int64, []int64) (map[int64][]string, error) {

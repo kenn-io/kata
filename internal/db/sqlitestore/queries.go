@@ -2610,8 +2610,9 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
 	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
 
-	// Skip distant schedules before hydration. Go resolves the exact timezone.
-	q.WriteString(` AND COALESCE(json_extract(i.metadata, '$.scheduled_on'), '') <= ?`)
+	// Every schedule starts with YYYY-MM-DD. Compare only that prefix:
+	// a date's inline zone starts with '[' which sorts after 'T'. Go checks the instant.
+	q.WriteString(` AND COALESCE(substr(json_extract(i.metadata, '$.scheduled_on'), 1, 10), '') <= ?`)
 	args = append(args, metadata.ScheduleDueCutoff(at))
 	// Apply owner filters
 	if filter.Unowned {

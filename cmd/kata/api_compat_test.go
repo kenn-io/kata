@@ -359,7 +359,7 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Contains(t, out, "○ abc4")
-			assert.Contains(t, out, "work (alice)")
+			assert.Contains(t, out, "work (alice until 2035-01-02T12:00:00Z)")
 			assert.Equal(t, int32(1), claims.Load())
 		})
 	}

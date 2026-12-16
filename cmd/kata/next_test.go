@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -316,7 +317,7 @@ func TestNextClaim(t *testing.T) {
 		runCLI(t, env, dir, "next", "--owner", "alice", "--agent"))
 	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice assignment-expires-on="+expiry+` changed=false held=true title="first task"`,
 		runCLI(t, env, dir, append(args, "--agent")...))
-	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice)")
+	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice until "+expiry+")")
 	assert.Empty(t, runCLI(t, env, dir, append(args, "--quiet")...))
 
 	selected, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
@@ -333,6 +334,23 @@ func TestNextClaim(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Equal(t, "false", string(got["held"]))
 	require.Equal(t, "false", string(got["changed"]))
+}
+
+func TestNextClaimHumanExpiry(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createNextTestIssue(t, env, pid, "task", nil)
+	args := []string{"next", "--claim", "--as", "alice", "--ttl", "1h", "--idempotency-key", "job"}
+	for _, renew := range []bool{false, true} {
+		if renew {
+			runCLI(t, env, dir, "claim", ref, "--as", "alice", "--ttl", "2h")
+		}
+		out := runCLI(t, env, dir, args...)
+		issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.NotNil(t, issue.AssignmentExpiresOn)
+		assert.Contains(t, out, "until "+issue.AssignmentExpiresOn.UTC().Format(time.RFC3339Nano))
+		assert.NotContains(t, runCLI(t, env, dir, "next", "--owner", "alice"), "until")
+	}
 }
 
 func TestNextClaimEmpty(t *testing.T) {

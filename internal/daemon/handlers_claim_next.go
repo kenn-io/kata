@@ -64,7 +64,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
-			return nil, err
+			return nil, claimNextResponseError(result.Issue.UID)
 		}
 		out := &api.ClaimNextReadyIssueResponse{}
 		out.Body.Events = nonNilEvents(events)
@@ -81,15 +81,19 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 				return err
 			})
 			if err != nil {
-				return nil, api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
-					"Check the current assignment with kata show "+result.Issue.UID+" before requesting more work.",
-					map[string]any{"issue_uid": result.Issue.UID})
+				return nil, claimNextResponseError(result.Issue.UID)
 			}
 			addIssueWebURLs(cfg, issues)
 			out.Body.Issue = &issues[0]
 		}
 		return out, nil
 	}
+}
+
+func claimNextResponseError(uid string) error {
+	return api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
+		"Check the current assignment with kata show "+uid+" before requesting more work.",
+		map[string]any{"issue_uid": uid})
 }
 
 func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {

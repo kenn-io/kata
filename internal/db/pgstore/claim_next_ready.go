@@ -53,8 +53,8 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 	}
 
 	if p.IdempotencyKey != "" {
-		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey)
-		replay, err := db.ReadNextClaimReplay(ctx, tx, row, func(uid string) (db.Issue, error) {
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID)
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimOwnerUnchangedQuery, func(uid string) (db.Issue, error) {
 			return eventIssueByUID(ctx, tx, uid)
 		})
 		if err != nil || replay.Receipt != nil {
@@ -65,7 +65,7 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 	if err != nil || p.IdempotencyKey == "" {
 		return result, err
 	}
-	payload, err := db.NextClaimPayload(p, result)
+	payload, err := db.NextClaimPayload(project.UID, p, result)
 	if err != nil {
 		return db.ClaimResult{}, err
 	}
@@ -110,4 +110,12 @@ const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
     AND e.payload::jsonb ->> 'idempotency_key' = $2
+    AND e.payload::jsonb ->> 'project_uid' = $3
     ORDER BY e.id DESC LIMIT 1`
+
+const nextClaimOwnerUnchangedQuery = `SELECT NOT EXISTS (
+    SELECT 1 FROM events WHERE type = 'project.author_rewritten'
+    AND payload::jsonb ->> 'project_uid' = $1
+    AND left(payload::jsonb ->> 'from', 256) = left($2::text, 256)
+    AND payload::jsonb ->> 'from' = $2 AND payload::jsonb ->> 'to' <> $2
+    AND id > $3)`

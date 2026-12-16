@@ -201,6 +201,9 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim 
 		if selected.Owner != nil {
 			owner = *selected.Owner
 		}
+		if claim != nil {
+			owner += assignmentExpirySuffix(selected.AssignmentExpiresOn)
+		}
 		return newRowRenderer(out).renderRows(out, []issueRow{{
 			ID: selected.ShortID, Title: selected.Title, Owner: owner,
 			Priority: selected.Priority, Status: cmp.Or(selected.Status, "open"),

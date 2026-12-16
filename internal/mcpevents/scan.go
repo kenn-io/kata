@@ -411,9 +411,6 @@ func (s *Service) activeSubscriptions(ctx context.Context) ([]scanSubscription, 
 // read; a wrong no leaves an inbox stale. ErrPrincipalRevoked means the owner
 // lost its authority; any other error means authority is unavailable now.
 func (s *Service) concerns(ctx context.Context, sub scanSubscription, event db.Event, auths map[string]*scanAuthority) (bool, error) {
-	if event.Type == db.NextClaimResolved {
-		return false, nil
-	}
 	o := Occurrence{EventID: event.ID, EventUID: event.UID, Type: event.Type, ProjectUID: event.ProjectUID, Payload: []byte(event.Payload)}
 	o.IssueUID = db.EventIssueUID(event.IssueUID)
 	from := movedFrom(o)
