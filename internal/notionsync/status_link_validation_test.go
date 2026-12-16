@@ -1,10 +1,11 @@
 package notionsync
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
-	"testing"
 )
 
 func TestLinkRejectsInvalidRemoteID(t *testing.T) {
