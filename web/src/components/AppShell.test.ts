@@ -641,7 +641,7 @@ describe('AppShell', () => {
       await fireEvent.input(input, { target: { value: 'Draft the announcement' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
 
-      expect(onCreateBoardIssue).toHaveBeenCalledWith(7, 'Draft the announcement')
+      expect(onCreateBoardIssue).toHaveBeenCalledWith(7, 'Draft the announcement', false)
     })
 
     test('offers no add-card on the all-projects board or without write access', () => {

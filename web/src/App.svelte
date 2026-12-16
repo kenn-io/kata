@@ -15,6 +15,7 @@
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
+  import type { MatchingTask } from './components/MatchingTasks.svelte'
   import LoginView from './components/LoginView.svelte'
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
@@ -784,6 +785,15 @@
     )
   }
 
+  function takeDuplicateCandidates() {
+    if (mutationState.kind !== 'domain-error' || mutationState.code !== 'duplicate_candidates')
+      return
+    const { detail, data } = mutationState
+    const candidates = data?.candidates as MatchingTask[]
+    mutationState = { kind: 'idle' }
+    return { detail, candidates }
+  }
+
   async function createIssue(
     title: string,
     parent?: { projectID: number; projectUID: string; issueUID: string },
@@ -838,12 +848,9 @@
       ),
     )
     if (!accepted) {
-      if (mutationState.kind === 'domain-error' && mutationState.code === 'duplicate_candidates') {
-        const { detail, data } = mutationState
-        const candidates = Array.isArray(data?.candidates) ? data.candidates : []
-        mutationState = { kind: 'idle' }
-        throw Object.assign(new Error(detail), { candidates })
-      }
+      const duplicate = takeDuplicateCandidates()
+      if (duplicate)
+        throw Object.assign(new Error(duplicate.detail), { candidates: duplicate.candidates })
       throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
     }
     pendingCreate = undefined
@@ -1358,7 +1365,7 @@
 
   // A card added from the board's Open column, created in that project.
   let pendingBoardCreate: { identity: string; key: string } | undefined
-  async function createBoardIssue(projectID: number, title: string): Promise<boolean> {
+  async function createBoardIssue(projectID: number, title: string, forceNew?: boolean) {
     const identity = JSON.stringify([projectID, title])
     const create =
       pendingBoardCreate?.identity === identity
@@ -1370,12 +1377,16 @@
       (context) =>
         createIssueRequest(
           { projectId: String(projectID) },
-          context.body({ title }, requestActor),
+          context.body({ title, ...(forceNew ? { force_new: true } : {}) }, requestActor),
           { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
         ),
     )
-    if (accepted) pendingBoardCreate = undefined
-    return accepted
+    if (accepted) {
+      pendingBoardCreate = undefined
+      return true
+    }
+    const duplicate = takeDuplicateCandidates()
+    return duplicate ? { candidates: duplicate.candidates } : false
   }
 
   function showMoreBoardDone(): void {

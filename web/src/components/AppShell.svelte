@@ -84,6 +84,7 @@
   import IssueFilters from './IssueFilters.svelte'
   import IssueGraph from './IssueGraph.svelte'
   import KataDaemonSwitcher from './KataDaemonSwitcher.svelte'
+  import type { MatchingTask } from './MatchingTasks.svelte'
   import QuickCapture from './QuickCapture.svelte'
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
@@ -202,7 +203,13 @@
       | ((issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>)
       | undefined
     /** Creates an issue in a project from the board's Open column. */
-    onCreateBoardIssue?: ((projectID: number, title: string) => Promise<boolean>) | undefined
+    onCreateBoardIssue?:
+      | ((
+          projectID: number,
+          title: string,
+          forceNew?: boolean,
+        ) => Promise<boolean | { candidates: MatchingTask[] }>)
+      | undefined
     /** Loads the next page of the board's closed issues from the server. */
     onShowMoreBoardDone?: (() => void) | undefined
   }
@@ -1721,6 +1728,8 @@
         moveBlockedReason={writeBlockedReason ??
           (scopedAuthority ? 'This credential can only change one task.' : undefined)}
         onOpenIssue={(issue: KataTaskSummary) => selectIssue(issue.uid)}
+        taskHref={matchHref}
+        onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         onAskIssue={onAskBoardIssue}
@@ -1738,7 +1747,8 @@
         !readOnly &&
         snapshot.capabilities.writable &&
         !scopedAuthority
-          ? (title: string) => onCreateBoardIssue(selectedProject.id, title)
+          ? (title: string, forceNew = false) =>
+              onCreateBoardIssue(selectedProject.id, title, forceNew)
           : undefined}
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}
