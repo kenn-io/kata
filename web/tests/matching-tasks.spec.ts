@@ -63,6 +63,15 @@ test('The Board lists matching tasks and adds a card for a closed one on a secon
     page.getByRole('link', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }),
   ).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('link', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }).click()
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole('button', { name: 'Close' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(draft).toHaveValue('Buy milk')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Matches 1 existing task' }),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('link', { name: new RegExp(seeded.short_id) })).toHaveCount(0)
   await expect

@@ -116,9 +116,9 @@
       | ((title: string, forceNew?: boolean) => Promise<boolean | { candidates: MatchingTask[] }>)
       | undefined
     /** Links a matching task's title to its page. */
-    taskHref?: ((uid: string) => string) | undefined
+    taskHref: (uid: string) => string
     /** Opens a matching task in this app. */
-    onOpenMatch?: ((uid: string) => void) | undefined
+    onOpenMatch: (uid: string) => void
     /** Flash cards that someone else moved or added while the board is open. */
     highlightRemoteChanges?: boolean | undefined
     /** Identifies what the board shows (project, filters); a change resets remote tracking. */
@@ -141,8 +141,8 @@
     busy = false,
     draftFenceGeneration = 0,
     onOpenLogbook = undefined,
-    taskHref = undefined,
-    onOpenMatch = undefined,
+    taskHref,
+    onOpenMatch,
     newCardHidden = undefined,
     mutationMessage = undefined,
     today = localDateString(),
@@ -728,8 +728,7 @@
       // Add again, with the warning still showing for this title, creates it anyway.
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
-      // Without a way to show the matches, a refusal reads as a failed Add.
-      if (typeof result === 'object' && taskHref && onOpenMatch) {
+      if (typeof result === 'object') {
         addMatches = { title, tasks: result.candidates }
         // The warning's own status role announces the match.
         announcement = ''
@@ -1125,7 +1124,7 @@
                 disabled={addSaving}
                 onkeydown={(event) => handleAddKeydown(event, column)}
               ></textarea>
-              {#if addMatches && taskHref && onOpenMatch}
+              {#if addMatches}
                 <MatchingTasks tasks={addMatches.tasks} {taskHref} onOpenIssue={onOpenMatch} />
               {/if}
               <div class="add-card-actions">

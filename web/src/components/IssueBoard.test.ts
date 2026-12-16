@@ -72,6 +72,8 @@ function baseProps(overrides: Partial<Props> = {}): Props {
     onOpenIssue: vi.fn(),
     onMoveIssue: vi.fn(async () => true),
     onCompleteIssue: vi.fn(async () => true),
+    taskHref: (uid: string) => `/kata?issue=${uid}`,
+    onOpenMatch: vi.fn(),
     ...overrides,
   }
 }
@@ -426,7 +428,7 @@ describe('IssueBoard moves', () => {
       forceNew ? ++retries > 1 : { candidates },
     )
     const onOpenMatch = vi.fn()
-    renderBoard({ onAddCard, onOpenMatch, taskHref: (uid: string) => `/kata?issue=${uid}` })
+    renderBoard({ onAddCard, onOpenMatch })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
     const title = screen.getByRole('textbox', { name: 'New card in Open' })
@@ -454,11 +456,7 @@ describe('IssueBoard moves', () => {
 
   it('clears matching tasks when the title changes', async () => {
     const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
-    renderBoard({
-      onAddCard: vi.fn(async () => ({ candidates })),
-      onOpenMatch: vi.fn(),
-      taskHref: (uid: string) => `/kata?issue=${uid}`,
-    })
+    renderBoard({ onAddCard: vi.fn(async () => ({ candidates })) })
     const open = within(column('Open'))
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
@@ -469,23 +467,6 @@ describe('IssueBoard moves', () => {
 
     await fireEvent.input(title, { target: { value: 'Buy oat milk' } })
     await waitFor(() => expect(open.queryByRole('link', { name: /k-1/ })).toBeNull())
-  })
-
-  it('reports a refused Add as failed when the host cannot show matches', async () => {
-    const onAddCard = vi.fn(async () => ({
-      candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }],
-    }))
-    renderBoard({ onAddCard })
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
-    const title = screen.getByRole('textbox', { name: 'New card in Open' })
-    await fireEvent.input(title, { target: { value: 'Buy milk' } })
-    await fireEvent.keyDown(title, { key: 'Enter' })
-    await waitFor(() => expect(screen.getByText('Could not add Buy milk.')).toBeTruthy())
-
-    await fireEvent.keyDown(title, { key: 'Enter' })
-    await waitFor(() => expect(onAddCard).toHaveBeenCalledTimes(2))
-    expect(onAddCard).toHaveBeenLastCalledWith('Buy milk')
   })
 
   it('keeps the card in its target column while the move is pending', async () => {

@@ -15,6 +15,7 @@
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
+  import type { MatchingTask } from './components/MatchingTasks.svelte'
   import LoginView from './components/LoginView.svelte'
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
@@ -788,9 +789,7 @@
     if (mutationState.kind !== 'domain-error' || mutationState.code !== 'duplicate_candidates')
       return
     const { detail, data } = mutationState
-    // Without candidates there is nothing to list, so the error stays visible.
-    if (!Array.isArray(data?.candidates) || !data.candidates.length) return
-    const candidates = data.candidates
+    const candidates = data?.candidates as MatchingTask[]
     mutationState = { kind: 'idle' }
     return { detail, candidates }
   }
