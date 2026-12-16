@@ -2647,6 +2647,15 @@ daemon's namespace data directory, `<KATA_HOME>/runtime/<storage-id>/`. JSONL
 backups never include this file, so back it up with your other secrets. Every
 daemon process that serves the same database needs the same key file.
 
+After restoring a database backup from before a key rotation, a relay that
+received the rotation and holds the signed chain from the hub's pinned key to
+its loaded key returns that chain on its next sync. The hub recovers, and
+relays that missed the rotation can sync again. If the hub also has the old key
+file, restore the current `federation-root.key`; repin reports `current` and
+cannot change a matching pin. If no relay holds the chain, use the signed repin
+with the previous key file below. Use unsigned repin only when that key is lost;
+it strands relays.
+
 When the daemon starts:
 
 - If no project is pinned to one of its keys, it creates the key file if it is

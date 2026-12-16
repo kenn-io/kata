@@ -31,6 +31,7 @@ var signingCapabilities = map[string][]string{
 	"ingestFederationProjectEvents": {"push"},
 	"disconnectRelayEnrollment":     {"push"},
 	"getRelayReset":                 {"pull"},
+	"relayRootKeyTransitions":       {"push"},
 	"offerRelayDeliveries":          {"pull"},
 	"acceptRelayDeliveries":         {"push"},
 	"ackRelayDeliveries":            {"pull"},
@@ -114,6 +115,9 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 		attachmentTransfer := signingpolicy.Unambiguous(r.URL) && federationsigning.IsAttachmentTransfer(r.Method, r.URL.Path)
 		if route.operation == "ingestFederationProjectEvents" || route.operation == "acceptRelayDeliveries" || isCronJobWriteOperation(route.operation) {
 			admission = s.federationIngestAdmission
+			bodyLimit = federationsigning.MaxBodyBytes
+		}
+		if route.operation == "relayRootKeyTransitions" {
 			bodyLimit = federationsigning.MaxBodyBytes
 		}
 		if attachmentTransfer {

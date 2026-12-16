@@ -1,12 +1,39 @@
 package federation_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
 )
+
+type failingTransitionHistory struct {
+	db.Storage
+	err error
+}
+
+func (s failingTransitionHistory) RootKeyTransitions(context.Context, string) ([]db.RootKeyTransition, error) {
+	return nil, s.err
+}
 
 // R3/A5: the ordinary enrolled connection forwards an unchanged signed key
 // transition from root through a personal hub to a leaf. Old proof stays valid.
@@ -60,4 +87,285 @@ func TestRelaySignedKeyRotationPropagates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			secondRelay := newRelayMatrixNode(t, backend, "second-relay")
+			enrollRelayMatrixReplica(t, root, secondRelay, "second-project", true)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, secondRelay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			secondEdit, _, err := secondRelay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondRelay.project.ID, Title: "Second relay edit", Author: secondRelay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, secondRelay)
+			original, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			public, private, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			next := db.RootKeyPin{ProjectUID: root.project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			transition, err := db.SignRootKeyTransition(original, next, root.signer.PrivateKey)
+			require.NoError(t, err)
+			require.NoError(t, root.store.RotateRootAuthority(ctx, transition))
+			root.useRootKey(t, private)
+			syncRelayMatrixNode(t, relay)
+			lastPublic, lastPrivate, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			last := db.RootKeyPin{ProjectUID: root.project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(lastPublic), PublicKey: lastPublic}
+			secondTransition, err := db.SignRootKeyTransition(next, last, private)
+			require.NoError(t, err)
+			require.NoError(t, root.store.RotateRootAuthority(ctx, secondTransition))
+			root.useRootKey(t, lastPrivate)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.useRootKey(t, lastPrivate)
+			root.serve(t)
+			second, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Second edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			historyErr := errors.New("transition history unavailable")
+			err = federation.SyncFederationOnce(ctx, failingTransitionHistory{Storage: relay.store, err: historyErr}, binding, relay.credential)
+			require.ErrorIs(t, err, historyErr)
+			require.ErrorContains(t, err, "root_signing_key_conflict")
+			originalHandler := *root.handler.Load()
+			failingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+					http.Error(w, "offer unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				originalHandler.ServeHTTP(w, r)
+			})
+			var handler http.Handler = failingHandler
+			root.handler.Store(&handler)
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.ErrorContains(t, err, "root_signing_key_conflict")
+			require.ErrorContains(t, err, "offer unavailable")
+			root.handler.Store(&originalHandler)
+			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, relay)
+			secondPending, _, err := secondRelay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondRelay.project.ID, Title: "Another second relay edit", Author: secondRelay.account})
+			require.NoError(t, err)
+			secondBinding, err := secondRelay.store.FederationBindingByProject(ctx, secondRelay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, secondRelay.store, secondBinding, secondRelay.credential), "root hub lost")
+			syncRelayMatrixNode(t, secondRelay)
+			_, err = restored.IssueByUID(ctx, secondEdit.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			for _, issue := range []db.Issue{secondPending, second} {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+			pin, err := restored.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.Equal(t, last, pin)
+			history, err := restored.RootKeyTransitions(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.ElementsMatch(t, []db.RootKeyTransition{transition, secondTransition}, history)
+		})
+	}
+}
+
+func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			leaf := newRelayMatrixNode(t, backend, "leaf-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			original, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			public, private, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			next := db.RootKeyPin{ProjectUID: original.ProjectUID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			valid, err := db.SignRootKeyTransition(original, next, root.signer.PrivateKey)
+			require.NoError(t, err)
+			otherPublic, _, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			other := db.RootKeyPin{ProjectUID: original.ProjectUID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(otherPublic), PublicKey: otherPublic}
+			short, err := db.SignRootKeyTransition(original, other, root.signer.PrivateKey)
+			require.NoError(t, err)
+			forged := valid
+			forged.Signature = append([]byte(nil), valid.Signature...)
+			forged.Signature[0] ^= 1
+			root.useRootKey(t, private)
+			offer := func(upstream, downstream *relayMatrixNode, transition db.RootKeyTransition) {
+				t.Helper()
+				body, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{transition}})
+				require.NoError(t, err)
+				request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", upstream.http.URL, upstream.project.ID), bytes.NewReader(body))
+				require.NoError(t, err)
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Authorization", "Bearer "+downstream.credential.Token)
+				response, err := upstream.http.Client().Do(request)
+				require.NoError(t, err)
+				defer response.Body.Close()
+				require.Equal(t, http.StatusConflict, response.StatusCode)
+				pin, err := upstream.store.RootAuthority(ctx, original.ProjectUID)
+				require.NoError(t, err)
+				require.Equal(t, original, pin)
+			}
+			offer(root, relay, short)
+			offer(root, relay, forged)
+			offer(relay, leaf, valid)
+			raw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{valid}})
+			require.NoError(t, err)
+			for _, body := range []string{
+				strings.Replace(string(raw), `"version":`, `"unknown":1,"version":`, 1),
+				strings.Replace(string(raw), `"project_uid":`, `"unknown":1,"project_uid":`, 1),
+			} {
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), strings.NewReader(body))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
+				resp, err := root.http.Client().Do(req)
+				require.NoError(t, err)
+				resp.Body.Close()
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				pin, err := root.store.RootAuthority(ctx, root.project.UID)
+				require.NoError(t, err)
+				require.Equal(t, original, pin)
+			}
+			grants, err := root.store.ListFederationEnrollments(ctx)
+			require.NoError(t, err)
+			require.Len(t, grants, 1)
+			require.NoError(t, root.store.RevokeFederationEnrollment(ctx, grants[0].ID))
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(raw))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
+			resp, err := root.http.Client().Do(req)
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, http.StatusForbidden, resp.StatusCode)
+			pin, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.Equal(t, original, pin)
+		})
+	}
+}
+
+// racingRotationStore makes both requests validate before either can rotate.
+type racingRotationStore struct {
+	db.Storage
+	arrived sync.WaitGroup
+}
+
+func (s *racingRotationStore) RotateRootAuthority(ctx context.Context, transition db.RootKeyTransition) error {
+	s.arrived.Done()
+	s.arrived.Wait()
+	return s.Storage.RotateRootAuthority(ctx, transition)
+}
+
+func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			pin, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			public, private, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			transition, err := db.SignRootKeyTransition(pin, next, root.signer.PrivateKey)
+			require.NoError(t, err)
+			racing := &racingRotationStore{Storage: root.store}
+			racing.arrived.Add(2)
+			root.store = racing
+			root.useRootKey(t, private)
+			raw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{transition}})
+			require.NoError(t, err)
+			result := make(chan error, 2)
+			for range 2 {
+				go func() {
+					req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(raw))
+					if err != nil {
+						result <- err
+						return
+					}
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
+					resp, err := root.http.Client().Do(req)
+					if err != nil {
+						result <- err
+						return
+					}
+					defer resp.Body.Close()
+					if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+						result <- fmt.Errorf("offer returned %s", resp.Status)
+						return
+					}
+					result <- nil
+				}()
+			}
+			require.NoError(t, <-result)
+			require.NoError(t, <-result)
+			got, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.Equal(t, next, got)
+		})
+	}
+}
+
+func TestRelayRootKeyTransitionLongSignedOffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		routes := new(docbankFixtureRoutes)
+		previous, previousRemote := http.DefaultTransport, httpurl.RemoteTransport
+		http.DefaultTransport, httpurl.RemoteTransport = routes, routes
+		t.Cleanup(func() { http.DefaultTransport, httpurl.RemoteTransport = previous, previousRemote })
+		root := newRecoveryRoot(t, "sqlite")
+		root.http = routes.replace(t, root.http, "root.example.com")
+		relay := newRelayMatrixNode(t, "sqlite", "relay-member")
+		relay.http = routes.replace(t, relay.http, "relay.example.com")
+		enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+		pin, err := root.store.RootAuthority(t.Context(), root.project.UID)
+		require.NoError(t, err)
+		private := root.signer.PrivateKey
+		var history []db.RootKeyTransition
+		for range 250 {
+			public, nextPrivate, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			transition, err := db.SignRootKeyTransition(pin, next, private)
+			require.NoError(t, err)
+			history = append(history, transition)
+			pin, private = next, nextPrivate
+		}
+		raw, err := json.Marshal(map[string]any{"transitions": history})
+		require.NoError(t, err)
+		require.Greater(t, len(raw), 64<<10)
+		t.Setenv("TEST_ROOT_OFFER_SIGNING_KEY", strings.Repeat("a", 64))
+		source := signingpolicy.Source{KeyID: "root-offer", KeyEnv: "TEST_ROOT_OFFER_SIGNING_KEY", HubURL: root.http.URL}
+		enrollment, err := root.store.AuthorizeFederationToken(t.Context(), relay.credential.Token, root.project.ID, "push")
+		require.NoError(t, err)
+		state := filepath.Join(t.TempDir(), "replay.state")
+		require.NoError(t, federationsigning.InitializeReplayState(state))
+		verifier, err := federationsigning.NewVerifier(root.http.URL, []signingpolicy.Key{{Source: source, EnrollmentID: enrollment.ID}}, state)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, verifier.Close()) })
+		root.signer.PrivateKey = private
+		server := daemon.NewServer(daemon.ServerConfig{DB: root.store, FederationCredentials: root.credentials, RootSigning: daemon.NewRootSigning(root.signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, FederationSigning: verifier, FederationSigningRequired: true})
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		handler := server.Handler()
+		root.handler.Store(&handler)
+		client, err := federation.NewClient(t.Context(), root.http.URL, relay.credential.Token, clientpkg.Opts{FederationSigning: &source})
+		require.NoError(t, err)
+		time.Sleep(federationsigning.Quarantine)
+		require.NoError(t, client.OfferRootKeyTransitions(t.Context(), root.project.ID, history))
+		recovered, err := root.store.RootAuthority(t.Context(), root.project.UID)
+		require.NoError(t, err)
+		require.Equal(t, pin, recovered)
+	})
 }
