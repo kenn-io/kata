@@ -98,11 +98,11 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 // "work-api", ...). It splits root with this machine's path rules.
 func LocalNameCandidates(root string) []string {
 	var parts, candidates []string
-	for dir := filepath.Clean(root); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+	for dir := filepath.Clean(root); filepath.Dir(dir) != dir || len(candidates) == 0; dir = filepath.Dir(dir) {
 		parts = append([]string{strings.TrimSpace(filepath.Base(dir))}, parts...)
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
-	if volume := filepath.VolumeName(root); volume != "" && len(parts) > 0 {
+	if volume := filepath.VolumeName(root); volume != "" && filepath.Dir(filepath.Clean(root)) != filepath.Clean(root) {
 		volume = strings.Trim(strings.NewReplacer(":", "-", `\`, "-", "/", "-").Replace(volume), "-")
 		candidates = append(candidates, strings.Join(append([]string{volume}, parts...), "-"))
 	}

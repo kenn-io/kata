@@ -410,6 +410,8 @@ func TestValidateAliasInfo(t *testing.T) {
 func TestLocalNameCandidates(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "t", "work", "api")
 	assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates(root))
+	filesystemRoot := filepath.VolumeName(root) + string(filepath.Separator)
+	assert.Equal(t, []string{filepath.Base(filepath.Clean(filesystemRoot))}, config.LocalNameCandidates(filesystemRoot))
 
 	if runtime.GOOS != "windows" {
 		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
