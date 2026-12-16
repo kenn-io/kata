@@ -518,6 +518,12 @@ type ClientInterface interface {
 	EnableIssueSync(ctx context.Context, options *EnableIssueSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*EnableIssueSyncResponse, error)
 	EnableIssueSyncWithResponse(ctx context.Context, options *EnableIssueSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*EnableIssueSyncResp, error)
 
+	LinkIssueStatus(ctx context.Context, options *LinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*LinkIssueStatusResponse, error)
+	LinkIssueStatusWithResponse(ctx context.Context, options *LinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*LinkIssueStatusResp, error)
+
+	UnlinkIssueStatus(ctx context.Context, options *UnlinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnlinkIssueStatusResponse, error)
+	UnlinkIssueStatusWithResponse(ctx context.Context, options *UnlinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnlinkIssueStatusResp, error)
+
 	RunIssueSyncOnce(ctx context.Context, options *RunIssueSyncOnceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RunIssueSyncOnceResponse, error)
 	RunIssueSyncOnceWithResponse(ctx context.Context, options *RunIssueSyncOnceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RunIssueSyncOnceResp, error)
 
@@ -8273,8 +8279,9 @@ func (c *Client) EnableIssueSync(ctx context.Context, options *EnableIssueSyncRe
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"add_source": {Style: "form", Explode: &[]bool{false}[0]},
-		"source_key": {Style: "form", Explode: &[]bool{false}[0]},
+		"add_source":  {Style: "form", Explode: &[]bool{false}[0]},
+		"import_mode": {Style: "form", Explode: &[]bool{false}[0]},
+		"source_key":  {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/issue-sync/{provider}/enable",
@@ -8332,6 +8339,142 @@ func (c *Client) EnableIssueSync(ctx context.Context, options *EnableIssueSyncRe
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/{project_id}/issue-sync/{provider}/enable")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+func (c *Client) LinkIssueStatus(ctx context.Context, options *LinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*LinkIssueStatusResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"source_key": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/link",
+		Method:        "POST",
+		Options:       options,
+		ContentType:   "application/json",
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*LinkIssueStatusResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(LinkIssueStatusErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "LinkIssueStatusErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(LinkIssueStatusResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "LinkIssueStatusResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/link")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+func (c *Client) UnlinkIssueStatus(ctx context.Context, options *UnlinkIssueStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnlinkIssueStatusResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"source_key": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/unlink",
+		Method:        "POST",
+		Options:       options,
+		ContentType:   "application/json",
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*UnlinkIssueStatusResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(UnlinkIssueStatusErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "UnlinkIssueStatusErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(UnlinkIssueStatusResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "UnlinkIssueStatusResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/unlink")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

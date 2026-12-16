@@ -78,9 +78,9 @@ func (r *Runner) runStatuses(ctx context.Context, binding db.IssueSyncBinding, s
 	if err != nil {
 		return binding, false, err
 	}
-	// One-way bindings take status from content imports, as before two-way
-	// sync existed, so a local change stays until the provider changes.
-	if mode != "two-way" {
+	// One-way bindings normally take status from content imports. A link-only
+	// binding has no content pass, so read its statuses here in either mode.
+	if mode != "two-way" && !binding.LinkOnly() {
 		return binding, false, nil
 	}
 	adapter, ok := r.config.Adapter.(StatusAdapter)

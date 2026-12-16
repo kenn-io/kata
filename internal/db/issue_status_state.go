@@ -65,6 +65,9 @@ func DecodeIssueStatusColumns(raw, observedAt, pending, locator *string) (IssueS
 // NormalizeIssueStatusExport validates the four nullable status columns and
 // canonicalizes the observation timestamp to UTC.
 func NormalizeIssueStatusExport(record ImportMappingExport) (ImportMappingExport, error) {
+	if record.StatusOnly && (record.ObjectType != "issue" || record.IssueID == nil) {
+		return record, invalidIssueStatusState()
+	}
 	state, err := DecodeIssueStatusColumns(record.ObservedStatus, record.ObservedStatusAt, record.PendingEventUID, record.RemoteLocator)
 	if err != nil {
 		return record, err

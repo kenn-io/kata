@@ -13,7 +13,7 @@ import (
 
 func newLinearSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "linear", Short: "mirror Linear tasks into this project"}
-	cmd.AddCommand(newLinearSyncEnableCmd(), newIssueSyncDisableCmd("linear"), newIssueSyncStatusCmd("linear"), newIssueSyncOnceCmd("linear"), newIssuePublishCmd("linear"))
+	cmd.AddCommand(newLinearSyncEnableCmd(), newIssueSyncDisableCmd("linear"), newIssueSyncStatusCmd("linear"), newIssueSyncOnceCmd("linear"), newIssuePublishCmd("linear"), newIssueSyncLinkCmd("linear"), newIssueSyncUnlinkCmd("linear"))
 	return cmd
 }
 
@@ -141,5 +141,6 @@ states.`,
 	cmd.Flags().StringVar(&closedState, "closed-state", "", "closed write target UUID in the completed group; empty clears override to live group default")
 	cmd.Flags().StringVar(&openState, "open-state", "", "open write target UUID in the unstarted group; empty clears override to live group default")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

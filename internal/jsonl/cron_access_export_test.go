@@ -108,7 +108,7 @@ func TestCronAccessExportRespectsSchemaVersion(t *testing.T) {
 			Revision:   1,
 		}, "owner")
 		require.NoError(t, err)
-		_, err = store.ExecContext(ctx, `DROP TABLE cron_access_teams; DROP TABLE cron_access_policies; UPDATE meta SET value='60' WHERE key='schema_version';`)
+		_, err = store.ExecContext(ctx, `DROP TABLE cron_access_teams; DROP TABLE cron_access_policies; ALTER TABLE import_mappings DROP COLUMN status_only; UPDATE meta SET value='60' WHERE key='schema_version';`)
 		require.NoError(t, err)
 		require.NoError(t, store.Close())
 

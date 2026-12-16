@@ -12,7 +12,7 @@ import (
 
 func newPlaneSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "plane", Short: "mirror Plane tasks into this project"}
-	cmd.AddCommand(newPlaneSyncEnableCmd(), newIssueSyncDisableCmd("plane"), newIssueSyncStatusCmd("plane"), newIssueSyncOnceCmd("plane"), newIssuePublishCmd("plane"))
+	cmd.AddCommand(newPlaneSyncEnableCmd(), newIssueSyncDisableCmd("plane"), newIssueSyncStatusCmd("plane"), newIssueSyncOnceCmd("plane"), newIssuePublishCmd("plane"), newIssueSyncLinkCmd("plane"), newIssueSyncUnlinkCmd("plane"))
 	return cmd
 }
 
@@ -136,5 +136,6 @@ the import to work items updated after a date; pass --since= to clear it.
 	cmd.Flags().StringVar(&closedState, "closed-state", "", "closed write target UUID in the completed group; empty clears override to live group default")
 	cmd.Flags().StringVar(&openState, "open-state", "", "open write target UUID in the unstarted group; empty clears override to live group default")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

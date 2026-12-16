@@ -115,12 +115,8 @@ func (a IssuePublicationSQL) PendingIssuePublication(ctx context.Context, query 
 // owner returns the issue's mapping in source, and rejects an issue owned by
 // an external root or another source.
 func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, issueID int64, source string) (*ImportMapping, error) {
-	var roots int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_root_bindings WHERE issue_id=$1 AND active=1`, issueID).Scan(&roots); err != nil {
+	if err := rejectPublicationRoot(ctx, tx, issueID); err != nil {
 		return nil, err
-	}
-	if roots != 0 {
-		return nil, ErrExternalRootIssueSyncConflict
 	}
 	var id sql.NullInt64
 	var count int
@@ -134,7 +130,7 @@ func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, i
 	if err != nil {
 		return nil, err
 	}
-	if count > 1 || m.Source != source {
+	if count > 1 || m.Source != source || m.StatusOnly {
 		return nil, fmt.Errorf("%w: issue already has another source owner", ErrImportValidation)
 	}
 	return &m, nil
@@ -697,6 +693,17 @@ func (a IssuePublicationSQL) EnsureMoveAllowed(ctx context.Context, tx *sql.Tx, 
 		if err := a.EnsureMappingAllowed(ctx, tx, m); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func rejectPublicationRoot(ctx context.Context, tx *sql.Tx, issueID int64) error {
+	var roots int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_root_bindings WHERE issue_id=$1 AND active=1`, issueID).Scan(&roots); err != nil {
+		return err
+	}
+	if roots != 0 {
+		return ErrExternalRootIssueSyncConflict
 	}
 	return nil
 }

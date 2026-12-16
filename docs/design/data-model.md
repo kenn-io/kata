@@ -253,7 +253,8 @@ partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 schema 62 adds the partial index `idx_events_close_idempotency`, and the 62 to
 63 step rebuilds `issue_sync_bindings` in place to allow different providers
-on a project while preserving binding IDs and status rows.
+on a project while preserving binding IDs and status rows. Schema 64 adds
+`import_mappings.status_only` in place. Existing rows retain content ownership.
 
 Other changes to existing tables, triggers, or FTS generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

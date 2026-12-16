@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	statusOnly          bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -98,7 +99,7 @@ func (s *Store) ImportBatch(
 
 		for _, item := range attemptParams.Items {
 			state := states[item.ExternalID]
-			if state == nil {
+			if state == nil || state.statusOnly {
 				continue
 			}
 			commentEvents, count, err := s.importComments(ctx, tx, attemptParams, state.issue, item, project)
@@ -140,7 +141,7 @@ func (s *Store) ImportBatch(
 		var linkPlans []plannedLinks
 		for _, item := range attemptParams.Items {
 			state := states[item.ExternalID]
-			if state == nil {
+			if state == nil || state.statusOnly {
 				continue
 			}
 			filter, reconcile := db.ImportLinkReconcileFilter(
@@ -344,6 +345,18 @@ func (s *Store) importIssue(
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	if mapping.StatusOnly {
+		state := &importIssueState{issue: existing, item: item, statusOnly: true}
+		if existing.Status == item.Status || (!hasStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt)) {
+			return state, nil, nil
+		}
+		updated, evt, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
+		if err != nil {
+			return nil, nil, err
+		}
+		state.issue, state.presentationUpdated, state.revisionBumped = updated, true, updated.Revision != existing.Revision
+		return state, &evt, nil
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))

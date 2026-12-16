@@ -11,7 +11,7 @@ import (
 
 func newTwentySyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "twenty", Short: "mirror Twenty tasks into this project"}
-	cmd.AddCommand(newTwentySyncEnableCmd(), newIssueSyncDisableCmd("twenty"), newIssueSyncStatusCmd("twenty"), newIssueSyncOnceCmd("twenty"), newIssuePublishCmd("twenty"))
+	cmd.AddCommand(newTwentySyncEnableCmd(), newIssueSyncDisableCmd("twenty"), newIssueSyncStatusCmd("twenty"), newIssueSyncOnceCmd("twenty"), newIssuePublishCmd("twenty"), newIssueSyncLinkCmd("twenty"), newIssueSyncUnlinkCmd("twenty"))
 	return cmd
 }
 
@@ -132,5 +132,6 @@ Status flags take API option values, not display labels. Defaults:
 	cmd.Flags().StringVar(&openStatus, "open-status", "", "reopen API status value, classified open (initial default: TODO)")
 	cmd.Flags().StringSliceVar(&openStatuses, "open-statuses", nil, "comma-separated API statuses classified open (initial defaults: TODO,IN_PROGRESS)")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

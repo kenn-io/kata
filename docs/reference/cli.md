@@ -1887,7 +1887,7 @@ from `enable` or `status` output rather than writing it yourself.
 2. Add another with `--add-source`: `kata sync github enable --repo example-org/web --add-source`.
    Without the flag, Kata refuses a second source, so a mistyped repository
    cannot start importing.
-3. Pick one source with `--source-key` on `status`, `disable`, `once`, `publish`, or a
+3. Pick one source with `--source-key` on `status`, `disable`, `once`, `publish`, `link`, `unlink`, or a
    settings change on `enable`:
    `kata sync github status --source-key github:R_web`.
 
@@ -1907,6 +1907,34 @@ would ignore them and act on its only source, so the CLI checks the daemon
 version first and stops with `daemon_api_too_old`. Commands without either flag
 skip that check. Older CLIs cannot select a source; when a project has two,
 their provider commands fail with the ambiguity error until you upgrade.
+
+### Link an existing task for status only
+
+If the issue exists on both sides, link it to keep its title, body, labels and
+comments in Kata. For example, to send a local close or reopen to GitHub
+without importing the repository's issues, run:
+
+```sh
+kata sync github enable --repo example-org/example-repo --import-mode linked --status-sync two-way
+kata sync github link abc4 42 --json
+kata sync github unlink abc4
+```
+
+GitHub takes the issue number. For Notion, Plane, Linear, Twenty, Todoist and
+TickTick use the same ID as [publish with `--adopt`](#publish-a-native-issue).
+Use `--source-key` to choose among several sources of one provider.
+
+Kata reads the selected task before linking. If the open or closed states
+differ, reconcile them first. Linking the same pair again leaves it in
+place. An active external root or a conflicting mapping prevents linking.
+The same issue can have a link under another source. Unlink removes only the
+selected status link and any queued delivery for it. Both tasks remain.
+
+With `--import-mode linked`, the binding polls status without importing content.
+One-way sync reads upstream status. Two-way sync also sends local changes.
+Omitting the mode preserves it on re-enable. Use `--import-mode all` to resume
+imports. A linked task still keeps its local content on subsequent imports.
+After unlink, a later import can create an issue for that remote task.
 
 ### Publish a native issue
 

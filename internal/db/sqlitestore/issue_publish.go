@@ -93,3 +93,8 @@ func (d *Store) ResolveIssuePublication(ctx context.Context, in db.IssuePublicat
 func (d *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicationGuard) error {
 	return d.publicationSQL().ReleaseIssuePublication(ctx, g)
 }
+
+// ChangeIssueStatusLink updates an existing issue's status-only mapping.
+func (s *Store) ChangeIssueStatusLink(ctx context.Context, in db.IssueStatusLink) (db.ImportMapping, []db.Event, error) {
+	return s.publicationSQL().ChangeIssueStatusLink(ctx, in)
+}

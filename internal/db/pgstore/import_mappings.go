@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-const importMappingSelect = `SELECT id, source, external_id, object_type, project_id,
+const importMappingSelect = `SELECT id, source, external_id, object_type, status_only, project_id,
        issue_id, comment_id, link_id, label, source_updated_at, imported_at
   FROM import_mappings`
 
@@ -72,7 +72,7 @@ ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
   label=excluded.label,
   source_updated_at=excluded.source_updated_at,
   imported_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-RETURNING id, source, external_id, object_type, project_id,
+RETURNING id, source, external_id, object_type, status_only, project_id,
           issue_id, comment_id, link_id, label, source_updated_at, imported_at`,
 		params.Source, params.ExternalID, params.ObjectType, params.ProjectID,
 		params.IssueID, params.CommentID, params.LinkID, params.Label, sourceUpdatedAt))
@@ -286,7 +286,7 @@ func scanImportMapping(row rowScanner) (db.ImportMapping, error) {
 	var label, sourceUpdatedAt sql.NullString
 	var importedAt string
 	err := row.Scan(
-		&mapping.ID, &mapping.Source, &mapping.ExternalID, &mapping.ObjectType, &mapping.ProjectID,
+		&mapping.ID, &mapping.Source, &mapping.ExternalID, &mapping.ObjectType, &mapping.StatusOnly, &mapping.ProjectID,
 		&issueID, &commentID, &linkID, &label, &sourceUpdatedAt, &importedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

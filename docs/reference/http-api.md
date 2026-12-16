@@ -474,6 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.143.0` | Adds status-only `link` and `unlink` operations. Enable accepts `import_mode=linked` to skip content imports or `all` to resume them. |
 | `0.142.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
@@ -1605,6 +1606,14 @@ edits and local labels are preserved, and matching upstream `github` labels are
 deduplicated. The daemon validates the repository with its configured GitHub
 credential chain, stores the repository identity, and returns the binding and
 status.
+
+Use `POST /api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/link`
+with `{"remote_id":"42","actor":"worker"}` to verify and link an existing task.
+Post `{"actor":"worker"}` to the same path ending in `/unlink` to remove the
+link. Both accept `source_key` and return a `mapping` object. A status mismatch
+or mapping conflict returns `409 issue_sync_link_conflict`. See
+[status-only links](cli.md#link-an-existing-task-for-status-only) for providers
+and content ownership.
 
 For Notion, use `/api/v1/projects/{project_id}/issue-sync/notion/enable`. All
 Notion reads use the daemon's token environment variable selected by

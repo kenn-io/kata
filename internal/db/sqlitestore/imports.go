@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	statusOnly          bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -114,7 +115,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		// lookup always hits, but nilaway can't infer that — skip
 		// rather than deref a nil *importIssueState if the invariant
 		// ever drifts.
-		if state == nil {
+		if state == nil || state.statusOnly {
 			continue
 		}
 		commentEvents, n, err := d.importComments(ctx, tx, p, state.issue, item, projectName)
@@ -156,7 +157,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 	var linkPlans []plannedLinks
 	for _, item := range p.Items {
 		state := states[item.ExternalID]
-		if state == nil {
+		if state == nil || state.statusOnly {
 			continue
 		}
 		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
@@ -367,6 +368,18 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
+	}
+	if mapping.StatusOnly {
+		state := &importIssueState{issue: existing, item: item, statusOnly: true}
+		if existing.Status == item.Status || (!hasStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt)) {
+			return state, nil, nil
+		}
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
+		if err != nil {
+			return nil, nil, err
+		}
+		state.issue, state.presentationUpdated, state.revisionBumped = updated, true, updated.Revision != existing.Revision
+		return state, &evt, nil
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))

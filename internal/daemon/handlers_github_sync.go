@@ -22,6 +22,7 @@ const defaultGitHubSyncIntervalSeconds = 300
 const issueSyncProviderGitHub = "github"
 
 func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
+	registerIssueStatusLinks(humaAPI, cfg)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "importGitHubProject",
 		Method:      "POST",
@@ -393,6 +394,15 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 	}
 	if err != nil {
 		return db.UpsertIssueSyncBindingParams{}, err
+	}
+	if in.ImportMode == "linked" || (in.ImportMode == "" && existing.LinkOnly()) {
+		if issuePublishAdapter(cfg, provider) == nil {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "this provider does not support status links", "", nil)
+		}
+		params.Config, err = db.WithLinkOnly(params.Config)
+		if err != nil {
+			return db.UpsertIssueSyncBindingParams{}, internalAPIError(err)
+		}
 	}
 	if in.SourceKey != "" && params.SourceKey != in.SourceKey {
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",

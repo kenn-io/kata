@@ -13,7 +13,7 @@ import (
 
 func newTodoistSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "todoist", Short: "mirror Todoist tasks into this project"}
-	cmd.AddCommand(newTodoistSyncEnableCmd(), newIssueSyncDisableCmd("todoist"), newIssueSyncStatusCmd("todoist"), newIssueSyncOnceCmd("todoist"), newIssuePublishCmd("todoist"))
+	cmd.AddCommand(newTodoistSyncEnableCmd(), newIssueSyncDisableCmd("todoist"), newIssueSyncStatusCmd("todoist"), newIssueSyncOnceCmd("todoist"), newIssuePublishCmd("todoist"), newIssueSyncLinkCmd("todoist"), newIssueSyncUnlinkCmd("todoist"))
 	return cmd
 }
 
@@ -118,5 +118,6 @@ non-recurring Todoist tasks.`,
 	cmd.Flags().StringVar(&since, "history-since", "", "completion history floor: UTC date or whole-second RFC3339 (initial default: 30 days ago; immutable)")
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

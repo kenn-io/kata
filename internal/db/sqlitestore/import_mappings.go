@@ -243,7 +243,7 @@ func (d *Store) ImportCommentMappingsByIssue(ctx context.Context, issueID int64)
 	return out, rows.Err()
 }
 
-const importMappingSelect = `SELECT id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at FROM import_mappings`
+const importMappingSelect = `SELECT id, source, external_id, object_type, status_only, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at FROM import_mappings`
 
 type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -259,7 +259,7 @@ func scanImportMapping(r rowScanner) (db.ImportMapping, error) {
 	var issueID, commentID, linkID sql.NullInt64
 	var label sql.NullString
 	var sourceUpdated sql.NullTime
-	err := r.Scan(&m.ID, &m.Source, &m.ExternalID, &m.ObjectType, &m.ProjectID,
+	err := r.Scan(&m.ID, &m.Source, &m.ExternalID, &m.ObjectType, &m.StatusOnly, &m.ProjectID,
 		&issueID, &commentID, &linkID, &label, &sourceUpdated, &m.ImportedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.ImportMapping{}, db.ErrNotFound

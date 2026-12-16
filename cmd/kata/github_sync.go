@@ -95,7 +95,7 @@ func newGitHubSyncCmd() *cobra.Command {
 		newGitHubSyncEnableCmd(),
 		newIssueSyncDisableCmd("github"),
 		newIssueSyncStatusCmd("github"),
-		newIssueSyncOnceCmd("github"), newIssuePublishCmd("github"),
+		newIssueSyncOnceCmd("github"), newIssuePublishCmd("github"), newIssueSyncLinkCmd("github"), newIssueSyncUnlinkCmd("github"),
 	)
 	return cmd
 }
@@ -190,6 +190,7 @@ or keeps the selected source when --source-key is supplied.
 	cmd.Flags().StringVar(&opts.since, "since", "", "only import issues updated after YYYY-MM-DD (UTC) or RFC3339 with whole seconds; omit to keep the cutoff, use --since= to clear it")
 	cmd.Flags().BoolVar(&opts.titlePrefix, "title-prefix", true, "prefix titles with [GitHub #N]; false keeps source titles and adds the github label (omitted preserves saved choice)")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }
 

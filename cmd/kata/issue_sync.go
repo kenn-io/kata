@@ -52,8 +52,9 @@ func issueSyncIntervalFlag(provider, value string) (string, error) {
 // issueSyncSource holds the flags that pick one source of a provider, or, on
 // enable, add another one.
 type issueSyncSource struct {
-	key       string
-	addSource bool
+	key        string
+	addSource  bool
+	importMode string
 }
 
 func (s *issueSyncSource) register(cmd *cobra.Command, enable bool) {
@@ -61,6 +62,10 @@ func (s *issueSyncSource) register(cmd *cobra.Command, enable bool) {
 	if enable {
 		cmd.Flags().BoolVar(&s.addSource, "add-source", false, "bind this source as another source of the provider instead of updating the existing one")
 	}
+}
+
+func (s *issueSyncSource) registerImportMode(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&s.importMode, "import-mode", "", "all to import content or linked to poll statuses without content imports")
 }
 
 // check validates the flags. When one is set it requires a daemon that
@@ -72,6 +77,12 @@ func (s *issueSyncSource) check(cmd *cobra.Command, a daemonAPI) error {
 	}
 	if s.key != "" && s.addSource {
 		return &cliError{Message: "--add-source cannot be combined with --source-key", Kind: kindValidation, ExitCode: ExitValidation}
+	}
+	if cmd.Flags().Changed("import-mode") {
+		if s.importMode != "all" && s.importMode != "linked" {
+			return &cliError{Message: "--import-mode must be all or linked", Kind: kindValidation, ExitCode: ExitValidation}
+		}
+		return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionIssueStatusLinks, "--import-mode")
 	}
 	if s.key == "" && !s.addSource {
 		return nil
@@ -91,10 +102,13 @@ func (s *issueSyncSource) selector() *string {
 }
 
 func (s *issueSyncSource) enableQuery() *generated.EnableIssueSyncQuery {
-	if s.key == "" && !s.addSource {
+	if s.key == "" && !s.addSource && s.importMode == "" {
 		return nil
 	}
 	query := &generated.EnableIssueSyncQuery{SourceKey: s.selector()}
+	if s.importMode != "" {
+		query.ImportMode = new(generated.EnableIssueSyncQueryImportMode(s.importMode))
+	}
 	if s.addSource {
 		query.AddSource = new(true)
 	}

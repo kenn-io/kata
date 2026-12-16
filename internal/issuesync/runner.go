@@ -258,6 +258,11 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 	statusUpdated := 0
 	defer func() { result.StatusUpdated = statusUpdated }()
 	binding, separateStatus, statusErr := r.runStatuses(ctx, binding, syncStartedAt, eventFork, &statusUpdated)
+	if binding.LinkOnly() {
+		successCtx, cancel := r.cleanupContext(ctx)
+		defer cancel()
+		return r.finishRun(ctx, successCtx, binding, syncStartedAt, statusErr, db.ImportBatchResult{Source: binding.SourceKey})
+	}
 	prepared, err := r.config.Adapter.Prepare(ctx, binding, syncStartedAt)
 	if err != nil {
 		// A provider may have refreshed mutable metadata before a later read failed.
@@ -321,6 +326,10 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 			defer cancel()
 		}
 	}
+	return r.finishRun(ctx, successCtx, binding, syncStartedAt, statusErr, importResult)
+}
+
+func (r *Runner) finishRun(ctx, successCtx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time, statusErr error, importResult db.ImportBatchResult) (RunResult, error) {
 	if statusErr != nil && !blockedStatusError(statusErr) {
 		return r.recordError(ctx, binding, syncStartedAt, statusErr, importResult)
 	}

@@ -215,3 +215,24 @@ func TestIssuePublishCLIRecoveryValidation(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestIssueStatusLinkCLI(t *testing.T) {
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		require.Equal(t, "notion:second", r.URL.Query().Get("source_key"))
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.NotEmpty(t, body["actor"])
+		if calls == 1 {
+			require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/notion/issues/abc4/link"))
+			require.Equal(t, "page-42", body["remote_id"])
+		} else {
+			require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/notion/issues/abc4/unlink"))
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"mapping": map[string]any{"id": 1, "external_id": "page-42", "source": "notion:second", "status": "open"}}))
+	})
+	runCLI(t, env, dir, "sync", "notion", "link", "abc4", "page-42", "--source-key", "notion:second", "--json")
+	runCLI(t, env, dir, "sync", "notion", "unlink", "abc4", "--source-key", "notion:second", "--json")
+	require.Equal(t, 2, calls)
+}

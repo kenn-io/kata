@@ -4617,6 +4617,24 @@ components:
         - type
         - target_external_id
       type: object
+    ImportMappingStatusOut:
+      additionalProperties: true
+      properties:
+        external_id:
+          type: string
+        id:
+          format: int64
+          type: integer
+        source:
+          type: string
+        status:
+          type: string
+      required:
+        - id
+        - source
+        - external_id
+        - status
+      type: object
     ImportRequestBody:
       additionalProperties: false
       properties:
@@ -5420,6 +5438,25 @@ components:
           items:
             $ref: "#/components/schemas/LinkPeer"
           type: array
+      type: object
+    LinkIssueStatusRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        remote_id:
+          minLength: 1
+          type: string
+      required:
+        - remote_id
+      type: object
+    LinkIssueStatusResponseBody:
+      additionalProperties: true
+      properties:
+        mapping:
+          $ref: "#/components/schemas/ImportMappingStatusOut"
+      required:
+        - mapping
       type: object
     LinkOut:
       additionalProperties: true
@@ -9992,6 +10029,12 @@ components:
         expected_owner:
           type: string
       type: object
+    UnlinkIssueStatusRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+      type: object
     UpdateLabelsRequestBody:
       additionalProperties: false
       properties:
@@ -10087,7 +10130,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.142.0
+  version: 0.143.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -14287,6 +14330,16 @@ paths:
           schema:
             description: Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
             type: string
+        - description: Use linked to poll statuses without importing content. Omit to retain the saved setting.
+          explode: false
+          in: query
+          name: import_mode
+          schema:
+            description: Use linked to poll statuses without importing content. Omit to retain the saved setting.
+            enum:
+              - all
+              - linked
+            type: string
         - description: Bind the requested source as another source of this provider. Fails if that source is already bound; cannot be combined with source_key.
           explode: false
           in: query
@@ -14306,6 +14359,94 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IssueSyncBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/link:
+    post:
+      operationId: linkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: source_key
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkIssueStatusRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkIssueStatusResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/issues/{ref}/unlink:
+    post:
+      operationId: unlinkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: source_key
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnlinkIssueStatusRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkIssueStatusResponseBody"
           description: OK
         default:
           content:

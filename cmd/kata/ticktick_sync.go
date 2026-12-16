@@ -13,7 +13,7 @@ import (
 
 func newTickTickSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ticktick", Short: "mirror TickTick tasks into this project"}
-	cmd.AddCommand(newTickTickSyncEnableCmd(), newIssueSyncDisableCmd("ticktick"), newIssueSyncStatusCmd("ticktick"), newIssueSyncOnceCmd("ticktick"), newIssuePublishCmd("ticktick"))
+	cmd.AddCommand(newTickTickSyncEnableCmd(), newIssueSyncDisableCmd("ticktick"), newIssueSyncStatusCmd("ticktick"), newIssueSyncOnceCmd("ticktick"), newIssuePublishCmd("ticktick"), newIssueSyncLinkCmd("ticktick"), newIssueSyncUnlinkCmd("ticktick"))
 	return cmd
 }
 
@@ -108,5 +108,6 @@ so reopen the task in TickTick.`,
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [TickTick]; false keeps source titles and adds the ticktick label (omitted preserves saved choice)")
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

@@ -12,7 +12,7 @@ import (
 
 func newNotionSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "notion", Short: "mirror Notion tasks into this project"}
-	cmd.AddCommand(newNotionSyncEnableCmd(), newIssueSyncDisableCmd("notion"), newIssueSyncStatusCmd("notion"), newIssueSyncOnceCmd("notion"), newIssuePublishCmd("notion"))
+	cmd.AddCommand(newNotionSyncEnableCmd(), newIssueSyncDisableCmd("notion"), newIssueSyncStatusCmd("notion"), newIssueSyncOnceCmd("notion"), newIssuePublishCmd("notion"), newIssueSyncLinkCmd("notion"), newIssueSyncUnlinkCmd("notion"))
 	return cmd
 }
 
@@ -161,5 +161,6 @@ saved done statuses.`,
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [Notion]; false keeps source titles and adds the notion label (omitted preserves saved choice)")
 	cmd.Flags().StringVar(&since, "since", "", "updated-after UTC date or whole-second RFC3339; empty clears, omitted preserves saved cutoff")
 	syncSource.register(cmd, true)
+	syncSource.registerImportMode(cmd)
 	return cmd
 }

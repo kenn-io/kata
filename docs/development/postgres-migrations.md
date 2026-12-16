@@ -692,3 +692,12 @@ the binding table while replacing the constraint. Existing grants suffice.
 SQLite rebuilds the binding table in one transaction on first start from
 schema 62. Older binaries cannot open schema 63. To roll back, restore the
 backup and use its matching binary.
+
+## Schema 64: status-only issue mappings
+
+Migration 63 to 64 adds `import_mappings.status_only` with a default of false.
+Existing mappings keep their content and status behavior. Stop daemons and
+imports, back up the database and run `kata storage postgres migrate` as the
+schema owner. The column addition takes an exclusive table lock. Existing
+table grants apply. Restart with the matching binary. To roll back, restore
+the pre-upgrade backup with the older binary.
