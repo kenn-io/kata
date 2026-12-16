@@ -115,6 +115,12 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	retry := claim()
 	require.False(t, retry.Changed)
 	require.Equal(t, first.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)
+	renewed, err := env.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "alice", TTL: time.Hour})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+	retry = claim()
+	require.False(t, retry.Changed)
+	require.Equal(t, renewed.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)
 	for field, value := range map[string]any{"actor": "bob", "ttl_seconds": 301, "labels": []string{}, "exclude_labels": []string{"paused"}} {
 		old := body[field]
 		body[field] = value
@@ -125,7 +131,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 }
 
 func TestClaimNextReadyLostClaim(t *testing.T) {
-	for _, state := range []string{"reassigned", "released", "expired", "closed", "moved"} {
+	for _, state := range []string{"reassigned", "released", "expired", "closed", "moved", "released and reclaimed", "expired and reclaimed", "reassigned and returned"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
@@ -133,16 +139,34 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 			issue := mkIssue(t, env, pid, "first")
 			path := projectPath(pid) + "/ready/actions/claim"
 			headers := map[string]string{"Idempotency-Key": "run"}
-			body := map[string]string{"actor": "alice"}
+			body := map[string]any{"actor": "alice", "ttl_seconds": 300}
 			resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			current, err := env.DB.IssueByID(ctx, issue.ID)
 			require.NoError(t, err)
 			switch state {
-			case "reassigned":
+			case "reassigned", "reassigned and returned":
 				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, new("bob"), "alice")
-			case "released":
+				if state == "reassigned and returned" {
+					require.NoError(t, err)
+					_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, new("alice"), "bob")
+				}
+			case "released", "released and reclaimed":
 				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, nil, "alice")
+				if state == "released and reclaimed" {
+					require.NoError(t, err)
+					resp, raw = envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"Idempotency-Key": "another-run"})
+					require.Equal(t, 200, resp.StatusCode, string(raw))
+					require.Contains(t, string(raw), issue.UID)
+				}
+			case "expired and reclaimed":
+				var result db.ClaimResult
+				result, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
+					IssueID: issue.ID, Actor: "alice", TTL: time.Hour, Now: *current.AssignmentExpiresOn,
+				})
+				require.NoError(t, err)
+				require.Len(t, result.Events, 2)
+				require.Equal(t, "issue.assignment_expired", result.Events[0].Type)
 			case "expired":
 				_, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
 					IssueID: issue.ID, Actor: "alice", TTL: time.Minute, Now: time.Now().Add(-time.Hour),

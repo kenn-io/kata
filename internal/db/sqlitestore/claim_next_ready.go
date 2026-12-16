@@ -9,6 +9,19 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// AssignmentChangedAfter checks for a later owner write, including edits that clear the owner.
+func (d *Store) AssignmentChangedAfter(ctx context.Context, issueUID, owner string, eventID int64) (bool, error) {
+	var changed bool
+	err := d.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM events WHERE issue_uid = $1 AND id > $2
+		  AND (type IN ('issue.assigned', 'issue.unassigned', 'issue.assignment_expired')
+		    OR (type = 'issue.updated' AND json_type(payload, '$.owner') IS NOT NULL)
+		    OR (type IN ('issue.snapshot', '`+db.RepeatedImportEventType+`')
+		        AND json_extract(payload, '$.owner') IS DISTINCT FROM $3))
+	)`, issueUID, eventID, owner).Scan(&changed)
+	return changed, err
+}
+
 // ClaimNextReady selects and assigns one issue under the same write lock.
 func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
 	if p.TTL < 0 {
