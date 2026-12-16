@@ -141,16 +141,26 @@ to a fixed cap, so long issues get full semantic coverage rather than losing
 everything past the old ~8k-character cutoff. Comments always remain
 searchable by word. With `comments = true`, each live comment body is also a
 separate document with the same chunking and its own mirror, stamps, chunks
-and generations. The mirror uses a 63-bit hash of parent UID and body as its
-revision. A project move changes the project association without re-encoding.
-Before dispatch the worker checks live content and project authority again.
+and generations. The mirror increments a comment's revision when its stored
+body or parent changes. A project move alone keeps the vector usable.
 Spoke bindings, including relays, are excluded from the comment feed.
+Before dispatch the worker checks live content and project authority again.
+Kit passes the encoder only chunk text. If identical text in a prepared page
+could belong to a revoked project, the worker defers those documents until
+the next refresh removes the revoked rows.
 
-Each cycle fills issues first, then starts at most 500 comments and wakes the
-worker for another cycle when it reaches that bound. Health and portable
-artifacts still cover issues only. Disabling comments clears their mirror and
-vectors on refresh, even if the issue provider call fails. Keeping the current
-empty generation lets SQLite reuse its key when consent returns.
+The setting stays out of the generation fingerprint because comment vectors
+have separate storage. Toggling it preserves issue vectors and portable
+issue artifacts. Disabling comments removes their mirror text and vectors
+on refresh, even if the issue fill fails. SQLite cannot reopen a retired
+key, so the worker retains the empty generation for reuse.
+
+Each cycle fills issues first. Only once the configured issue key is active
+can the worker activate its comment generation and reclaim older ones. This
+preserves the previous comment key if a model switch stops before issue
+cutover. The worker then streams pending comments in bounded pages and
+encoder batches until the pass finishes or is interrupted. Each saved batch
+is searchable. New issue edits wait for the next cycle.
 
 The generation fingerprint is `kitvec.Generation{Model, Dimensions,
 Params}.Fingerprint()` over `{model, dims, recipe_version,
@@ -260,27 +270,23 @@ Failure classes:
   extending the delay. An explicit credential reload retries immediately.
 - 429: honor `Retry-After` when present, otherwise normal backoff.
 - 5xx / timeouts / connection errors: exponential backoff, 1s doubling to a
-  5m cap. The backlog gauge is published before each fill starts, decreases
-  after every successfully persisted document, and is refreshed when a fill
-  fails partway and after success. `/health` therefore exposes live progress
-  during a long backfill without reporting stale zero across an outage.
+  5m cap. The backlog gauge is published before each issue fill, decreases
+  after each persisted issue, and refreshes on issue fill failure or success.
 
-Reconciler health includes current-generation embedded, skipped, and pending
-coverage plus progress timing and ETA alongside provider status. It joins the
-`/health` payload (following the `api_schema_version` reporting precedent) and
-is the operator's view of index freshness.
+The `/health` response counts issues only for coverage, progress timing and
+ETA. A successful cycle updates `last_success_at` after the optional comment
+pass.
 
 ### Freshness contract
 
 - **Lexical: same-commit.** FTS triggers fire in the writing transaction;
   create-then-search (including the agent duplicate-check pattern) behaves
   exactly as today.
-- **Semantic: eventual, seconds.** Nudge debounce plus one batch call,
-  typically under ~5s against a local endpoint, somewhat more against a
-  cloud API, unbounded only while the embedder is down (visible in
-  `/health`). Until a row is (re-)embedded it contributes nothing to the
-  vector leg and is carried by the FTS leg; an edited issue serves its old
-  vector for the lag window while FTS already ranks the new text.
+- **Semantic: eventual.** The usual delay is the nudge debounce plus one
+  batch call. A large backfill or provider outage can delay the next cycle.
+  A new document contributes to lexical search immediately and to semantic
+  search after its first embedding. An edit can still match the old vector
+  until the mirror refreshes.
 
 An issue is therefore never unsearchable because of embedding lag; only its
 semantic recall lags.
@@ -354,7 +360,8 @@ upgrade that reset it), the reconciler cuts the new generation over
 immediately, before the fill, so search serves partial results during the
 initial backfill and the health backlog explains the coverage. `Index.Query`
 reads only the active generation, never a building one, so a model swap
-never exposes a partially-filled index to queries.
+keeps the new issue index hidden until cutover. Comment hits can appear
+incrementally after that cutover.
 
 ### JSONL export/import
 
@@ -431,7 +438,12 @@ The vector leg reuses one query embedding for the issue and optional comment
 windows. Both windows use the same depth, project scope and revision checks.
 Kata maps comment hits to issue UIDs and keeps the highest similarity for
 each issue across both windows. A dense thread can consume a full window, so the
-deep retry and filter ceiling consider probes from both sources.
+deep retry considers probes from both sources. After 1,000 chunks a
+relevant comment probe can still hide another parent, even without filters.
+Kata flags a short or potentially misordered result as degraded. Semantic
+search checks the page and its lookahead, while hybrid fusion can use the
+entire vector leg. If the requested page itself is short, explicit modes
+return 503.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg

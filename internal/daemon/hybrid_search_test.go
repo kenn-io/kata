@@ -1609,3 +1609,67 @@ func TestUISnapshotSearchByCommentMeaning(t *testing.T) {
 	require.Equal(t, http.StatusOK, snapshot.status)
 	require.Contains(t, snapshot.titles, issue.Title)
 }
+
+func TestDenseCommentThreadSignalsHiddenParent(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "tester"})
+		require.NoError(t, err)
+		return issue
+	}
+	dense, hidden := create("discussion"), create("decision")
+	create("weaker")
+	// Fill the deep window exactly with multi-chunk comments from one
+	// parent. The next best comment then lands in the probe slot.
+	const chunksPerComment = 10
+	const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
+	body := strings.Repeat("x", chunksPerComment*stride+embedding.RecipeSplitOverlap)
+	for range knnDeepLimit / chunksPerComment {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: dense.ID, Author: "tester", Body: body})
+		require.NoError(t, err)
+	}
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: hidden.ID, Author: "tester", Body: "second"})
+	require.NoError(t, err)
+	emb := mappedVectorEmbedClient(t, "example", 4, func(text string) []float32 {
+		switch text {
+		case "query", body[:embedding.RecipeSplitMaxRunes]:
+			return []float32{1, 0, 0, 0}
+		case "second":
+			return []float32{.8, .6, 0, 0}
+		case embedding.EmbedText("weaker", ""):
+			return []float32{.6, .8, 0, 0}
+		}
+		return []float32{0, 1, 0, 0}
+	})
+	idx.SetCommentEmbeddings(true)
+	fillGeneration(ctx, t, store, idx, emb)
+	p := hybridParams{ProjectID: project.ID, Query: "query", Requested: "semantic", Limit: 1}
+	res, err := hybridSearch(ctx, store, idx, emb, p)
+	require.NoError(t, err)
+	require.False(t, res.Degraded)
+	require.Len(t, res.Hits, 1)
+	require.Equal(t, dense.UID, res.Hits[0].Issue.UID)
+	for _, mode := range []string{"semantic", "hybrid", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			p.Requested, p.Limit = mode, 2
+			res, err := hybridSearch(ctx, store, idx, emb, p)
+			require.NoError(t, err)
+			require.Len(t, res.Hits, 2)
+			require.True(t, res.Degraded, "a weaker issue fills the page ahead of a hidden parent")
+			require.Equal(t, filterCeilingReason, res.DegradedReason)
+			p.Limit = 3
+			res, err = hybridSearch(ctx, store, idx, emb, p)
+			if mode == "auto" {
+				require.NoError(t, err)
+				require.True(t, res.Degraded)
+			} else {
+				var failure *modeError
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, http.StatusServiceUnavailable, failure.Status())
+			}
+		})
+	}
+}

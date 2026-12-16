@@ -186,9 +186,8 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 		res.Degraded = true
 		res.DegradedReason = scopedSemanticUnavailableReason
 	}
-	// A candidate ceiling marks results as degraded once it falls short of the
-	// retrieval probe. Explicit modes return a page only when the requested
-	// result count was satisfied above.
+	// Even a full page may have an uncertain order when a dense thread
+	// crowds a better comment match out of the candidate window.
 	if vecBounded {
 		res.Degraded = true
 		res.DegradedReason = filterCeilingReason
@@ -352,7 +351,7 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	retry := len(out) < fetch && (full(issues) || full(comments))
 	if len(out) == fetch && fetch > 0 && len(comments.Hits) > 0 {
 		tail := out[fetch-1].Score
-		retry = issues.HasProbe && float64(issues.ProbeScore) > tail || comments.HasProbe && float64(comments.ProbeScore) > tail
+		retry = issues.HasProbe && float64(issues.ProbeScore) > tail || comments.HasProbe && float64(comments.ProbeScore) >= tail
 	}
 	if !retry {
 		return out, false, nil
@@ -362,8 +361,19 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 		return nil, false, err
 	}
 	relevant := func(w vector.QueryWindow) bool { return w.HasProbe && w.ProbeScore >= cosineFloor }
-	bounded := (p.Status != "" || !labels.empty()) && (relevant(issues) || relevant(comments))
-	return out, bounded && len(out) < p.retrievalLimit(), nil
+	limit := p.retrievalLimit()
+	bounded := (p.Status != "" || !labels.empty()) && relevant(issues) && len(out) < limit
+	if relevant(comments) {
+		// Hybrid fusion can promote a lexical match anywhere in the vector
+		// leg. Semantic search only needs the requested page and lookahead.
+		if p.Requested != "semantic" {
+			limit = fetch
+		}
+		if len(out) < limit || (limit > 0 && float64(comments.ProbeScore) >= out[limit-1].Score) {
+			bounded = true
+		}
+	}
+	return out, bounded, nil
 }
 
 // hydrateVectorHits rolls chunk hits up to issues and hydrates them against

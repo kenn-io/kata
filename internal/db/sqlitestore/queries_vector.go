@@ -41,24 +41,13 @@ func (d *Store) ListIssueContent(ctx context.Context, afterID int64, limit int) 
 	return out, rows.Err()
 }
 
-// Both the mirror sweep and the dispatch check exclude every spoke,
-// including a relay that may generate issue artifacts locally.
-const liveCommentContent = `SELECT c.id, c.uid, i.uid, p.uid, c.body
- FROM comments c
- JOIN issues i ON i.id = c.issue_id
- JOIN projects p ON p.id = i.project_id
- WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL
- AND NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id = p.id AND b.role = 'spoke')
- AND `
-
-func (s *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
-	if limit <= 0 {
-		limit = 500
-	}
-	return s.readCommentContent(ctx, liveCommentContent+`c.id > ? ORDER BY c.id LIMIT ?`, afterID, limit)
+// ListCommentContent returns live, non-spoke comments for the embedding mirror.
+func (d *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+	return db.ListCommentContent(ctx, d, afterID, limit)
 }
 
-func (s *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
+// CommentContentByUIDs rechecks live comments in authorized projects before dispatch.
+func (d *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
@@ -68,22 +57,5 @@ func (s *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.C
 	}
 	args := []any{string(encoded)}
 	scope := authorizedProjectPredicate(ctx, "p.uid", &args)
-	return s.readCommentContent(ctx, liveCommentContent+`c.uid IN (SELECT value FROM json_each(?)) AND `+scope, args...)
-}
-
-func (s *Store) readCommentContent(ctx context.Context, query string, args ...any) ([]db.CommentContent, error) {
-	rows, err := s.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("read comment content: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []db.CommentContent
-	for rows.Next() {
-		var c db.CommentContent
-		if err := rows.Scan(&c.ID, &c.UID, &c.IssueUID, &c.ProjectUID, &c.Body); err != nil {
-			return nil, fmt.Errorf("scan comment content: %w", err)
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return db.ReadCommentContent(ctx, d, `c.uid IN (SELECT value FROM json_each(?)) AND `+scope, args...)
 }

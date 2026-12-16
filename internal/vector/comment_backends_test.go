@@ -9,6 +9,17 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 )
 
+func recordingCommentEncoder(sent *[]string) kitvec.EncodeFunc {
+	return func(_ context.Context, texts []string) ([][]float32, error) {
+		*sent = append(*sent, texts...)
+		vectors := make([][]float32, len(texts))
+		for i := range vectors {
+			vectors[i] = []float32{1, 0}
+		}
+		return vectors, nil
+	}
+}
+
 func TestCommentVectorLifecycle(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -25,23 +36,15 @@ func TestCommentVectorLifecycle(t *testing.T) {
 			gen := kitvec.Generation{Model: "example", Dimensions: 2}
 			key := gen.Fingerprint()
 			var sent []string
-			encode := func(_ context.Context, texts []string) ([][]float32, error) {
-				sent = append(sent, texts...)
-				v := make([][]float32, len(texts))
-				for i := range texts {
-					v[i] = []float32{1, 0}
-				}
-				return v, nil
-			}
+			encode := recordingCommentEncoder(&sent)
 			refresh := func(n int) {
-				changed, err := idx.RefreshCommentMirror(ctx, store, nil, key)
+				changed, err := idx.RefreshCommentMirror(ctx, store, nil)
 				require.NoError(t, err)
 				require.Equal(t, n, changed)
 			}
 			fill := func(admit func(context.Context, string) (bool, error)) {
-				more, err := idx.FillComments(ctx, key, gen, store, encode, 64, nil, admit)
+				err := idx.FillComments(ctx, key, gen, store, encode, 64, nil, admit)
 				require.NoError(t, err)
-				require.False(t, more)
 			}
 			counts := func(docs, chunks int) {
 				d, v, err := idx.CommentCountsForTest(ctx)
@@ -78,8 +81,13 @@ func TestCommentVectorLifecycle(t *testing.T) {
 			require.Equal(t, []string{"changed before dispatch"}, sent)
 			query(project.UID, true)
 			query(target.UID, false)
-			edit("final")
+			edit("intermediate")
 			refresh(1)
+			// Restoring the body is another edit. The old stamp must
+			// not silently cover the new revision before a fresh fill.
+			edit("changed before dispatch")
+			refresh(1)
+			refresh(0)
 			query(project.UID, false)
 			fill(admit)
 			query(project.UID, true)
@@ -94,7 +102,7 @@ func TestCommentVectorLifecycle(t *testing.T) {
 			require.Len(t, sent, 2)
 			idx.SetCommentEmbeddings(false)
 			query(target.UID, false)
-			_, err = idx.RefreshCommentMirror(ctx, nil, nil, key)
+			_, err = idx.RefreshCommentMirror(ctx, nil, nil)
 			require.NoError(t, err)
 			counts(0, 0)
 			fill(nil)
@@ -162,7 +170,7 @@ func TestCommentProjectionAndGenerationChange(t *testing.T) {
 			gen := kitvec.Generation{Model: "first", Dimensions: 2}
 			encode := func(_ context.Context, _ []string) ([][]float32, error) { return [][]float32{{1, 0}}, nil }
 			embed := func() {
-				_, err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, encode, 16, nil, nil)
+				err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, encode, 16, nil, nil)
 				require.NoError(t, err)
 				w, err := idx.QueryCommentsWithProbe(ctx, gen.Fingerprint(), kitvec.Vector{1, 0}, 10)
 				require.NoError(t, err)
@@ -171,7 +179,7 @@ func TestCommentProjectionAndGenerationChange(t *testing.T) {
 			}
 			for _, parent := range []string{issue.UID, other.UID} {
 				source.parent = parent
-				n, err := idx.RefreshCommentMirror(ctx, source, nil, gen.Fingerprint())
+				n, err := idx.RefreshCommentMirror(ctx, source, nil)
 				require.NoError(t, err)
 				require.Equal(t, 1, n)
 				w, err := idx.QueryCommentsWithProbe(ctx, gen.Fingerprint(), kitvec.Vector{1, 0}, 10)
@@ -189,7 +197,7 @@ func TestCommentProjectionAndGenerationChange(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, docs)
 			require.Equal(t, 1, chunks)
-			_, err = idx.RefreshCommentMirror(ctx, source, func(context.Context, string) (bool, error) { return false, nil }, gen.Fingerprint())
+			_, err = idx.RefreshCommentMirror(ctx, source, func(context.Context, string) (bool, error) { return false, nil })
 			require.NoError(t, err)
 			docs, chunks, err = idx.CommentCountsForTest(ctx)
 			require.NoError(t, err)
@@ -219,7 +227,7 @@ func TestCommentDispatchRevalidatesBatch(t *testing.T) {
 			revoked, _, _ := create("revoked")
 			edited, issue, comment := create("edited")
 			create("allowed")
-			_, err := idx.RefreshCommentMirror(ctx, store, nil, key)
+			_, err := idx.RefreshCommentMirror(ctx, store, nil)
 			require.NoError(t, err)
 			changed := false
 			admit := func(ctx context.Context, uid string) (bool, error) {
@@ -231,22 +239,61 @@ func TestCommentDispatchRevalidatesBatch(t *testing.T) {
 				return uid != revoked.UID, nil
 			}
 			var sent []string
-			encode := func(_ context.Context, texts []string) ([][]float32, error) {
-				sent = append(sent, texts...)
-				vectors := make([][]float32, len(texts))
-				for i := range vectors {
-					vectors[i] = []float32{1, 0}
-				}
-				return vectors, nil
-			}
-			_, err = idx.FillComments(ctx, key, gen, store, encode, 64, []kitvec.BatchOption{kitvec.WithBatchSize(8)}, admit)
+			encode := recordingCommentEncoder(&sent)
+			err = idx.FillComments(ctx, key, gen, store, encode, 64, []kitvec.BatchOption{kitvec.WithBatchSize(8)}, admit)
 			require.NoError(t, err)
 			require.Equal(t, []string{"allowed comment"}, sent)
-			_, err = idx.RefreshCommentMirror(ctx, store, nil, key)
+			_, err = idx.RefreshCommentMirror(ctx, store, nil)
 			require.NoError(t, err)
-			_, err = idx.FillComments(ctx, key, gen, store, encode, 64, nil, nil)
+			err = idx.FillComments(ctx, key, gen, store, encode, 64, nil, nil)
 			require.NoError(t, err)
 			require.ElementsMatch(t, []string{"allowed comment", "revoked comment", "replacement"}, sent)
+		})
+	}
+}
+
+func TestCommentDispatchDefersAmbiguousTextUntilRefresh(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			store, idx := openVectorBackend(t, backend)
+			idx.SetCommentEmbeddings(true)
+			gen := kitvec.Generation{Model: "example", Dimensions: 2}
+			key := gen.Fingerprint()
+			var revoked string
+			for _, name := range []string{"allowed", "revoked"} {
+				project, err := store.CreateProject(ctx, name)
+				require.NoError(t, err)
+				issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "topic", Author: "tester"})
+				require.NoError(t, err)
+				_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "same decision"})
+				require.NoError(t, err)
+				if name == "revoked" {
+					revoked = project.UID
+				}
+			}
+			_, err := idx.RefreshCommentMirror(ctx, store, nil)
+			require.NoError(t, err)
+			admit := func(_ context.Context, uid string) (bool, error) { return uid != revoked, nil }
+			var sent []string
+			fill := func() {
+				err := idx.FillComments(ctx, key, gen, store, recordingCommentEncoder(&sent), 64, []kitvec.BatchOption{kitvec.WithBatchSize(1)}, admit)
+				require.NoError(t, err)
+			}
+			fill()
+			require.Empty(t, sent)
+			docs, chunks, err := idx.CommentCountsForTest(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 2, docs)
+			require.Zero(t, chunks)
+			_, err = idx.RefreshCommentMirror(ctx, store, admit)
+			require.NoError(t, err)
+			fill()
+			require.Equal(t, []string{"same decision"}, sent)
+			docs, chunks, err = idx.CommentCountsForTest(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 1, docs)
+			require.Equal(t, 1, chunks)
 		})
 	}
 }

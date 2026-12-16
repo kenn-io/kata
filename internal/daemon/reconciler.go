@@ -359,7 +359,7 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 		}
 	}
 	// Purge withdrawn consent before any failing issue fill can delay it.
-	if _, err := r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed, key); err != nil {
+	if _, err := r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed); err != nil {
 		r.markError(err)
 		return err
 	}
@@ -367,14 +367,17 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 		r.markError(err)
 		return err
 	}
-	if _, active, err := r.idx.ActiveGeneration(ctx); err != nil {
+	activeKey, active, err := r.idx.ActiveGeneration(ctx)
+	if err != nil {
 		r.markError(err)
 		return err
-	} else if !active {
+	}
+	if !active {
 		if err := r.idx.CutOver(ctx, key); err != nil {
 			r.markError(err)
 			return err
 		}
+		activeKey = key
 	}
 	if portableRecipe != nil {
 		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, *portableRecipe, r.cfg.EmbeddingProjectAllowed); err != nil {
@@ -428,15 +431,16 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 			r.markError(err)
 			return err
 		}
+		activeKey = key
 	}
 	r.setCoverage(key, embedded, skipped, backlog)
-	more, err := r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed)
-	if err != nil {
-		r.markError(err)
-		return err
-	}
-	if more {
-		r.Wake()
+	// SQLite cannot reopen a retired generation. Keep the previous comment
+	// key usable if a replacement issue fill stops short of cutover.
+	if activeKey == key {
+		if err := r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed); err != nil {
+			r.markError(err)
+			return err
+		}
 	}
 	r.markSuccess()
 	return nil

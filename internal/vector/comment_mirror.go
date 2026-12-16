@@ -4,25 +4,55 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"hash/fnv"
-	"math"
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-// Kit compares revisions for equality. Comments have no revision counter,
-// and a project move alone should keep the vector usable.
-func commentMirrorKey(c db.CommentContent) (int64, string, mirrorKey) {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(c.IssueUID))
-	_, _ = h.Write([]byte(c.Body))
-	return c.ID, c.UID, mirrorKey{revision: int64(h.Sum64() & math.MaxInt64), projectUID: c.ProjectUID}
+type mirroredComment struct {
+	db.CommentContent
+	revision int64
+}
+
+// Comments have no canonical revision. Compare only the current page with
+// stored text, keeping just the key and revision across pages. A project
+// move alone leaves the vector valid.
+func (ix *Index) commentRevisions(ctx context.Context, q mirrorQuerier, page []db.CommentContent, known map[string]mirrorKey) ([]mirroredComment, error) {
+	out := make([]mirroredComment, len(page))
+	existing := make(map[string]int, len(page))
+	var ids []string
+	for i, c := range page {
+		key, found := known[c.UID]
+		out[i] = mirroredComment{CommentContent: c, revision: key.revision + 1}
+		if found {
+			existing[c.UID] = i
+			ids = append(ids, c.UID)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := ix.commentRows(ctx, q, "comment_uid,issue_uid,content", ids)
+	if err != nil {
+		return nil, fmt.Errorf("vector: read mirrored comments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var uid, parent, body string
+		if err := rows.Scan(&uid, &parent, &body); err != nil {
+			return nil, fmt.Errorf("vector: scan mirrored comment: %w", err)
+		}
+		c := &out[existing[uid]]
+		if c.IssueUID == parent && c.Body == body {
+			c.revision = known[uid].revision
+		}
+	}
+	return out, rows.Err()
 }
 
 // RefreshCommentMirror removes hidden comments only after a complete scan.
 // With consent off the entire mirror is stale, without reading canonical text.
-func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, allowed func(context.Context, string) (bool, error), currentKey string) (int, error) {
+func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, allowed func(context.Context, string) (bool, error)) (int, error) {
 	var executor mirrorQuerier = ix.db
 	table := "comment_mirror"
 	if ix.pg != nil {
@@ -41,7 +71,17 @@ func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, al
 	var changed int
 	var stale []string
 	if enabled {
-		changed, stale, err = syncMirror(ctx, source.ListCommentContent, commentMirrorKey, known, allowed, func(page []db.CommentContent) (int, error) {
+		list := func(ctx context.Context, afterID int64, limit int) ([]mirroredComment, error) {
+			page, err := source.ListCommentContent(ctx, afterID, limit)
+			if err != nil {
+				return nil, err
+			}
+			return ix.commentRevisions(ctx, executor, page, known)
+		}
+		identify := func(c mirroredComment) (int64, string, mirrorKey) {
+			return c.ID, c.UID, mirrorKey{revision: c.revision, projectUID: c.ProjectUID}
+		}
+		changed, stale, err = syncMirror(ctx, list, identify, known, allowed, func(page []mirroredComment) (int, error) {
 			return ix.writeComments(ctx, page, nil)
 		})
 		if err != nil {
@@ -59,14 +99,10 @@ func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, al
 		}
 		changed += n
 	}
-	if !enabled {
-		// SQLite cannot reopen a retired key. Keep the current empty generation.
-		err = ix.reclaimOthers(ctx, ix.comments, currentKey, true)
-	}
-	return changed, err
+	return changed, nil
 }
 
-func (ix *Index) writeComments(ctx context.Context, updates []db.CommentContent, stale []string) (int, error) {
+func (ix *Index) writeComments(ctx context.Context, updates []mirroredComment, stale []string) (int, error) {
 	var tx *sql.Tx
 	var err error
 	insert := `INSERT INTO comment_mirror(comment_uid,issue_uid,project_uid,content,content_revision) VALUES (?,?,?,?,?)`
@@ -83,10 +119,9 @@ func (ix *Index) writeComments(ctx context.Context, updates []db.CommentContent,
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, c := range updates {
-		_, _, key := commentMirrorKey(c)
 		_, err = tx.ExecContext(ctx, insert+`
  ON CONFLICT(comment_uid) DO UPDATE SET issue_uid=excluded.issue_uid,project_uid=excluded.project_uid,
- content=excluded.content,content_revision=excluded.content_revision`, c.UID, c.IssueUID, c.ProjectUID, c.Body, key.revision)
+ content=excluded.content,content_revision=excluded.content_revision`, c.UID, c.IssueUID, c.ProjectUID, c.Body, c.revision)
 		if err != nil {
 			return 0, fmt.Errorf("vector: upsert comment %s: %w", c.UID, err)
 		}

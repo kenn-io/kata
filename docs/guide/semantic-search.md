@@ -238,13 +238,13 @@ and searching for it right away works as before, which keeps the agent
 search-before-create flow reliable.
 
 The vector index is **eventually consistent**. A background reconciler embeds
-new and edited issues a few seconds after they change, faster against a fast local
-endpoint and slower against a busy cloud API. A brand-new issue is missing from
+new and edited issues, usually within a few seconds. A busy endpoint or a
+large backfill can delay the next refresh. A brand-new issue is missing from
 the vector leg until its first embedding lands, though lexical search still
 finds it. An edited issue keeps serving its previous vector until the
 reconciler re-embeds it, so the vector leg can rank it on the old text while
 the lexical leg already matches the new text in the same results. In both
-cases, staleness is brief and bounded by reconciler lag.
+cases, freshness depends on the reconciler catching up.
 
 You can monitor the reconciler in `kata health --json` under `embeddings`:
 
@@ -285,14 +285,16 @@ mode. Omitting the flag uses `[search].default_status` from the client's config
 and otherwise searches both statuses. Both retrieval legs filter before applying
 their result limits. Because the vector leg checks the current issue status,
 closing or reopening an issue takes effect without waiting for embeddings to
-refresh. Comments remain lexical-only matches.
+refresh. Comments match by word by default. You can also
+[include comments in searches by meaning](#find-decisions-in-comments).
 
 Status- and label-filtered vector retrieval is bounded. If filtering exhausts
 that candidate ceiling before filling the requested result limit, an auto
 search returns the reachable results with `degraded` set. Explicit `--hybrid`
 and `--semantic` searches return HTTP 503 instead, because they cannot
-guarantee a complete result page. When the candidates fill the requested limit,
-Kata emits no degraded signal.
+guarantee a complete result page. A full page can still carry a warning if
+Kata cannot confirm whether more results exist or a stronger match was lost
+beyond the candidate window.
 
 A persistent endpoint problem shows up in health output as a growing `backlog`
 and a stale `last_success_at`, while the reconciler backs off and retries. When
@@ -331,11 +333,22 @@ restart the daemon. **This sends existing and new comment bodies to the
 configured provider.** The default is false. The setting alone does not
 enable a provider.
 
-The daemon indexes comments in batches after indexing issues. You can search
-while it catches up. A matching comment returns its issue once, using the best
+The daemon indexes comments in batches after the configured issue index
+becomes active. You can search while it catches up. The progress bar and
+health counters, rate and ETA cover issues only. The reconciler updates
+`last_success_at` after the comment pass finishes. New issue edits may wait
+for a large comment backfill to finish.
+
+A matching comment returns its issue once, using the best
 similarity across the issue and all its comments. This applies to semantic and
 hybrid searches in the CLI and MCP and to the Web UI's search by meaning.
 Word search continues to include comments regardless of the setting.
+
+A long discussion can occupy all 1,000 comment chunks in the deepest search
+window. If the next chunk could supply a missing or higher-ranked issue,
+Kata marks even an unfiltered search as degraded. A full page carries that
+warning too. When the page falls short, auto mode returns the available hits
+with the warning and explicit `--semantic` or `--hybrid` returns HTTP 503.
 
 With the provider still configured, set `comments = false` and restart to stop
 using comment vectors immediately. The next index refresh removes the mirrored
