@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/uid"
 )
 
 func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
@@ -182,7 +183,9 @@ func TestClaimNextReadyFederation(t *testing.T) {
 	for _, caps := range []string{"claim", "pull", "invalid"} {
 		bad := "invalid"
 		if caps != "invalid" {
-			bad = createClaimEnrollment(t, hub, hp.ID, testenv.New(t).DB.InstanceUID(), caps).Token
+			instance, err := uid.New()
+			require.NoError(t, err)
+			bad = createClaimEnrollment(t, hub, hp.ID, instance, caps).Token
 		}
 		resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + bad, "Idempotency-Key": "same"})
 		assertAPIError(t, resp.StatusCode, raw, 403, "auth_invalid")
@@ -214,11 +217,22 @@ func TestClaimNextReadyFederation(t *testing.T) {
 		}
 		require.Equal(t, position, out.Assignment["event_uid"])
 	}
+	reassigned, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{IssueID: issue.ID, Actor: "another", Force: true, Now: time.Now()})
+	require.NoError(t, err)
+	require.NotNil(t, reassigned.Event)
+	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, headers)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var replay api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(raw, &replay))
+	require.NotNil(t, replay.Assignment)
+	require.Equal(t, reassigned.Event.UID, replay.Assignment.EventUID)
+	require.Equal(t, reassigned.Issue.Owner, replay.Assignment.Owner)
+	require.Nil(t, replay.Assignment.AssignmentExpiresOn)
 	path = projectPath(sp.ID) + "/ready/actions/claim"
 	resp, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
-	assertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
-	require.Contains(t, string(raw), "kata next")
-	require.Contains(t, string(raw), "kata claim")
+	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+	require.Contains(t, string(raw), "--idempotency-key")
+	require.Contains(t, string(raw), "--ttl")
 	binding, err := spoke.DB.FederationBindingByProject(t.Context(), sp.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = false
@@ -343,4 +357,34 @@ func TestClaimNextReadyPublishesBeforeHydration(t *testing.T) {
 	require.Len(t, events, 2)
 	require.Equal(t, "issue.assignment_expired", events[0].Type)
 	require.Equal(t, "issue.assigned", events[1].Type)
+}
+
+func TestClaimNextReadyRefusesSubtreeForward(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	root := mkIssue(t, env, project.ID, "visible")
+	newScopedTokens(t, env, project, root)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Actor: "worker-a", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/ready/actions/claim", map[string]any{"actor": "worker-a", "ttl_seconds": 300}, map[string]string{"Authorization": "Bearer worker-token", "Idempotency-Key": "key"})
+	// The scoped-token middleware rejects a domain that became a spoke before dispatch.
+	assertAPIError(t, resp.StatusCode, raw, 401, "unauthorized")
+}
+
+func TestClaimNextReadyEnrollmentRestrictsBlockerVisibility(t *testing.T) {
+	hub, _, hp, _, target, token := createClaimForwardingPair(t, "claim,pull,push")
+	other := mkProject(t, hub, "", "other-project")
+	blocker := mkIssue(t, hub, other, "private blocker")
+	_, err := hub.DB.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: target.ID, Type: "blocks", Author: "tester"})
+	require.NoError(t, err)
+	path := projectPath(hp.ID) + "/ready/actions/claim"
+	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
+	resp, raw := envDoRaw(t, hub, http.MethodPost, path, body, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false}`, string(raw))
+	resp, raw = envDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + token, "Idempotency-Key": "key"})
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), target.UID)
+	require.NotContains(t, string(raw), blocker.UID)
 }

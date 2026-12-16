@@ -33,16 +33,15 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			if err != nil {
 				return nil, err
 			}
-			if read.EnrollmentID != principal.Federation.EnrollmentID || read.SpokeInstanceUID != principal.HolderInstanceUID || read.Actor != principal.Holder {
+			if principal.Federation == nil || read.EnrollmentID != principal.Federation.EnrollmentID || read.SpokeInstanceUID != principal.HolderInstanceUID || read.Actor != principal.Holder {
 				return nil, federationCredentialDenied()
-			}
-			if err := requireHubClaimBinding(ctx, cfg.DB, in.ProjectID); err != nil {
-				return nil, err
 			}
 			if err := validateForwardedNext(in); err != nil {
 				return nil, err
 			}
-			if (ctx.Value(federationSigningAdmissionContextKey{}) != nil || in.Body.IdempotencyKeyDigest != "") && in.Body.IdempotencyKeyDigest != db.ClaimNextReadyKeyDigest(in.IdempotencyKey) {
+			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
+			digest := in.Body.IdempotencyKeyDigest
+			if (signed || digest != "") && digest != db.ClaimNextReadyKeyDigest(in.IdempotencyKey) {
 				return nil, api.NewError(400, "validation", "idempotency key does not match the signed body", "", nil)
 			}
 		}
@@ -66,12 +65,38 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if in.Body.TTLSeconds != nil {
 			params.TTL = time.Duration(*in.Body.TTLSeconds) * time.Second
 		}
+		budgetCtx, cancel := context.WithTimeout(ctx, forwardClaimBudget(ctx))
+		defer cancel()
+		finish, err := beginClaimFederationTransport(budgetCtx, cfg, project.ID)
+		if err != nil {
+			return nil, nextOffline("cannot coordinate claim with federation sync")
+		}
+		// Sync hooks acquire their own admission. The forwarder takes ownership
+		// of this one when the binding is an enabled spoke.
 		var namespace string
 		if principal.Enrollment {
+			defer finish()
+			if err := requireHubClaimBinding(ctx, cfg.DB, project.ID); err != nil {
+				return nil, err
+			}
 			// HTTP header values cannot contain NUL. Keep local key space
 			// distinct even for two enrollments with the same bound actor.
 			namespace = "claimNextReadyIssue\x00" + project.UID + "\x00" + principal.HolderInstanceUID + "\x00"
+		} else {
+			binding, err := cfg.DB.FederationBindingByProject(budgetCtx, project.ID)
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				finish()
+				return nil, internalAPIError(err)
+			}
+			if binding.Enabled && binding.Role == db.FederationRoleSpoke {
+				return forwardNextClaim(budgetCtx, cfg, project, binding, in, finish)
+			}
+			defer finish()
+			if binding.Enabled && binding.Role != db.FederationRoleHub {
+				return nil, claimNextUnsupported()
+			}
 		}
+
 		result, err := claimNextReady(ctx, cfg, in.ProjectID, params, in.IdempotencyKey, namespace)
 		if err != nil {
 			return nil, err
@@ -82,26 +107,30 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		if principal.Enrollment {
 			return enrollmentNextResponse(ctx, cfg.DB, in.ProjectID, result)
 		}
-		events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
-		if err != nil {
-			return nil, err
-		}
-		out := &api.ClaimNextReadyIssueResponse{}
-		out.Body.Events = nonNilEvents(events)
-		out.Body.Changed = result.Changed
-		if len(events) > 0 {
-			out.Body.Event = &events[len(events)-1]
-		}
-		if result.Issue.ID != 0 {
-			issues, err := hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-			addIssueWebURLs(cfg, issues)
-			out.Body.Issue = &issues[0]
-		}
-		return out, nil
+		return localNextResponse(ctx, cfg, result)
 	}
+}
+
+func localNextResponse(ctx context.Context, cfg ServerConfig, result db.ClaimResult) (*api.ClaimNextReadyIssueResponse, error) {
+	events, _, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
+	if err != nil {
+		return nil, err
+	}
+	out := &api.ClaimNextReadyIssueResponse{}
+	out.Body.Events = nonNilEvents(events)
+	out.Body.Changed = result.Changed
+	if len(events) > 0 {
+		out.Body.Event = &events[len(events)-1]
+	}
+	if result.Issue.ID != 0 {
+		issues, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), result.Issue.ProjectID, []db.Issue{result.Issue})
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		addIssueWebURLs(cfg, issues)
+		out.Body.Issue = &issues[0]
+	}
+	return out, nil
 }
 
 func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db.ClaimNextReadyParams, key, namespace string) (db.ClaimResult, error) {
@@ -156,7 +185,7 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, projectID int64, p db
 }
 
 func claimNextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "cannot select and claim a ready issue on a spoke", "Use kata next --unowned, then kata claim <ref> --if-unowned.", nil)
+	return api.NewError(409, "federated_claim_next_unsupported", "this federation route does not support claim-next", "Use a current hub and a direct or one-hop connection with project-wide authority.", nil)
 }
 
 func claimNextUnavailable() error {

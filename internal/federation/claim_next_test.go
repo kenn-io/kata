@@ -1,0 +1,218 @@
+package federation_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
+)
+
+func directNextSpoke(t *testing.T, root *relayMatrixNode, setup func(*daemon.ServerConfig)) *relayMatrixNode {
+	t.Helper()
+	node := newRelayMatrixNode(t, "sqlite", "local-member")
+	enrollLegacyRelaySpoke(t, root, node)
+	cfg := daemon.ServerConfig{DB: node.store, FederationCredentials: node.credentials, RootSigning: daemon.NewRootSigning(node.signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
+		FederationPushPending: federation.DirectSpokePushPending(node.store, nil, node.credentials),
+		FederationPullOnce: func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			return federation.SyncFederationPullOnlyOnce(ctx, node.store, b, c, node.credentials)
+		},
+	}
+	if setup != nil {
+		setup(&cfg)
+	}
+	srv := daemon.NewServer(cfg)
+	t.Cleanup(func() { require.NoError(t, srv.Close()) })
+	h := srv.Handler()
+	node.handler.Store(&h)
+	return node
+}
+
+func requestNext(t *testing.T, n *relayMatrixNode, key string, status int) []byte {
+	t.Helper()
+	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/ready/actions/claim", n.http.URL, n.project.ID)
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(`{"ttl_seconds":300,"actor":"spoof"}`))
+	require.NoError(t, err)
+	r.Header.Set("Authorization", "Bearer "+n.userToken)
+	r.Header.Set("Idempotency-Key", key)
+	r.Header.Set("Content-Type", "application/json")
+	res, err := n.http.Client().Do(r)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(res.Body)
+	require.NoError(t, res.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, status, res.StatusCode, string(raw))
+	return raw
+}
+
+func nextHit(t *testing.T, n *relayMatrixNode, changed bool) string {
+	t.Helper()
+	raw := requestNext(t, n, "shared", 200)
+	var out api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Equal(t, changed, out.Changed, string(raw))
+	require.Nil(t, out.Assignment)
+	require.NotNil(t, out.Issue)
+	require.NotEmpty(t, out.Issue.Title)
+	require.Equal(t, n.project.ID, out.Issue.ProjectID)
+	require.Equal(t, &n.credential.Actor, out.Issue.Owner)
+	require.NotNil(t, out.Issue.AssignmentExpiresOn)
+	return out.Issue.UID
+}
+
+func TestForwardNextRace(t *testing.T) {
+	root, _, _, first := newRelayClaimChain(t)
+	second, _, err := root.store.CreateIssue(db.WithRootAttribution(t.Context(), root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
+	require.NoError(t, err)
+	// Both start without either create event, using the same actor and key.
+	nodes := []*relayMatrixNode{directNextSpoke(t, root, nil), directNextSpoke(t, root, nil)}
+	results := make([]string, len(nodes))
+	var wg sync.WaitGroup
+	for i, node := range nodes {
+		wg.Go(func() { results[i] = nextHit(t, node, true) })
+	}
+	wg.Wait()
+	require.ElementsMatch(t, []string{first.UID, second.UID}, results)
+	for i, node := range nodes {
+		require.Equal(t, results[i], nextHit(t, node, false))
+	}
+}
+
+func TestForwardNextRelay(t *testing.T) {
+	root, relay, leaf, issue := newRelayClaimChain(t)
+	require.Contains(t, string(requestNext(t, leaf, "key", 409)), "federated_claim_next_unsupported")
+	require.Equal(t, issue.UID, nextHit(t, relay, true))
+	require.Equal(t, issue.UID, nextHit(t, relay, false))
+	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, relay, "empty", 200)))
+	require.NotEqual(t, relay.account, root.account)
+}
+
+func TestForwardNextBlocker(t *testing.T) {
+	root, _, _, target := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	syncRelayMatrixNode(t, n)
+	local, err := n.store.IssueByUID(t.Context(), target.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	blocker, _, err := n.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: n.project.ID, Title: "blocker", Author: n.account, Priority: new(int64(4))})
+	require.NoError(t, err)
+	_, _, err = n.store.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: local.ID, Type: "blocks", Author: n.account}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: blocker.ID, FromShortID: blocker.ShortID, FromUID: blocker.UID, ToShortID: local.ShortID, ToUID: local.UID, Actor: n.account})
+	require.NoError(t, err)
+	require.Equal(t, blocker.UID, nextHit(t, n, true))
+	require.JSONEq(t, `{"issue":null,"changed":false,"events":[]}`, string(requestNext(t, n, "again", 200)))
+}
+
+func TestForwardNextFailure(t *testing.T) {
+	for _, scenario := range []string{"old", "outage", "route", "lost", "pull", "grant", "credential"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, _, _, issue := newRelayClaimChain(t)
+			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+				switch scenario {
+				case "route":
+					cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
+						b.HubProjectID++
+						_, err := cfg.DB.UpsertFederationBinding(ctx, b)
+						return err
+					}
+				case "pull":
+					cfg.FederationPullOnce = func(context.Context, db.FederationBinding, config.FederationCredential) error {
+						return errors.New("offline")
+					}
+				}
+			})
+			original := root.handler.Load()
+			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {
+					fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, root.project.ID, root.project.UID)
+					return
+				}
+				if scenario == "lost" && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
+					recorder := httptest.NewRecorder()
+					(*original).ServeHTTP(recorder, r)
+					conn, _, err := http.NewResponseController(w).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				(*original).ServeHTTP(w, r)
+			}))
+			root.handler.Store(&h)
+			switch scenario {
+			case "outage":
+				root.http.Close()
+			case "grant", "credential":
+				c := n.credential
+				if scenario == "grant" {
+					c.Capabilities = "pull,push"
+				} else {
+					c.HubProjectID++
+				}
+				require.NoError(t, n.credentials.StoreFederationCredential(t.Context(), n.project.UID, c))
+			}
+			status, code := 503, "federation_offline"
+			switch scenario {
+			case "old":
+				status, code = 409, "federated_claim_next_unsupported"
+			case "grant":
+				status, code = 403, "auth_invalid"
+			case "lost", "pull":
+				status, code = 504, "claim_pending"
+			}
+			raw := requestNext(t, n, "shared", status)
+			var envelope api.ErrorEnvelope
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			require.Equal(t, code, envelope.Error.Code, string(raw))
+			current, err := root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			if code == "claim_pending" {
+				require.Equal(t, true, envelope.Error.Data["sent"])
+				require.NotNil(t, current.Owner)
+				if scenario == "lost" {
+					root.handler.Store(original)
+					require.Equal(t, issue.UID, nextHit(t, n, false))
+				}
+			} else {
+				require.Nil(t, current.Owner)
+				if status == 503 {
+					require.Equal(t, false, envelope.Error.Data["sent"])
+				}
+			}
+		})
+	}
+}
+
+// A turn can advance through an unrelated event before the assignment is
+// available. EventsByUIDs reports ErrNotFound until the next turn.
+func TestForwardNextPartialPull(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	var through int64
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		pull := cfg.FederationPullOnce
+		cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			if b.PullCursorEventID < through {
+				b.PullCursorEventID = through
+				_, err := cfg.DB.UpsertFederationBinding(ctx, b)
+				return err
+			}
+			return pull(ctx, b, c)
+		}
+	})
+	syncRelayMatrixNode(t, n)
+	_, _, err := root.store.CreateProjectWithUIDAndEvent(t.Context(), "other-project", n.store.InstanceUID(), root.account)
+	require.NoError(t, err)
+	through, err = root.store.MaxEventID(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+}

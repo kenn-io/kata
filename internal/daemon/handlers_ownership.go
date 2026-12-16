@@ -684,6 +684,12 @@ func sendForwardedClaim(
 	body api.ClaimRequestBody,
 	attemptID string,
 ) (api.ClaimResponseBody, bool, error) {
+	traceCtx, sent := traceClaimSend(ctx)
+	forwarded, err := remote.ClaimIssue(traceCtx, hubProjectID, issueUID, body, attemptID)
+	return forwarded, sent.Load(), err
+}
+
+func traceClaimSend(ctx context.Context) (context.Context, *atomic.Bool) {
 	var sent atomic.Bool
 	traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteHeaders: func() {
@@ -695,8 +701,7 @@ func sendForwardedClaim(
 			}
 		},
 	})
-	forwarded, err := remote.ClaimIssue(traceCtx, hubProjectID, issueUID, body, attemptID)
-	return forwarded, sent.Load(), err
+	return traceCtx, &sent
 }
 
 func claimProjectLabel(ctx context.Context, store db.Storage, projectID int64) string {
