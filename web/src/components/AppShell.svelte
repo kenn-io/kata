@@ -1727,6 +1727,8 @@
         moveBlockedReason={writeBlockedReason ??
           (scopedAuthority ? 'This credential can only change one task.' : undefined)}
         onOpenIssue={(issue: KataTaskSummary) => selectIssue(issue.uid)}
+        taskHref={matchHref}
+        onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         onAskIssue={onAskBoardIssue}

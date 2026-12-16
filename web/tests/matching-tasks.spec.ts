@@ -36,3 +36,43 @@ test('New task warns about matching tasks and adds a duplicate of a closed one o
     })
     .toBe(2)
 })
+
+test('The Board lists matching tasks and adds a card for a closed one on a second Add', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const seeded = await kata.seedIssue(page, credentials, { title: 'Buy milk' })
+  const closed = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${kata.projectID}/issues/${seeded.uid}/actions/close`,
+    { actor: 'user-a', reason: 'done' },
+  )
+  expect(closed.ok()).toBe(true)
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: 'Add card to Open' }).click()
+  const draft = page.getByRole('textbox', { name: 'New card in Open' })
+  await draft.fill('Buy milk')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Matches 1 existing task' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }),
+  ).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('link', { name: new RegExp(seeded.short_id) })).toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const snapshot = await kata.snapshot(page, credentials, 'view=all-open&status=all')
+      const rows = (snapshot.collection ?? []) as { title: string; status: string }[]
+      return rows
+        .filter((row) => row.title === 'Buy milk')
+        .map((row) => row.status)
+        .sort()
+    })
+    .toEqual(['closed', 'open'])
+})

@@ -419,6 +419,58 @@ describe('IssueBoard moves', () => {
     )
   })
 
+  it('lists matching tasks for a refused card and adds it anyway on a second Add', async () => {
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onAddCard = vi.fn(async (_title: string, forceNew?: boolean) =>
+      forceNew ? true : { candidates },
+    )
+    const onOpenMatch = vi.fn()
+    renderBoard({ onAddCard, onOpenMatch, taskHref: (uid: string) => `/kata?issue=${uid}` })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
+    const title = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+
+    const open = within(column('Open'))
+    const link = await open.findByRole('link', { name: /k-1\s+Buy milk/ })
+    expect(open.getByText('Matches 1 existing task')).toBeTruthy()
+    expect(onAddCard).toHaveBeenLastCalledWith('Buy milk')
+
+    await fireEvent.click(link)
+    expect(onOpenMatch).toHaveBeenCalledWith('u1')
+
+    await fireEvent.click(open.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(onAddCard).toHaveBeenLastCalledWith('Buy milk', true))
+    await waitFor(() => expect(open.queryByRole('link', { name: /k-1/ })).toBeNull())
+  })
+
+  it('clears matching tasks when the title changes or the form closes', async () => {
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    renderBoard({
+      onAddCard: vi.fn(async () => ({ candidates })),
+      onOpenMatch: vi.fn(),
+      taskHref: (uid: string) => `/kata?issue=${uid}`,
+    })
+    const open = within(column('Open'))
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
+    const title = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+    await open.findByRole('link', { name: /k-1/ })
+
+    await fireEvent.input(title, { target: { value: 'Buy oat milk' } })
+    await waitFor(() => expect(open.queryByRole('link', { name: /k-1/ })).toBeNull())
+
+    await fireEvent.input(title, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+    await open.findByRole('link', { name: /k-1/ })
+    await fireEvent.click(open.getByRole('button', { name: 'Cancel' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' }))
+    expect(open.queryByRole('link', { name: /k-1/ })).toBeNull()
+  })
+
   it('keeps the card in its target column while the move is pending', async () => {
     let finish: (value: boolean) => void = () => {}
     renderBoard({
