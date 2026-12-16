@@ -34,6 +34,23 @@ func (s failingTransitionHistory) RootKeyTransitions(context.Context, string) ([
 	return nil, s.err
 }
 
+func retryAfterInError(err error) time.Duration {
+	if status, ok := err.(*federation.HubStatusError); ok { //nolint:errorlint // Walk each error in the tree.
+		return status.RetryAfter
+	}
+	switch wrapped := err.(type) { //nolint:errorlint // Walk each error in the tree.
+	case interface{ Unwrap() []error }:
+		for _, child := range wrapped.Unwrap() {
+			if delay := retryAfterInError(child); delay > 0 {
+				return delay
+			}
+		}
+	case interface{ Unwrap() error }:
+		return retryAfterInError(wrapped.Unwrap())
+	}
+	return 0
+}
+
 // R3/A5: the ordinary enrolled connection forwards an unchanged signed key
 // transition from root through a personal hub to a leaf. Old proof stays valid.
 func TestRelaySignedKeyRotationPropagates(t *testing.T) {
@@ -135,9 +152,12 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			require.ErrorIs(t, err, historyErr)
 			require.ErrorContains(t, err, "root_signing_key_conflict")
 			originalHandler := *root.handler.Load()
-			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable} {
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable, http.StatusTooManyRequests} {
 				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if strings.HasSuffix(r.URL.Path, "/relay/root-key-transitions") {
+						if status == http.StatusTooManyRequests {
+							w.Header().Set("Retry-After", "120")
+						}
 						http.Error(w, "offer rejected", status)
 						return
 					}
@@ -149,6 +169,9 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				require.ErrorContains(t, err, "root_signing_key_conflict")
 				require.ErrorContains(t, err, "relay root-key offer failed")
 				require.ErrorContains(t, err, "offer rejected")
+				if status == http.StatusTooManyRequests {
+					require.Equal(t, 2*time.Minute, retryAfterInError(err))
+				}
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				require.False(t, current.RelayConfig.UpstreamRevoked, "offer status %d", status)
