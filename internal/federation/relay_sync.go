@@ -327,7 +327,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 		}
 	}
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return relayNotFoundFailure(err, "relay artifact exchange failed")
+		return relayArtifactFailure(err)
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
@@ -350,7 +350,7 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 		return err
 	}
 	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return relayNotFoundFailure(err, "relay artifact exchange failed")
+		return relayArtifactFailure(err)
 	}
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
@@ -498,10 +498,10 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 
 // Ordinary requests have succeeded in this pass; the next handshake detects a
 // refused grant. Drop the 404 from the error chain so it cannot revoke the grant.
-func relayNotFoundFailure(err error, message string) error {
+func relayArtifactFailure(err error) error {
 	status, ok := errors.AsType[*HubStatusError](err)
 	if ok && status.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%s: %s", message, err)
+		return fmt.Errorf("relay artifact exchange failed: %s", err)
 	}
 	return err
 }
@@ -542,9 +542,8 @@ func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID
 					return meta, features, errors.Join(recheck, original)
 				}
 			}
-			err = fmt.Errorf("relay root-key offer unauthorized: %s", err)
 		}
-		return meta, features, errors.Join(relayNotFoundFailure(err, "relay root-key offer unsupported"), original)
+		return meta, features, errors.Join(original, fmt.Errorf("relay root-key offer failed: %s", err))
 	}
 	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)
 	if err != nil {

@@ -144,6 +144,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 				root.handler.Store(&handler)
 				err := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
 				require.ErrorContains(t, err, "root_signing_key_conflict")
+				require.ErrorContains(t, err, "relay root-key offer failed")
 				require.ErrorContains(t, err, "offer rejected")
 				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -278,99 +279,6 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 			pin, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
 			require.Equal(t, original, pin)
-		})
-	}
-}
-
-// racingRotationStore makes both requests validate before either can rotate.
-type racingRotationStore struct {
-	db.Storage
-	arrived chan struct{}
-	release chan struct{}
-}
-
-func (s *racingRotationStore) RotateRootAuthority(ctx context.Context, transition db.RootKeyTransition) error {
-	select {
-	case s.arrived <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case <-s.release:
-		return s.Storage.RotateRootAuthority(ctx, transition)
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
-			pin, err := root.store.RootAuthority(ctx, root.project.UID)
-			require.NoError(t, err)
-			public, private, err := ed25519.GenerateKey(nil)
-			require.NoError(t, err)
-			next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-			transition, err := db.SignRootKeyTransition(pin, next, root.signer.PrivateKey)
-			require.NoError(t, err)
-			racing := &racingRotationStore{Storage: root.store, arrived: make(chan struct{}, 2), release: make(chan struct{})}
-			root.store = racing
-			root.useRootKey(t, private)
-			raw, err := json.Marshal(map[string]any{"transitions": []db.RootKeyTransition{transition}})
-			require.NoError(t, err)
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			result := make(chan error, 2)
-			for range 2 {
-				go func() {
-					req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/root-key-transitions", root.http.URL, root.project.ID), bytes.NewReader(raw))
-					if err != nil {
-						result <- err
-						return
-					}
-					req.Header.Set("Content-Type", "application/json")
-					req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
-					resp, err := root.http.Client().Do(req)
-					if err != nil {
-						result <- err
-						return
-					}
-					if err := resp.Body.Close(); err != nil {
-						result <- err
-						return
-					}
-					if resp.StatusCode != http.StatusNoContent {
-						result <- fmt.Errorf("offer returned %s", resp.Status)
-						return
-					}
-					result <- nil
-				}()
-			}
-			for range 2 {
-				select {
-				case <-racing.arrived:
-				case err := <-result:
-					t.Fatalf("offer returned before both rotations arrived: %v", err)
-				case <-ctx.Done():
-					t.Fatal("timed out waiting for both rotations")
-				}
-			}
-			close(racing.release)
-			for range 2 {
-				select {
-				case err := <-result:
-					require.NoError(t, err)
-				case <-ctx.Done():
-					t.Fatal("timed out waiting for offers")
-				}
-			}
-			got, err := root.store.RootAuthority(ctx, root.project.UID)
-			require.NoError(t, err)
-			require.Equal(t, next, got)
 		})
 	}
 }

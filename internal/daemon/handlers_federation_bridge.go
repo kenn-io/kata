@@ -13,12 +13,11 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
-	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/uid"
 )
 
 func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
-	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions", MaxBodyBytes: federationsigning.MaxBodyBytes}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
+	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions"}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
 		ctx, _, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "push", "relayRootKeyTransitions")
 		if err != nil {
 			return nil, err
@@ -60,13 +59,6 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		for _, transition := range path {
 			if err := cfg.DB.RotateRootAuthority(ctx, transition); err != nil {
-				current, readErr := cfg.DB.RootAuthority(ctx, project.UID)
-				if readErr != nil {
-					return nil, relayTransportError(errors.Join(err, readErr))
-				}
-				if db.RootSignerMatches(current, signer) && !current.Retired {
-					return &api.RelayRootKeyTransitionsResponse{}, nil
-				}
 				return nil, relayTransportError(err)
 			}
 		}
@@ -394,7 +386,7 @@ func relayHandshake(ctx context.Context, store db.Storage, projectID int64, peer
 		}
 		expected := signerRootPin(project.UID, signer)
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "wait for a directly connected relay holding the full rotation chain to sync, or run kata federation root-key repin --project "+project.Name+" --previous-key-file <path> using the pinned key; relays pinned to an intermediate key remain stranded; if the key is lost, repin without it (strands relays)", nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project "+project.Name, nil)
 		}
 		if errors.Is(err, db.ErrNotFound) && binding.Enabled {
 			// The normal daemon already loaded its owner-only signing key. A
