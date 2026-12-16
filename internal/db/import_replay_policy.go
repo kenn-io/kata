@@ -174,8 +174,18 @@ func validateReplayStatusIntent(records []ImportRecord) error {
 		event := events[*normalized.PendingEventUID]
 		if issue == nil || event == nil || issue.ProjectID != mapping.ProjectID || event.ProjectID != mapping.ProjectID ||
 			(event.IssueID != nil && *event.IssueID != issue.ID) ||
-			EventIssueUID(event.IssueUID) != issue.UID ||
-			(event.Type != "issue.closed" && event.Type != "issue.reopened") {
+			EventIssueUID(event.IssueUID) != issue.UID {
+			return invalidIssueStatusState()
+		}
+		if _, ok := IssueStatusEventDesired(event.Type, event.Payload); !ok {
+			return invalidIssueStatusState()
+		}
+		// Delivery never records a change on the source it came from, so a
+		// replayed one would echo it back.
+		var origin struct {
+			Source string `json:"source"`
+		}
+		if event.Type == "issue.updated" && (json.Unmarshal(event.Payload, &origin) != nil || origin.Source == mapping.Source) {
 			return invalidIssueStatusState()
 		}
 	}

@@ -169,8 +169,9 @@ conversion fails.
 
 ## Two-way status and recovery
 
-Only explicit Kata close and reopen events accepted while two-way mode is active
-queue outbound writes. Opting into two-way mode does not send bulk changes for
+Only explicit Kata close and reopen events, and status changes arriving from
+another synced tracker, accepted while two-way mode is active queue outbound
+writes. Opting into two-way mode does not send bulk changes for
 existing issues. A close writes `closed_status`, and a reopen writes
 `open_status`. If the task is already in a matching open substate, such as
 `IN_PROGRESS`, Kata leaves it there. Pending local intent wins until a fresh

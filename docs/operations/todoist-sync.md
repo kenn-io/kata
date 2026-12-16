@@ -10,7 +10,8 @@ Todoist sync mirrors one Todoist project into one Kata project. By default, the
 daemon imports active tasks and completion history every five minutes. If you
 enable two-way status sync, explicit close and reopen actions in Kata also
 update standalone, non-recurring tasks in Todoist. All other fields remain
-incoming-only.
+incoming-only. A close or reopen that reaches the issue from another tracker it
+syncs with is sent too, never back to the tracker it came from.
 
 A Kata project can sync Todoist alongside other providers, and can sync more
 than one Todoist project; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`.
@@ -112,7 +113,7 @@ broadening an existing binding.
 | Field | Ownership |
 |---|---|
 | Title, description, labels, priority, author and assignee | Imported from Todoist under Kata's existing import conflict rules; local edits are never sent upstream. |
-| Open/closed status | Incoming in one-way mode; explicit Kata close/reopen events also deliver in two-way mode. |
+| Open/closed status | Incoming in one-way mode; explicit Kata close/reopen events, and status changes arriving from another synced tracker, also deliver in two-way mode. |
 | Due dates, deadlines, recurrence, reminders, comments, sections and parent relationships | Remain in Todoist; not projected or written back. |
 | Task creation, deletion and project membership | Remain in Todoist; Kata never deletes or moves provider tasks and creates one only through `kata sync todoist publish`. |
 

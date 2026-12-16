@@ -80,33 +80,60 @@ func privateMapping(t *testing.T, s *sqlitestore.Store, m db.IssueStatusMapping)
 }
 
 func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *testing.T) {
-	s, b, ms, at := statusFixture(t, 1)
-	_, event, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
-	require.NoError(t, err)
-	calls := 0
-	run := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
-		return observed("closed", at), nil
-	}, write: func(_ context.Context, m db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
-		require.Equal(t, event.UID, m.State.PendingEventUID)
-		require.Equal(t, "closed", desired)
-		require.NoError(t, admit())
-		calls++
-		return observed("closed", at), nil
-	}}
-	a := statusAdapter(b, run)
-	a.prepare = func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {
-		return Prepared{}, errors.New("unrelated content property unavailable")
+	for _, tc := range []struct {
+		name    string
+		pending func(t *testing.T, s *sqlitestore.Store, b db.IssueSyncBinding, issue db.Issue) db.Event
+	}{
+		{"local close", func(t *testing.T, s *sqlitestore.Store, _ db.IssueSyncBinding, issue db.Issue) db.Event {
+			_, event, _, err := s.CloseIssue(t.Context(), issue.ID, "done", "worker", "Completed task", nil)
+			require.NoError(t, err)
+			return *event
+		}},
+		// A close imported through another binding arrives as an issue.updated
+		// event whose payload carries the status to write.
+		{"close imported through another binding", func(t *testing.T, s *sqlitestore.Store, b db.IssueSyncBinding, issue db.Issue) db.Event {
+			origin, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: "github", SourceKey: "github:example-origin", RemoteID: "example-origin", DisplayName: "Example origin", Config: []byte(`{}`), IntervalSeconds: 300})
+			require.NoError(t, err)
+			_, err = s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: b.ProjectID, Source: origin.SourceKey, ExternalID: "origin-1", ObjectType: "issue", IssueID: &issue.ID})
+			require.NoError(t, err)
+			closedAt := issue.UpdatedAt.Add(time.Second)
+			_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: b.ProjectID, Source: origin.SourceKey, Actor: "github-sync", Items: []db.ImportItem{{ExternalID: "origin-1", Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			return events[0]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, b, ms, at := statusFixture(t, 1)
+			issue, err := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
+			require.NoError(t, err)
+			event := tc.pending(t, s, b, issue)
+			calls := 0
+			run := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+				return observed("closed", at), nil
+			}, write: func(_ context.Context, m db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+				require.Equal(t, event.UID, m.State.PendingEventUID)
+				require.Equal(t, "closed", desired)
+				require.NoError(t, admit())
+				calls++
+				return observed("closed", at), nil
+			}}
+			a := statusAdapter(b, run)
+			a.prepare = func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {
+				return Prepared{}, errors.New("unrelated content property unavailable")
+			}
+			r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }})
+			_, err = r.RunOnce(t.Context(), b.ID)
+			require.ErrorContains(t, err, "content property")
+			require.Equal(t, 1, calls)
+			checkpoint := privateMapping(t, s, ms[0])
+			require.Nil(t, checkpoint.PendingEventUID)
+			require.NotNil(t, checkpoint.ObservedStatusAt)
+			issue, err = s.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, "closed", issue.Status)
+		})
 	}
-	r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }})
-	_, err = r.RunOnce(t.Context(), b.ID)
-	require.ErrorContains(t, err, "content property")
-	require.Equal(t, 1, calls)
-	checkpoint := privateMapping(t, s, ms[0])
-	require.Nil(t, checkpoint.PendingEventUID)
-	require.NotNil(t, checkpoint.ObservedStatusAt)
-	issue, err := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
-	require.NoError(t, err)
-	require.Equal(t, "closed", issue.Status)
 }
 
 func TestStatusRunnerReadSweepEmitsCommittedEventWithoutContent(t *testing.T) {

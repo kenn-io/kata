@@ -132,8 +132,9 @@ again. Narrowing it never deletes imported issues.
 kata sync gitlab enable --repo example-group/example-project --status-sync=two-way
 ```
 
-Two-way status sends your explicit Kata close and reopen actions as GitLab
-`state_event=close` or `reopen`, then verifies the result with a fresh read.
+Two-way status sends closes and reopens from Kata or another synced tracker
+as GitLab `state_event=close` or `reopen`, then verifies the result with a fresh
+read. A change from GitLab goes only to the issue's other two-way sources.
 Enabling it does not push historical local closures. Pending local intent wins
 until Kata verifies delivery or you record a newer local action. A delivery
 acknowledgement keeps Kata's close reason and evidence. GitLab has no close

@@ -9,8 +9,8 @@ last_edited: 2026-12-16
 GitHub sync mirrors GitHub issues, issue comments, and supported sub-issue parent
 relationships into native Kata issues, comments, and parent links. By default,
 status sync runs one-way from GitHub into Kata. If you opt into two-way status,
-Kata sends your explicit local close and reopen actions back to GitHub while
-titles, bodies, comments, and relationships continue to flow inward during
+Kata sends local closes and reopens and those from other trackers to GitHub.
+It skips the source of the change. As before, titles, bodies, comments, and relationships continue to flow inward during
 ordinary sync. You can also publish a native issue to GitHub explicitly, as
 described below.
 
