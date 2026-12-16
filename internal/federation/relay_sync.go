@@ -182,11 +182,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	if err != nil {
 		return 0, err
 	}
-	pin, err := store.RootAuthority(ctx, binding.HubProjectUID)
-	if err != nil {
-		return 0, err
-	}
-	if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
+	if err := verifyRecoveryCheckpoint(ctx, store, binding.HubProjectUID, checkpoint); err != nil {
 		return 0, err
 	}
 	authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: epoch}
@@ -205,6 +201,21 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	}
 	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
 	return n, err
+}
+
+func verifyRecoveryCheckpoint(ctx context.Context, store db.Storage, projectUID string, checkpoint db.RelayResetCheckpoint) error {
+	current, err := store.RootAuthority(ctx, projectUID)
+	if err != nil {
+		return err
+	}
+	historical, err := store.RootAuthorityKey(ctx, projectUID, checkpoint.Manifest.KeyID)
+	if err != nil {
+		return err
+	}
+	if historical.AuthorityUID != current.AuthorityUID {
+		return errors.New("reset changes pinned root authority")
+	}
+	return db.VerifyRootResetManifest(historical, checkpoint.Manifest, checkpoint.Snapshot)
 }
 
 func relayLostAcknowledgements(n int) error {
