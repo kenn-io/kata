@@ -31,7 +31,7 @@ To choose the name yourself, pass `--project`:
 kata init --project product
 ```
 
-Repositories already sharing a project through an identical path stay shared. To split one off, run
+Repositories already sharing a project stay shared, even when their paths differ. To split one off, run
 `kata init --project <new-name> --replace --reassign` in it; existing tasks stay
 in the old project.
 

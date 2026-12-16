@@ -39,5 +39,7 @@ func TestDiscoverPaths_TraversesJunctionAboveRepo(t *testing.T) {
 }
 
 func TestLocalNameCandidates_WindowsPath(t *testing.T) {
-	assert.Equal(t, []string{"api", "me-api", "Users-me-api"}, config.LocalNameCandidates(`C:\Users\me\api`))
+	assert.Equal(t, []string{"api", "me-api", "Users-me-api", "C-Users-me-api"}, config.LocalNameCandidates(`C:\Users\me\api`))
+	assert.Equal(t, []string{"api", "C-api"}, config.LocalNameCandidates(`C:\api`))
+	assert.Equal(t, []string{"api", "D-api"}, config.LocalNameCandidates(`D:\api`))
 }

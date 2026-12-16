@@ -102,6 +102,10 @@ func LocalNameCandidates(root string) []string {
 		parts = append([]string{strings.TrimSpace(filepath.Base(dir))}, parts...)
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
+	if volume := filepath.VolumeName(root); volume != "" && len(parts) > 0 {
+		volume = strings.Trim(strings.NewReplacer(":", "-", `\`, "-", "/", "-").Replace(volume), "-")
+		candidates = append(candidates, strings.Join(append([]string{volume}, parts...), "-"))
+	}
 	return candidates
 }
 
