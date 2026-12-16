@@ -1018,9 +1018,10 @@ kata next --claim --ttl 30m --idempotency-key run-123 --agent
 ```
 
 If the reply is lost, retry with the same key and options within seven days.
-Check the returned owner and expiry before starting work. A retry returns
-the issue as it is now. A hard purge frees the key, and an empty queue
-leaves it unused. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
+A retry returns the same issue only while it is open in the same project
+and you still hold the assignment. If you get `idempotency_unavailable`,
+stop that run. The retry did not claim another issue. A hard purge frees
+the key, and an empty queue leaves it unused. See [claim options](../reference/cli.md#select-and-claim-in-one-step).
 
 On a writable spoke, or when you want to inspect the candidate first, use
 two commands. Substitute the reference from the preview for `abc4`.

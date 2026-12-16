@@ -1843,9 +1843,12 @@ owner and any `assignment_expires_on`. In human mode `--quiet` suppresses output
 
 Use a fresh, nonblank key for each job. After a lost reply, the only safe
 retry is the same key and options against the same project within seven days
-of the claim. Replay returns the same issue as it is now, even after expiry,
-reassignment, or closure. It never renews the assignment. A hard purge frees
-the key early. An empty queue records nothing, so a later retry can take work.
+of the claim. Replay returns the issue only while it remains open in that
+project and you still hold the assignment. If the assignment expires or you
+lose the claim or access to the issue, replay fails with
+`idempotency_unavailable`. It never renews the assignment or selects another
+issue while the receipt exists. A hard purge frees the key early.
+An empty queue records nothing, so a later retry can take work.
 Without a key, repeating the command can claim another issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions

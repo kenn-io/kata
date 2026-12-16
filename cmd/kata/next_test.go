@@ -313,6 +313,11 @@ func TestNextClaim(t *testing.T) {
 		runCLI(t, env, dir, append(args, "--agent")...))
 	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice)")
 	assert.Empty(t, runCLI(t, env, dir, append(args, "--quiet")...))
+
+	runCLI(t, env, dir, "unassign", ref)
+	out, err := runCLICapture(t, env, dir, args...)
+	require.ErrorContains(t, err, "previously claimed issue is unavailable")
+	assert.Empty(t, out)
 }
 
 func TestNextClaimEmptyAndPermanent(t *testing.T) {

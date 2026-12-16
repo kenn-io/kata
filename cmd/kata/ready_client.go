@@ -17,7 +17,6 @@ type readyIssueForCLI struct {
 	ProjectName         string         `json:"project_name"`
 	ShortID             string         `json:"short_id"`
 	Title               string         `json:"title"`
-	Status              string         `json:"status"`
 	AssignmentExpiresOn *string        `json:"assignment_expires_on,omitempty"`
 	Owner               *string        `json:"owner,omitempty"`
 	Priority            *int64         `json:"priority,omitzero"`

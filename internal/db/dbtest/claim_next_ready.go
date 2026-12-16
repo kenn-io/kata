@@ -2,7 +2,6 @@ package dbtest
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -217,8 +216,7 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage, b Backend) error {
 	require.NoError(t, err)
 	p := nextClaim(store, "worker")
 	p.TTL = time.Hour
-	p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest("retry-key")
-	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00retry-key"))), p.IdempotencyKeyDigest)
+	p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(project.UID, "retry-key")
 	p.IdempotencyFingerprint = "fingerprint"
 	since := time.Now().Add(-7 * 24 * time.Hour)
 	lookup := func(key string, cutoff time.Time) *db.IdempotencyMatch {
@@ -271,6 +269,33 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage, b Backend) error {
 	require.Equal(t, p.IdempotencyFingerprint, match.Fingerprint)
 	require.NoError(t, b.DetachEventIssueID(ctx, store, result.Event.ID))
 	require.Nil(t, lookup(p.IdempotencyKeyDigest, since))
+	return nil
+}
+
+func checkClaimNextMergedReceipts(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	target, err := createIssueFixture(ctx, store, "target-project", "original", "author", nil)
+	require.NoError(t, err)
+	source, err := createIssueFixture(ctx, store, "source-project", "incoming", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.IdempotencyFingerprint = "fingerprint"
+	// Claim the source last so its newer event would shadow the target's.
+	for _, project := range []db.Project{target.Project, source.Project} {
+		p.IdempotencyKeyDigest = db.ClaimNextReadyKeyDigest(project.UID, "same-key")
+		result, err := store.ClaimNextReady(ctx, project.ID, p)
+		require.NoError(t, err)
+		require.True(t, result.Changed)
+	}
+	_, err = store.MergeProjects(ctx, db.MergeProjectsParams{
+		SourceProjectID: source.Project.ID, TargetProjectID: target.Project.ID, Actor: "operator",
+	})
+	require.NoError(t, err)
+	digest := db.ClaimNextReadyKeyDigest(target.Project.UID, "same-key")
+	match, err := store.LookupIssueMutationIdempotency(ctx, target.Project.ID, "issue.assigned", digest, time.Now().Add(-7*24*time.Hour))
+	require.NoError(t, err)
+	require.NotNil(t, match)
+	require.Equal(t, target.Issue.UID, match.IssueUID)
 	return nil
 }
 

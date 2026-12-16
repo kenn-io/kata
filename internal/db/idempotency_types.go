@@ -5,13 +5,14 @@ import (
 	"fmt"
 )
 
-// ClaimNextReadyKeyDigest scopes a retry key to this operation and keeps
-// the original key out of replicated assignment payloads.
-func ClaimNextReadyKeyDigest(key string) string {
+// ClaimNextReadyKeyDigest scopes a retry key to the operation and original
+// project, so merging projects cannot make one receipt shadow another.
+// Only the digest travels in replicated assignment payloads.
+func ClaimNextReadyKeyDigest(projectUID, key string) string {
 	if key == "" {
 		return ""
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00"+key)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("claimNextReadyIssue\x00"+projectUID+"\x00"+key)))
 }
 
 // IdempotentMutationTypeLiteral returns the SQL string literal for an issue

@@ -34,6 +34,7 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 --json returns a null issue. Use --claim to select and assign an unowned
 issue in one transaction on a hub or unfederated project (daemon API 0.133.0+).
 After a lost reply, retry with the same key and options within seven days.
+Replay requires an open issue in this project that you still own.
 A hard purge frees the key. An empty queue leaves the key unused.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
@@ -177,7 +178,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool) error 
 		}
 		return newRowRenderer(out).renderRows(out, []issueRow{{
 			ID: selected.ShortID, Title: selected.Title, Owner: owner,
-			Priority: selected.Priority, Status: selected.Status,
+			Priority: selected.Priority, Status: "open",
 		}})
 	}
 }

@@ -276,7 +276,9 @@ OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:
 ```
 
 Fields appear in the order shown. Kata omits absent `priority`, `owner` and
-`assignment-expires-on` values. A keyed replay shows the current assignment.
+`assignment-expires-on` values. A keyed replay prints the issue only while
+it remains open in the same project and you still hold the assignment.
+If the claim has lapsed, Kata returns `idempotency_unavailable`.
 
 An empty ready set is still a successful single record:
 

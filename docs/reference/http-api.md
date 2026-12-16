@@ -870,6 +870,7 @@ arrays, and optional integer `ttl_seconds` (60 through 86400, permanent if
 omitted). A hub or unfederated daemon selects the first eligible issue in
 priority order within the caller's scope and assigns it in one transaction.
 It skips live assignments and other holders' live federation leases.
+Invalid labels in either filter return `400 validation` before selection.
 Writable spokes return `409 federated_claim_next_unsupported`. Pull-only spokes
 return `federated_read_only`. Use an ordinary caller credential on this route.
 
@@ -879,11 +880,12 @@ final assignment `event`. An empty queue returns HTTP 200 with `issue: null`,
 
 Send `Idempotency-Key` to retry a lost reply safely. For seven days after a
 successful claim, the same project, key, effective actor and holder, TTL and
-normalized label sets return that issue's current state with `changed: false`
-and no new events. This also applies after closure, expiry or reassignment.
-Replay neither renews nor selects again. A different request under that key
-returns `409 idempotency_mismatch`. If the receipt remains but the issue is
-unavailable to the caller, replay returns `409 idempotency_unavailable`.
+normalized label sets return the issue with `changed: false` and no new events
+only if it remains open in the requested project, accessible to the caller
+and assigned to the original actor with no expiry or a future expiry.
+Otherwise replay returns `409 idempotency_unavailable`. Replay never renews
+the assignment or selects another issue. A different request under the same
+key for a live claim returns `409 idempotency_mismatch`.
 A hard purge removes the receipt. After purge or seven days, the key can
 claim a different issue.
 
