@@ -1253,3 +1253,19 @@ func TestAuthorityRecoveryDoesNotKeepAFingerprintFromBeforeTheOutage(t *testing.
 		assert.Equal(t, before+1, sk.count(), "losing the project pings the owner")
 	})
 }
+
+func TestNextClaimReceiptDoesNotPingSubscribers(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, store db.Storage) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "example-project")
+		require.NoError(t, err)
+		h, sk := newDelivery(t, store)
+		h.fake.setProjects(mcpevents.Project{UID: project.UID, ID: project.ID, Name: project.Name})
+		h.mustSubscribe(h.request("example-user"))
+		h.drain()
+		_, err = store.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+		require.NoError(t, err)
+		h.drain()
+		require.Empty(t, sk.all())
+	})
+}

@@ -1847,14 +1847,16 @@ Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
 Use a fresh, nonblank key for each job. Retry a lost reply with the same
 project, key and options. There is no time limit. A retry returns the same
 issue in its current state with `changed=false` and never renews the lease.
-Work only when `held=true`. If the issue is returned with `held=false`,
+Work only when `held=true`. Renewing the lease preserves it, but releasing
+and reclaiming the issue ends the original lease even for the same actor.
+If the issue is returned with `held=false`,
 the command prints the result and exits with a conflict. An empty result
 stays empty and exits successfully even if new work arrives.
 
 Purge, deletion, a move out of the project or loss of access leaves the key
 reserved and returns `idempotency_unavailable`. Changing the request under
 the same key returns `idempotency_mismatch` for a visible issue.
-Without a key, repeating the command can claim another issue.
+Without `--idempotency-key`, retrying after a lost reply can claim a second issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions
 before `0.133.0` return `daemon_api_too_old` from the CLI. There is no

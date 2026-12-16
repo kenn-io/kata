@@ -241,8 +241,8 @@ uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
 	for _, suffix := range []string{"a", "b"} {
-		var actor, payload string
-		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix).Scan(&actor, &payload))
+		var payload string
+		require.NoError(t, upgraded.QueryRowContext(ctx, pgstore.NextClaimReceiptQueryForTest, project.ID, key+suffix).Scan(&payload))
 		require.Contains(t, payload, `"idempotency_fingerprint":"`+suffix+`"`)
 	}
 	checkReceiptIndexPlan(t, upgraded, project.ID, "project.next_claim_resolved", "idx_events_next_claim_receipt", time.Time{})

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -170,8 +169,6 @@ func doPollEvents(
 
 	out := &api.PollEventsResponse{}
 	out.Body.ResetRequired = false
-	// Advance past private receipts even when they fill the page.
-	rows = slices.DeleteFunc(rows, func(e db.Event) bool { return e.Type == db.NextClaimResolved })
 	out.Body.Events = toEnvelopes(rows)
 	out.Body.NextAfterID = nextCursor
 	return out, nil
@@ -204,6 +201,7 @@ func readVisibleEventsWithoutNames(
 	if scope == nil {
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: afterID, ProjectID: projectID, ThroughID: throughID, Limit: limit,
+			ExcludeNextClaimReceipts: true,
 		})
 		if err != nil {
 			return nil, afterID, 0, internalAPIError(err)
@@ -247,6 +245,7 @@ func readVisibleEventsWithoutNames(
 		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: cursor, ProjectID: scanProjectID, ThroughID: throughID, Limit: batchLimit,
+			ExcludeNextClaimReceipts: true,
 		})
 		if err != nil {
 			return nil, cursor, 0, internalAPIError(err)
@@ -1147,10 +1146,6 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 func writeRevalidatedEventFrame(
 	ctx context.Context, store db.Storage, w http.ResponseWriter, flusher http.Flusher, event db.Event,
 ) bool {
-	// The durable drain can encounter receipts even though they never publish.
-	if event.Type == db.NextClaimResolved {
-		return true
-	}
 	ctx, err := revalidateEventStreamFrameAuthority(ctx, store)
 	if err != nil {
 		return false

@@ -53,9 +53,12 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 	}
 
 	if p.IdempotencyKey != "" {
-		receipt, err := db.ScanNextClaimReceipt(tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey))
-		if err != nil || receipt != nil {
-			return db.ClaimResult{Receipt: receipt}, err
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey)
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, func(uid string) (db.Issue, error) {
+			return eventIssueByUID(ctx, tx, uid)
+		})
+		if err != nil || replay.Receipt != nil {
+			return replay, err
 		}
 	}
 	result, err := s.selectAndClaimTx(ctx, tx, projectID, p, binding.Enabled)
@@ -103,7 +106,7 @@ func (s *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
-const nextClaimReceiptQuery = `SELECT e.actor, e.payload FROM events AS e
+const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
     WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
     AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
     AND e.payload::jsonb ->> 'idempotency_key' = $2

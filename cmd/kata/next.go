@@ -78,7 +78,7 @@ returned with held=false, the command exits with a conflict.`,
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
 	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	cmd.Flags().BoolVar(&full, "full", false, "show full issue details")
-	cmd.Flags().BoolVar(&claim, "claim", false, "atomically claim the next unowned issue for yourself")
+	cmd.Flags().BoolVar(&claim, "claim", false, "atomically claim the next unowned issue for yourself. Without --idempotency-key, retrying after a lost reply can claim a second issue.")
 	cmd.Flags().Var(durationFlag{d: &ttl}, "ttl", "expire the assignment after 1m through 24h (requires --claim)")
 	cmd.Flags().StringVar(&key, "idempotency-key", "", "reuse this key to retry the same claim (requires --claim)")
 	cmd.MarkFlagsMutuallyExclusive("claim", "all")

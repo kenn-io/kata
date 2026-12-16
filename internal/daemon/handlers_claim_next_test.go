@@ -230,11 +230,7 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 				require.False(t, out.Changed)
 				require.Empty(t, out.Events)
 				require.Nil(t, out.Event)
-				if state == "released and reclaimed" {
-					require.Contains(t, string(raw), `"held":true`)
-				} else {
-					require.Contains(t, string(raw), `"held":false`)
-				}
+				require.Contains(t, string(raw), `"held":false`)
 			}
 			after, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
@@ -459,4 +455,17 @@ func TestClaimNextReadyHostActor(t *testing.T) {
 	current, err := h.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, new("agent-a"), current.Owner)
+}
+
+func TestClaimNextReadyEmptyReceiptIsNotDigestActivity(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	now := time.Now()
+	digest := func() digestBody {
+		return fetchDigest(t, env, pid, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	}
+	before := digest()
+	_, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	require.Equal(t, before, digest())
 }

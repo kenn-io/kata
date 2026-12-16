@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -167,4 +168,33 @@ func callWorkflowTool(t *testing.T, session *sdkmcp.ClientSession, name string, 
 	structured, ok := result.StructuredContent.(map[string]any)
 	require.True(t, ok, "%T", result.StructuredContent)
 	return structured
+}
+
+func TestNextClaimReceiptDoesNotBlockScopedPoll(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	spoke, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
+	httpServer := httptest.NewServer(daemonServer.Handler())
+	t.Cleanup(httpServer.Close)
+	client, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	require.NoError(t, err)
+	scope, err := NewBoundScope(ProjectIdentity{ID: spoke.ID, UID: spoke.UID, Name: spoke.Name})
+	require.NoError(t, err)
+	handlers := toolHandlers{options: Options{Client: client, Scope: scope}}
+	ctx := t.Context()
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	_, err = store.ClaimNextReady(ctx, spoke.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: "visible", Author: "worker"})
+	require.NoError(t, err)
+	out, err := handlers.pollScopedEvents(ctx, "", after, 1)
+	require.NoError(t, err)
+	require.Len(t, out.Events, 1)
+	require.Equal(t, visible.ID, out.Events[0].EventID)
+	require.Equal(t, visible.ID, out.NextAfterID)
 }

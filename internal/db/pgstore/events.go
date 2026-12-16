@@ -63,6 +63,9 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		conditions = append(conditions, fmt.Sprintf(`(e.project_id = $%d OR (e.type='issue.moved' AND
             e.payload::jsonb->>'from_project_uid' = (SELECT uid FROM projects WHERE id = $%d)))`, projectPosition, len(args)))
 	}
+	if params.ExcludeNextClaimReceipts {
+		conditions = append(conditions, "e.type <> '"+db.NextClaimResolved+"'")
+	}
 	if params.ThroughID != 0 {
 		args = append(args, params.ThroughID)
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))

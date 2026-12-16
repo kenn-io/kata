@@ -254,7 +254,8 @@ schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 and schema 62 adds the partial index `idx_events_close_idempotency`.
 Schema 63 adds `idx_events_next_claim_receipt` on the project and key for
 `project.next_claim_resolved`. Each new key records the raw key and request
-fingerprint in one project event, even for an empty queue. A successful
+fingerprint in one project event, even for an empty queue. Readers require
+payload version `1` and reject unknown versions. A successful
 selection also records the issue and assignment event UIDs in the payload.
 The receipt has no issue reference in its event header, so issue purge
 preserves it. [Replay](../reference/http-api.md#select-and-claim-a-ready-issue)

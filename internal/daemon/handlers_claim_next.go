@@ -69,7 +69,7 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		out := &api.ClaimNextReadyIssueResponse{}
 		out.Body.Events = nonNilEvents(events)
 		out.Body.Changed = result.Changed
-		out.Body.Held = result.Changed || nextClaimHeld(result.Issue, actor, time.Now())
+		out.Body.Held = result.Changed || (result.AssignmentCurrent && nextClaimHeld(result.Issue, actor, time.Now()))
 		if len(events) > 0 {
 			out.Body.Event = &events[len(events)-1]
 		}
@@ -107,8 +107,8 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		}
 		return db.ClaimResult{}, internalAPIError(err)
 	}
-	if result.Receipt != nil {
-		return replayNextClaim(ctx, cfg.DB, project.ID, result.Receipt, p.IdempotencyFingerprint)
+	if err := authorizeNextClaimReplay(ctx, cfg.DB, project.ID, result, p.IdempotencyFingerprint); err != nil {
+		return db.ClaimResult{}, err
 	}
 	return result, nil
 }
@@ -136,22 +136,17 @@ func claimNextUnavailable() error {
 	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
 }
 
-func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, match *db.NextClaimReceipt, fingerprint string) (db.ClaimResult, error) {
-	var current db.Issue
-	if match.IssueUID != "" {
-		var err error
-		current, err = store.IssueByUID(ctx, match.IssueUID, db.IncludeDeletedNo)
-		if errors.Is(err, db.ErrNotFound) {
-			return db.ClaimResult{}, claimNextUnavailable()
-		}
-		if err != nil {
-			return db.ClaimResult{}, internalAPIError(err)
-		}
-		if current.ProjectID != projectID {
-			return db.ClaimResult{}, claimNextUnavailable()
+func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult, fingerprint string) error {
+	if result.Receipt == nil {
+		return nil
+	}
+	if result.Receipt.IssueUID != "" {
+		current := result.Issue
+		if current.ID == 0 || current.ProjectID != projectID {
+			return claimNextUnavailable()
 		}
 		// Reauthorize the current issue before even revealing a mismatch.
-		ctx, err = authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
+		ctx, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
 		if err == nil {
 			_, err = activeProjectByID(ctx, store, current.ProjectID)
 		}
@@ -160,15 +155,15 @@ func replayNextClaim(ctx context.Context, store db.Storage, projectID int64, mat
 		}
 		if err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
-				return db.ClaimResult{}, claimNextUnavailable()
+				return claimNextUnavailable()
 			}
-			return db.ClaimResult{}, err
+			return err
 		}
 	}
-	if match.Fingerprint != fingerprint {
-		return db.ClaimResult{}, api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
+	if result.Receipt.Fingerprint != fingerprint {
+		return api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
 	}
-	return db.ClaimResult{Issue: current, Receipt: match}, nil
+	return nil
 }
 
 func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) string {

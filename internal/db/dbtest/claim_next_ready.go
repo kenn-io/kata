@@ -249,6 +249,8 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	p.TTL = time.Hour
 	p.IdempotencyKey = "empty"
 	p.IdempotencyFingerprint = "fingerprint"
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
 	empty, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Zero(t, empty)
@@ -256,6 +258,10 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
+	page, err := store.EventsAfter(ctx, db.EventsAfterParams{AfterID: cursor, ProjectID: project.ID, Limit: 1, ExcludeNextClaimReceipts: true})
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, "issue.created", page[0].Type)
 	replay, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.False(t, replay.Changed)
@@ -293,7 +299,7 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.NotNil(t, replay.Receipt)
 	require.Equal(t, issue.UID, replay.Receipt.IssueUID)
 	require.Equal(t, result.Event.UID, replay.Receipt.AssignmentEventUID)
-	require.Equal(t, p.Actor, replay.Receipt.Actor)
+	require.False(t, replay.AssignmentCurrent)
 	p.IdempotencyKey = ""
 	before, err = store.MaxEventID(ctx)
 	require.NoError(t, err)
@@ -434,5 +440,57 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 	result, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Equal(t, due.UID, result.Issue.UID)
+	return nil
+}
+
+func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "example-project", "work", "author", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.TTL = time.Hour
+	p.IdempotencyKey = "first"
+	p.IdempotencyFingerprint = "request"
+	first, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.True(t, first.Changed)
+	renewed, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{Actor: p.Actor, IssueID: f.Issue.ID, TTL: 2 * time.Hour, Now: p.Now})
+	require.NoError(t, err)
+	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
+	replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, renewed.Issue.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+	require.True(t, replay.AssignmentCurrent)
+	_, _, _, err = store.UpdateOwner(ctx, f.Issue.ID, nil, p.Actor)
+	require.NoError(t, err)
+	second := p
+	second.IdempotencyKey = "second"
+	reclaimed, err := store.ClaimNextReady(ctx, f.Project.ID, second)
+	require.NoError(t, err)
+	require.True(t, reclaimed.Changed)
+	replay, err = store.ClaimNextReady(ctx, f.Project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, reclaimed.Issue.Owner, replay.Issue.Owner)
+	require.False(t, replay.AssignmentCurrent)
+	require.Equal(t, first.Event.UID, replay.Receipt.AssignmentEventUID)
+	return nil
+}
+
+func checkClaimNextReceiptVersion(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	p.IdempotencyKey = "key"
+	p.IdempotencyFingerprint = "request"
+	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, `{"version":999,"idempotency_key":"key","idempotency_fingerprint":"request"}`, events[0].ID)
+	require.NoError(t, err)
+	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	require.ErrorContains(t, err, "unsupported next claim receipt version 999")
 	return nil
 }

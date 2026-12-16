@@ -529,3 +529,26 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 		})
 	}
 }
+
+func TestNextClaimReceiptDoesNotConsumeSSEDrainLimit(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	_, err = store.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	require.NoError(t, err)
+	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "visible", Author: "worker"})
+	require.NoError(t, err)
+	for _, pid := range []int64{0, project.ID} {
+		rows, next, reset, err := readVisibleEvents(ctx, store, after, pid, visible.ID, 1)
+		require.NoError(t, err)
+		require.Zero(t, reset)
+		require.Len(t, rows, 1)
+		require.Equal(t, visible.ID, rows[0].ID)
+		require.Equal(t, visible.ID, next)
+	}
+}

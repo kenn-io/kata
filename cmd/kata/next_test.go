@@ -372,3 +372,24 @@ func TestNextClaimFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestNextClaimInterruptedAssignment(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createNextTestIssue(t, env, pid, "first", nil)
+	args := []string{"next", "--claim", "--as", "worker", "--ttl", "1h", "--agent", "--idempotency-key"}
+	first := append(args, "first")
+	require.Contains(t, runCLI(t, env, dir, first...), "held=true")
+	runCLI(t, env, dir, "unassign", ref, "--as", "worker")
+	require.Contains(t, runCLI(t, env, dir, append(args, "second")...), "held=true")
+	out, err := runCLICapture(t, env, dir, first...)
+	var conflict *cliError
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, ExitConflict, conflict.ExitCode)
+	require.Contains(t, out, "changed=false held=false")
+}
+
+func TestNextClaimHelpWarnsAboutLostReplies(t *testing.T) {
+	help := newNextCmd().Flags().Lookup("claim").Usage
+	require.Contains(t, help, "--idempotency-key")
+	require.Contains(t, help, "second issue")
+}

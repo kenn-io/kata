@@ -895,8 +895,8 @@ renews an assignment. A successful replay returns HTTP 200 with
 | Original outcome or current state | Replay |
 | --- | --- |
 | Empty queue, even if work has arrived | `issue: null`, `held: false` |
-| Issue open with a live timed assignment to the original actor | Current issue, `held: true` |
-| Issue closed, released, expired or no longer leased to that actor | Current issue, `held: false` |
+| Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
+| Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
 | Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
 | Different request under a used key | `409 idempotency_mismatch` after checking issue visibility |
 

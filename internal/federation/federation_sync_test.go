@@ -339,6 +339,12 @@ func TestSyncFederationOnceReportsFreshPulledEvents(t *testing.T) {
 		Enabled:              true,
 	})
 	require.NoError(t, err)
+	claim, err := hub.DB.ClaimNextReady(ctx, hubProject.ID, db.ClaimNextReadyParams{
+		Actor: "worker", TTL: time.Hour, IdempotencyKey: "private-key", IdempotencyFingerprint: "request",
+		Principal: db.ClaimPrincipal{Holder: "worker", HolderInstanceUID: hub.DB.InstanceUID(), ClientKind: "agent", AuthenticatedHost: true},
+	})
+	require.NoError(t, err)
+	require.True(t, claim.Changed)
 	var delivered []db.Event
 
 	err = SyncFederationOnceWithPulledEvents(ctx, spoke.DB, binding, config.FederationCredential{
@@ -352,8 +358,12 @@ func TestSyncFederationOnceReportsFreshPulledEvents(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotEmpty(t, delivered)
+	receipts, err := spoke.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: spokeProject.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, receipts, 1, "direct pulls retain the receipt for audit")
 	var foundCreate bool
 	for _, event := range delivered {
+		assert.NotEqual(t, db.NextClaimResolved, event.Type, "receipts must not be delivered to subscribers and hooks")
 		if event.UID == hubEvent.UID {
 			foundCreate = true
 			require.NotNil(t, event.IssueUID)
