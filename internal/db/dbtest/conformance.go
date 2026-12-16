@@ -270,7 +270,7 @@ var storageScenarios = []scenario{
 		RunRelayReceiptReplacement(t, store)
 		return nil
 	}},
-	{name: "relay rewind", methods: []string{"RelayAcknowledgedThrough", "RewindRelayDeliveries"}, run: func(t *testing.T, store db.Storage) error {
+	{name: "relay rewind", methods: []string{"RelayAcknowledgedThrough", "RewindRelayDeliveries", "FederationBindingByProject", "PendingRelayDeliveries", "AckRelayDeliveries"}, run: func(t *testing.T, store db.Storage) error {
 		RunRelayRewind(t, store)
 		return nil
 	}},

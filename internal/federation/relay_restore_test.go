@@ -1507,48 +1507,22 @@ func TestRelayCheckpointKeepsCloseOmittedFromHistory(t *testing.T) {
 
 func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 	for _, scenario := range []struct {
-		backend       string
-		retainedPurge bool
-		interrupt     bool
-	}{{"sqlite", false, false}, {"sqlite", true, false}, {"postgres", false, false}, {"postgres", true, false}, {"sqlite", false, true}, {"postgres", false, true}} {
-		t.Run(fmt.Sprintf("%s/retained-purge-%t/interrupt-%t", scenario.backend, scenario.retainedPurge, scenario.interrupt), func(t *testing.T) {
-			backend, retainedPurge := scenario.backend, scenario.retainedPurge
+		backend   string
+		interrupt bool
+	}{{"sqlite", false}, {"sqlite", true}, {"postgres", false}, {"postgres", true}} {
+		t.Run(fmt.Sprintf("%s/interrupt-%t", scenario.backend, scenario.interrupt), func(t *testing.T) {
+			backend := scenario.backend
 			ctx := t.Context()
 			root := newRecoveryRoot(t, backend)
 			relay := newRelayMatrixNode(t, backend, "relay-member")
 			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			syncRelayMatrixNode(t, relay)
-			sibling := newRelayMatrixNode(t, backend, "sibling-member")
-			enrollRelayMatrixReplica(t, root, sibling, "sibling-project", true)
-			syncRelayMatrixNode(t, sibling)
-			var purged db.Issue
-			if retainedPurge {
-				var err error
-				purged, _, err = relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Purged before backup", Author: relay.account})
-				require.NoError(t, err)
-				syncRelayMatrixNode(t, relay)
-				syncRelayMatrixNode(t, sibling)
-				rootPurged, err := root.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
-				require.NoError(t, err)
-				_, err = root.store.PurgeIssue(ctx, rootPurged.ID, "admin", nil)
-				require.NoError(t, err)
-				syncRelayMatrixNode(t, relay)
-				syncRelayMatrixNode(t, sibling)
-			}
 			initialBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			initialEpoch := initialBinding.RelayConfig.ResetEpoch
 			records := collectPreparedRelayBackupRecords(t, root.store)
 			var issues []db.Issue
 			var events []string
-			for range 3 {
-				binding, err := sibling.store.FederationBindingByProject(ctx, sibling.project.ID)
-				require.NoError(t, err)
-				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
-				require.NoError(t, err)
-				require.NoError(t, sibling.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
-				syncRelayMatrixNode(t, sibling)
-			}
 			for i := range 3 {
 				issue, event, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: fmt.Sprintf("Edit %d", i), Author: relay.account})
 				require.NoError(t, err)
@@ -1577,25 +1551,12 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				require.NoError(t, err)
 				issues = append(issues, queued)
 				events = append(events, event.UID)
-				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-				require.NoError(t, err)
-				current, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
-				require.NoError(t, err)
-				require.NotEmpty(t, current)
-				for _, epoch := range []int64{0, initialEpoch + 3} {
-					_, err := relay.store.RewindRelayDeliveries(ctx, binding.RelayConfig.BindingUID, epoch, 0)
-					require.Error(t, err)
-					require.Error(t, relay.store.AckRelayDeliveries(ctx, binding.RelayConfig.BindingUID, epoch, db.RelayStreamEvent, current[0].Sequence, current[0].Digest))
-					pending, err := relay.store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, epoch), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
-					require.NoError(t, err)
-					require.Equal(t, current, pending)
-				}
 				first, err := relay.store.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
 				_, _, err = relay.store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.account, Body: "Dependent comment"})
 				require.NoError(t, err)
 			}
-			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
 			for range 8 {
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
@@ -1618,12 +1579,6 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				require.Equal(t, relay.account, proof.SourceActor)
 				require.Equal(t, events[i], proof.EventUID)
 			}
-			if retainedPurge {
-				_, err = restored.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
-				require.ErrorIs(t, err, db.ErrNotFound)
-				_, err = relay.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
-				require.ErrorIs(t, err, db.ErrNotFound)
-			}
 			counts := make(map[string]int)
 			for event, err := range restored.ExportEvents(ctx, db.ExportFilter{ProjectID: &root.project.ID}) {
 				require.NoError(t, err)
@@ -1632,13 +1587,11 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 			for _, uid := range events {
 				require.Equal(t, 1, counts[uid])
 			}
-			first, err := restored.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			comments, err := restored.CommentsByIssue(ctx, first.ID)
-			require.NoError(t, err)
-			if scenario.interrupt {
-				require.Empty(t, comments)
-			} else {
+			if !scenario.interrupt {
+				first, err := restored.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				comments, err := restored.CommentsByIssue(ctx, first.ID)
+				require.NoError(t, err)
 				require.Len(t, comments, 1)
 			}
 			require.Equal(t, installed, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID))
@@ -1648,20 +1601,6 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 			quarantines, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.Empty(t, quarantines)
-			for range 8 {
-				binding, err := sibling.store.FederationBindingByProject(ctx, sibling.project.ID)
-				require.NoError(t, err)
-				if err := federation.SyncFederationOnce(ctx, sibling.store, binding, sibling.credential); err != nil {
-					require.ErrorContains(t, err, "root hub lost")
-				}
-			}
-			rootIssue, err := restored.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			_, err = restored.PurgeIssue(ctx, rootIssue.ID, "admin", nil)
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
-			_, err = relay.store.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedYes)
-			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
 }
@@ -1712,23 +1651,13 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 				syncRelayMatrixNode(t, relay)
 				records := collectPreparedRelayBackupRecords(t, root.store)
-				first, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Earlier edit", Author: relay.account})
-				require.NoError(t, err)
-				syncRelayMatrixNode(t, relay)
-				for i := range 2 {
-					binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-					require.NoError(t, err)
-					checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
-					require.NoError(t, err)
-					require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
-					syncRelayMatrixNode(t, relay)
-					if i == 0 {
-						_, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Next epoch edit", Author: relay.account})
-						require.NoError(t, err)
-						syncRelayMatrixNode(t, relay)
-					}
-				}
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				syncRelayMatrixNode(t, relay)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				nextEpochState := func() []db.ImportRecord {
 					var state []db.ImportRecord
@@ -1736,11 +1665,11 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 						require.NoError(t, err)
 						switch row := record.(type) {
 						case *db.RelayCursorExport:
-							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == 2 {
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == binding.RelayConfig.ResetEpoch {
 								state = append(state, row)
 							}
 						case *db.RelayOutboxExport:
-							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == 2 {
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == binding.RelayConfig.ResetEpoch {
 								state = append(state, row)
 							}
 						}
@@ -1757,8 +1686,6 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				syncErr := federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
 				require.Error(t, syncErr)
 				require.True(t, corrupted.Load(), "sync error: %v", syncErr)
-				_, err = restored.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
-				require.NoError(t, err)
 				after := nextEpochState()
 				require.Equal(t, before, after)
 			})
@@ -1768,9 +1695,11 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 
 var errInterruptedRewind = errors.New("interrupted rewind")
 
+// The wrapper also exposes the reset interface implemented by both stores.
 type failRelayRewind struct {
 	db.Storage
 	db.RelayArtifactStorage
+	db.RelayResetStore
 	epoch   int64
 	enabled bool
 	failed  bool

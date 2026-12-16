@@ -68,4 +68,29 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	reopened, err := store.PendingRelayDeliveries(ctx, bindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Equal(t, offered[1:], reopened)
+	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
+
+	// Model a relay that installed later resets while retaining its first epoch.
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	binding.RelayConfig.ResetEpoch = 3
+	rawConfig, err := db.EncodeRelayBindingConfig(binding.RelayConfig)
+	require.NoError(t, err)
+	_, err = execer.ExecContext(ctx, `UPDATE federation_bindings SET relay_config=$1 WHERE project_id=$2`, *rawConfig, project.ID)
+	require.NoError(t, err)
+	count, err = store.RewindRelayDeliveries(ctx, bindingUID, 1, 0)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+	reopened, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, 1), bindingUID, db.RelayStreamEvent, 10)
+	require.NoError(t, err)
+	require.Equal(t, offered, reopened)
+	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
+	for _, epoch := range []int64{0, 4} {
+		_, err := store.RewindRelayDeliveries(ctx, bindingUID, epoch, 0)
+		require.Error(t, err)
+		require.Error(t, store.AckRelayDeliveries(ctx, bindingUID, epoch, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
+		pending, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, epoch), bindingUID, db.RelayStreamEvent, 10)
+		require.NoError(t, err)
+		require.Empty(t, pending)
+	}
 }
