@@ -102,6 +102,7 @@
   let assignmentTTLDraft = $state('')
   let addingLabel = $state(false)
   let labelDraft = $state('')
+  let priorityLabelNotice = $state(false)
   let labelInput: HTMLInputElement | null = $state(null)
   let priorityMenuOpen = $state(false)
   let ownerEditVersion = $state(0)
@@ -262,6 +263,7 @@
 
   function startLabel(): void {
     addingLabel = true
+    priorityLabelNotice = false
     void tick().then(() => labelInput?.focus())
   }
 
@@ -371,14 +373,21 @@
     const mutationUID = uid()
     const generation = draftResetGeneration
     const ok = await onSetPriority(mutationUID, priority)
-    if (ok) scheduleAcceptedReset(property, mutationUID, generation)
+    if (ok) {
+      scheduleAcceptedReset(property, mutationUID, generation)
+      if (priorityLabelNotice) resetDraft('label')
+    }
   }
 
   async function submitLabel(): Promise<void> {
     if (actionsDisabled) return
-    const label = labelDraft.trim()
+    const label = labelDraft.trim().toLowerCase().replace(/\s+/g, '-')
     if (!label) {
       addingLabel = false
+      return
+    }
+    if (/^p[0-4]$/.test(label) || label.startsWith('priority:')) {
+      priorityLabelNotice = true
       return
     }
     const mutationUID = uid()
@@ -627,18 +636,28 @@
         >
       {/each}
       {#if addingLabel}
-        <input
-          aria-label="New label"
-          class="label-input"
-          bind:this={labelInput}
-          value={labelDraft}
-          disabled={actionsDisabled}
-          oninput={(event) => {
-            labelDraft = event.currentTarget.value
-          }}
-          onkeydown={handleLabelKeydown}
-          onblur={() => void submitLabel()}
-        />
+        <span class="label-entry">
+          <input
+            aria-label="New label"
+            class="label-input"
+            bind:this={labelInput}
+            value={labelDraft}
+            disabled={actionsDisabled}
+            oninput={(event) => {
+              labelDraft = event.currentTarget.value
+              priorityLabelNotice = false
+            }}
+            onkeydown={handleLabelKeydown}
+            onblur={() => void submitLabel()}
+          />
+          {#if priorityLabelNotice}
+            <span class="value-note" role="status"
+              >{hasPriority
+                ? 'Set priority with the Priority control.'
+                : 'Set priority from the Add menu.'}</span
+            >
+          {/if}
+        </span>
       {:else}<button
           class="value-button add-label"
           type="button"
@@ -896,8 +915,18 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
   }
+  /* The notice wraps inside this group, so it stays aligned with the input. */
+  .label-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
   .label-input {
-    width: min(180px, 100%);
+    width: 180px;
+    max-width: 100%;
     height: 24px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
