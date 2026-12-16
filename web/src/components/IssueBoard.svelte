@@ -728,7 +728,7 @@
       // Add again, with the warning still showing for this title, creates it anyway.
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
-      if (typeof result === 'object' && result.candidates.length) {
+      if (typeof result === 'object') {
         addMatches = { title, tasks: result.candidates }
         // The warning's own status role announces the match.
         announcement = ''
