@@ -183,7 +183,7 @@ func TestAgentInstructionsMuseLifecycle(t *testing.T) {
 	require.NoError(t, os.WriteFile(instructions, foreign, 0o640)) //nolint:gosec // G306: exercise preservation of an existing fixture mode.
 	t.Setenv("KATA_AUTH_TOKEN", "secret-must-not-appear")
 	args := []string{"agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--json"}
-	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, append(args, "--dry")...)
+	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, append(args, "--dry-run", "--dry")...)
 	require.NoError(t, err, stderr)
 	var report struct {
 		NativeAttention bool `json:"native_attention"`
@@ -290,7 +290,7 @@ func TestAgentInstructionsUninstallDryPreviewDoesNotWrite(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "uninstall", "muse", "--home", home, "--dry", "--json")
+	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "uninstall", "muse", "--home", home, "--dry-run", "--json")
 	require.NoError(t, err, stderr)
 	var report struct {
 		DryRun    bool `json:"dry_run"`
@@ -352,26 +352,17 @@ func TestAgentInstructionsJSONOmitsContentsOutsideDryRuns(t *testing.T) {
 	require.Equal(t, privateText, string(data))
 }
 
-func TestAgentInstructionsRejectsDryRunAlias(t *testing.T) {
-	for _, verb := range []string{"install", "uninstall"} {
-		t.Run(verb, func(t *testing.T) {
-			resetFlags(t)
-			home := t.TempDir()
-			if verb == "uninstall" {
-				_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
-				require.NoError(t, err, stderr)
-			}
-
-			args := []string{"agent-hook", "instructions", verb, "muse", "--home", home}
-			if verb == "install" {
-				args = append(args, "--actor", "example-agent")
-			}
-			_, stderr, err := executeAgentHook(t, unreadableHookInput{}, append(args, "--dry-run")...)
-			require.Error(t, err)
-			require.Contains(t, stderr, "unknown flag: --dry-run")
-			require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
-		})
-	}
+func TestAgentInstructionsDryRunFlagsConflictBeforePlanning(t *testing.T) {
+	resetFlags(t)
+	home := t.TempDir()
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--dry-run=false", "--dry=true")
+	require.Error(t, err)
+	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	require.Contains(t, stderr, "flag conflict")
+	require.Contains(t, stderr, "--dry-run")
+	require.Contains(t, stderr, "--dry")
+	_, statErr := os.Stat(filepath.Join(home, "AGENTS.md"))
+	require.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
 func TestAgentInstructionsRefusesForeignAndMalformedBeforeWriting(t *testing.T) {

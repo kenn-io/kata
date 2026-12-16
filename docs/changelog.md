@@ -1,13 +1,17 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Preview a close, move, or agent hook or instruction change with `--dry-run`.
+  Existing scripts can keep using `--dry`. Conflicting values stop the command
+  before it makes changes.
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 

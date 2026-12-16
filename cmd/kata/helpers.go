@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
+	"github.com/spf13/cobra"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
@@ -37,6 +39,25 @@ type BodySources struct {
 	File    string
 	FileSet bool
 	Stdin   bool
+}
+
+// Check every occurrence while parsing so a later false cannot undo a preview.
+func registerDryRunFlags(cmd *cobra.Command, dryRun *bool, description string) {
+	var seen bool
+	set := func(raw string) error {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return err
+		}
+		if seen && *dryRun != value {
+			return errors.New("flag conflict: all --dry-run and --dry values must agree")
+		}
+		*dryRun, seen = value, true
+		return nil
+	}
+	cmd.Flags().BoolFunc("dry-run", description, set)
+	cmd.Flags().BoolFunc("dry", "alias for --dry-run", set)
+	_ = cmd.Flags().MarkHidden("dry")
 }
 
 // gitUserFn is a function signature for resolveActor's git fallback so tests
