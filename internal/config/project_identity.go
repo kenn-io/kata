@@ -93,6 +93,31 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 	return "", ErrNoNameSource
 }
 
+// LocalNameCandidates lists project names for a workspace without a remote,
+// shortest first: its folder, then its folder with each parent ("api",
+// "work-api", ...). It splits root with this machine's path rules.
+func LocalNameCandidates(root string) []string {
+	var parts, candidates []string
+	for dir := filepath.Clean(root); filepath.Dir(dir) != dir || len(candidates) == 0; dir = filepath.Dir(dir) {
+		parts = append([]string{printablePathComponent(filepath.Base(dir))}, parts...)
+		candidates = append(candidates, strings.Join(parts, "-"))
+	}
+	if volume := filepath.VolumeName(root); volume != "" && filepath.Dir(filepath.Clean(root)) != filepath.Clean(root) {
+		volume = strings.Trim(strings.NewReplacer(":", "-", `\`, "-", "/", "-").Replace(volume), "-")
+		candidates = append(candidates, strings.Join(append([]string{volume}, parts...), "-"))
+	}
+	return candidates
+}
+
+func printablePathComponent(component string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(component))
+}
+
 // WriteDestination returns the directory where .kata.toml should be
 // written for a kata init invocation: workspace root if discovered,
 // else git root, else the absolute start path.
