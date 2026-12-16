@@ -75,38 +75,32 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 
 func (s *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams, hub bool) (db.ClaimResult, error) {
 	p.Now = db.ClaimNow(p.Now)
-	p.Filter.At = p.Now
-	p.Filter.PriorityFirst, p.Filter.Unowned, p.Filter.Owner = true, true, ""
-	// Grow the due prefix only if other holders have leased every row so far.
-	for seen, limit := 0, 1; ; seen, limit = limit, limit*2 {
-		candidates, err := readyIssues(ctx, tx, projectID, limit, p.Filter)
+	filter := p.ReadyFilter(p.Now)
+	var result db.ClaimResult
+	err := db.SelectReady(ctx, func(limit int) ([]db.Issue, error) {
+		return readyIssues(ctx, tx, projectID, limit, filter)
+	}, func(candidate db.Issue) (bool, error) {
+		// Reload the stored owner that the ready view hides on expiry.
+		issue, project, err := lockedIssueTx(ctx, tx, candidate.ID, false)
 		if err != nil {
-			return db.ClaimResult{}, err
+			return false, err
 		}
-		for i := seen; i < len(candidates); i++ {
-			// Reload the stored owner that the ready view hides on expiry.
-			issue, project, err := lockedIssueTx(ctx, tx, candidates[i].ID, false)
+		if hub {
+			err := checkClaimGateTx(ctx, tx, issue.UID, p.Principal, p.Now)
+			if errors.Is(err, db.ErrClaimDenied) {
+				return false, nil
+			}
 			if err != nil {
-				return db.ClaimResult{}, err
+				return false, err
 			}
-			if hub {
-				err := checkClaimGateTx(ctx, tx, issue.UID, p.Principal, p.Now)
-				if errors.Is(err, db.ErrClaimDenied) {
-					continue
-				}
-				if err != nil {
-					return db.ClaimResult{}, err
-				}
-			}
-			// Any failure after expiry starts must abort the whole attempt.
-			return s.claimOwnerTx(ctx, tx, db.ClaimOwnerParams{
-				IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL, Now: p.Now,
-			}, issue, project)
 		}
-		if len(candidates) < limit {
-			return db.ClaimResult{}, nil
-		}
-	}
+		// Any failure after expiry starts must abort the whole attempt.
+		result, err = s.claimOwnerTx(ctx, tx, db.ClaimOwnerParams{
+			IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL, Now: p.Now,
+		}, issue, project)
+		return true, err
+	})
+	return result, err
 }
 
 const nextClaimReceiptQuery = `SELECT e.actor, e.payload FROM events AS e

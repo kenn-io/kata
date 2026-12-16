@@ -40,6 +40,8 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 	query.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
 	appendIssueScopePostgres(&query, &args, filter.IssueScope)
 	query.WriteString(` AND COALESCE((i.metadata::jsonb ->> 'someday')::boolean, false) = false`)
+	// Skip distant schedules before hydration. Go resolves the exact timezone.
+	query.WriteString(` AND COALESCE(i.metadata::jsonb ->> 'scheduled_on', '') COLLATE "C" <= ` + addArg(metadata.ScheduleDueCutoff(at)))
 	if filter.Unowned {
 		query.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ` + addArg(formatStoredTime(at)) + `)`)
 	} else if filter.Owner != "" {

@@ -183,3 +183,5 @@ func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, erro
 }
 
 const NextClaimReceiptQueryForTest = nextClaimReceiptQuery
+
+var ReadyQueryForTest = buildReadyIssuesQuery

@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -343,5 +344,64 @@ func checkClaimNextAuthority(t *testing.T, store db.Storage) error {
 	result, err := store.ClaimNextReady(ctx, f.Project.ID, p)
 	require.NoError(t, err)
 	require.Equal(t, f.Issue.ID, result.Issue.ID)
+	return nil
+}
+
+func checkClaimNextEmpty(t *testing.T, store db.Storage, b Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "empty-project")
+	require.NoError(t, err)
+	before, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	if b.Name == "sqlite" {
+		writer := b.OpenSame(t, store).(interface {
+			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+		})
+		tx, err := writer.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		_, err = tx.ExecContext(ctx, "UPDATE projects SET id=id WHERE id=?", project.ID)
+		require.NoError(t, err)
+	}
+	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	result, err := store.ClaimNextReady(probe, project.ID, nextClaim(store, "worker"))
+	require.NoError(t, err)
+	require.Zero(t, result)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	return nil
+}
+
+func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "schedule-project")
+	require.NoError(t, err)
+	q := store.(db.Transaction)
+	seed := `WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<1000)
+ INSERT INTO issues(uid,project_id,short_id,title,author,priority,metadata)
+ SELECT printf('%026d',n),$1,printf('%06d',n),'parked','worker',0,'{"scheduled_on":"2036-01-01"}' FROM numbers`
+	if b.Name == "postgres" {
+		seed = `INSERT INTO issues(uid,project_id,short_id,title,author,priority,metadata)
+ SELECT lpad(n::text,26,'0'),$1,lpad(n::text,6,'0'),'parked','worker',0,'{"scheduled_on":"2036-01-01"}' FROM generate_series(1,1000) n`
+	}
+	_, err = q.ExecContext(ctx, seed, project.ID)
+	require.NoError(t, err)
+	due, err := createFixtureIssue(ctx, store, project.ID, "due", "worker", nil)
+	require.NoError(t, err)
+	p := nextClaim(store, "worker")
+	filter := db.ReadyIssuesFilter{PriorityFirst: true, Unowned: true, At: p.Now}
+	query, args := b.ReadyQuery(ctx, project.ID, filter, p.Now)
+	var count int
+	require.NoError(t, q.QueryRowContext(ctx, "SELECT count(*) FROM ("+query+") AS candidates", args...).Scan(&count))
+	require.Equal(t, 1, count)
+	issues, err := store.ReadyIssues(ctx, project.ID, 0, filter)
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	require.Equal(t, due.UID, issues[0].UID)
+	result, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.Equal(t, due.UID, result.Issue.UID)
 	return nil
 }

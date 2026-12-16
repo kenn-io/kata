@@ -19,6 +19,7 @@ import (
 // scenario must fail with the configured error, and unexpectedly passing it
 // fails the suite until the stale entry is removed.
 type Backend struct {
+	ReadyQuery                          func(context.Context, int64, db.ReadyIssuesFilter, time.Time) (string, []any)
 	Name                                string
 	SearchIndexesEmoji                  bool
 	Open                                func(t *testing.T) db.Storage
@@ -844,6 +845,8 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready empty", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextEmpty},
+	{name: "claim next ready schedule", methods: []string{"ClaimNextReady", "ReadyIssues"}, runWithBackend: checkClaimNextSchedule},
 	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: checkClaimNextConcurrent},
 	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: checkClaimNextSelection},
 	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: checkClaimNextLeases},
