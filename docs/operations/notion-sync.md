@@ -228,7 +228,8 @@ import or send upstream native due dates, comments, upstream labels, or
 relations.
 
 Two-way mode manages status independently of content timestamps and preserves
-pending explicit local close and reopen actions until delivery. The `notion`
+pending outbound close and reopen intent until delivery, including changes
+from another tracker. The `notion`
 presentation label is the only source-managed label. It can refresh at the
 latest observed source timestamp even after local scalar edits, while older
 replays leave it alone. If you remove a source-managed `notion` label by hand,

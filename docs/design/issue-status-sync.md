@@ -266,7 +266,10 @@ config. Claim-fenced updates preserve them across provider display/config
 refreshes; operator edits cannot overwrite them accidentally.
 
 Incoming status has its own decision, separate from title, body, owner, and
-priority. While local intent is pending, observations cannot overwrite it.
+priority. While outbound intent is pending, observations cannot overwrite it,
+whether that intent came from a local action or another tracker. A newer
+provider-side change on the destination can therefore be overwritten by the
+pending delivery before it is acknowledged.
 Otherwise a fresh upstream transition applies even when a local title edit
 has a newer issue timestamp. Provider versions compare only with previously
 accepted provider observations. Older observations do not regress state;
@@ -311,8 +314,11 @@ sweep. Mappings from the source it came from get none, so there is no echo,
 and replay refuses such an event pending on its own source. The event's
 payload names its `source` and the `status` it set, which is what makes it a
 status write; an update without both is not one. A later local close or reopen
-replaces it as usual. A binary that predates this delivery refuses a pending
-`issue.updated` as invalid state rather than guessing.
+replaces it as usual. There is no version gate for this widened pending-event
+contract. After a downgrade, a binary that predates this delivery treats each
+mapping holding a pending `issue.updated` as invalid state rather than guessing.
+That mapping fails its status pass; other mappings in the sweep can still
+proceed. Older binaries also reject JSONL replay containing such a pointer.
 
 Federation ingestion records only newly accepted user intent that survives
 the existing deterministic HLC fold and outranks the previous projection's
@@ -325,7 +331,10 @@ historical opposite event cannot cancel pending intent through an already
 effective restatement. Fold traces must account for intervening transitions,
 so a later snapshot cannot resurrect an older close that was already
 superseded. Delayed losing events, duplicates, and replay create no new
-pending pointer. Only the sync-owning hub sends provider requests.
+pending pointer. Enabled spoke projects do not enqueue outbound status intent.
+Only the sync-owning hub sends provider requests; a federated `issue.updated`
+does not itself fan out there. An effective opposite-state federated update
+cancels an existing pending intent under the same fold rules.
 
 Reuse one binding claim and one serial worker for status polling, outbound
 writes, and content preparation. Both daemon entry points and the embedded
@@ -374,7 +383,8 @@ never confer authority; moved objects cannot redirect credentials or writes.
 already come from that field, so Notion leaves `remote_locator` null; the extra
 locator is only for a provider API identifier not already in the mapping.
 
-Pending explicit Kata intent wins until verified acknowledgement. Later
+Pending outbound intent wins until verified acknowledgement, including intent
+from another tracker. Later
 upstream transitions then flow inward. Returning to one-way clears pending
 pointers transactionally while preserving a retiring claim. A new two-way
 opt-in creates no pending pointers for historical local differences.

@@ -9,10 +9,10 @@ last_edited: 2026-12-16
 GitHub sync mirrors GitHub issues, issue comments, and supported sub-issue parent
 relationships into native Kata issues, comments, and parent links. By default,
 status sync runs one-way from GitHub into Kata. If you opt into two-way status,
-Kata sends local closes and reopens and those from other trackers to GitHub.
-It skips the source of the change. As before, titles, bodies, comments, and relationships continue to flow inward during
-ordinary sync. You can also publish a native issue to GitHub explicitly, as
-described below.
+Kata sends local closes and reopens and those from other trackers to GitHub,
+never back to the tracker the change came from. As before, titles, bodies,
+comments, and relationships continue to flow inward during ordinary sync. You
+can also publish a native issue to GitHub explicitly, as described below.
 
 Use GitHub sync when GitHub Issues is your public or upstream tracker and you
 want Kata issues for agent planning, local triage, offline review, or a
@@ -146,11 +146,12 @@ saved mode; new bindings default to `one-way`. Before sending a new mode, the
 CLI checks the selected daemon's `issue_status_sync` capability. If an older
 daemon lacks that capability, upgrade the daemon first.
 
-Two-way status sends your explicit Kata close and reopen actions to the existing
-GitHub issue as `closed` or `open`. Enabling it does not push historical local
+Two-way status sends Kata close and reopen actions and status changes from
+other synced trackers to the existing GitHub issue as `closed` or `open`.
+Enabling it does not push historical local
 closures. Because status observations track their own baseline, an unrelated
-upstream body edit does not undo a local closure. Pending local intent wins
-until Kata verifies delivery upstream or you record a newer local action. A
+upstream body edit does not undo a local closure. Pending outbound intent wins
+until Kata verifies delivery upstream or a newer status action replaces it. A
 recreated GitHub issue with the same number cannot replace the saved GitHub
 issue identity. For a genuine upstream closure, Kata retains the GitHub close
 time and maps `not_planned` to `wontfix`. Same-state observations and delivery
@@ -162,8 +163,8 @@ request, falling back to REST if the batch fails. A rate limit can pause both
 status and content requests until the binding's shared cooldown expires.
 
 Running `disable` pauses both imports and status writes while retaining pending
-intent. Explicit local close and reopen actions you take while paused continue
-to update that intent, and re-enabling resumes delivery. Switching to
+intent. Local close and reopen actions and changes from other trackers while
+paused continue to update that intent, and re-enabling resumes delivery. Switching to
 `--status-sync=one-way` cancels pending outbound intent; switching back to
 two-way later does not recreate historical actions.
 
@@ -401,7 +402,7 @@ GitHub owns the title, body, labels, owner, imported GitHub comments, and
 GitHub-sourced parent links on synced issues. Local edits to those fields stay
 local and can be overwritten by a later GitHub update. One-way mode also imports
 status. Two-way mode tracks status independently of content timestamps and
-preserves your explicit local close and reopen intent until verified delivery.
+preserves pending outbound status intent until verified delivery.
 
 Kata reconciles GitHub-sourced parent links only when the GitHub host exposes
 the parent fields it queries. On older GitHub Enterprise schemas without those

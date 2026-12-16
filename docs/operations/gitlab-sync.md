@@ -8,8 +8,9 @@ last_edited: 2026-12-16
 
 GitLab sync mirrors one GitLab project's issues, user notes, and task parent
 links into native Kata issues, comments, and parent links. Status syncs one way
-from GitLab by default. If you opt into two-way status, Kata sends your explicit
-local close and reopen actions back to GitLab. Titles, descriptions, notes,
+from GitLab by default. If you opt into two-way status, Kata sends local close
+and reopen actions and changes from other synced trackers to GitLab, never back
+to the tracker they came from. Titles, descriptions, notes,
 labels, and relationships still flow inward only, and Kata never creates GitLab
 issues.
 
@@ -135,8 +136,8 @@ kata sync gitlab enable --repo example-group/example-project --status-sync=two-w
 Two-way status sends closes and reopens from Kata or another synced tracker
 as GitLab `state_event=close` or `reopen`, then verifies the result with a fresh
 read. A change from GitLab goes only to the issue's other two-way sources.
-Enabling it does not push historical local closures. Pending local intent wins
-until Kata verifies delivery or you record a newer local action. A delivery
+Enabling it does not push historical local closures. Pending outbound intent
+wins until Kata verifies delivery or a newer status action replaces it. A delivery
 acknowledgement keeps Kata's close reason and evidence. GitLab has no close
 reason, so an upstream closure imports as `done`.
 

@@ -8,8 +8,8 @@ last_edited: 2026-12-16
 
 TickTick sync imports one TickTick task project into one Kata project. By
 default, the daemon polls every five minutes. If you opt into
-`--status-sync=two-way`, Kata sends explicit local completion events back to
-TickTick and pulls upstream status changes. Titles, descriptions, priorities,
+`--status-sync=two-way`, Kata sends local completion events and changes from
+other synced trackers to TickTick and pulls upstream status changes. Titles, descriptions, priorities,
 and assignments stay incoming-only. This feature requires a build that includes
 TickTick sync; it is not part of older releases.
 
@@ -138,7 +138,7 @@ in place until TickTick's status changes.
 Only explicit local close and reopen events, and status changes arriving from
 another synced tracker, accepted while two-way mode is active queue outbound
 writes; opting in does not send existing local states in
-bulk. Pending local intent wins until a fresh readback acknowledges its exact
+bulk. Pending outbound intent wins until a fresh readback acknowledges its exact
 event. For an ordinary close, Kata rechecks the project and task, calls the
 public completion endpoint, and verifies the resulting status. Tasks that are
 already completed need no write. Imported status changes do not produce an

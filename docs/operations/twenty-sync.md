@@ -102,7 +102,7 @@ sync on the hub.
 | `--interval` | Duration or integer seconds, at least one second; initially `5m`. |
 | `--since` | Exclusive updated-after UTC date or whole-second RFC3339 timestamp; explicit empty clears the cutoff. |
 | `--title-prefix=false` | Keep source titles and add the source-managed `twenty` label. |
-| `--status-sync` | `one-way` initially, or `two-way` for explicit close/reopen delivery. |
+| `--status-sync` | `one-way` initially, or `two-way` for close/reopen delivery from Kata and other trackers. |
 | `--closed-status` | API option value classified closed and selected for close writes; initially `DONE`. |
 | `--open-status` | API option value selected for reopen writes; initially `TODO`. Must be classified open. |
 | `--open-statuses` | Comma-separated API option values classified open; initially `TODO,IN_PROGRESS`. |
@@ -174,7 +174,7 @@ another synced tracker, accepted while two-way mode is active queue outbound
 writes. Opting into two-way mode does not send bulk changes for
 existing issues. A close writes `closed_status`, and a reopen writes
 `open_status`. If the task is already in a matching open substate, such as
-`IN_PROGRESS`, Kata leaves it there. Pending local intent wins until a fresh
+`IN_PROGRESS`, Kata leaves it there. Pending outbound intent wins until a fresh
 readback verifies delivery for that exact event. Outbound writes change only
 task status.
 

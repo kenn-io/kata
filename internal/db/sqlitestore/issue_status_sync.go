@@ -164,7 +164,8 @@ WHERE issue_id=$2 AND project_id=$3 AND object_type='issue' AND source<>$4
  AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=import_mappings.project_id AND b.source_key=import_mappings.source
   AND `+db.IssueStatusProviderPredicate+` AND json_extract(b.config_json,'$.status_sync')='two-way')
  AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID, exceptSource)
-	// A pending publication cannot own an already mapped issue.
+	// publicationOwnershipTx rejects issues with mappings, so an inbound change
+	// cannot belong to a pending publication. Revisit if that rule changes.
 	if err != nil || exceptSource != "" {
 		return err
 	}

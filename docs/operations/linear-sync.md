@@ -159,8 +159,8 @@ independently while leaving the recurrence schedule in Linear.
 
 Kata creates a Linear issue for a native issue only when you run
 `kata sync linear publish`, and it never uploads native comments or evidence. When you close or reopen an issue
-in Kata, the newest pending local change wins delivery. When there is no pending
-local change, verified Linear status applies locally. Status updates read from
+in Kata, the newest pending outbound change wins delivery. When there is no
+pending change, verified Linear status applies locally. Status updates read from
 Linear do not trigger outbound echoes back to Linear. A close or reopen that
 reaches the issue from another tracker it syncs with is sent too, never back to
 the tracker it came from. Local edits to imported content follow Kata's existing

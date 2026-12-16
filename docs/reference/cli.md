@@ -2006,8 +2006,8 @@ names. If you omit property selectors, Kata discovers the sole `status` and
 `people` properties, and the daemon reports any ambiguity.
 
 Source identity cannot change once set, including after you disable the binding.
-`--status-sync=two-way` propagates explicit close and reopen actions using live
-Complete and To-do group targets. `--complete-group`, `--todo-group`,
+`--status-sync=two-way` propagates close and reopen actions from Kata and other
+synced trackers using live Complete and To-do group targets. `--complete-group`, `--todo-group`,
 `--closed-status`, and `--open-status` resolve ambiguity or override the first
 option. Omitting the mode and selectors keeps your saved choices; changing
 legacy completion IDs requires an explicit transition to two-way.
@@ -2032,9 +2032,9 @@ non-secret config, timestamps, optional progress, last error, and clearly
 historical last-success counts. A progress total of zero means the total is
 unknown.
 
-Notion completion maps to closed/done, and other statuses map to open. Local
-changes update Notion status only through explicit close and reopen events, and
-status changes arriving from another synced tracker, accepted while
+Notion completion maps to closed/done, and other statuses map to open. Explicit
+Kata close and reopen events and status changes from another synced tracker
+update Notion when accepted while
 `--status-sync=two-way` is configured; other local fields stay in Kata. Equal
 or older source observations preserve local scalar edits, while newer Notion
 imports can overwrite those fields and clear local priority because Notion
@@ -2065,8 +2065,9 @@ workflow group. Enabling two-way sync requires valid live targets.
 Titles default to `[Plane IDENTIFIER-N] Original title`, and disabling prefixing
 adds the `plane` label. Completed state groups close with reason `done`,
 cancelled groups close with `wontfix`, and other groups map to open. When
-`--status-sync=two-way` is configured, explicit close and reopen actions write
-back to Plane, while other local fields stay in Kata. For permissions,
+`--status-sync=two-way` is configured, close and reopen actions from Kata and
+status changes from other synced trackers write back to Plane, while other local
+fields stay in Kata. For permissions,
 self-hosting, timestamp ownership, polling limits, and recovery, see
 [Plane sync](../operations/plane-sync.md).
 
@@ -2106,8 +2107,9 @@ clears the cutoff.
 
 Status values use API option values. Every live option must be classified as
 open or closed, and null counts as open. New bindings use one-way status, `DONE`
-for closed, and `TODO,IN_PROGRESS` for open. In two-way mode, explicit close and
-reopen actions write back to Twenty, using `TODO` as the default reopen target.
+for closed, and `TODO,IN_PROGRESS` for open. In two-way mode, close and reopen
+actions from Kata and changes from other trackers write back to Twenty, using
+`TODO` as the default reopen target.
 For self-hosting, schema compatibility, local edit ownership, and recovery, see
 [Twenty sync](../operations/twenty-sync.md).
 
@@ -2128,7 +2130,8 @@ enable and accepts a UTC date or whole-second RFC3339 instant; active tasks
 import regardless of the floor. Re-enabling keeps any options you omit, and
 tokens belong in the daemon environment.
 
-In two-way mode, Kata sends explicit close and reopen changes only when fresh
+In two-way mode, Kata sends close and reopen changes from Kata or another
+synced tracker only when fresh
 reads prove the operation is safe. Recurring completion and cascade operations
 are blocked, and other fields remain incoming-only. For ownership, setup, and
 recovery, see [Todoist sync](../operations/todoist-sync.md).
@@ -2148,8 +2151,8 @@ from the workspace's single GitLab git alias. The daemon resolves the path to
 its numeric project ID and binds to that ID. Re-enabling keeps any options you
 omit, and `--since=` clears the cutoff. Credentials stay on the daemon host:
 `[gitlab_sync]` selects an environment token for one host, and `glab` supplies
-host-scoped credentials otherwise. Two-way mode sends explicit close and reopen
-actions. For hierarchy, host trust, and recovery, see
+host-scoped credentials otherwise. Two-way mode sends close and reopen actions
+from Kata and status changes from other synced trackers. For hierarchy, host trust, and recovery, see
 [GitLab sync](../operations/gitlab-sync.md).
 
 ### TickTick
@@ -2212,8 +2215,9 @@ imports issue sync bindings as disabled until you re-enable them locally.
 
 GitHub owns the title, body, labels, owner, imported GitHub comments, and
 GitHub-sourced parent links of synced issues. In one-way mode, status also flows
-from GitHub to Kata. Two-way mode sends explicit local close and reopen actions
-to the existing GitHub issue as `closed` or `open`, and enabling it does not
+from GitHub to Kata. Two-way mode sends local close and reopen actions and
+status changes from other synced trackers to the existing GitHub issue as
+`closed` or `open`, and enabling it does not
 send historical local closures. Status observations use their own baseline, so
 an unrelated upstream body edit does not undo a local closure. Treat other
 GitHub-owned fields as read-mostly in Kata. Kata does not write local edits
