@@ -327,7 +327,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 		}
 	}
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return relayArtifactFailure(err)
+		return relayNotFoundFailure(err, "relay artifact exchange failed")
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
@@ -350,7 +350,7 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 		return err
 	}
 	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return relayArtifactFailure(err)
+		return relayNotFoundFailure(err, "relay artifact exchange failed")
 	}
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
@@ -498,10 +498,10 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 
 // Ordinary requests have succeeded in this pass; the next handshake detects a
 // refused grant. Drop the 404 from the error chain so it cannot revoke the grant.
-func relayArtifactFailure(err error) error {
+func relayNotFoundFailure(err error, message string) error {
 	status, ok := errors.AsType[*HubStatusError](err)
 	if ok && status.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("relay artifact exchange failed: %s", err)
+		return fmt.Errorf("%s: %s", message, err)
 	}
 	return err
 }
@@ -533,7 +533,7 @@ func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID
 		return meta, features, errors.Join(original, err)
 	}
 	if err = client.OfferRootKeyTransitions(ctx, remoteProjectID, transitions); err != nil {
-		return meta, features, errors.Join(err, original)
+		return meta, features, errors.Join(relayNotFoundFailure(err, "relay root-key offer unsupported"), original)
 	}
 	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)
 	if err != nil {
