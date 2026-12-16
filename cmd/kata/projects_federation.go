@@ -56,13 +56,14 @@ func projectFederationAgentFields(r generated.ProjectOut) []agentField {
 	upstreamUID, instance := absent, absent
 	var upstreamName *string
 	if s := r.Federation; s != nil {
-		root = federationValue(s.RootAuthorityUID, federationNone)
-		if u := s.Upstream; u != nil {
+		if s.Role == api.ProjectFederationRoleRoot {
+			root = federationValue(s.RootAuthorityUID, federationWithheld)
+		} else if u := s.Upstream; u != nil {
 			root = federationValue(s.RootAuthorityUID, federationUnknown)
 			instance = federationValue(u.InstanceUID, federationUnknown)
 			upstreamUID = federationValue(u.ProjectUID, federationUnknown)
 			upstreamName = u.ProjectName
-			catalogStatus = cmp.Or(string(u.Catalog.Status), federationUnknown)
+			catalogStatus, catalog = cmp.Or(string(u.Catalog.Status), federationUnknown), federationUnknown
 			switch catalogStatus {
 			case api.ProjectFederationCatalogKnown:
 				catalog = federationValue(u.Catalog.Name, federationUnknown)
@@ -70,8 +71,6 @@ func projectFederationAgentFields(r generated.ProjectOut) []agentField {
 				catalog = federationNone
 			case api.ProjectFederationCatalogWithheld:
 				catalog = federationWithheld
-			default:
-				catalog = federationUnknown
 			}
 		}
 	}

@@ -818,10 +818,10 @@ func TestFederationCredentialRecordsAreRedactedAndBulk(t *testing.T) {
 	records, err := reader.FederationCredentialRecords(ctx)
 	require.NoError(t, err)
 	require.Len(t, records, 2)
-	assert.Equal(t, config.FederationCredentialRecord{
+	assert.Equal(t, config.FederationCredentialMetadata{
 		HubURL: "https://hub.example", HubProjectID: 7, Actor: "sync-agent",
 		HubCatalog: "team-hub", HubProjectName: "upstream-a", SpokeProjectName: "a",
-		EnrollmentPending: true, LeavePending: true, TokenPresent: true,
+		Status: "enrollment_pending", LeavePending: true, TokenPresent: true,
 	}, records["project-a"])
 	assert.False(t, records["project-b"].TokenPresent)
 	assert.NotContains(t, fmt.Sprintf("%+v", records), "token-canary")

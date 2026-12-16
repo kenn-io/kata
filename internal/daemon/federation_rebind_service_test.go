@@ -457,6 +457,7 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 		managed          bool
 		wantState        daemon.FederationRebindState
 	}{
+		{name: "same endpoint via another alias", credentialTarget: true, bindingTarget: true, wantState: daemon.FederationRebindStateUnchanged},
 		{name: "fully old", wantState: daemon.FederationRebindStateRebound},
 		{name: "credential first", credentialTarget: true, managed: true, wantState: daemon.FederationRebindStateResumed},
 		{name: "binding first", bindingTarget: true, managed: true, wantState: daemon.FederationRebindStateResumed},
@@ -512,7 +513,9 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			require.NoError(t, readErr)
 			require.True(t, found)
 			wantCredential := credential
-			wantCredential.HubCatalog = "primary-hub"
+			if !tc.credentialTarget {
+				wantCredential.HubCatalog = "primary-hub"
+			}
 			wantCredential.HubURL = rebindTargetURL
 			wantCredential.AllowInsecure = false
 			assert.Equal(t, wantCredential, storedCredential)

@@ -29,28 +29,30 @@ const federationEnrollmentSelect = `SELECT id, token_hash, spoke_instance_uid,
 
 // ListFederationBindings returns every configured binding in project order.
 func (s *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	return scanFederationBindings(s.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`))
+	return s.scanFederationBindings(ctx, false, federationBindingSelect+` ORDER BY project_id ASC`)
 }
 
 // BatchFederationBindings returns bindings for the selected local projects in ID order.
 func (s *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
-	return scanFederationBindings(s.QueryContext(ctx, federationBindingSelect+` WHERE project_id = ANY($1::bigint[]) ORDER BY project_id ASC`, projectIDs))
+	return s.scanFederationBindings(ctx, true, federationBindingSelect+` WHERE project_id = ANY($1::bigint[]) ORDER BY project_id ASC`, projectIDs)
 }
 
-func scanFederationBindings(rows *sql.Rows, err error) ([]db.FederationBinding, error) {
+// Only discovery can keep an ID-only row after a relay decoding error.
+// Other reads and SQL errors remain strict.
+func (s *Store) scanFederationBindings(ctx context.Context, discovery bool, query string, args ...any) (out []db.FederationBinding, err error) {
+	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
 	defer func() { _ = rows.Close() }()
-	output := []db.FederationBinding{}
-	for rows.Next() {
+	for out = []db.FederationBinding{}; rows.Next(); {
 		binding, err := scanFederationBinding(rows)
-		if err != nil {
+		if err != nil && (!discovery || binding.ProjectID == 0) {
 			return nil, err
 		}
-		output = append(output, binding)
+		out = append(out, binding)
 	}
-	return output, mapSQLError(rows.Err(), nil)
+	return out, mapSQLError(rows.Err(), nil)
 }
 
 // FederationBindingByProject returns one project's binding.
@@ -1056,7 +1058,7 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 	}
 	binding.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 	if err != nil {
-		return db.FederationBinding{}, err
+		return db.FederationBinding{ProjectID: binding.ProjectID}, err
 	}
 	binding.Role = db.FederationRole(role)
 	binding.LastSyncAt = lastSyncAt.Time

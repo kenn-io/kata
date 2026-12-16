@@ -763,7 +763,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	lastSync := spokeBinding.LastSyncAt
+	lastSync, updated := spokeBinding.LastSyncAt, spokeBinding.UpdatedAt
 	skipped, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{
 		ID: pushQuarantine.ID, ProjectID: spoke.ID, Actor: "operator", Reason: "discard", Now: quarantineAt.Add(4 * time.Minute),
 	})
@@ -777,6 +777,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Equal(t, int64(44), spokeBinding.PushCursorEventID)
+	assert.Equal(t, updated, spokeBinding.UpdatedAt, "a cursor skip must preserve held retry backoff")
 	assert.Equal(t, lastSync, spokeBinding.LastSyncAt, "skipping a quarantine is not a successful sync")
 	pullQuarantine, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID: spoke.ID, Direction: db.FederationQuarantineDirectionPull,

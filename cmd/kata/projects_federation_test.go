@@ -16,32 +16,12 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-type federationStub struct {
-	testenv.RequestLog
-	version  string
-	projects string
-	status   int
-}
-
-func newFederationStub(t *testing.T, version, projects string) (*testenv.Env, *federationStub) {
+func newFederationStub(t *testing.T, version, projects string) (*testenv.Env, *testenv.ProjectsStub) {
 	t.Helper()
-	stub := &federationStub{version: version, projects: projects, status: http.StatusOK}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		stub.Record(r)
-		switch r.URL.Path {
-		case "/api/v1/health":
-			if stub.version == "" {
-				_, _ = w.Write([]byte(`{"ok":true}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + stub.version + `"}`))
-		case "/api/v1/projects":
-			w.WriteHeader(stub.status)
-			_, _ = w.Write([]byte(stub.projects))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	stub := &testenv.ProjectsStub{Version: version, Projects: func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(projects))
+	}}
+	srv := httptest.NewServer(stub)
 	t.Cleanup(srv.Close)
 	return &testenv.Env{URL: srv.URL}, stub
 }
@@ -70,7 +50,7 @@ func TestProjectsListFederationHumanGroupsRowsAndFooter(t *testing.T) {
 	env, stub := newFederationStub(t, "0.138.0", federationProjectsBody)
 	out := requireCmdOutput(t, env, "projects", "list", "--federation")
 
-	assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, stub.Snapshot())
+	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, stub.Snapshot())
 	want := "" +
 		"catalog \"team-hub\":\n" +
 		"  1  alpha  uid=" + cliAlphaUID + "  role=relay  state=connected  last_sync=2026-08-11T00:00:00Z\n" +
@@ -107,7 +87,7 @@ func TestProjectsListFederationAgentAppendsFieldsAndSentinels(t *testing.T) {
 	env, stub := newFederationStub(t, "0.138.0", federationProjectsBody)
 	out := requireCmdOutput(t, env, "--agent", "projects", "list", "--federation")
 
-	assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=stats%2Cfederation"}, stub.Snapshot())
+	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=stats%2Cfederation"}, stub.Snapshot())
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 8)
 	assert.Equal(t, "OK projects count=7", lines[0])
@@ -130,6 +110,12 @@ func TestProjectsListFederationAgentAppendsFieldsAndSentinels(t *testing.T) {
 	assert.Contains(t, byProject["old"], "role=unavailable state=unavailable catalog_status=unavailable catalog=unavailable upstream_project_uid=unavailable upstream_instance_uid=unavailable root_authority=unavailable last_sync=unavailable")
 }
 
+func TestProjectsListFederationWithheldRoot(t *testing.T) {
+	env, _ := newFederationStub(t, "0.138.0", `{"projects":[{"id":1,"uid":"root-uid","name":"root","stats":{"open":0,"closed":0},"federation":{"role":"root","connection_state":"enabled","last_successful_sync_at":null}}]}`)
+	out := requireCmdOutput(t, env, "projects", "list", "--federation", "--agent")
+	assert.Contains(t, out, "root_authority=withheld")
+}
+
 func TestProjectsListFederationLiteralStatusNames(t *testing.T) {
 	body := strings.NewReplacer("team-hub", "unknown", "upstream-alpha", "unknown").Replace(federationProjectsBody)
 	env, _ := newFederationStub(t, "0.138.0", body)
@@ -148,14 +134,14 @@ func TestProjectsListFederationJSONPassesDaemonBodyThrough(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	assert.JSONEq(t, `[{"id":1,"uid":"u","name":"alpha","federation":{"role":"standalone","connection_state":"unconfigured","last_successful_sync_at":null}}]`,
 		string(got["projects"]), "the daemon rows pass through with no CLI-only fields")
-	assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, stub.Snapshot())
+	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, stub.Snapshot())
 }
 
 func TestProjectsListWithoutFederationIsUnchanged(t *testing.T) {
 	env, stub := newFederationStub(t, "", federationProjectsBody)
 	out := requireCmdOutput(t, env, "projects", "list")
 	assert.Equal(t, "4  delta\n2  beta\n1  alpha\n3  gamma\n5  epsilon\n6  zeta\n7  old\n", out)
-	assert.Equal(t, []string{"/api/v1/projects?"}, stub.Snapshot(), "no version gate and no include without --federation")
+	assert.Equal(t, []string{"/api/v1/projects"}, stub.Snapshot(), "no version gate and no include without --federation")
 
 	env, stub = newFederationStub(t, "", federationProjectsBody)
 	agent := requireCmdOutput(t, env, "--agent", "projects", "list")
@@ -172,7 +158,7 @@ func TestProjectsListFederationVersionGate(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "kata projects list --federation requires daemon API 0.138.0 or newer")
 			assert.Contains(t, err.Error(), "upgrade the daemon")
-			assert.Equal(t, []string{"/api/v1/health?"}, stub.Snapshot(), "no project-list request and no per-project fallback")
+			assert.Equal(t, []string{"/api/v1/health"}, stub.Snapshot(), "no project-list request and no per-project fallback")
 		})
 	}
 	t.Run("newer daemon", func(t *testing.T) {
@@ -183,11 +169,13 @@ func TestProjectsListFederationVersionGate(t *testing.T) {
 }
 
 func TestProjectsListFederationTransportAndDaemonErrors(t *testing.T) {
-	env, stub := newFederationStub(t, "0.138.0", `{"error":{"code":"internal","message":"boom"}}`)
-	stub.status = http.StatusInternalServerError
+	env, stub := newFederationStub(t, "0.138.0", "")
+	stub.Projects = func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"code":"internal","message":"boom"}}`, http.StatusInternalServerError)
+	}
 	_, err := runCmdOutput(t, env, "projects", "list", "--federation")
 	require.Error(t, err)
-	assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, stub.Snapshot())
+	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, stub.Snapshot())
 
 	closed := httptest.NewServer(http.NotFoundHandler())
 	url := closed.URL
@@ -259,13 +247,26 @@ func TestProjectsListFederationMatchesScopedMCP(t *testing.T) {
 			require.Contains(t, out, value)
 		}
 	}
+	// Named discovery must survive malformed relay data on another visible project.
+	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: other.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 8,
+		HubProjectUID: other.UID, Actor: "sync-agent", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(ctx, "UPDATE federation_bindings SET relay_config = 'invalid' WHERE project_id = ?", other.ID)
+	require.NoError(t, err)
 	send := linkedCreateSession(t, env.URL, "--projects", project.Name)
-	result := send(2, "tools/call", map[string]any{"name": "kata_projects", "arguments": map[string]any{"include_federation": true}})
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	projects := result["structuredContent"].(map[string]any)["projects"].([]any)
-	require.Len(t, projects, 1)
-	row := projects[0].(map[string]any)
-	require.Equal(t, project.UID, row["uid"])
-	require.Equal(t, cli.Projects[0].Federation, row["federation"])
-	require.NotContains(t, fmt.Sprint(result), other.UID)
+	for i, args := range []map[string]any{
+		{"include_federation": true},
+		{"include_federation": true, "project": project.Name},
+	} {
+		result := send(2+i, "tools/call", map[string]any{"name": "kata_projects", "arguments": args})
+		require.NotEqual(t, true, result["isError"], "%v", result)
+		projects := result["structuredContent"].(map[string]any)["projects"].([]any)
+		require.Len(t, projects, 1)
+		row := projects[0].(map[string]any)
+		require.Equal(t, project.UID, row["uid"])
+		require.Equal(t, cli.Projects[0].Federation, row["federation"])
+		require.NotContains(t, fmt.Sprint(result), other.UID)
+	}
 }

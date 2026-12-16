@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -214,4 +216,97 @@ func TestListProjects_FederationRequiresHostRead(t *testing.T) {
 			assert.Equal(t, allow, row.Federation != nil, row.Name)
 		}
 	}
+}
+
+func TestListProjects_FederationIsolatesInvalidRelay(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		t.Setenv("KATA_HOME", t.TempDir())
+		ctx := t.Context()
+		selected, err := store.CreateProject(ctx, "selected")
+		require.NoError(t, err)
+		other, err := store.CreateProject(ctx, "other")
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: other.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: 7, HubProjectUID: other.UID, Actor: "member", Enabled: true,
+		})
+		require.NoError(t, err)
+		const hubUID = "00000000000000000000000077"
+		require.NoError(t, config.WriteFederationCredential(hubUID, config.FederationCredential{
+			ManagedByConfig: true, HubCatalog: "team-hub", SpokeProjectName: selected.Name,
+			HubProjectName: "hub-project", Token: "token-canary", HubURL: "https://hub.example", HubProjectID: 7,
+		}))
+		ts := startTestServer(t, daemon.ServerConfig{DB: store})
+		q := store.(interface {
+			ExecContext(context.Context, string, ...any) (sql.Result, error)
+		})
+		for _, raw := range []string{`{"protocol_version":999,"serve_downstream":true,"authority_uid":"untrusted"}`, "invalid"} {
+			t.Run(raw, func(t *testing.T) {
+				_, err := q.ExecContext(ctx, "UPDATE federation_bindings SET relay_config = $1", raw)
+				require.NoError(t, err)
+				if raw == "invalid" {
+					_, err = store.ListFederationBindings(ctx)
+					require.Error(t, err)
+					_, err = store.FederationBindingByProject(ctx, other.ID)
+					require.Error(t, err)
+				}
+				rows := decodeFederationProjects(t, []byte(getBody(t, ts, "/api/v1/projects?include=federation")))
+				require.Len(t, rows, 2)
+				for _, row := range rows {
+					if row.UID == other.UID {
+						assert.Nil(t, row.Federation)
+						continue
+					}
+					require.Equal(t, selected.UID, row.UID)
+					require.NotNil(t, row.Federation)
+					assert.Equal(t, "enrollment_pending", row.Federation.ConnectionState)
+					require.NotNil(t, row.Federation.Upstream)
+					assert.Equal(t, hubUID, row.Federation.Upstream.ProjectUID)
+					assert.Equal(t, "team-hub", row.Federation.Upstream.Catalog.Name)
+				}
+			})
+		}
+	})
+}
+
+// A replay through a second alias must leave the original enrollment usable.
+// A provider awaiting cleanup must not look like another pending enrollment.
+func TestListProjects_FederationRetainedCredentials(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		t.Setenv("KATA_HOME", t.TempDir())
+		ctx := t.Context()
+		spoke, err := store.CreateProject(ctx, "spoke-project")
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: spoke.ID, Role: db.FederationRoleSpoke, HubURL: rebindTargetURL,
+			HubProjectID: 42, HubProjectUID: spoke.UID, Actor: "sync-agent", Enabled: true,
+		})
+		require.NoError(t, err)
+		credential := rebindCredential(rebindTargetURL, true, false)
+		credential.HubCatalog = "original-hub"
+		require.NoError(t, config.WriteFederationCredential(spoke.UID, credential))
+		require.NoError(t, rebindToTarget(t, store, config.DefaultFederationCredentialStore(), spoke))
+
+		leaving, err := store.CreateProject(ctx, "leaving")
+		require.NoError(t, err)
+		require.NoError(t, config.WriteFederationCredential("00000000000000000000000077", config.FederationCredential{
+			ManagedByConfig: true, LeavePending: true, Provider: &config.FederationProviderCredential{
+				LocalProjectUID: leaving.UID, Status: "ready",
+			},
+		}))
+		ts := startTestServer(t, daemon.ServerConfig{DB: store})
+		rows := decodeFederationProjects(t, []byte(getBody(t, ts, "/api/v1/projects?include=federation")))
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			require.NotNil(t, row.Federation)
+			if row.UID == leaving.UID {
+				assert.Equal(t, "offline", row.Federation.ConnectionState)
+				assert.Nil(t, row.Federation.Upstream)
+				continue
+			}
+			require.Equal(t, spoke.UID, row.UID)
+			require.NotNil(t, row.Federation.Upstream)
+			assert.Equal(t, credential.HubCatalog, row.Federation.Upstream.Catalog.Name)
+		}
+	})
 }

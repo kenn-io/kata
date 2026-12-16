@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -71,16 +71,28 @@ instance UIDs and pending enrollment details. Database tokens, owner-local
 browser sessions and requests governed by a mounted host receive `withheld`
 for the catalog and no upstream or root instance UIDs.
 
-An owner can see `enrollment_pending` before attachment or while a bridge
-replaces a native spoke. Embedded stores without bulk credential records
-only provide metadata for bound spokes. A project without a binding stays
-`unconfigured` unless the daemon can confirm pending enrollment.
+Owners see `enrollment_pending` for retained enrollment requests before
+attachment or while a bridge replaces a native spoke. Pending provider
+cleanup reports `offline`. An unbound project reports `unknown` to an owner
+when credential records are unreadable or ambiguous. Embedded stores without
+bulk credential reads report the catalog as `unknown` and use recorded sync
+and administrative state for bound projects.
+
+If the daemon cannot decode a project's relay configuration or validate its
+protocol and authority path, it omits that project's federation summary.
+Other visible projects still return their summaries.
 
 For a negotiated bridge, missing or mismatched credentials and pending
 provider approval block the connection even after a successful sync.
 An unreadable credential store leaves credential-dependent fields `unknown`.
 When credentials are withheld, the daemon uses recorded sync results and
-administrative state alone. Skipping a quarantined push does not count as a sync.
+administrative state alone.
+
+Skipping a quarantined push advances the cursor without changing the binding's
+sync or update time. Older daemons recorded skips as successful syncs. Those
+timestamps remain in place, so `last_successful_sync_at` can reflect a past
+skip until a later successful sync.
+
 The summary omits URLs, tokens, accounts, helper commands, paths and error
 text. See [federation discovery](../operations/federation.md#find-which-hub-a-project-belongs-to)
 for diagnostic commands.

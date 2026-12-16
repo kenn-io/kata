@@ -30,24 +30,37 @@ const (
 	daemonRequestTimeout = 10 * time.Second
 )
 
-// RequestLog records HTTP paths and queries in arrival order for client tests.
-type RequestLog struct {
+// ProjectsStub serves the version gate and project list for CLI and MCP tests.
+type ProjectsStub struct {
+	Version  string
+	Projects http.HandlerFunc
 	mu       sync.Mutex
 	requests []string
 }
 
-// Record stores the path and raw query without headers.
-func (l *RequestLog) Record(r *http.Request) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.requests = append(l.requests, r.URL.Path+"?"+r.URL.RawQuery)
+func (s *ProjectsStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.requests = append(s.requests, r.URL.RequestURI())
+	s.mu.Unlock()
+	switch r.URL.Path {
+	case "/api/v1/health":
+		if s.Version == "" {
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"api_schema_version":%q}`, s.Version)
+	case "/api/v1/projects":
+		s.Projects(w, r)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // Snapshot returns a copy of all request targets recorded so far.
-func (l *RequestLog) Snapshot() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]string(nil), l.requests...)
+func (s *ProjectsStub) Snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.requests...)
 }
 
 // Env is a per-test daemon + DB + HTTP client bundle.

@@ -34,7 +34,7 @@ type projectFederationCredentials struct {
 
 // FederationCredentialRecords is the bulk, redacted read: one call returns
 // every credential without its token.
-func (s *projectFederationCredentials) FederationCredentialRecords(context.Context) (map[string]config.FederationCredentialRecord, error) {
+func (s *projectFederationCredentials) FederationCredentialRecords(context.Context) (map[string]config.FederationCredentialMetadata, error) {
 	s.snapshots.Add(1)
 	if s.failSnapshot != nil {
 		return nil, s.failSnapshot
@@ -42,9 +42,9 @@ func (s *projectFederationCredentials) FederationCredentialRecords(context.Conte
 	for _, err := range s.failFor {
 		return nil, err // an unreadable store fails the whole bulk read
 	}
-	records := make(map[string]config.FederationCredentialRecord, len(s.byProject))
+	records := make(map[string]config.FederationCredentialMetadata, len(s.byProject))
 	for uid, credential := range s.byProject {
-		records[uid] = credential.Record()
+		records[uid] = credential.Metadata()
 	}
 	return records, nil
 }
@@ -259,6 +259,7 @@ func TestProjectFederationConnectionStateTable(t *testing.T) {
 		{"relay pending beats paused", pfRelay(false, false), false, success, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true })), true, "enrollment_pending"},
 		{"relay revoked beats pending", pfRelay(false, true), false, success, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true })), true, "revoked"},
 		{"relay missing credential", pfRelay(false, false), true, success, nil, true, "offline"},
+		{"relay mismatched pending credential", pfRelay(false, false), true, success, new(pfCredential(func(c *config.FederationCredential) { c.HubProjectID = 99; c.RelayEnrollmentPending = true })), true, "offline"},
 		{"relay stale credential", pfRelay(false, false), true, success, new(pfCredential(func(c *config.FederationCredential) { c.HubProjectID = 99 })), true, "offline"},
 		{"relay unreadable credential is unknown", pfRelay(false, false), true, success, nil, true, "unknown"},
 		{"relay non-owner without sync facts is unknown", pfRelay(false, false), true, db.FederationSyncStatus{}, usable, false, "unknown"},
@@ -325,7 +326,7 @@ func TestProjectFederationPendingEnrollmentOverlay(t *testing.T) {
 		{"owner with matching retained enrollment", true, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "enrollment_pending"},
 		{"owner with other project name", true, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "beta" })), nil, "unconfigured"},
 		{"owner with no credential", true, nil, nil, "unconfigured"},
-		{"owner credential read fails", true, nil, errors.New("canary"), "unconfigured"},
+		{"owner credential read fails", true, nil, errors.New("canary"), "unknown"},
 		{"non-owner never sees pending setup", false, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "unconfigured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -363,8 +364,19 @@ func TestProjectFederationRetainedEnrollmentIdentity(t *testing.T) {
 	require.NoError(t, err)
 	if assert.NotNil(t, rows[project.ID].Upstream) {
 		assert.Equal(t, "team-hub", rows[project.ID].Upstream.Catalog.Name)
+		assert.Equal(t, project.UID, rows[project.ID].Upstream.ProjectUID)
 	}
 	delete(credentials.byProject, project.UID)
+	credentials.byProject[pfRootUID] = config.FederationCredential{
+		ManagedByConfig: true, HubCatalog: "team-hub", SpokeProjectName: project.Name,
+		HubProjectName: "hub-project", Token: "token-canary", HubURL: pfHubURL, HubProjectID: 7,
+	}
+	credentials.byProject[pfMiddleUID] = credentials.byProject[pfRootUID]
+	rows, err = projectFederationSummaries(ctx, cfg, []db.Project{project})
+	require.NoError(t, err)
+	assert.Equal(t, "unknown", rows[project.ID].ConnectionState)
+	assert.Nil(t, rows[project.ID].Upstream)
+	delete(credentials.byProject, pfMiddleUID)
 	for _, tc := range []struct{ status, want string }{
 		{"approval_required", "enrollment_pending"}, {"ready", "enrollment_pending"},
 		{"released", "unconfigured"}, {"denied", "unconfigured"},
@@ -521,6 +533,14 @@ func TestProjectFederationSummariesRelayThroughStore(t *testing.T) {
 	assert.Equal(t, root, summary.RootAuthorityUID)
 	assert.Equal(t, middle, summary.Upstream.InstanceUID)
 	assert.Equal(t, api.ProjectFederationStateConnected, summary.ConnectionState)
+
+	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, time.Now().UTC()))
+	cfg := ServerConfig{DB: store, FederationCredentials: bridgeConnectCredentialStoreWithoutPendingReader{credentials}}
+	summaries, err = projectFederationSummaries(WithPrincipal(ctx, Principal{Kind: PrincipalBootstrap}), cfg, []db.Project{project})
+	require.NoError(t, err)
+	assert.Zero(t, credentials.reads.Load())
+	assert.Equal(t, "unknown", summaries[project.ID].Upstream.Catalog.Status)
+	assert.Equal(t, "connected", summaries[project.ID].ConnectionState)
 }
 
 func TestProjectFederationPendingEnrollmentOnNativeBinding(t *testing.T) {
@@ -624,7 +644,7 @@ func TestProjectFederationBulkReadFailureDegradesToUnknown(t *testing.T) {
 		ServerConfig{DB: store, FederationCredentials: credentials}, []db.Project{bound, plain})
 	require.NoError(t, err, "a credential read failure never fails the list")
 	assert.Equal(t, api.ProjectFederationCatalogUnknown, summaries[bound.ID].Upstream.Catalog.Status)
-	assert.Equal(t, api.ProjectFederationStateUnconfigured, summaries[plain.ID].ConnectionState)
+	assert.Equal(t, api.ProjectFederationStateUnknown, summaries[plain.ID].ConnectionState)
 	assert.Equal(t, int64(1), credentials.snapshots.Load(), "the failed read is not retried per project")
 	assert.Zero(t, credentials.reads.Load())
 	body, err := json.Marshal(summaries)
@@ -632,28 +652,21 @@ func TestProjectFederationBulkReadFailureDegradesToUnknown(t *testing.T) {
 	assert.NotContains(t, string(body), "canary")
 }
 
-// A store without the bulk read still answers, bounded by the bound projects:
-// it is read per bound spoke and never per unbound project.
-func TestProjectFederationFallsBackToBoundSpokeReads(t *testing.T) {
+func TestProjectFederationWithoutBulkReaderUsesSyncFacts(t *testing.T) {
 	store := openAuthTestDB(t)
-	ctx := t.Context()
-	credentials := newProjectFederationCredentials(t)
-	var projects []db.Project
-	for i := range 10 {
-		project, err := store.CreateProject(ctx, "project-"+string(rune('a'+i)))
-		require.NoError(t, err)
-		projects = append(projects, project)
-		if i < 3 {
-			_, err = store.UpsertFederationBinding(ctx, pfSpoke(project, nil))
-			require.NoError(t, err)
-			credentials.byProject[project.UID] = pfCredential(func(c *config.FederationCredential) { c.HubCatalog = "team-hub" })
-		}
-	}
-	cfg := ServerConfig{DB: store, FederationCredentials: bridgeConnectCredentialStoreWithoutPendingReader{credentials}}
-	summaries, err := projectFederationSummaries(WithPrincipal(ctx, Principal{Kind: PrincipalBootstrap}), cfg, projects)
+	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalBootstrap})
+	project, err := store.CreateProject(ctx, "spoke")
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), credentials.reads.Load(), "one read per bound spoke")
+	_, err = store.UpsertFederationBinding(ctx, pfSpoke(project, nil))
+	require.NoError(t, err)
+	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, time.Now().UTC()))
+	credentials := newProjectFederationCredentials(t)
+	credentials.byProject[project.UID] = pfCredential(nil)
+	cfg := ServerConfig{DB: store, FederationCredentials: bridgeConnectCredentialStoreWithoutPendingReader{credentials}}
+	summaries, err := projectFederationSummaries(ctx, cfg, []db.Project{project})
+	require.NoError(t, err)
+	assert.Zero(t, credentials.reads.Load())
 	assert.Zero(t, credentials.snapshots.Load())
-	assert.Equal(t, "known", summaries[projects[0].ID].Upstream.Catalog.Status)
-	assert.Equal(t, api.ProjectFederationStateUnconfigured, summaries[projects[9].ID].ConnectionState)
+	assert.Equal(t, "unknown", summaries[project.ID].Upstream.Catalog.Status)
+	assert.Equal(t, "connected", summaries[project.ID].ConnectionState)
 }

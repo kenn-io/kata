@@ -17,41 +17,29 @@ const (
 	federationBetaUID  = "01HBBBBBBBBBBBBBBBBBBBBBBB"
 )
 
-func federationProjectsDaemon(t *testing.T, version string) (*testenv.RequestLog, Options) {
+func federationProjectsDaemon(t *testing.T, version string) (*testenv.ProjectsStub, Options) {
 	t.Helper()
-	log := &testenv.RequestLog{}
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		log.Record(r)
-		switch r.URL.Path {
-		case "/api/v1/health":
-			body := map[string]any{"ok": true}
-			if version != "" {
-				body["api_schema_version"] = version
+	stub := &testenv.ProjectsStub{Version: version, Projects: func(w http.ResponseWriter, r *http.Request) {
+		alpha := projectJSON(1, federationAlphaUID, "alpha")
+		beta := projectJSON(2, federationBetaUID, "beta")
+		if strings.Contains(r.URL.Query().Get("include"), "federation") {
+			alpha["federation"] = map[string]any{
+				"role": "leaf", "connection_state": "connected", "last_successful_sync_at": nil,
+				"root_authority_uid": "01HCCCCCCCCCCCCCCCCCCCCCCC",
+				"upstream": map[string]any{
+					"catalog":      map[string]any{"status": "known", "name": "team-hub"},
+					"instance_uid": "01HDDDDDDDDDDDDDDDDDDDDDDD", "project_uid": "01HEEEEEEEEEEEEEEEEEEEEEEE",
+				},
 			}
-			writeJSON(w, body)
-		case "/api/v1/projects":
-			alpha := projectJSON(1, federationAlphaUID, "alpha")
-			beta := projectJSON(2, federationBetaUID, "beta")
-			if strings.Contains(r.URL.Query().Get("include"), "federation") {
-				alpha["federation"] = map[string]any{
-					"role": "leaf", "connection_state": "connected", "last_successful_sync_at": nil,
-					"root_authority_uid": "01HCCCCCCCCCCCCCCCCCCCCCCC",
-					"upstream": map[string]any{
-						"catalog":      map[string]any{"status": "known", "name": "team-hub"},
-						"instance_uid": "01HDDDDDDDDDDDDDDDDDDDDDDD", "project_uid": "01HEEEEEEEEEEEEEEEEEEEEEEE",
-					},
-				}
-				beta["federation"] = map[string]any{
-					"role": "standalone", "connection_state": "unconfigured", "last_successful_sync_at": "2026-08-11T00:00:00Z",
-				}
+			beta["federation"] = map[string]any{
+				"role": "standalone", "connection_state": "unconfigured", "last_successful_sync_at": "2026-08-11T00:00:00Z",
 			}
-			writeJSON(w, map[string]any{"projects": []any{alpha, beta}})
-		default:
-			http.NotFound(w, r)
 		}
-	})
+		writeJSON(w, map[string]any{"projects": []any{alpha, beta}})
+	}}
+	client := reviewClient(t, stub.ServeHTTP)
 	options := Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test-version", ServeStartup: true}
-	return log, options
+	return stub, options
 }
 
 func projectsCall(t *testing.T, session *sdkmcp.ClientSession, arguments map[string]any) map[string]any {
@@ -81,17 +69,14 @@ func TestProjectsFederationRoundTrip(t *testing.T) {
 	assert.Equal(t, "2026-08-11T00:00:00Z", beta["last_successful_sync_at"])
 	assert.NotContains(t, beta, "upstream")
 
-	assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, log.Snapshot())
+	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, log.Snapshot())
 }
 
 func TestProjectsFederationRestrictedRowsOmitNote(t *testing.T) {
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			writeJSON(w, map[string]any{"api_schema_version": "0.138.0"})
-			return
-		}
+	stub := &testenv.ProjectsStub{Version: "0.138.0", Projects: func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"projects": []any{projectJSON(1, federationAlphaUID, "alpha")}})
-	})
+	}}
+	client := reviewClient(t, stub.ServeHTTP)
 	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test-version", ServeStartup: true})
 	output := projectsCall(t, session, map[string]any{"include_federation": true})
 	assert.NotContains(t, output, "federation_view")
@@ -106,7 +91,7 @@ func TestProjectsFederationDefaultOmitsAndSkipsVersionGate(t *testing.T) {
 	for _, project := range output["projects"].([]any) {
 		assert.NotContains(t, project.(map[string]any), "federation")
 	}
-	assert.Equal(t, []string{"/api/v1/projects?"}, log.Snapshot())
+	assert.Equal(t, []string{"/api/v1/projects"}, log.Snapshot())
 }
 
 func TestProjectsFederationComposesWithArchived(t *testing.T) {
@@ -137,7 +122,7 @@ func TestProjectsFederationScopesIntersectByUID(t *testing.T) {
 				assert.Contains(t, entry, "federation")
 			}
 			assert.Equal(t, tc.want, names, "out-of-scope projects are dropped before output")
-			assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, log.Snapshot())
+			assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, log.Snapshot())
 		})
 	}
 }
@@ -158,12 +143,12 @@ func TestProjectsFederationVersionGate(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, output.Projects, 2)
 				require.NotNil(t, output.Projects[0].Federation)
-				assert.Equal(t, []string{"/api/v1/health?", "/api/v1/projects?include=federation"}, log.Snapshot())
+				assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, log.Snapshot())
 				return
 			}
 			require.ErrorContains(t, err, "upgrade the daemon")
 			require.ErrorContains(t, err, "0.138.0")
-			assert.Equal(t, []string{"/api/v1/health?"}, log.Snapshot())
+			assert.Equal(t, []string{"/api/v1/health"}, log.Snapshot())
 		})
 	}
 }

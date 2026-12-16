@@ -23,23 +23,25 @@ import (
 // local project id. A fresh non-federated database returns an empty non-nil
 // slice.
 func (d *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	return scanFederationBindings(d.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`))
+	return d.scanFederationBindings(ctx, false, federationBindingSelect+` ORDER BY project_id ASC`)
 }
 
 // BatchFederationBindings returns bindings for the selected local projects in ID order.
 func (d *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
-	return scanFederationBindings(d.QueryContext(ctx, federationBindingSelect+` WHERE project_id IN (SELECT value FROM json_each(?)) ORDER BY project_id ASC`, encodeFederationProjectIDArray(projectIDs)))
+	return d.scanFederationBindings(ctx, true, federationBindingSelect+` WHERE project_id IN (SELECT value FROM json_each(?)) ORDER BY project_id ASC`, encodeFederationProjectIDArray(projectIDs))
 }
 
-func scanFederationBindings(rows *sql.Rows, err error) ([]db.FederationBinding, error) {
+// Only discovery can keep an ID-only row after a relay decoding error.
+// Other reads and SQL errors remain strict.
+func (d *Store) scanFederationBindings(ctx context.Context, discovery bool, query string, args ...any) (out []db.FederationBinding, err error) {
+	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list federation bindings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []db.FederationBinding{}
-	for rows.Next() {
+	for out = []db.FederationBinding{}; rows.Next(); {
 		b, err := scanFederationBinding(rows)
-		if err != nil {
+		if err != nil && (!discovery || b.ProjectID == 0) {
 			return nil, err
 		}
 		out = append(out, b)
@@ -418,8 +420,7 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			   SET push_cursor_event_id = CASE
 			         WHEN push_cursor_event_id < ? THEN ?
 			         ELSE push_cursor_event_id
-			       END,
-			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			       END
 			 WHERE project_id = ?`,
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
@@ -1873,7 +1874,7 @@ func scanFederationBinding(r rowScanner) (db.FederationBinding, error) {
 	if err == nil {
 		b.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 		if err != nil {
-			return db.FederationBinding{}, err
+			return db.FederationBinding{ProjectID: b.ProjectID}, err
 		}
 		b.Role = db.FederationRole(role)
 		b.PushEnabled = pushEnabled == 1

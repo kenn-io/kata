@@ -296,8 +296,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			for i, p := range ps {
-				summary := summaries[p.ID]
-				outs[i].Federation = &summary
+				outs[i].Federation = summaries[p.ID]
 			}
 		}
 		out := &api.ListProjectsResponse{}

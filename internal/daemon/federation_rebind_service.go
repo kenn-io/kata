@@ -205,9 +205,10 @@ func RebindFederationReplica(
 		return RebindFederationReplicaResult{}, err
 	}
 	targetCredential := credential
-	targetCredential.HubURL = targetURL
-	targetCredential.HubCatalog = p.HubCatalog.Name
-	targetCredential.AllowInsecure = false
+	targetCredential.HubURL, targetCredential.AllowInsecure = targetURL, false
+	if !localState.credentialTarget {
+		targetCredential.HubCatalog = p.HubCatalog.Name
+	}
 	finishOperation := federationReplicaTransitions.registerHubOperation(key)
 	ensureFederationReplicaMu.Unlock()
 	defer finishOperation()
@@ -218,9 +219,7 @@ func RebindFederationReplica(
 			return fetchFederationRebindMetadata(ctx, base, token, id, credential.Signing)
 		}
 	}
-	metadata, err := fetchMetadata(
-		ctx, targetURL, credential.Token, binding.HubProjectID,
-	)
+	metadata, err := fetchMetadata(ctx, targetURL, credential.Token, binding.HubProjectID)
 	if err != nil {
 		return RebindFederationReplicaResult{}, err
 	}
