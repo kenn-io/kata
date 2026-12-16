@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1979,6 +1980,22 @@ func TestInit_LocalExplicitNameAndEmptyProject(t *testing.T) {
 	require.NoError(t, err)
 	joinedID, _ := initForProject(t, ts, localInitRequest("local:///other/tool", "tool", "other-tool"))
 	assert.Equal(t, empty.ID, joinedID)
+}
+
+func TestInit_OldClientLocalNameCollision(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	first := map[string]any{"name": "api", "alias": map[string]any{"identity": "local:///work/api", "kind": "local"}}
+	firstID, _ := initForProject(t, ts, first)
+	againID, _ := initForProject(t, ts, first)
+	assert.Equal(t, firstID, againID)
+
+	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{
+		"actor": "test", "name": "api", "alias": map[string]any{"identity": "local:///personal/api", "kind": "local"},
+	})
+	assert.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
+	assert.Contains(t, strings.ToLower(string(body)), "upgrade")
+	_, err := h.db.AliasByIdentity(t.Context(), "local:///personal/api")
+	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
 func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
