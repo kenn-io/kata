@@ -338,9 +338,9 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				agentRowIntField("priority", r.Issue.Priority),
 				agentRowField("revision", fmt.Sprint(r.Issue.Revision)),
 				agentOptionalRowField("excerpt", &excerpt),
+				agentOptionalRowField("web_url", &r.WebURL),
 				agentOptionalRowField("comment", &r.MatchedComment.Handle),
 				agentOptionalRowField("comment_excerpt", &r.MatchedComment.Excerpt),
-				agentOptionalRowField("web_url", &r.WebURL),
 			}
 			if err := writeAgentKVRow(out, fields...); err != nil {
 				return err

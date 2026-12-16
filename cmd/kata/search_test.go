@@ -115,6 +115,18 @@ func TestSearchShowsWebURLs(t *testing.T) {
 	}
 }
 
+func TestSearchAgentCommentFieldOrder(t *testing.T) {
+	for _, tc := range []struct{ name, url, expected string }{
+		{"without URL", "", `excerpt=body comment=c:abc123 comment_excerpt=decision`},
+		{"with URL", `,"web_url":"https://example.test/issue"`, `excerpt=body web_url=https://example.test/issue comment=c:abc123 comment_excerpt=decision`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"query":"decision","mode":"lexical","results":[{"issue":{"id":1,"short_id":"abc1","title":"title","status":"open","body":"body"},"score":1,"matched_in":["comments"],"matched_comment":{"handle":"c:abc123","excerpt":"decision"}` + tc.url + `}]}`
+			assert.Contains(t, renderSearch(t, outputAgent, body), tc.expected)
+		})
+	}
+}
+
 // TestSearch_OutputsShortIDNotNumber pins the JSON wire shape: each search
 // result's nested issue carries short_id; the legacy `number` field is gone.
 func TestSearch_OutputsShortIDNotNumber(t *testing.T) {

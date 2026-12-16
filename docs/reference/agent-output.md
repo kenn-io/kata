@@ -232,6 +232,7 @@ When a local hit has `matched=comments` alone, the row also gives
 the same comment handle as `kata show` and up to 160 characters of plain
 text around a matched term. Even if the terms span several comments, the
 issue keeps one row with one matching comment and its original body excerpt.
+The `comment` and `comment_excerpt` fields follow any existing `web_url` field.
 If the selected comment no longer matches, disappears, or becomes ineligible
 before it is read, the comment fields are omitted; the search row and its order stay intact.
 
