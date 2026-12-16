@@ -203,7 +203,7 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 				request.Header.Set("Authorization", "Bearer "+downstream.credential.Token)
 				response, err := upstream.http.Client().Do(request)
 				require.NoError(t, err)
-				defer response.Body.Close()
+				defer func() { require.NoError(t, response.Body.Close()) }()
 				require.Equal(t, http.StatusConflict, response.StatusCode)
 				pin, err := upstream.store.RootAuthority(ctx, original.ProjectUID)
 				require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
 				resp, err := root.http.Client().Do(req)
 				require.NoError(t, err)
-				resp.Body.Close()
+				require.NoError(t, resp.Body.Close())
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 				pin, err := root.store.RootAuthority(ctx, root.project.UID)
 				require.NoError(t, err)
@@ -240,7 +240,7 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+relay.credential.Token)
 			resp, err := root.http.Client().Do(req)
 			require.NoError(t, err)
-			resp.Body.Close()
+			require.NoError(t, resp.Body.Close())
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			pin, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
@@ -306,7 +306,10 @@ func TestRelayRootKeyTransitionOffersRace(t *testing.T) {
 						result <- err
 						return
 					}
-					defer resp.Body.Close()
+					if err := resp.Body.Close(); err != nil {
+						result <- err
+						return
+					}
 					if resp.StatusCode != http.StatusNoContent {
 						result <- fmt.Errorf("offer returned %s", resp.Status)
 						return

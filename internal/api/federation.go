@@ -337,6 +337,7 @@ type RelayRootKeyTransitionsRequest struct {
 	}
 }
 
+// RelayRootKeyPin identifies a root authority's public key.
 type RelayRootKeyPin struct {
 	ProjectUID   string `json:"project_uid"`
 	AuthorityUID string `json:"authority_uid"`
@@ -345,6 +346,7 @@ type RelayRootKeyPin struct {
 	Retired      bool   `json:"retired,omitzero"`
 }
 
+// RelayRootKeyTransition carries a signed change to a root authority's key.
 type RelayRootKeyTransition struct {
 	Version       int             `json:"version"`
 	PreviousKeyID string          `json:"previous_key_id"`
@@ -352,6 +354,7 @@ type RelayRootKeyTransition struct {
 	Signature     []byte          `json:"signature,omitzero"`
 }
 
+// RelayRootKeyTransitionsResponse confirms that transitions were accepted.
 type RelayRootKeyTransitionsResponse struct{}
 
 // RelayOfferResponse returns the emitted prefix retained for retry.
