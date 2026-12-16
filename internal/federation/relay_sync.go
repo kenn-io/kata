@@ -109,11 +109,19 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	}
 	// Installation may precede activation, or the upstream may have been
 	// restored to the previous epoch before it needed a reset.
-	if handshake.ResetEpoch+1 == c.ResetEpoch {
+	if handshake.ResetEpoch > 0 && handshake.ResetEpoch < c.ResetEpoch {
 		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
 			return err
 		}
-		if err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, validateLease); err != nil {
+		next := handshake.ResetEpoch + 1
+		rewound, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
+		if err != nil {
+			return err
+		}
+		if next < c.ResetEpoch {
+			turn.remaining = true
+		}
+		if err := relayLostAcknowledgements(rewound); err != nil || turn.remaining {
 			return err
 		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
@@ -164,41 +172,39 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 }
 
-// Activate the retained checkpoint before asking for a replacement. A reset
-// request can refresh a checkpoint after new root writes, which would discard
-// deliveries owed to the already-installed snapshot.
-func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error) error {
+// Rewind before activation so an interrupted recovery retries the same epoch.
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error) (int, error) {
 	c := binding.RelayConfig
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, c.ResetEpoch)
+	checkpoint, err := client.RelayReset(ctx, remoteProjectID, epoch)
 	if err != nil {
-		status, ok := errors.AsType[*HubStatusError](err)
-		if !ok || status.StatusCode != http.StatusBadRequest {
-			return err
-		}
-		checkpoint, resetErr := client.RelayReset(ctx, remoteProjectID, c.ResetEpoch)
-		if resetErr != nil {
-			return resetErr
-		}
-		pin, err := store.RootAuthority(ctx, binding.HubProjectUID)
-		if err != nil {
-			return err
-		}
-		if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
-			return err
-		}
-		authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: c.ResetEpoch}
-		if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
-			return err
-		}
+		return 0, err
+	}
+	pin, err := store.RootAuthority(ctx, binding.HubProjectUID)
+	if err != nil {
+		return 0, err
+	}
+	if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
+		return 0, err
+	}
+	authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: epoch}
+	if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
+		return 0, err
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return err
+		return 0, err
 	}
-	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, 0)
-	return errors.Join(err, relayLostAcknowledgements(n))
+	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return n, err
+	}
+	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
+	return n, err
 }
 
 func relayLostAcknowledgements(n int) error {
