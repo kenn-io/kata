@@ -294,7 +294,7 @@ func noticeEmbeddingsIndex(run localEmbeddingsRun, index string) error {
 
 func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
 	for _, key := range config.SearchEmbeddingsEnvNames {
-		if _, set := os.LookupEnv(key); set {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
 			return "", fmt.Errorf("unset %s, then rerun to switch embedding servers", key)
 		}
 	}
@@ -335,12 +335,9 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	if err != nil {
 		return "", fmt.Errorf("configure shared embedding server: %w", err)
 	}
-	vecs, err := client.Embed(ctx, []string{"probe"})
+	_, err = client.Embed(ctx, []string{"probe"})
 	if err != nil {
 		return "", fmt.Errorf("probe shared embedding server: %w", err)
-	}
-	if len(vecs) != 1 || len(vecs[0]) != resolved.Dims {
-		return "", fmt.Errorf("probe shared embedding server: expected one vector with %d dimensions", resolved.Dims)
 	}
 	if err := noticeEmbeddingsIndex(run, index); err != nil {
 		return "", err
@@ -351,6 +348,13 @@ func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path str
 	}
 	if !confirmed {
 		return "", errors.New("embedding server switch cancelled")
+	}
+	latest, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	if latest.API != embedconfig.APIKit || latest.BaseURL != resolved.BaseURL || latest.Model != resolved.Model || latest.Dims != resolved.Dims {
+		return "", errors.New("shared embedding server changed during confirmation; rerun to switch servers")
 	}
 	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
 		return "", err

@@ -507,6 +507,7 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 
 func TestLocalEmbeddingsNamedServer(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "")
 	home := setupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	probes := 0
@@ -543,7 +544,7 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 }
 
 func TestLocalEmbeddingsNamedServerRefusals(t *testing.T) {
-	for _, scenario := range []string{"disabled", "missing", "url", "model", "dimension", "postgres", "unreachable", "wrong width", "environment", "no confirmation", "restart"} {
+	for _, scenario := range []string{"disabled", "missing", "url", "model", "dimension", "postgres", "unreachable", "wrong width", "environment", "no confirmation", "restart", "changed url", "changed model", "changed dimension", "removed"} {
 		t.Run(scenario, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
 			home := setupKataEnv(t)
@@ -591,6 +592,24 @@ func TestLocalEmbeddingsNamedServerRefusals(t *testing.T) {
 				}
 				return errors.New("restart failed")
 			}}
+			if strings.HasPrefix(scenario, "changed ") || scenario == "removed" {
+				run.confirm = func(ctx context.Context, _ int64) (bool, error) {
+					updated, _, err := embedlocal.ReadServer()
+					require.NoError(t, err)
+					switch scenario {
+					case "changed url":
+						updated.URL += "/other"
+					case "changed model":
+						updated.Model = "other"
+					case "changed dimension":
+						updated.Dimensions = 3
+					case "removed":
+						updated.Apps = nil
+					}
+					require.NoError(t, embedlocal.RecordServer(ctx, updated))
+					return true, nil
+				}
+			}
 			var err error
 			if scenario == "no confirmation" {
 				_, _, err = executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--server", url, "--model", "example", "--dimension", "2")
@@ -603,6 +622,9 @@ func TestLocalEmbeddingsNamedServerRefusals(t *testing.T) {
 			}
 			if scenario == "restart" {
 				require.ErrorContains(t, err, "configuration restored")
+			}
+			if strings.HasPrefix(scenario, "changed ") || scenario == "removed" {
+				require.ErrorContains(t, err, "shared embedding server changed")
 			}
 			got, readErr := os.ReadFile(path) // #nosec G304 -- path is in the test home
 			require.NoError(t, readErr)
