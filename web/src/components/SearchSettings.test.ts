@@ -19,12 +19,13 @@ function status(patch: Partial<LocalEmbeddingsStatus> = {}): LocalEmbeddingsStat
 function renderSettings(
   props: {
     canAdministerDaemon?: boolean
+    writable?: boolean
     postFetch?: typeof fetch
     remoteHost?: string | undefined
   } = {},
 ) {
   return render(SearchSettings, {
-    props: { canAdministerDaemon: true, postFetch: fetch, ...props },
+    props: { canAdministerDaemon: true, writable: true, postFetch: fetch, ...props },
   })
 }
 
@@ -586,7 +587,7 @@ describe('SearchSettings', () => {
         ),
       )
       render(SearchSettings, {
-        props: { canAdministerDaemon: true, postFetch: fetch, remoteHost },
+        props: { canAdministerDaemon: true, writable: true, postFetch: fetch, remoteHost },
       })
       await settle()
       expect(
@@ -682,7 +683,7 @@ describe('SearchSettings', () => {
         ),
       )
       render(SearchSettings, {
-        props: { canAdministerDaemon: true, postFetch, remoteHost },
+        props: { canAdministerDaemon: true, writable: true, postFetch, remoteHost },
       })
       await settle()
       await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
@@ -843,14 +844,28 @@ describe('SearchSettings', () => {
     })
 
     test.each([
-      ['a viewer who cannot administer the daemon', false, on()],
-      ['a daemon that does not report can_turn_off', true, withoutTurnOff()],
-    ])('shows status with no button for %s', async (_name, canAdministerDaemon, current) => {
+      ['a viewer who cannot administer the daemon', false, true, on()],
+      ['a daemon that does not report can_turn_off', true, true, withoutTurnOff()],
+      ['a read-only session', true, false, on()],
+    ])(
+      'shows status with no button for %s',
+      async (_name, canAdministerDaemon, writable, current) => {
+        vi.useFakeTimers()
+        setGeneratedFetch(vi.fn(async () => Response.json(current)))
+        renderSettings({ canAdministerDaemon, writable })
+        await settle()
+        expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+      },
+    )
+
+    test('keeps Turn on for an administrator whose session cannot write issues', async () => {
       vi.useFakeTimers()
-      setGeneratedFetch(vi.fn(async () => Response.json(current)))
-      renderSettings({ canAdministerDaemon })
+      setGeneratedFetch(vi.fn(async () => Response.json(status())))
+      renderSettings({ writable: false })
       await settle()
-      expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Turn on' }).disabled).toBe(
+        false,
+      )
     })
 
     test('sends one unproxied DELETE and shows Turning off with the restart step', async () => {

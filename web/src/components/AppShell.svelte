@@ -1376,9 +1376,8 @@
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
-                canAdministerDaemon={canAdministerDaemon &&
-                  !readOnly &&
-                  snapshot.capabilities.writable}
+                {canAdministerDaemon}
+                writable={!readOnly && snapshot.capabilities.writable}
                 remoteHost={settingsHost}
               />
             {/key}

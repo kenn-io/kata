@@ -2085,17 +2085,9 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
 
-  test('hides Turn off from a read-only credential on the local daemon', async () => {
+  function renderReadOnlySearchSettings(status: Record<string, unknown>) {
     setGeneratedFetch(
-      vi.fn(async () =>
-        Response.json({
-          provider: 'built_in',
-          download_bytes: 0,
-          ollama_available: false,
-          can_change: false,
-          can_turn_off: true,
-        }),
-      ),
+      vi.fn(async () => Response.json({ download_bytes: 0, ollama_available: false, ...status })),
     )
     const readOnly = snapshot()
     readOnly.capabilities.writable = false
@@ -2111,9 +2103,18 @@ describe('AppShell', () => {
         onCreateProject: vi.fn(async () => ({ changed: true })),
       },
     })
+  }
 
-    expect(await screen.findByText('Built-in')).not.toBeNull()
+  test('hides Turn off from a read-only credential on the local daemon', async () => {
+    renderReadOnlySearchSettings({ provider: 'built_in', can_change: false, can_turn_off: true })
+    expect(await screen.findByText('On', { exact: true })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+  })
+
+  test('keeps Turn on for a read-only session the daemon lets administer search', async () => {
+    renderReadOnlySearchSettings({ provider: 'none', can_change: true })
+    expect(await screen.findByText('Off', { exact: true })).not.toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Turn on' }).disabled).toBe(false)
   })
 
   test.each([
