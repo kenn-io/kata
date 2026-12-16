@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kit/agenthook"
 )
@@ -250,6 +251,10 @@ func TestInitAgentHooksOpenCodePinsPreflightSelection(t *testing.T) {
 	dir := t.TempDir()
 	var request map[string]any
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + daemon.APISchemaVersion + `"}`))
+			return
+		}
 		if r.URL.Path != "/api/v1/projects" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return

@@ -429,30 +429,48 @@ func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPat
 // runNameInit POSTs the init request to the daemon, then
 // writes .kata.toml and .gitignore on the client's filesystem. The
 // daemon never sees the client's workspace path.
+// nameInitFields returns the request fields that name the project. A field the
+// daemon's API version doesn't know is left out, so older daemons accept it.
+func nameInitFields(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (map[string]any, error) {
+	fields := map[string]any{}
+	auto := opts.Project == "" && (in.ExistingToml == nil || strings.TrimSpace(in.ExistingToml.Project.Name) == "") &&
+		in.Alias != nil
+	if !auto {
+		fields["name"] = in.Choice.Name
+	}
+	if in.Alias == nil || (!auto && in.Alias.Kind != "local") {
+		return fields, nil
+	}
+	client, err := httpClientFor(ctx, baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("client: %w", err)
+	}
+	version, feature := apiVersionInitNameFromRemote, "naming a project from its git remote"
+	if in.Alias.Kind == "local" {
+		version, feature = apiVersionInitNameFromLocalPath, "naming a project from its local path"
+	}
+	err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
+	tooOld, isTooOld := errors.AsType[*cliError](err)
+	isTooOld = isTooOld && tooOld.Code == "daemon_api_too_old"
+	switch {
+	case isTooOld && in.Alias.Kind == "git":
+		fields["name"] = in.Choice.Name
+	case isTooOld && !auto:
+	case err != nil:
+		return nil, err
+	case !auto:
+		fields["explicit_name"] = true
+	default:
+		// Only this machine knows its path rules, so it lists the names.
+		fields["name_candidates"] = config.LocalNameCandidates(strings.TrimPrefix(in.Alias.Identity, "local://"))
+	}
+	return fields, nil
+}
+
 func runNameInit(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (string, error) {
-	reqBody := map[string]any{}
-	// Let a capable daemon choose an available name for the alias.
-	if opts.Project == "" && (in.ExistingToml == nil || strings.TrimSpace(in.ExistingToml.Project.Name) == "") &&
-		in.Alias != nil {
-		client, err := httpClientFor(ctx, baseURL)
-		if err != nil {
-			return "", fmt.Errorf("client: %w", err)
-		}
-		version, feature := apiVersionInitNameFromRemote, "naming a project from its git remote"
-		if in.Alias.Kind == "local" {
-			version, feature = apiVersionInitNameFromLocalPath, "naming a project from its local path"
-		}
-		err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
-		if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" && in.Alias.Kind == "git" {
-			reqBody["name"] = in.Choice.Name
-		} else if err != nil {
-			return "", err
-		} else if in.Alias.Kind == "local" {
-			// Only this machine knows its path rules, so it lists the names.
-			reqBody["name_candidates"] = config.LocalNameCandidates(strings.TrimPrefix(in.Alias.Identity, "local://"))
-		}
-	} else {
-		reqBody["name"], reqBody["explicit_name"] = in.Choice.Name, true
+	reqBody, err := nameInitFields(ctx, baseURL, in, opts)
+	if err != nil {
+		return "", err
 	}
 	if opts.Actor != "" {
 		reqBody["actor"] = opts.Actor
