@@ -81,7 +81,7 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 }
 
 func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
-	for _, source := range []string{"workspace", "relative", "named", "workspace daemon", "environment"} {
+	for _, source := range []string{"workspace", "relative", "unnamed runtime", "named", "workspace daemon", "active", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			second := testenv.New(t)
 			env, dir, _ := setupCLIWorkspace(t)
@@ -94,20 +94,24 @@ func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
 			args := []string{"edit", a.ShortID, "--blocks", "other#" + b.ShortID}
 			want := []string{"edit", "--remove-blocks", b.UID}
 			switch source {
-			case "workspace", "relative":
-				selectProjectResolutionRemote(t, env, dir, env.URL, "workspace")
+			case "workspace", "relative", "unnamed runtime":
+				if source == "unnamed runtime" {
+					require.NoError(t, writeRuntimeFor(env.Home, strings.TrimPrefix(env.URL, "http://")))
+				} else {
+					selectProjectResolutionRemote(t, env, dir, env.URL, "workspace")
+				}
 				if source == "relative" {
 					args = append(args, "--workspace", ".", "--project", "kata")
 				}
 				start, err := filepath.Abs(".")
 				require.NoError(t, err)
 				want = append(want, "--project", "kata", "--workspace", start)
-			case "named", "workspace daemon":
-				named := selectProjectResolutionRemote(t, env, dir, env.URL, "named")
-				if source == "named" {
-					args = append(args, named...)
-				} else {
+			case "named", "workspace daemon", "active":
+				if source == "workspace daemon" {
+					selectProjectResolutionRemote(t, env, dir, env.URL, "named")
 					writeStringFile(t, filepath.Join(dir, ".kata.local.toml"), "version = 1\n[server]\ndaemon = \"example-remote\"\n")
+				} else {
+					args = append(args, selectProjectResolutionRemote(t, env, dir, env.URL, source)...)
 				}
 				want = append(want, "--daemon", "example-remote", "--project", "kata")
 			case "environment":
