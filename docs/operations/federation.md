@@ -2654,8 +2654,7 @@ relays that missed the rotation can sync again. If the hub also has the old key
 file, restore the current `federation-root.key`; repin reports `current` and
 cannot change a matching pin. If no directly connected relay holds the chain,
 use the signed repin with the previous key file below. Relays pinned to an
-intermediate key cannot follow that repin and remain stranded. Use unsigned
-repin only when the previous key is lost; it strands relays.
+intermediate key cannot follow that repin and remain stranded.
 
 When the daemon starts:
 

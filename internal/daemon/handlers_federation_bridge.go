@@ -38,7 +38,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, conflict()
 		}
 		signer := cfg.RootSigning.Signer()
-		if signer.AuthorityUID != cfg.DB.InstanceUID() || db.RootSignerKeyID(signer) == "" {
+		if db.RootSignerKeyID(signer) == "" {
 			return nil, conflict()
 		}
 		pin, err := cfg.DB.RootAuthority(ctx, project.UID)
@@ -64,7 +64,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if readErr != nil {
 					return nil, relayTransportError(errors.Join(err, readErr))
 				}
-				if current.ProjectUID == expected.ProjectUID && current.AuthorityUID == expected.AuthorityUID && current.KeyID == expected.KeyID && !current.Retired && slices.Equal(current.PublicKey, expected.PublicKey) {
+				if db.RootSignerMatches(current, signer) && !current.Retired {
 					return &api.RelayRootKeyTransitionsResponse{}, nil
 				}
 				return nil, relayTransportError(err)
