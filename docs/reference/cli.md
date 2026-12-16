@@ -1849,10 +1849,11 @@ project and you still hold the assignment. If the assignment expires or you
 lose the claim or access to the issue, replay fails with
 `idempotency_unavailable`.
 
-The daemon also rejects replay if it later records an ownership event for
-the issue (except a renewal) or any author rewrite in the project. This
-includes older federated events that arrive after the claim. This conservative
-check leaves the claim untouched. Run `kata show <ref>` to check the current owner.
+The daemon also rejects replay if it later records a close, reopen, project
+move or ownership event (except a renewal) for the issue, or any author
+rewrite in the project. This includes older federated events that arrive
+after the claim. This conservative check leaves the claim untouched. Run
+`kata show <ref>` to check the current owner.
 Replay never renews the assignment or selects another issue while the
 receipt exists. A hard purge frees the key early.
 An empty queue records nothing, so a later retry can take work.

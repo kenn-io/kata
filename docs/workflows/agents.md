@@ -1040,7 +1040,8 @@ restore the connection. On `claim_pending`, retry the same command on the
 same spoke to recover the result.
 
 To inspect the candidate first, use two commands. Substitute the reference
-from the preview for `abc4`.
+from the preview for `abc4` and keep the same duration you requested
+with `--ttl`.
 
 ```sh
 kata next --unowned --agent

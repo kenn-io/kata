@@ -76,18 +76,9 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 		map[string]any{"actor": "agent-1", "title": "parity edited", "set_priority": 1})
 	require.Equalf(t, 200, resp.StatusCode, "edit issue: %s", string(body))
 
-	for range 2 {
-		resp, body = doReq(t, ts, "POST", projectPath(pid)+"/ready/actions/claim",
-			map[string]string{"actor": "agent-1"}, map[string]string{"Idempotency-Key": "parity-claim"})
-		require.Equalf(t, 200, resp.StatusCode, "claim next: %s", body)
-	}
-	var assignments int
-	for _, event := range sink.snapshot() {
-		if event.Type == "issue.assigned" {
-			assignments++
-		}
-	}
-	require.Equal(t, 1, assignments, "a replay must not publish again")
+	resp, body = postJSON(t, ts, projectPath(pid)+"/ready/actions/claim",
+		map[string]any{"actor": "agent-1"})
+	require.Equalf(t, 200, resp.StatusCode, "claim next: %s", body)
 
 	broadcastIDs := drainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)
 

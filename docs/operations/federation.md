@@ -2567,7 +2567,10 @@ return the issue from its own database.
 Both daemons need API `0.134.0` or newer and the enrollment needs `claim`,
 `pull` and `push`. Spokes reject subtree credentials before forwarding.
 Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
-There is no local fallback or offline queue.
+There is no local fallback or offline queue. If you see that error and
+can claim by reference, run `kata next --unowned --agent`, then
+`kata claim <ref> --if-unowned --ttl <duration>` with the returned reference
+and the same duration you requested. If another worker wins, preview again.
 
 A connection failure before sending returns `federation_offline` with
 `sent: false`. If the reply or catch-up fails after sending, the hub may
@@ -2577,8 +2580,11 @@ a successful selection for seven days while the assignment event survives.
 A hard purge removes that protection. Each receipt belongs to one project
 and authenticated spoke instance. A retry returns the issue only while it
 remains open in that project and the original actor still holds the claim.
-Otherwise the hub returns `409 idempotency_unavailable` without selecting
-another issue. An empty result leaves the key available.
+Closing, reopening or moving the issue interrupts the claim, even if the
+same actor still owns it. If the hub detects an interruption on replay or
+the spoke sees one during catch-up, the request returns
+`409 idempotency_unavailable` without selecting another issue. An empty
+result leaves the key available.
 
 Keys do not carry over when a project joins or leaves federation. Retrying
 after detaching or rejoining starts a new request and can claim another issue.

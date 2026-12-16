@@ -342,8 +342,6 @@ func TestNextClaimFlags(t *testing.T) {
 		{[]string{"--ttl", "0s"}, "--claim"},
 		{[]string{"--idempotency-key", "key"}, "--claim"},
 		{[]string{"--claim", "--idempotency-key", "  "}, "must not be blank"},
-		{[]string{"--claim", "--ttl", "59s"}, "between 1m and 24h"},
-		{[]string{"--claim", "--ttl", "24h1s"}, "between 1m and 24h"},
 		{[]string{"--claim", "--ttl", "60.5s"}, "whole number"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

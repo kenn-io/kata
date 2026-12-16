@@ -193,7 +193,9 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 }
 
 func claimNextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "this federation route does not support claim-next", "Use a current hub and a direct or one-hop connection with project-wide authority.", nil)
+	return api.NewError(409, "federated_claim_next_unsupported", "this federation route does not support claim-next",
+		"Use a current hub and a direct or one-hop connection with project-wide authority. "+
+			"To claim by reference, run kata next --unowned, then kata claim <ref> --if-unowned --ttl <duration>. Use the same duration you requested.", nil)
 }
 
 func claimNextUnavailable() error {

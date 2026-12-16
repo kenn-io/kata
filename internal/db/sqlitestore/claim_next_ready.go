@@ -9,12 +9,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// AssignmentChangedAfter checks for a later owner write or any author rewrite in the project.
+// AssignmentChangedAfter checks for interruptions to the claim or any project author rewrite.
 func (d *Store) AssignmentChangedAfter(ctx context.Context, issueUID, owner string, eventID int64) (bool, error) {
 	var changed bool
 	err := d.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM events WHERE issue_uid = $1 AND id > $2
-		  AND (type IN ('issue.assigned', 'issue.unassigned', 'issue.assignment_expired')
+		  AND (type IN ('issue.assigned', 'issue.unassigned', 'issue.assignment_expired',
+		                'issue.closed', 'issue.reopened', 'issue.moved')
 		    OR (type = 'issue.updated' AND json_type(payload, '$.owner') IS NOT NULL)
 		    OR (type IN ('issue.snapshot', '`+db.RepeatedImportEventType+`')
 		        AND json_extract(payload, '$.owner') IS DISTINCT FROM $3))

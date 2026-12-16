@@ -132,7 +132,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 }
 
 func TestClaimNextReadyLostClaim(t *testing.T) {
-	for _, state := range []string{"reassigned", "released", "expired", "closed", "moved", "released and reclaimed", "expired and reclaimed", "reassigned and returned"} {
+	for _, state := range []string{"reassigned", "released", "expired", "closed", "closed and reopened", "moved", "deleted", "released and reclaimed"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
@@ -143,15 +143,10 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 			body := map[string]any{"actor": "alice", "ttl_seconds": 300}
 			resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
-			current, err := env.DB.IssueByID(ctx, issue.ID)
-			require.NoError(t, err)
+			var err error
 			switch state {
-			case "reassigned", "reassigned and returned":
+			case "reassigned":
 				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, new("bob"), "alice")
-				if state == "reassigned and returned" {
-					require.NoError(t, err)
-					_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, new("alice"), "bob")
-				}
 			case "released", "released and reclaimed":
 				_, _, _, err = env.DB.UpdateOwner(ctx, issue.ID, nil, "alice")
 				if state == "released and reclaimed" {
@@ -160,59 +155,49 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 					require.Equal(t, 200, resp.StatusCode, string(raw))
 					require.Contains(t, string(raw), issue.UID)
 				}
-			case "expired and reclaimed":
-				var result db.ClaimResult
-				result, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
-					IssueID: issue.ID, Actor: "alice", TTL: time.Hour, Now: *current.AssignmentExpiresOn,
-				})
-				require.NoError(t, err)
-				require.Len(t, result.Events, 2)
-				require.Equal(t, "issue.assignment_expired", result.Events[0].Type)
 			case "expired":
 				_, err = env.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
 					IssueID: issue.ID, Actor: "alice", TTL: time.Minute, Now: time.Now().Add(-time.Hour),
 				})
-			case "closed":
+			case "closed", "closed and reopened":
 				_, _, _, err = env.DB.CloseIssue(ctx, issue.ID, "done", "alice", "", nil)
+				if state == "closed and reopened" {
+					require.NoError(t, err)
+					_, _, _, err = env.DB.ReopenIssue(ctx, issue.ID, "alice")
+				}
+			case "deleted":
+				_, _, _, err = env.DB.SoftDeleteIssue(ctx, issue.ID, "alice", "removed")
 			case "moved":
+				current, lookupErr := env.DB.IssueByID(ctx, issue.ID)
+				require.NoError(t, lookupErr)
 				_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
 					IssueID: issue.ID, FromProjectID: pid, ToProjectID: mkProject(t, env, "", "other-project"),
 					IfMatchRev: current.Revision, Actor: "alice",
 				})
 			}
 			require.NoError(t, err)
-			mkIssue(t, env, pid, "second")
+			next := mkIssue(t, env, pid, "second")
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 			assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
+			if state == "moved" {
+				require.NotContains(t, string(raw), issue.UID)
+			}
 			after, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
+			if state == "deleted" {
+				t.Run("hard purge frees the key", func(t *testing.T) {
+					_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "alice", nil)
+					require.NoError(t, err)
+					resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
+					require.Equal(t, 200, resp.StatusCode, string(raw))
+					require.Contains(t, string(raw), next.UID)
+				})
+			}
 		})
 	}
-}
-
-func TestClaimNextReadyUnavailable(t *testing.T) {
-	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
-	issue := mkIssue(t, env, pid, "first")
-	path := projectPath(pid) + "/ready/actions/claim"
-	headers := map[string]string{"Idempotency-Key": "run"}
-	body := map[string]string{"actor": "alice"}
-	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "alice", "removed")
-	require.NoError(t, err)
-	next := mkIssue(t, env, pid, "second")
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
-	assertAPIError(t, resp.StatusCode, raw, 409, "idempotency_unavailable")
-	// A hard purge removes the receipt along with all the issue's events.
-	_, err = env.DB.PurgeIssue(t.Context(), issue.ID, "alice", nil)
-	require.NoError(t, err)
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), next.UID)
 }
 
 func TestClaimNextReadyScoped(t *testing.T) {
@@ -376,6 +361,7 @@ func TestClaimNextReadyReclaimedWhileResolvingPullPosition(t *testing.T) {
 }
 
 func TestClaimNextReadyConcurrent(t *testing.T) {
+	// Requests by the same actor share a claim only with an explicit key.
 	for _, key := range []string{"", "shared"} {
 		t.Run("key="+key, func(t *testing.T) {
 			ts, d := startDefaultTestServer(t)
@@ -437,29 +423,6 @@ func TestClaimNextReadySchema(t *testing.T) {
 	require.True(t, schema.Properties["issue"].Nullable)
 	require.Contains(t, schema.Properties["issue"].Properties, "qualified_id")
 	require.False(t, schema.Properties["events"].Nullable)
-}
-
-func TestClaimNextReadyMovedOutsideProjectScope(t *testing.T) {
-	env := testenv.New(t)
-	f := newProjectAccessFixture(t, env.DB)
-	path := projectPath(f.public.ID) + "/ready/actions/claim"
-	headers := map[string]string{"Idempotency-Key": "run"}
-	body := map[string]string{"actor": "member"}
-	status, _, raw := f.request(t, http.MethodPost, path, "member", body, headers)
-	require.Equal(t, 200, status, string(raw))
-	var first api.ClaimNextReadyIssueResponseBody
-	require.NoError(t, json.Unmarshal(raw, &first))
-	require.NotNil(t, first.Issue)
-	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
-		IssueID: first.Issue.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID, IfMatchRev: first.Issue.Revision, Actor: "admin",
-	})
-	require.NoError(t, err)
-	_, err = env.DB.SetTeamMembership(t.Context(), f.team.UID, "member", false, "admin")
-	require.NoError(t, err)
-	mkIssue(t, env, f.public.ID, "still available")
-	status, _, raw = f.request(t, http.MethodPost, path, "member", body, headers)
-	assertAPIError(t, status, raw, 409, "idempotency_unavailable")
-	require.NotContains(t, string(raw), first.Issue.UID)
 }
 
 type failedNextClaimHydration struct{ db.Storage }

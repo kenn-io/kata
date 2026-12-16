@@ -317,6 +317,11 @@ func TestForwardNextFailure(t *testing.T) {
 			var envelope api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &envelope))
 			require.Equal(t, code, envelope.Error.Code, string(raw))
+			if scenario == "old" {
+				require.Contains(t, envelope.Error.Hint, "kata next --unowned")
+				require.Contains(t, envelope.Error.Hint, "kata claim <ref> --if-unowned --ttl <duration>")
+				require.Contains(t, envelope.Error.Hint, "the same duration")
+			}
 			current, err := root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			if code == "claim_pending" {

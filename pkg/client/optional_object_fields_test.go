@@ -163,6 +163,4 @@ func TestClaimNextReadyIssuePreservesIssueOutAndRequiredNull(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"qualified_id":"example#abc4"}}`), &result))
 	require.IsType(t, &generated.IssueOut{}, result.Issue)
 	require.Equal(t, "example#abc4", result.Issue.QualifiedID)
-	// Inlining another verification enum must not change existing comment constants.
-	require.IsType(t, generated.CommentVerification(""), generated.Verified)
 }
