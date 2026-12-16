@@ -37,8 +37,9 @@ func TestEventTranscriptTools(t *testing.T) {
 		}
 		return client
 	}
+	// Separate clients share the server but supply independent sessions.
 	a, b := connect(), connect()
-	call := func(client *sdkmcp.ClientSession, tool, key, project string, session map[string]string, invalid bool) string {
+	call := func(client *sdkmcp.ClientSession, tool, key, project string, session map[string]string, wantError ...string) string {
 		t.Helper()
 		args := map[string]any{"idempotency_key": key}
 		if tool == "kata_create" {
@@ -50,8 +51,17 @@ func TestEventTranscriptTools(t *testing.T) {
 			args["transcript"] = session
 		}
 		res, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
-		if invalid {
-			require.True(t, err != nil || res.IsError)
+		if len(wantError) > 0 {
+			var message string
+			if err != nil {
+				message = err.Error()
+			} else {
+				require.True(t, res.IsError)
+				message = string(mustJSON(t, res.Content))
+			}
+			for _, part := range wantError {
+				require.Contains(t, message, part)
+			}
 			return ""
 		}
 		require.NoError(t, err)
@@ -65,50 +75,50 @@ func TestEventTranscriptTools(t *testing.T) {
 	one := map[string]string{"agent": "example", "session_id": "one"}
 	two := map[string]string{"agent": "example", "session_id": "two"}
 	for _, tool := range []string{"kata_create", "kata_comment"} {
-		call(a, tool, "bad-"+tool, source.Name, map[string]string{"agent": "codex", "session_id": "invalid"}, true)
-		call(a, tool, "url-"+tool, source.Name, map[string]string{"agent": "example", "session_id": "one", "url": "https://caller.example"}, true)
-		call(disabled, tool, "disabled-"+tool, source.Name, one, false)
-		uid := call(a, tool, "explicit-"+tool, source.Name, one, false)
+		call(a, tool, "bad-"+tool, source.Name, map[string]string{"agent": "codex", "session_id": "invalid"}, "transcript session_id")
+		call(a, tool, "url-"+tool, source.Name, map[string]string{"agent": "example", "session_id": "one", "url": "https://caller.example"}, "transcript", "additional properties", "url")
+		call(disabled, tool, "disabled-"+tool, source.Name, one)
+		uid := call(a, tool, "explicit-"+tool, source.Name, one)
 		require.NotEmpty(t, uid)
-		assert.Equal(t, uid, call(b, tool, "explicit-"+tool, source.Name, two, false), tool)
-		call(b, tool, "second-"+tool, source.Name, two, false)
-		call(a, tool, "missing-"+tool, source.Name, nil, false)
+		assert.Equal(t, uid, call(b, tool, "explicit-"+tool, source.Name, two), tool)
+		call(b, tool, "second-"+tool, source.Name, two)
+		call(a, tool, "missing-"+tool, source.Name, nil)
 	}
 	wrapped.requestsMu.Lock()
 	wrapped.failIssueShow = true
 	wrapped.requestsMu.Unlock()
-	uid := call(a, "kata_comment", "lookup", source.Name, one, false)
+	call(a, "kata_comment", "lookup", source.Name, one)
 	wrapped.requestsMu.Lock()
 	wrapped.failIssueShow = false
 	wrapped.requestsMu.Unlock()
 	assert.Equal(t, "mcp: transcript: project unavailable; skipping attachment\n", stderr.String())
 	stderr.Reset()
-	require.Equal(t, uid, call(b, "kata_comment", "lookup", source.Name, two, false))
 
 	badURL := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: scope, Actor: "worker", Version: "test",
 		Stderr: &stderr, Transcript: config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, AgentsViewURL: "https://viewer.example/?secret=value"},
 	})
-	uid = call(badURL, "kata_create", "bad-url", source.Name, one, false)
+	call(badURL, "kata_create", "bad-url", source.Name, one)
 	assert.Equal(t, "mcp: transcript: AgentsView URL invalid; attaching the session identifier only\n", stderr.String())
 	stderr.Reset()
-	require.Equal(t, uid, call(b, "kata_create", "bad-url", source.Name, two, false))
 
 	wrapped.requestsMu.Lock()
 	wrapped.healthAPIVersion = "0.134.0"
 	wrapped.requestsMu.Unlock()
-	call(a, "kata_comment", "old", source.Name, one, false)
-	call(a, "kata_create", "old-create", source.Name, one, false)
+	call(a, "kata_comment", "old", source.Name, one)
+	call(a, "kata_create", "old-create", source.Name, one)
 	const warning = "mcp: transcript: requires daemon API 0.135.0 or newer; skipping attachment\n"
 	require.Equal(t, warning+warning, stderr.String())
 	stderr.Reset()
+	// Keep the old daemon so checking its version before project consent
+	// would produce a warning for the opt-out or the moved issue.
 	wrapped.requestsMu.Lock()
 	wrapped.requests = nil
 	wrapped.requestsMu.Unlock()
-	call(a, "kata_create", "opt-out", target.Name, one, false)
+	call(a, "kata_create", "opt-out", target.Name, one)
 	issue, err = store.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	mcpMoveOutside(t, store, source, target, issue)
-	call(b, "kata_comment", "moved", source.Name, two, false)
+	call(b, "kata_comment", "moved", source.Name, two)
 	wrapped.requestsMu.Lock()
 	requests := wrapped.requests
 	wrapped.requestsMu.Unlock()

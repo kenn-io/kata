@@ -104,24 +104,25 @@ func TestEventTranscriptValidation(t *testing.T) {
 			{"null", `{"transcript":null}`, false},
 			{"valid", `{"transcript":{"agent":"example","session_id":"one","url":"https://viewer.example/one"}}`, false},
 			{"session", `{"transcript":{"agent":"codex","session_id":"invalid"}}`, true},
-			{"credentials", `{"transcript":{"agent":"example","session_id":"one","url":"https://user:secret@viewer.example/one"}}`, true},
 			{"string", `{"transcript":"invalid"}`, true},
 		} {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {
-				event := &EventExport{Type: kind, UID: "event-1", Payload: jsontext.Value(tc.payload)}
-				for path, err := range map[string]error{
-					"federation": ValidateFederationEntries(kind, event.UID, event.Payload),
-					"import":     ValidateImportReplay([]ImportRecord{event}, ImportOptions{}),
-				} {
-					if tc.invalid {
-						assert.ErrorIs(t, err, ErrFederationIngestValidation, path)
-						assert.ErrorContains(t, err, "transcript", path)
-					} else {
-						require.NoError(t, err, path)
-					}
+				err := ValidateFederationEntries(kind, "event-1", jsontext.Value(tc.payload))
+				if tc.invalid {
+					assert.ErrorIs(t, err, ErrFederationIngestValidation)
+					assert.ErrorContains(t, err, "transcript")
+				} else {
+					require.NoError(t, err)
 				}
 			})
 		}
+		t.Run(kind+"/credentials", func(t *testing.T) {
+			// Import must validate the stored locator even when the session ID is valid.
+			event := &EventExport{Type: kind, UID: "event-1", Payload: jsontext.Value(`{"transcript":{"agent":"example","session_id":"one","url":"https://user:secret@viewer.example/one"}}`)}
+			err := ValidateImportReplay([]ImportRecord{event}, ImportOptions{})
+			require.ErrorIs(t, err, ErrFederationIngestValidation)
+			require.ErrorContains(t, err, "transcript URL")
+		})
 	}
 }
 

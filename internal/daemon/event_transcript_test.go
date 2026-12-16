@@ -12,34 +12,50 @@ import (
 )
 
 func TestEventTranscriptReplay(t *testing.T) {
-	h, ts, pid, iid := bootstrapProjectWithIssue(t)
 	for _, tc := range []struct {
-		path, kind, field string
+		name, kind, field string
+		reply             bool
 	}{
-		{issuesURL(pid), "issue.created", "title"},
-		{issueURL(pid, iid, "comments"), "issue.commented", "body"},
+		{"issue.created", "issue.created", "title", false},
+		{"issue.commented", "issue.commented", "body", false},
+		{"issue.commented/reply", "issue.commented", "body", true},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			h, ts, pid, iid := bootstrapProjectWithIssue(t)
+			path := issuesURL(pid)
+			if tc.kind == "issue.commented" {
+				path = issueURL(pid, iid, "comments")
+			}
 			headers := map[string]string{"Idempotency-Key": tc.kind}
 			session := map[string]string{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}
 			body := map[string]any{"actor": "writer", tc.field: "Example finding", "transcript": session}
-			first := postWithHeader(t, ts, tc.path, headers, body)
+			var related *string
+			if tc.reply {
+				target, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Target", Author: "finder"})
+				require.NoError(t, err)
+				comment, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "finder", Body: "Finding"})
+				require.NoError(t, err)
+				body["reply_to"], body["kind"] = comment.UID, "reply"
+				related = &target.ShortID
+			}
+			first := postWithHeader(t, ts, path, headers, body)
 			requireOK(t, first)
 			var out struct{ Event db.Event }
 			require.NoError(t, json.Unmarshal(first.body, &out))
 			require.NotEmpty(t, out.Event.IssueShortID)
+			require.Equal(t, related, out.Event.RelatedIssueShortID)
 			var payload struct{ Transcript map[string]string }
 			require.NoError(t, json.Unmarshal([]byte(out.Event.Payload), &payload))
 			require.Equal(t, session, payload.Transcript)
 
 			session["session_id"] = "invalid"
 			for _, key := range []map[string]string{nil, headers} {
-				bad := postWithHeader(t, ts, tc.path, key, body)
+				bad := postWithHeader(t, ts, path, key, body)
 				assertAPIError(t, bad.status, bad.body, http.StatusBadRequest, "validation")
 			}
 			session["session_id"] = "00000000-0000-4000-8000-000000000002"
 			for range 2 {
-				retry := postWithHeader(t, ts, tc.path, headers, body)
+				retry := postWithHeader(t, ts, path, headers, body)
 				requireOK(t, retry)
 				var replay struct {
 					Original db.Event `json:"original_event"`
@@ -51,6 +67,7 @@ func TestEventTranscriptReplay(t *testing.T) {
 				require.Equal(t, out.Event.ContentHash, replay.Original.ContentHash)
 				require.Equal(t, out.Event.Payload, replay.Original.Payload)
 				require.Equal(t, out.Event.IssueShortID, replay.Original.IssueShortID)
+				require.Equal(t, out.Event.RelatedIssueShortID, replay.Original.RelatedIssueShortID)
 				require.Nil(t, replay.Event)
 				require.False(t, replay.Changed)
 				delete(body, "transcript")
@@ -66,31 +83,6 @@ func TestEventTranscriptReplay(t *testing.T) {
 			require.Equal(t, []string{out.Event.Payload}, matches)
 		})
 	}
-}
-
-func TestEventTranscriptReplyReplay(t *testing.T) {
-	h, ts, pid, iid := bootstrapProjectWithIssue(t)
-	target, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Target", Author: "finder"})
-	require.NoError(t, err)
-	comment, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "finder", Body: "Finding"})
-	require.NoError(t, err)
-	path := issueURL(pid, iid, "comments")
-	headers := map[string]string{"Idempotency-Key": "reply"}
-	body := map[string]any{"actor": "writer", "body": "Response", "reply_to": comment.UID, "kind": "reply",
-		"transcript": map[string]string{"agent": "example", "session_id": "one"}}
-	first := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, first)
-	var out struct{ Event db.Event }
-	require.NoError(t, json.Unmarshal(first.body, &out))
-	require.Equal(t, &target.ShortID, out.Event.RelatedIssueShortID)
-	retry := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, retry)
-	var replay struct {
-		Original db.Event `json:"original_event"`
-	}
-	require.NoError(t, json.Unmarshal(retry.body, &replay))
-	require.Equal(t, out.Event.RelatedIssueShortID, replay.Original.RelatedIssueShortID)
-	require.Equal(t, out.Event.IssueShortID, replay.Original.IssueShortID)
 }
 
 func TestEventTranscriptCommentMove(t *testing.T) {
