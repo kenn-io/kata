@@ -34,8 +34,7 @@ For subagents, inboxes, attention signals, scheduling, and relationship rules,
 run kata quickstart.
 `
 
-// ChecklistRules is shared by the quickstarts and both 2,000-byte contracts.
-const ChecklistRules = `Use a checklist for small steps in one issue. For an owner, claim or
+const checklistPurpose = ` for small steps in one issue. For an owner, claim or
 close evidence, use a child issue.
 `
 
@@ -45,6 +44,9 @@ For work without a PR:
 
     kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 `
+
+// ChecklistRules names the CLI command in the contract and both quickstarts.
+const ChecklistRules = "Use kata checklist" + checklistPurpose
 
 // ClaimRules says how to claim and renew. A timed claim lets Kata flag the
 // issue for a human when an agent stops without handing it off.

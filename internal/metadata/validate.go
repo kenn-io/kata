@@ -137,28 +137,22 @@ func validateString(raw jsontext.Value) error {
 	return nil
 }
 
-// ChecklistItem is one entry in a TypeChecklist array.
+// ChecklistItem is one entry in a TypeChecklist array. ParseChecklist
+// requires both pointers, distinguishing missing fields from "" and false.
 type ChecklistItem struct {
 	ID    string         `json:"id"`
-	Text  string         `json:"text"`
-	Done  bool           `json:"done"`
+	Text  *string        `json:"text"`
+	Done  *bool          `json:"done"`
 	Extra jsontext.Value `json:",embed"`
 }
 
 // ParseChecklist validates the reserved array and retains unrecognized item fields.
 func ParseChecklist(raw jsontext.Value) ([]ChecklistItem, error) {
-	// Pointers distinguish missing fields from empty text and an unchecked item.
-	var wire []struct {
-		ID    string         `json:"id"`
-		Text  *string        `json:"text"`
-		Done  *bool          `json:"done"`
-		Extra jsontext.Value `json:",embed"`
-	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	var items []ChecklistItem
+	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("%w: checklist must be an array of items: %v", ErrInvalidValue, err)
 	}
-	items := make([]ChecklistItem, len(wire))
-	for i, it := range wire {
+	for i, it := range items {
 		if !reULID.MatchString(it.ID) {
 			return nil, fmt.Errorf("%w: item[%d].id must be a 26-char ULID, got %q",
 				ErrInvalidValue, i, it.ID)
@@ -169,7 +163,6 @@ func ParseChecklist(raw jsontext.Value) ([]ChecklistItem, error) {
 		if it.Done == nil {
 			return nil, fmt.Errorf("%w: item[%d].done required", ErrInvalidValue, i)
 		}
-		items[i] = ChecklistItem{ID: it.ID, Text: *it.Text, Done: *it.Done, Extra: it.Extra}
 	}
 	return items, nil
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,4 +94,50 @@ func TestChecklistGuardsSnapshotWithoutExplicitRevision(t *testing.T) {
 	assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
 	assert.Equal(t, int32(1), writes.Load())
 	assert.JSONEq(t, competing, runCLI(t, env, dir, "meta", "get", ref, "checklist"))
+}
+
+func TestChecklistUnknownActionIsUsageError(t *testing.T) {
+	dir := setupKataEnv(t)
+	out, stderr, err := executeRootCapture(t, t.Context(), "--workspace", dir, "checklist", "check", "abc4", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "--agent")
+	require.Error(t, err)
+	assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	assert.Empty(t, out)
+	assert.Contains(t, stderr, "usage")
+	assert.Contains(t, stderr, "check")
+
+	out, _, err = executeRootCapture(t, t.Context(), "--workspace", dir, "checklist")
+	require.NoError(t, err)
+	assert.Contains(t, out, "kata checklist")
+}
+
+func TestChecklistRemovedItem(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "Check removal")
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	assert.NotContains(t, runCLI(t, env, dir, "show", ref), "checklist =")
+	runCLI(t, env, dir, "meta", "set", ref, "checklist", `[{"id":"`+id+`","text":"Read","done":false}]`, "--json-value")
+	runCLI(t, env, dir, "checklist", "remove", ref, id)
+	_, stderr, err := runCLIAgainst(t, env.URL, dir, "checklist", "done", ref, id, "--agent")
+	assert.Equal(t, kindNotFound, requireCLIError(t, err, ExitNotFound).Kind)
+	assert.Contains(t, stderr, "not_found")
+	assert.Contains(t, stderr, id)
+	assert.Contains(t, runCLI(t, env, dir, "show", ref), "checklist = []")
+}
+
+func TestChecklistValidatesBeforeLookup(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	dir := setupKataEnv(t)
+	for _, tc := range []struct{ action, value, message string }{
+		{"add", "  ", "blank"},
+		{"done", "01arz3ndektsv4rrffq69g5fav", "uppercase Crockford"},
+	} {
+		_, stderr, err := runCLIAgainst(t, server.URL, dir, "--project", "example-project", "checklist", tc.action, "abc4", tc.value)
+		assert.Equal(t, kindValidation, requireCLIError(t, err, ExitValidation).Kind)
+		assert.Contains(t, stderr, tc.message)
+	}
+	assert.Zero(t, calls.Load())
 }

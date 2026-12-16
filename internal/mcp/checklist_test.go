@@ -17,10 +17,10 @@ func TestChecklistRoundTrip(t *testing.T) {
 	ref := created["issue"].(map[string]any)["ref"]
 	add := map[string]any{"ref": ref, "action": "add", "text": "Read report"}
 	first := callAdministrationTool(t, session, "kata_checklist", add)
-	id := first["item_id"]
-	require.NotEmpty(t, id)
 	second := callAdministrationTool(t, session, "kata_checklist", add)
-	require.NotEqual(t, id, second["item_id"])
+	id := second["item_id"]
+	require.NotEmpty(t, id)
+	require.NotEqual(t, id, first["item_id"])
 	stale, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{
 		"ref": ref, "action": "remove", "item_id": id, "revision": first["issue"].(map[string]any)["revision"],
 	}})
@@ -34,11 +34,11 @@ func TestChecklistRoundTrip(t *testing.T) {
 		return shown["issue"].(map[string]any)["metadata"].(map[string]any)["checklist"].([]any)
 	}
 	require.Equal(t, []any{
+		map[string]any{"id": first["item_id"], "text": "Read report", "done": false},
 		map[string]any{"id": id, "text": "Review logs", "done": true},
-		map[string]any{"id": second["item_id"], "text": "Read report", "done": false},
 	}, items())
 	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "undone", "item_id": id})
-	require.Equal(t, false, items()[0].(map[string]any)["done"])
+	require.Equal(t, false, items()[1].(map[string]any)["done"])
 	callAdministrationTool(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "remove", "item_id": id})
 	callToolError(t, session, "kata_checklist", map[string]any{"ref": ref, "action": "done", "item_id": id})
 	require.Len(t, items(), 1)
@@ -70,4 +70,27 @@ func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
 	require.True(t, result.IsError)
 	require.Contains(t, string(mustJSON(t, result.Content)), "revision_conflict")
 	require.Equal(t, int32(1), writes.Load())
+}
+
+func TestChecklistInvalidArgumentsNameFieldBeforeLookup(t *testing.T) {
+	session := connectTestServerWithClient(t, inertTestClient(t))
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	for _, tc := range []struct {
+		action string
+		fields map[string]any
+		want   string
+	}{
+		{"add", map[string]any{"text": "Read", "item_id": id}, "item_id"},
+		{"done", map[string]any{"item_id": id, "text": "Read"}, "text"},
+		{"rename", map[string]any{"item_id": id, "text": "   "}, "blank"},
+		{"remove", map[string]any{"item_id": "01arz3ndektsv4rrffq69g5fav"}, "uppercase Crockford"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			tc.fields["ref"], tc.fields["action"] = "abc1", tc.action
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: tc.fields})
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, tc.want)
+		})
+	}
 }

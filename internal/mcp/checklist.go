@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -31,13 +30,13 @@ func checklistCondition() *jsonschema.Schema {
 		If: action("add"),
 		Then: &jsonschema.Schema{
 			Required: []string{"text"},
-			Not:      &jsonschema.Schema{Required: []string{"item_id"}},
+			Not:      &jsonschema.Schema{Anchor: "omit-item_id-for-add", Required: []string{"item_id"}},
 		},
 		Else: &jsonschema.Schema{
 			Required: []string{"item_id"},
 			If:       action("rename"),
 			Then:     &jsonschema.Schema{Required: []string{"text"}},
-			Else:     &jsonschema.Schema{Not: &jsonschema.Schema{Required: []string{"text"}}},
+			Else:     &jsonschema.Schema{Not: &jsonschema.Schema{Anchor: "omit-text-except-for-add-or-rename", Required: []string{"text"}}},
 		},
 	}
 }
@@ -49,27 +48,25 @@ type ChecklistOutput struct {
 }
 
 func (h toolHandlers) checklist(ctx context.Context, _ *sdkmcp.CallToolRequest, input ChecklistInput) (*sdkmcp.CallToolResult, ChecklistOutput, error) {
+	edit, err := metadata.NewChecklistEdit(input.Action, input.ItemID, input.Text)
+	if err != nil {
+		return nil, ChecklistOutput{}, err
+	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
-	response, err := h.options.Client.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
-		PathParams: &generated.GetIssueMetadataPath{ProjectID: project.ID, Ref: ref},
-	})
+	issue, _, err := metadataclient.Fetch(ctx, h.options.Client, project.ID, ref)
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
-	issue, err := metadataclient.DecodeSnapshot(response.Body)
-	if err != nil {
-		return nil, ChecklistOutput{}, err
-	}
-	if input.Revision != nil && *input.Revision != issue.Revision {
+	if err := metadataclient.CheckRevision(input.Revision, issue.Revision); err != nil {
 		return nil, ChecklistOutput{}, generated.ErrorEnvelope{
 			Status:    http.StatusPreconditionFailed,
-			ErrorData: generated.ErrorBody{Code: "revision_conflict", Message: fmt.Sprintf("issue revision is %d", issue.Revision)},
+			ErrorData: generated.ErrorBody{Code: "revision_conflict", Message: err.Error()},
 		}
 	}
-	value, id, err := metadata.EditChecklist(issue.Metadata["checklist"], input.Action, input.ItemID, input.Text)
+	value, id, err := edit.Apply(issue.Metadata["checklist"])
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}

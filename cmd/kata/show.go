@@ -332,21 +332,19 @@ func printShowHuman(
 	}
 	md := b.Issue.Metadata
 	items := showChecklist(md)
-	if items != nil {
-		// Human output replaces the raw row only when the checklist is valid.
+	if len(items) > 0 {
+		// Replace the raw row only when there are items to display.
 		md = maps.Clone(md)
 		delete(md, "checklist")
-	}
-	if len(items) > 0 {
 		if _, err := fmt.Fprintln(out, "\n--- checklist ---"); err != nil {
 			return err
 		}
 		for _, item := range items {
 			mark := " "
-			if item.Done {
+			if *item.Done {
 				mark = "x"
 			}
-			if _, err := fmt.Fprintf(out, "[%s] %s %s\n", mark, item.ID, textsafe.Line(item.Text)); err != nil {
+			if _, err := fmt.Fprintf(out, "[%s] %s %s\n", mark, item.ID, textsafe.Line(*item.Text)); err != nil {
 				return err
 			}
 		}
@@ -705,8 +703,8 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 		for _, item := range items {
 			if err := writeAgentKVRow(w,
 				agentRowField("id", item.ID),
-				agentRowField("done", strconv.FormatBool(item.Done)),
-				agentRowField("text", item.Text),
+				agentRowField("done", strconv.FormatBool(*item.Done)),
+				agentRowField("text", *item.Text),
 			); err != nil {
 				return err
 			}

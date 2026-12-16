@@ -15,6 +15,8 @@ const MCPClaimRules = `Claim with kata_claim and ttl_seconds; renew before expir
 without if_unowned.
 `
 
+const mcpChecklistRules = "Use kata_checklist" + checklistPurpose
+
 // MCPContract is the compact bootstrap for clients that have tools and a file
 // editor, but no shell. Richer guidance is fetched from kata_skills on demand.
 const MCPContract = `Track changes through Kata MCP, not questions, explanations or no-change reviews.
@@ -29,7 +31,7 @@ Search with kata_search; reuse open work or call kata_create with a stable
 idempotency_key. Link related work or a parent. Reuse look-alikes; use force_new
 for different work. Create only requested work.
 Use priority, not p0-p4 or priority: labels.
-` + ChecklistRules + `Use kata_checklist for item edits.
+` + mcpChecklistRules + `
 
 ` + MCPClaimRules + `Keep work.attention and work.attention_msg current with
 kata_set_metadata. Set a dedicated work.branch once. Write only your work.* on

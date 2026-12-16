@@ -143,25 +143,8 @@ func newMetaGetCmd() *cobra.Command {
 	}
 }
 
-// metaIssueWire is the minimal shared decode of the show-issue response body
-// (`{"issue": {...}}`) used by meta, wait, and the attention hook: short_id,
-// status, metadata, and revision are the only fields those consumers read.
-// show.go keeps its own richer struct for the full `kata show` surface. Status
-// is unused by meta but lets waitFetchState and liveAttnDaemon.lookup decode the
-// lifecycle status through the same struct instead of anonymous copies. The
-// content fields, ProjectID and RecurrenceID are read by kata schedule --repeat.
-type metaIssueWire struct {
-	ProjectID    int64                     `json:"project_id"`
-	UID          string                    `json:"uid"`
-	ShortID      string                    `json:"short_id"`
-	Status       string                    `json:"status"`
-	Title        string                    `json:"title"`
-	Body         string                    `json:"body"`
-	Priority     *int64                    `json:"priority"`
-	Metadata     map[string]jsontext.Value `json:"metadata"`
-	Revision     int64                     `json:"revision"`
-	RecurrenceID *int64                    `json:"recurrence_id"`
-}
+// The show response also supplies fields used by wait, attention and schedule.
+type metaIssueWire = metadataclient.Snapshot
 
 type metaShowResponse struct {
 	Issue metaIssueWire `json:"issue"`
@@ -314,13 +297,17 @@ func metaUnsetGuardFromFlags(
 	return &metaPatchGuard{Key: key, IfValue: &expectedJSON}, nil
 }
 
-// validateMetaIfMatchFlag distinguishes an absent --if-match from a
-// present-but-blank value, such as an unset shell variable. Reject the
-// latter before making a request so a script cannot lose its guard.
+// validateMetaIfMatchFlag distinguishes an absent --if-match (unconditional
+// write, the deliberate default) from a present-but-blank value, which is
+// almost always a scripting bug (e.g. an unset shell variable interpolated
+// into the flag) rather than an intentional unconditional request. The
+// daemon already rejects a present-but-empty If-Match header the same way
+// (see internal/daemon/handlers_metadata.go); this catches it client-side
+// before any request is sent.
 func validateMetaIfMatchFlag(cmd *cobra.Command, ifMatch string) error {
 	if cmd.Flags().Changed("if-match") && strings.TrimSpace(ifMatch) == "" {
 		return &cliError{
-			Message:  "--if-match must not be blank",
+			Message:  "--if-match must not be blank; omit the flag for an unconditional write",
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
@@ -403,16 +390,11 @@ func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string
 	if err != nil {
 		return metadataclient.Snapshot{}, err
 	}
-	response, callErr := apiClient.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
-		PathParams: &generated.GetIssueMetadataPath{ProjectID: pid, Ref: ref},
-	})
+	issue, response, callErr := metadataclient.Fetch(ctx, apiClient, pid, ref)
 	if response == nil {
 		return metadataclient.Snapshot{}, externalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return metadataclient.Snapshot{}, err
-	}
-	return metadataclient.DecodeSnapshot(response.Body)
+	return issue, externalCLIResponseError(response.StatusCode, response.Body, callErr)
 }
 
 func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string, selectors ...commentref.Options) (metaIssueWire, []byte, error) {
@@ -434,30 +416,34 @@ func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pi
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return metaIssueWire{}, nil, err
 	}
-	bs := response.Body
-	var out metaShowResponse
-	if err := json.Unmarshal(bs, &out); err != nil {
+	issue, err := metadataclient.DecodeSnapshot(response.Body)
+	if err != nil {
 		return metaIssueWire{}, nil, err
 	}
-	if out.Issue.Metadata == nil {
-		out.Issue.Metadata = map[string]jsontext.Value{}
-	}
-	return out.Issue, bs, nil
+	return issue, response.Body, nil
 }
 
 func normalizeMetaIfMatch(raw string) (string, error) {
+	revision, err := parseMetaRevision(raw)
+	if err != nil {
+		return "", err
+	}
+	return recurrenceclient.ETag(revision), nil
+}
+
+func parseMetaRevision(raw string) (int64, error) {
 	raw = strings.TrimSpace(raw)
 	raw = strings.Trim(raw, `"`)
 	raw = strings.TrimPrefix(raw, "rev-")
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n < 0 {
-		return "", &cliError{
+		return 0, &cliError{
 			Message:  "--if-match must be a revision like 7 or rev-7",
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
 	}
-	return recurrenceclient.ETag(n), nil
+	return n, nil
 }
 
 func metaAPIError(status int, bs []byte) *cliError {

@@ -11,19 +11,29 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-// EditChecklist returns the replacement array and the affected item ID.
-// Callers must guard the patch with the revision that supplied raw.
-func EditChecklist(raw jsontext.Value, action, id, text string) (jsontext.Value, string, error) {
-	if action == "add" || action == "rename" {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return nil, "", errors.New("checklist text must not be blank")
-		}
+// ErrChecklistItemNotFound distinguishes a missing item from invalid input.
+var ErrChecklistItemNotFound = errors.New("checklist item not found")
+
+// ChecklistEdit holds one validated operation on an issue's checklist.
+type ChecklistEdit struct {
+	action, id, text string
+}
+
+// NewChecklistEdit validates caller input before either client resolves the issue.
+func NewChecklistEdit(action, id, text string) (ChecklistEdit, error) {
+	text = strings.TrimSpace(text)
+	if (action == "add" || action == "rename") && text == "" {
+		return ChecklistEdit{}, errors.New("checklist text must not be blank")
 	}
 	if action != "add" && !reULID.MatchString(id) {
-		return nil, "", errors.New("expected a 26-character checklist item ID")
+		return ChecklistEdit{}, errors.New("expected a 26-character checklist item ID in uppercase Crockford base32")
 	}
+	return ChecklistEdit{action, id, text}, nil
+}
 
+// Apply returns the replacement array and the affected item ID.
+// Callers must guard the patch with the revision that supplied raw.
+func (edit ChecklistEdit) Apply(raw jsontext.Value) (jsontext.Value, string, error) {
 	var items []ChecklistItem
 	var err error
 	if raw != nil {
@@ -32,36 +42,45 @@ func EditChecklist(raw jsontext.Value, action, id, text string) (jsontext.Value,
 			return nil, "", err
 		}
 	}
-	if action == "add" {
+	id := edit.id
+	if edit.action == "add" {
 		id, err = uid.New()
 		if err != nil {
 			return nil, "", err
 		}
-		items = append(items, ChecklistItem{ID: id, Text: text})
+		items = append(items, ChecklistItem{ID: id, Text: &edit.text, Done: new(false)})
 	} else {
-		index := -1
-		for i, item := range items {
-			if item.ID == id {
-				if index != -1 {
-					return nil, "", fmt.Errorf("duplicate checklist item ID %s", id)
-				}
-				index = i
-			}
+		index, err := checklistIndex(items, id)
+		if err != nil {
+			return nil, "", err
 		}
-		if index == -1 {
-			return nil, "", fmt.Errorf("checklist item %s not found", id)
-		}
-		switch action {
+		switch edit.action {
 		case "done", "undone":
-			items[index].Done = action == "done"
+			items[index].Done = new(edit.action == "done")
 		case "rename":
-			items[index].Text = text
+			items[index].Text = &edit.text
 		case "remove":
 			items = slices.Delete(items, index, index+1)
 		default:
-			return nil, "", fmt.Errorf("unknown checklist action %q", action)
+			return nil, "", fmt.Errorf("unknown checklist action %q", edit.action)
 		}
 	}
 	value, err := json.Marshal(items)
 	return value, id, err
+}
+
+func checklistIndex(items []ChecklistItem, id string) (int, error) {
+	index := -1
+	for i, item := range items {
+		if item.ID == id {
+			if index != -1 {
+				return -1, fmt.Errorf("duplicate checklist item ID %s", id)
+			}
+			index = i
+		}
+	}
+	if index == -1 {
+		return -1, fmt.Errorf("%w: %s", ErrChecklistItemNotFound, id)
+	}
+	return index, nil
 }
