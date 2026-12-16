@@ -91,12 +91,12 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(key) == "" {
 		return externalCLIValidation("--idempotency-key must not be blank")
 	}
-	if !cmd.Flags().Changed("ttl") {
-		return externalCLIValidation("--ttl is required with --claim")
-	}
 	seconds, err := assignmentTTLSeconds(cmd, ttl)
 	if err != nil {
 		return err
+	}
+	if seconds == nil {
+		return externalCLIValidation("--ttl is required with --claim")
 	}
 	start, err := resolveStartPath(flags.Workspace)
 	if err != nil {
@@ -178,7 +178,12 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim 
 	case outputAgent:
 		fields := []agentField{agentRowField("found", "false")}
 		if found {
-			fields = []agentField{agentRowField("issue", selected.ShortID), agentRowIntField("priority", selected.Priority), agentOptionalRowField("owner", selected.Owner), agentOptionalRowField("assignment-expires-on", selected.AssignmentExpiresOn)}
+			fields = []agentField{
+				agentRowField("issue", selected.ShortID),
+				agentRowIntField("priority", selected.Priority),
+				agentOptionalRowField("owner", selected.Owner),
+				agentOptionalRowField("assignment-expires-on", selected.AssignmentExpiresOn),
+			}
 		}
 		if claim != nil {
 			fields = append(fields, agentRowField("changed", strconv.FormatBool(claim.Changed)), agentRowField("held", strconv.FormatBool(claim.Held)))

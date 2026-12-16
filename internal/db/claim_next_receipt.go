@@ -6,6 +6,7 @@ import (
 	"errors"
 )
 
+// NextClaimResolved is the project audit event for a keyed selection.
 const NextClaimResolved = "project.next_claim_resolved"
 
 // NextClaimReceipt records a selection independent of the issue's lifetime.
@@ -18,6 +19,7 @@ type NextClaimReceipt struct {
 	AssignmentEventUID string `json:"assignment_event_uid,omitempty"`
 }
 
+// NextClaimPayload encodes the outcome without copying mutable issue state.
 func NextClaimPayload(p ClaimNextReadyParams, result ClaimResult) (string, error) {
 	r := NextClaimReceipt{Key: p.IdempotencyKey, Fingerprint: p.IdempotencyFingerprint}
 	if result.Event != nil {
@@ -28,6 +30,7 @@ func NextClaimPayload(p ClaimNextReadyParams, result ClaimResult) (string, error
 	return string(payload), err
 }
 
+// ScanNextClaimReceipt returns nil on a miss and a non-nil receipt even for an empty queue.
 func ScanNextClaimReceipt(row *sql.Row) (*NextClaimReceipt, error) {
 	var r NextClaimReceipt
 	var payload []byte
