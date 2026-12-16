@@ -17,7 +17,7 @@ import (
 )
 
 // SearchFTS finds terms across issues and their comments and returns the top
-// p.Limit issues scoped to the project. Score sums each word's best negated
+// p.Limit issues in the selected projects. Score sums each word's best negated
 // document BM25 (higher is better). Soft-deleted
 // issues are filtered unless p.IncludeDeleted is set. MatchedIn matches the
 // returned page text with the index tokenizer.
@@ -262,9 +262,19 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			commentIn = " AND c.issue_id + 0 IN (SELECT id FROM anchor)"
 			args = append(args, anchor)
 		}
-		args = append(args, string(words), r.params.ProjectID)
+		if r.params.ProjectID != 0 {
+			rowFilter = "AND i.project_id = ? " + rowFilter
+			filterArgs = append([]any{r.params.ProjectID}, filterArgs...)
+		} else {
+			rowFilter += " AND i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)"
+			if ids := r.params.AllowedProjectIDs; ids != nil {
+				encoded, _ := json.Marshal(ids)
+				rowFilter += " AND i.project_id IN (SELECT value FROM json_each(?))"
+				filterArgs = append(filterArgs, string(encoded))
+			}
+		}
+		args = append(args, string(words))
 		args = append(args, filterArgs...)
-		args = append(args, r.params.ProjectID)
 		args = append(args, filterArgs...)
 		args = append(args, len(phrases))
 		// Keep per-word aggregation across issue and comment documents for AND search.
@@ -274,14 +284,14 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   SELECT issues_fts.rowid AS issue_id, terms.word, -bm25(issues_fts) AS score, 0 AS in_comments
   FROM terms CROSS JOIN issues_fts
   WHERE issues_fts MATCH terms.word%s AND EXISTS (
-   SELECT 1 FROM issues i WHERE i.id = issues_fts.rowid AND i.project_id = ? %s
+   SELECT 1 FROM issues i WHERE i.id = issues_fts.rowid %s
   )
   UNION ALL
   SELECT c.issue_id, terms.word, -bm25(comments_fts), 1
   FROM terms CROSS JOIN comments_fts
   CROSS JOIN comments c ON c.id = comments_fts.rowid
   WHERE comments_fts MATCH terms.word%s AND EXISTS (
-   SELECT 1 FROM issues i WHERE i.id = c.issue_id AND i.project_id = ? %s
+   SELECT 1 FROM issues i WHERE i.id = c.issue_id %s
   )
  ), word_hits AS (
   SELECT issue_id, word, max(score) AS score, max(in_comments) AS in_comments

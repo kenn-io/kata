@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # CLI reference
@@ -816,7 +816,7 @@ kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
-kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
+kata search <query> [--lexical [--all] [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
@@ -986,7 +986,7 @@ such hint. `--quiet` suppresses it on stderr. JSON output, with or without
 scope, output, mode, limit, `--include-deleted` and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
-`kata search` prints a setup hint to stderr, including with `--lexical`, naming
+a per-project search prints a setup hint to stderr, including with `--lexical`, naming
 **Settings** and `kata daemon local-embeddings`. `--quiet` and `--agent`
 suppress the hint, while JSON results keep it on stderr.
 
@@ -998,6 +998,12 @@ mutually exclusive mode flags:
 - `--lexical`: FTS only, in oldest-creation order with continuation (API 0.27.0).
 - `--hybrid`: fuse the lexical and vector legs (reciprocal rank fusion).
 - `--semantic`: vector (embedding) results only.
+
+Use `kata search "Retry-After" --lexical --all --agent` to search across
+visible active projects on the selected daemon (API `0.139.0` or newer). Without `--all`, the CLI
+searches the bound project or the one named by `--project`. You cannot
+combine `--all` with `--project` or `--workspace`. Results use `project#ref`
+and share one oldest-first cursor across projects.
 
 For an exhaustive lexical scan, run `kata search` with `--lexical --json` and
 pass each `next_cursor` back with `--cursor` and the same query and filters

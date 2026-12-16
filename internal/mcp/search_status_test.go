@@ -69,3 +69,98 @@ func TestMCPSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 	}
 	assert.Zero(t, searches.Load())
 }
+
+func TestMCPSearchAll(t *testing.T) {
+	projects := []ProjectIdentity{
+		{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "spoke-project"},
+		{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "hub-project"},
+	}
+	scope, err := NewAllowlistScope(projects)
+	require.NoError(t, err)
+	var global, local atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.139.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, projects[0].UID, projects[0].Name), projectJSON(2, projects[1].UID, projects[1].Name)}})
+		case "/api/v1/search":
+			global.Add(1)
+			q := r.URL.Query()
+			assert.ElementsMatch(t, []string{"1", "2"}, q["project_ids"])
+			assert.Equal(t, "lexical", q.Get("mode"))
+			assert.Equal(t, "open", q.Get("status"))
+			assert.Equal(t, "bug", q.Get("label"))
+			assert.Equal(t, "skip", q.Get("exclude_label"))
+			if q.Get("q") == "refused" {
+				w.WriteHeader(http.StatusForbidden)
+				writeJSON(w, map[string]any{"status": 403, "error": map[string]any{"code": "scoped_operation_forbidden", "message": "global operation refused"}})
+				return
+			}
+			if q.Get("cursor") == "next" {
+				writeJSON(w, map[string]any{"mode": "lexical", "query": "history", "complete": true, "results": []any{}})
+				return
+			}
+			writeJSON(w, map[string]any{"mode": "lexical", "query": "history", "next_cursor": "next", "complete": false, "results": []any{
+				map[string]any{"issue": issueJSON(1, "spoke-project", "spk1"), "project_name": "spoke-project", "qualified_id": "spoke-project#spk1"},
+				map[string]any{"issue": issueJSON(3, "outside", "hid1"), "project_name": "outside", "qualified_id": "outside#hid1"},
+			}})
+		default:
+			assert.Contains(t, r.URL.Path, "/projects/")
+			local.Add(1)
+			writeJSON(w, map[string]any{"mode": "lexical", "query": "history", "complete": true, "results": []any{}})
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "tester", Version: "test"})
+	args := map[string]any{"query": "history", "mode": "lexical", "all": true, "status": "open", "labels": []string{"bug"}, "exclude_labels": []string{"skip"}}
+	out := callWorkflowTool(t, session, "kata_search", args)
+	require.Len(t, out["results"], 1)
+	assert.Contains(t, string(mustJSON(t, out["results"])), "spoke-project#spk1")
+	require.Equal(t, "next", out["next_cursor"])
+	args["cursor"] = out["next_cursor"]
+	out = callWorkflowTool(t, session, "kata_search", args)
+	assert.Equal(t, true, out["complete"])
+	delete(args, "cursor")
+	args["query"] = "refused"
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: args})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "global operation refused")
+	assert.Zero(t, local.Load())
+	for _, mode := range []string{"auto", "lexical"} {
+		args := map[string]any{"query": "history", "mode": mode}
+		callWorkflowTool(t, session, "kata_search", args)
+		args["cursor"] = "next"
+		callToolError(t, session, "kata_search", args)
+	}
+	assert.EqualValues(t, 4, local.Load())
+	assert.EqualValues(t, 3, global.Load())
+}
+
+func TestMCPSearchAllValidation(t *testing.T) {
+	session, requests := connectMultiProjectServer(t, nil)
+	check := func(server *sdkmcp.ClientSession, args map[string]any, want string) {
+		t.Helper()
+		result, err := server.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: args})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, want)
+	}
+	args := map[string]any{"query": "work", "all": true}
+	check(session, args, "all requires mode=lexical")
+	for _, mode := range []string{"auto", "semantic", "hybrid"} {
+		args["mode"] = mode
+		check(session, args, "all requires mode=lexical")
+	}
+	args["mode"] = "lexical"
+	args["project"] = "hub-project"
+	check(session, args, "all and project are mutually exclusive")
+	delete(args, "project")
+	check(connectTestServer(t), args, "all requires all or allowlist project scope")
+	check(session, args, "all-projects search requires daemon API 0.139.0 or newer")
+	assert.Empty(t, *requests)
+}

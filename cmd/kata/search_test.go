@@ -758,3 +758,66 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchAll(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	first := createIssue(t, env, pid, "history one")
+	other, err := env.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	second := createIssue(t, env, other.ID, "history two")
+	t.Chdir(t.TempDir())
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	out, stderr, err := executeRootCapture(t, ctx, "search", "history", "--lexical", "--all", "--limit", "1", "--agent")
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "issue=kata#"+first)
+	out, stderr, err = executeRootCapture(t, ctx, "search", "history", "--lexical", "--all", "--limit", "1")
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "kata#"+first)
+	_, command, ok := strings.Cut(stderr, "search results are incomplete; continue with ")
+	require.True(t, ok, stderr)
+	command, _, _ = strings.Cut(command, "\n")
+	out, stderr, err = executeRootCapture(t, ctx, retryShellArgs(t, command)...)
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "other-project#"+second)
+	out, stderr, err = executeRootCapture(t, ctx, "search", "history", "--lexical", "--all", "--json")
+	require.NoError(t, err, stderr)
+	var page struct {
+		Results []struct {
+			QualifiedID string   `json:"qualified_id"`
+			ProjectName string   `json:"project_name"`
+			Issue       db.Issue `json:"issue"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &page))
+	require.Len(t, page.Results, 2)
+	assert.Equal(t, "other-project#"+second, page.Results[1].QualifiedID)
+	assert.Equal(t, other.Name, page.Results[1].ProjectName)
+	assert.Equal(t, other.UID, page.Results[1].Issue.ProjectUID)
+
+	runCLI(t, env, dir, "close", first, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
+	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte("[search]\ndefault_status = 'open'\n"), 0o600))
+	_, stderr, err = executeRootCapture(t, ctx, "search", "history one", "--lexical", "--all")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "--status all")
+	assert.Contains(t, stderr, "--all")
+}
+
+func TestSearchAllValidation(t *testing.T) {
+	env, _, _ := setupCLIWorkspace(t)
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	for _, args := range [][]string{{}, {"--semantic"}, {"--hybrid"}, {"--lexical", "--project", "kata"}, {"--lexical", "--workspace", t.TempDir()}} {
+		_, _, err := executeRootCapture(t, ctx, append([]string{"search", "history", "--all"}, args...)...)
+		if len(args) > 1 {
+			require.ErrorContains(t, err, "--all is mutually exclusive")
+		} else {
+			require.ErrorContains(t, err, "--all requires --lexical")
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/health", r.URL.Path)
+		_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.138.0"}`)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "search", "history", "--all", "--lexical")
+	require.ErrorContains(t, err, "requires daemon API 0.139.0 or newer")
+}

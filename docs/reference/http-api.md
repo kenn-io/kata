@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -28,7 +28,7 @@ non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
 
 ## Search configuration header
 
-When the answering daemon has an embeddings provider, search responses include
+When the answering daemon has an embeddings provider, per-project search responses include
 `X-Kata-Embeddings-Configured: true`, even if the index is empty or read-only
 mode forces lexical search. When no provider is configured, the header is
 `false`. The response body does not change.
@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.139.0` | Adds `GET /api/v1/search` for oldest-first lexical search across visible active projects. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
@@ -1008,6 +1009,15 @@ same `next_cursor`, `complete`, and `truncated` fields, without the
 200-candidate ceiling of ranked search. The query, filters, daemon, and
 authorization scope must stay the same across pages, and search does not
 provide `total`.
+
+Starting with API `0.139.0`, `GET /api/v1/search?q=Retry-After&mode=lexical`
+returns one oldest-first page across all visible active projects. It requires
+`mode=lexical` and accepts `status`, `include_deleted`, `limit` (default 20),
+`cursor`, and repeated `label`, `exclude_label`, and `project_ids` parameters.
+Each hit includes `project_name`, `qualified_id` (`project#ref`), and
+`issue.project_uid`. Use `next_cursor` with the same query, filters, and
+scope. Archived projects stay excluded even with `include_deleted=true`.
+Issue-scoped tokens cannot use this endpoint.
 
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and
