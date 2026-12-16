@@ -76,6 +76,10 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	binding.RelayConfig.ResetEpoch = 3
 	rawConfig, err := db.EncodeRelayBindingConfig(binding.RelayConfig)
 	require.NoError(t, err)
+	if rawConfig == nil {
+		t.Fatal("relay binding config is missing")
+		return
+	}
 	_, err = execer.ExecContext(ctx, `UPDATE federation_bindings SET relay_config=$1 WHERE project_id=$2`, *rawConfig, project.ID)
 	require.NoError(t, err)
 	count, err = store.RewindRelayDeliveries(ctx, bindingUID, 1, 0)
