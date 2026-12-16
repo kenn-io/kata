@@ -360,8 +360,9 @@ type Storage interface {
 	// vector mirror.
 	ListIssueContent(ctx context.Context, afterID int64, limit int) ([]IssueContent, error)
 	// Only live comments outside spoke projects can reach the provider.
+	// A nil cursor starts before all imported IDs, including MinInt64.
 	// The batch lookup rechecks the same projection at dispatch.
-	ListCommentContent(ctx context.Context, afterID int64, limit int) ([]CommentContent, error)
+	ListCommentContent(ctx context.Context, afterID *int64, limit int) ([]CommentContent, error)
 	CommentContentByUIDs(ctx context.Context, uids []string) ([]CommentContent, error)
 
 	// import support

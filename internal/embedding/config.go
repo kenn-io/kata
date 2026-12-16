@@ -2,9 +2,12 @@ package embedding
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -55,4 +58,22 @@ func BatchOptions(ec config.EmbeddingsConfig, batchSize int) []kitvec.BatchOptio
 			kitvec.WithBatchTokenBudget(ec.MaxBatchTokens, ec.ModelContextTokens))
 	}
 	return options
+}
+
+// CommentBatchOptions keeps the live comment check at each normal Vertex
+// request boundary. Kit's batch-capable models and request cap are private
+// to embedclient. Unknown models use a single input per request.
+func CommentBatchOptions(recipe *ArtifactIdentity, batchSize int, options []kitvec.BatchOption) []kitvec.BatchOption {
+	if recipe == nil || recipe.Provider != string(embedconfig.APIVertex) {
+		return options
+	}
+	model := recipe.Model
+	limit := 1
+	if model == "text-embedding-005" || model == "text-multilingual-embedding-002" || strings.HasPrefix(model, "gemini-embedding-2") {
+		limit = 250
+		if batchSize <= limit { // The default client batch is already smaller.
+			return options
+		}
+	}
+	return append(slices.Clip(options), kitvec.WithBatchSize(limit))
 }

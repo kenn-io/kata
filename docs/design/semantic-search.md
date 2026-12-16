@@ -102,8 +102,11 @@ Components:
 - `internal/vector`: owns the mirror, generation lifecycle, fill, and query
   over a SQLite/sqlite-vec sidecar or canonical PostgreSQL/pgvector tables.
   Both use the `go.kenn.io/kit/vector` fill contract. See "Storage" below.
-  `internal/db` contributes one read method, `ListIssueContent`, that feeds
-  the mirror; it has no per-vector write or search path of its own.
+  `internal/db` feeds the mirrors through `ListIssueContent` and
+  `ListCommentContent`. The worker uses `CommentContentByUIDs` to recheck
+  comments before encoding. A newly opened index ignores stored comment
+  vectors until the host enables them with `SetCommentEmbeddings`.
+  `NewConfiguredEmbeddingReconciler` applies the daemon setting at startup.
 - `internal/daemon`: the reconciler goroutine (started only when
   configured), which refreshes the mirror and drives the generation fill,
   and the hybrid orchestrator inside the search handler. The RRF merge is a
@@ -148,17 +151,21 @@ Each enabled refresh scans all live comment bodies in pages and reads the
 corresponding mirrored bodies for comparison, even after an unrelated
 event. Read cost scales with the full text of both copies. Comparing the
 text directly catches edits that share a millisecond timestamp on SQLite.
-Unchanged comments keep their vectors.
+Unchanged comments keep their vectors. The worker rereads each comment's
+full body for every encoder batch containing one of its chunks. Small
+batches can therefore increase database reads for long comments.
 
 Spoke bindings, including relays, are excluded from the comment feed.
 An issue can be deleted or a comment edited during a long backfill. Before
 each encoder call, including retries that isolate individual documents, the
 worker rechecks project authority, the live parent and the exact body.
-For Vertex, Kata caps comment batches at 250 inputs and sends one at a
-time for `gemini-embedding-001`. Kit also sends individual requests for
-Vertex models it does not recognize as batch-capable. Requests within
-one encoder call reuse the same check, including retries and splits after
-a timeout, HTTP 413, a server batch hint or a provider input limit.
+For Vertex, Kata caps comment batches at 250 inputs for
+`text-embedding-005`, `text-multilingual-embedding-002` and the
+`gemini-embedding-2` family. It sends one input per call for other Vertex
+models, including `gemini-embedding-001`. Issue batching is unchanged.
+The check applies to the encoder call. Kit can retry or split that call
+internally after a timeout, HTTP 413, a server batch hint or a provider
+input limit. Those requests reuse the original check.
 Kit passes the encoder only chunk text. If identical text in a prepared page
 could belong to a revoked project, the worker defers those documents until
 the next refresh removes the revoked rows.
@@ -166,8 +173,10 @@ the next refresh removes the revoked rows.
 The setting stays out of the generation fingerprint because comment vectors
 have separate storage. Toggling it preserves issue vectors and portable
 issue artifacts. Disabling comments removes their mirror text and vectors
-on refresh, even if the issue fill fails. SQLite cannot reopen a retired
-key, so the worker retains the empty generation for reuse.
+on refresh, even if the issue fill fails. If the comment mirror refresh
+fails, the worker still indexes issues, skips the comment fill and reports
+the failure for retry. SQLite cannot reopen a retired key, so the worker
+retains the empty generation for reuse.
 
 Each cycle fills issues first. Only once the configured issue key is active
 can the worker activate its comment generation and reclaim older ones. This
@@ -323,18 +332,17 @@ by re-embedding on the next cycle. It is therefore excluded from backup
 guidance and not part of the JSONL export contract (see "JSONL export/import"
 below).
 
-kata owns two tables in the sidecar: `vector_meta` (the schema-version guard
-above) and `issue_mirror(issue_uid TEXT PRIMARY KEY, project_uid TEXT,
-content TEXT, content_revision INTEGER, embed_gen TEXT)`. `content` is the
-rendered recipe (`title + "\n\n" + body`, untruncated), and `embed_gen` is
-kit's nullable per-row generation stamp. kit's `sqlitevec.Store` owns the
-rest, prefix-qualified from `vectorsPrefix = "issue_vectors"`:
-`issue_vectors_generations`, `issue_vectors_chunks`, `issue_vectors_stamps`,
-and one `vec0` virtual table per generation (`issue_vectors_v<ordinal>`,
-cosine metric) created via `sqlitevec.New[string, string]`. Doc keys are
-issue UIDs; kata never writes chunk rows directly. `kitvec.Fill` chunks
-content (`vector.Split`, 2000 runes with 200-rune overlap) and writes chunks,
-stamps, and vec0 rows together.
+Kata owns `vector_meta` (the schema-version guard), `issue_mirror` and
+`comment_mirror` in the sidecar. Both mirrors store `project_uid`, `content`,
+`content_revision` and Kit's nullable generation stamp `embed_gen`. The
+issue mirror uses `issue_uid` as its key and stores the full issue recipe.
+The comment mirror uses `comment_uid` as its key and stores the comment
+body and its parent `issue_uid`.
+
+Kit's `sqlitevec.Store` owns the generation, chunk and stamp tables and one
+`vec0` cosine index per generation. The two stores use the prefixes
+`issue_vectors` and `comment_vectors`. `kitvec.Fill` writes chunks, stamps
+and vec0 rows together.
 
 When pgvector 0.7 or later is available in `public`, PostgreSQL keeps the
 corresponding mirror, generation, stamp, and chunk rows in its selected Kata
@@ -344,7 +352,7 @@ daemon's runtime role needs DML only. Generations carry `id`, `gen_key`,
 and `doc_key`. The mirror has no `embed_gen` column. Chunk embeddings use
 unbounded `public.halfvec` so model dimensions can change without runtime DDL.
 Both forms are derived state and portable JSONL restore deliberately rebuilds
-them from issue content.
+them from issues and, when enabled, comments.
 
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for

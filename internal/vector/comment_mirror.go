@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kit/search/sqlquery"
 )
 
 type mirroredComment struct {
@@ -17,7 +18,7 @@ type mirroredComment struct {
 // Comments have no canonical revision. Compare only the current page with
 // stored text, keeping just the key and revision across pages. A project
 // move alone leaves the vector valid.
-func (ix *Index) commentRevisions(ctx context.Context, q mirrorQuerier, page []db.CommentContent, known map[string]mirrorKey) ([]mirroredComment, error) {
+func (ix *Index) commentRevisions(ctx context.Context, q sqlquery.Queryer, page []db.CommentContent, known map[string]mirrorKey) ([]mirroredComment, error) {
 	out := make([]mirroredComment, len(page))
 	existing := make(map[string]int, len(page))
 	var ids []string
@@ -53,7 +54,7 @@ func (ix *Index) commentRevisions(ctx context.Context, q mirrorQuerier, page []d
 // RefreshCommentMirror removes hidden comments only after a complete scan.
 // With consent off the entire mirror is stale, without reading canonical text.
 func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, allowed func(context.Context, string) (bool, error)) (int, error) {
-	var executor mirrorQuerier = ix.db
+	var executor sqlquery.Queryer = ix.db
 	table := "comment_mirror"
 	if ix.pg != nil {
 		conn, err := ix.pg.reconcilerExecutor()
@@ -71,15 +72,15 @@ func (ix *Index) RefreshCommentMirror(ctx context.Context, source db.Storage, al
 	var changed int
 	var stale []string
 	if enabled {
-		list := func(ctx context.Context, afterID int64, limit int) ([]mirroredComment, error) {
+		list := func(ctx context.Context, afterID *int64, limit int) ([]mirroredComment, error) {
 			page, err := source.ListCommentContent(ctx, afterID, limit)
 			if err != nil {
 				return nil, err
 			}
 			return ix.commentRevisions(ctx, executor, page, known)
 		}
-		identify := func(c mirroredComment) (int64, string, mirrorKey) {
-			return c.ID, c.UID, mirrorKey{revision: c.revision, projectUID: c.ProjectUID}
+		identify := func(c mirroredComment) (*int64, string, mirrorKey) {
+			return new(c.ID), c.UID, mirrorKey{revision: c.revision, projectUID: c.ProjectUID}
 		}
 		changed, stale, err = syncMirror(ctx, list, identify, known, allowed, func(page []mirroredComment) (int, error) {
 			return ix.writeComments(ctx, page, nil)

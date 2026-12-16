@@ -42,7 +42,7 @@ func (d *Store) ListIssueContent(ctx context.Context, afterID int64, limit int) 
 }
 
 // ListCommentContent returns live, non-spoke comments for the embedding mirror.
-func (d *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+func (d *Store) ListCommentContent(ctx context.Context, afterID *int64, limit int) ([]db.CommentContent, error) {
 	return db.ListCommentContent(ctx, d, afterID, limit)
 }
 

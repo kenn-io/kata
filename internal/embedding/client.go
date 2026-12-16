@@ -78,12 +78,8 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}
-	if cfg.API == embedconfig.APIVertex {
-		// Match Kit's Vertex request cap before the worker checks a batch.
-		parts.Batch.Items = min(parts.Batch.Items, 250)
-		if parts.Model.Name == "gemini-embedding-001" {
-			parts.Batch.Items = 1
-		}
+	if cfg.API == embedconfig.APIVertex && parts.Model.Name == "gemini-embedding-001" {
+		parts.Batch.Items = 1
 	}
 	parts.Model.RequestDimensions = cfg.RequestDimensions
 	parts.Roles.DocumentPrefix = cfg.DocumentPrefix
@@ -133,7 +129,7 @@ func New(cfg Config) (*Client, error) {
 // Dims returns the configured vector dimensionality.
 func (c *Client) Dims() int { return c.options.Model.Dimensions }
 
-// BatchSize is the maximum number of inputs per request.
+// BatchSize is the configured encoder batch size. Kit may split it into smaller requests.
 func (c *Client) BatchSize() int { return c.options.Batch.Items }
 
 // Space describes the embedding model and its existing generation fingerprints.

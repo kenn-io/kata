@@ -37,10 +37,10 @@ func checkCommentEmbeddingContent(t *testing.T, store db.Storage) error {
 		{ID: e.ID, UID: e.UID, IssueUID: last.Issue.UID, ProjectUID: last.Project.UID, Body: e.Body},
 	}
 	check := func() {
-		page, err := store.ListCommentContent(ctx, 0, 1)
+		page, err := store.ListCommentContent(ctx, nil, 1)
 		require.NoError(t, err)
 		require.Equal(t, want[:1], page)
-		page, err = store.ListCommentContent(ctx, a.ID, 0)
+		page, err = store.ListCommentContent(ctx, &a.ID, 0)
 		require.NoError(t, err)
 		require.Equal(t, want[1:], page)
 		batch, err := store.CommentContentByUIDs(ctx, []string{a.UID, b.UID, c.UID, d.UID, e.UID})

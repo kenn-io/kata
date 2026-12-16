@@ -2,12 +2,11 @@ package vector
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"math"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/search/sqlquery"
 )
 
 const mirrorPageSize = 500
@@ -70,12 +69,8 @@ type mirrorKey struct {
 	projectUID string
 }
 
-type mirrorQuerier interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
 // loadMirrorKeys closes the read before either backend starts writing.
-func loadMirrorKeys(ctx context.Context, queryer mirrorQuerier, query string) (map[string]mirrorKey, error) {
+func loadMirrorKeys(ctx context.Context, queryer sqlquery.Queryer, query string) (map[string]mirrorKey, error) {
 	rows, err := queryer.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -105,9 +100,8 @@ func issueMirrorKey(ic db.IssueContent) (int64, string, mirrorKey) {
 
 // syncMirror consumes known as it pages the live feed. Leftovers are safe to
 // remove only after every page has been read successfully.
-func syncMirror[T any](ctx context.Context, list func(context.Context, int64, int) ([]T, error), identify func(T) (int64, string, mirrorKey), known map[string]mirrorKey, allowed func(context.Context, string) (bool, error), upsert func([]T) (int, error)) (changed int, leftovers []string, err error) {
-	// JSONL replay preserves zero and negative primary keys.
-	afterID := int64(math.MinInt64)
+func syncMirror[T any, Cursor int64 | *int64](ctx context.Context, list func(context.Context, Cursor, int) ([]T, error), identify func(T) (Cursor, string, mirrorKey), known map[string]mirrorKey, allowed func(context.Context, string) (bool, error), upsert func([]T) (int, error)) (changed int, leftovers []string, err error) {
+	var afterID Cursor // Issues start after zero. Comments start without a lower bound.
 	for {
 		page, err := list(ctx, afterID, mirrorPageSize)
 		if err != nil {

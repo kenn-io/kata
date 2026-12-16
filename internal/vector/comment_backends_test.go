@@ -2,21 +2,21 @@ package vector_test
 
 import (
 	"context"
+	"database/sql"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 	kitvec "go.kenn.io/kit/vector"
 )
 
 func recordingCommentEncoder(sent *[]string) kitvec.EncodeFunc {
-	return func(_ context.Context, texts []string) ([][]float32, error) {
+	return func(ctx context.Context, texts []string) ([][]float32, error) {
 		*sent = append(*sent, texts...)
-		vectors := make([][]float32, len(texts))
-		for i := range vectors {
-			vectors[i] = []float32{1, 0}
-		}
-		return vectors, nil
+		return constantEncoder(ctx, texts)
 	}
 }
 
@@ -136,7 +136,7 @@ type projectedCommentStore struct {
 	parent string
 }
 
-func (s projectedCommentStore) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+func (s projectedCommentStore) ListCommentContent(ctx context.Context, afterID *int64, limit int) ([]db.CommentContent, error) {
 	page, err := s.Storage.ListCommentContent(ctx, afterID, limit)
 	for i := range page {
 		page[i].IssueUID = s.parent
@@ -168,9 +168,8 @@ func TestCommentProjectionAndGenerationChange(t *testing.T) {
 			source := projectedCommentStore{Storage: store, parent: issue.UID}
 			idx.SetCommentEmbeddings(true)
 			gen := kitvec.Generation{Model: "first", Dimensions: 2}
-			encode := func(_ context.Context, _ []string) ([][]float32, error) { return [][]float32{{1, 0}}, nil }
 			embed := func() {
-				err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, encode, 16, nil, nil)
+				err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, constantEncoder, 16, nil, nil)
 				require.NoError(t, err)
 				w, err := idx.QueryCommentsWithProbe(ctx, gen.Fingerprint(), kitvec.Vector{1, 0}, 10)
 				require.NoError(t, err)
@@ -294,6 +293,53 @@ func TestCommentDispatchDefersAmbiguousTextUntilRefresh(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, docs)
 			require.Equal(t, 1, chunks)
+		})
+	}
+}
+
+func TestCommentMirrorSignedIDs(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			store, idx := openVectorBackend(t, backend)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			project, err := store.CreateProject(ctx, "example")
+			require.NoError(t, err)
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+			require.NoError(t, err)
+			exec := store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			// Simulate imported keys, including both endpoints of the cursor range.
+			ids := []int64{math.MinInt64, -1, 0, math.MaxInt64}
+			insert := "INSERT INTO comments (id, uid, issue_id, author, body) "
+			if backend == "postgres" {
+				insert += "OVERRIDING SYSTEM VALUE "
+			}
+			for _, id := range ids {
+				key, err := uid.New()
+				require.NoError(t, err)
+				_, err = exec.ExecContext(ctx, insert+"VALUES ($1, $2, $3, 'tester', 'decision')", id, key, issue.ID)
+				require.NoError(t, err)
+			}
+			var after *int64
+			for _, id := range ids {
+				page, err := store.ListCommentContent(ctx, after, 1)
+				require.NoError(t, err)
+				require.Len(t, page, 1)
+				require.Equal(t, id, page[0].ID)
+				after = &page[0].ID
+			}
+			n, err := idx.RefreshCommentMirror(ctx, store, nil)
+			require.NoError(t, err)
+			require.Zero(t, n, "a newly opened index must ignore comments")
+			idx.SetCommentEmbeddings(true)
+			n, err = idx.RefreshCommentMirror(ctx, store, nil)
+			require.NoError(t, err)
+			require.Equal(t, len(ids), n)
+			n, err = idx.RefreshCommentMirror(ctx, store, nil)
+			require.NoError(t, err)
+			require.Zero(t, n)
 		})
 	}
 }

@@ -10,8 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -1109,4 +1113,94 @@ func TestCommentRollbackBeforeIssueCutover(t *testing.T) {
 			require.Equal(t, 3, a.n, "only the purged comment or the edited issue needs encoding")
 		})
 	}
+}
+
+type failingCommentFeed struct {
+	db.Storage
+	err error
+}
+
+func (s failingCommentFeed) ListCommentContent(context.Context, *int64, int) ([]db.CommentContent, error) {
+	return nil, s.err
+}
+
+func TestCommentMirrorFailureStillFillsIssues(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "pending comment", Author: "tester"})
+	require.NoError(t, err)
+	idx.SetCommentEmbeddings(true)
+	n, err := idx.RefreshCommentMirror(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	broken := failingCommentFeed{store, errors.New("comment feed failed")}
+	emb := newReconcilerArtifactEmbedder(t, "example")
+	r := NewReconciler(broken, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.ErrorIs(t, r.reconcileOnce(ctx), broken.err)
+	require.Contains(t, r.Health().LastError, broken.err.Error())
+	require.Nil(t, r.Health().LastSuccessAt)
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}}, emb.inputs())
+	require.EqualValues(t, 1, r.Health().Embedded)
+	r.store = store
+	require.NoError(t, r.reconcileOnce(ctx))
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}, {"pending comment"}}, emb.inputs())
+	require.Empty(t, r.Health().LastError)
+}
+
+func TestVertexUnknownModelRechecksComments(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), openTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	for _, body := range []string{"first decision", "second decision"} {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: body, Author: "tester"})
+		require.NoError(t, err)
+	}
+
+	// Keep both the synthetic credential exchange and Vertex on loopback.
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"type":"authorized_user","client_id":"example","client_secret":"example","refresh_token":"example"}`), 0o600))
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", path)
+	var requests atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Path == "/token" {
+			_, _ = w.Write([]byte(`{"access_token":"example","token_type":"Bearer","expires_in":3600}`))
+			return
+		}
+		assert.Equal(t, "/publishers/google/models/unknown:predict", req.URL.Path)
+		// The issue goes first. Hide its remaining comment while the first
+		// comment request is in flight, without an HTTP error or retry.
+		if requests.Add(1) == 2 {
+			_, _, _, err := store.SoftDeleteIssue(req.Context(), issue.ID, "tester", "")
+			assert.NoError(t, err)
+		}
+		_, _ = w.Write([]byte(`{"predictions":[{"embeddings":{"values":[3,4]}}]}`))
+	}))
+	t.Cleanup(endpoint.Close)
+	previous := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "oauth2.googleapis.com" {
+			req = req.Clone(req.Context())
+			req.URL.Scheme, req.URL.Host = "http", endpoint.Listener.Addr().String()
+			req.Host = req.URL.Host
+		}
+		if req.URL.Host != endpoint.Listener.Addr().String() {
+			return nil, errors.New("unexpected token or provider endpoint")
+		}
+		return previous.RoundTrip(req)
+	})
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	cfg := config.EmbeddingsConfig{API: "vertex", BaseURL: endpoint.URL + "/publishers/google/models", Model: "unknown", Dims: 2, BatchSize: 9, Comments: true}
+	client, err := embedding.New(embedding.ClientConfig(cfg))
+	require.NoError(t, err)
+	r := NewConfiguredEmbeddingReconciler(store, idx, client, cfg, EventPublisher{}, nil, nil, nil, nil, nil)
+	require.NoError(t, r.reconcileOnce(ctx))
+	require.EqualValues(t, 2, requests.Load(), "the hidden comment must not reach the provider")
 }

@@ -309,7 +309,7 @@ func readReadyBatches[T any](ctx context.Context, s *Store, query string, args [
 }
 
 // ListCommentContent returns live, non-spoke comments for the embedding mirror.
-func (s *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+func (s *Store) ListCommentContent(ctx context.Context, afterID *int64, limit int) ([]db.CommentContent, error) {
 	out, err := db.ListCommentContent(ctx, s, afterID, limit)
 	return out, mapSQLError(err, nil)
 }
