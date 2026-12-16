@@ -426,9 +426,6 @@ func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPat
 	return &info, nil
 }
 
-// runNameInit POSTs the init request to the daemon, then
-// writes .kata.toml and .gitignore on the client's filesystem. The
-// daemon never sees the client's workspace path.
 // nameInitFields returns the request fields that name the project. A field the
 // daemon's API version doesn't know is left out, so older daemons accept it.
 func nameInitFields(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (map[string]any, error) {
@@ -467,6 +464,9 @@ func nameInitFields(ctx context.Context, baseURL string, in localInit, opts call
 	return fields, nil
 }
 
+// runNameInit POSTs the init request to the daemon, then
+// writes .kata.toml and .gitignore on the client's filesystem. The
+// daemon never sees the client's workspace path.
 func runNameInit(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (string, error) {
 	reqBody, err := nameInitFields(ctx, baseURL, in, opts)
 	if err != nil {

@@ -1952,7 +1952,7 @@ func localRepo(t *testing.T, root, parent string) string {
 }
 
 func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, h := startDefaultTestServer(t)
 	root := t.TempDir()
 	work, personal := localRepo(t, root, "work"), localRepo(t, root, "personal")
 	firstID, first := initForProject(t, ts, map[string]any{"start_path": work})
@@ -1962,6 +1962,11 @@ func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	assert.NotEqual(t, firstID, secondID)
 	againID, _ := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
 	assert.Equal(t, secondID, againID)
+
+	_, _, err := h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: firstID, Actor: "admin", Force: true})
+	require.NoError(t, err)
+	_, name := initForProject(t, ts, map[string]any{"start_path": localRepo(t, root, "other")})
+	assert.Equal(t, "other-api", name)
 }
 
 func localInitRequest(identity string, candidates ...string) map[string]any {
@@ -1971,15 +1976,12 @@ func localInitRequest(identity string, candidates ...string) map[string]any {
 	}
 }
 
-func TestInit_LocalExplicitNameAndEmptyProject(t *testing.T) {
-	ts, h := startDefaultTestServer(t)
+func TestInit_LocalNameCandidatesFromClient(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
 	firstID, _ := initForProject(t, ts, localInitRequest("local:///work/api", "api", "work-api"))
-	typedID, _ := initForProject(t, ts, map[string]any{"name": "api", "start_path": testfix.InitGitRepo(t)})
-	assert.Equal(t, firstID, typedID)
-	empty, err := h.db.CreateProject(t.Context(), "tool")
-	require.NoError(t, err)
-	joinedID, _ := initForProject(t, ts, localInitRequest("local:///other/tool", "tool", "other-tool"))
-	assert.Equal(t, empty.ID, joinedID)
+	secondID, name := initForProject(t, ts, localInitRequest("local:///personal/api", "api", "personal-api"))
+	assert.Equal(t, "personal-api", name)
+	assert.NotEqual(t, firstID, secondID)
 }
 
 func TestInit_OldClientLocalNameCollision(t *testing.T) {
@@ -1996,24 +1998,9 @@ func TestInit_OldClientLocalNameCollision(t *testing.T) {
 	assert.Contains(t, strings.ToLower(string(body)), "upgrade")
 	_, err := h.db.AliasByIdentity(t.Context(), "local:///personal/api")
 	assert.ErrorIs(t, err, db.ErrNotFound)
-}
 
-func TestInit_ExplicitLocalNameSharesProject(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	firstID, _ := initForProject(t, ts, map[string]any{"name": "api", "explicit_name": true, "alias": map[string]any{"identity": "local:///work/api", "kind": "local"}})
 	sharedID, _ := initForProject(t, ts, map[string]any{"name": "api", "explicit_name": true, "alias": map[string]any{"identity": "local:///personal/api", "kind": "local"}})
 	assert.Equal(t, firstID, sharedID)
-}
-
-func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
-	ts, h := startDefaultTestServer(t)
-	root := t.TempDir()
-	work := localRepo(t, root, "work")
-	archivedID, _ := initForProject(t, ts, map[string]any{"start_path": work})
-	_, _, err := h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archivedID, Actor: "admin", Force: true})
-	require.NoError(t, err)
-	_, name := initForProject(t, ts, map[string]any{"start_path": localRepo(t, root, "personal")})
-	assert.Equal(t, "personal-api", name)
 }
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {

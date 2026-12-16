@@ -134,6 +134,8 @@ func TestInit_GitignoreLandsAtWorkspaceRoot(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(sub, ".gitignore"))
 }
 
+const apiVersionBeforeLocalName = "0.132.0"
+
 // fakeDaemon is a minimal stub of POST /api/v1/projects that records the
 // last request body so tests can assert what the CLI actually sent. It
 // returns a synthetic project response without ever touching the
@@ -166,7 +168,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		if f.onRequest != nil {
 			f.onRequest()
 		}
-		if f.apiVersion == "0.132.0" {
+		if f.apiVersion == apiVersionBeforeLocalName {
 			for _, field := range []string{"explicit_name", "name_candidates"} {
 				if _, ok := body[field]; ok {
 					http.Error(w, `{"error":{"code":"validation","message":"unexpected property"}}`, http.StatusBadRequest)
@@ -554,18 +556,19 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	_, req = initClone("0.127.0")
 	assert.Equal(t, "kata", req["name"])
 
-	initLocal := func(version string) (string, map[string]any) {
+	initLocal := func(version string) (string, *fakeDaemon) {
 		dir := filepath.Join(t.TempDir(), "api")
 		require.NoError(t, os.MkdirAll(dir, 0o750))
 		runGit(t, dir, "init", "--quiet")
 		stub := newFakeDaemon(t)
 		stub.apiVersion = version
 		stub.projectName = "chosen-local"
-		_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
-		require.NoError(t, err)
-		return dir, stub.request()
+		return dir, stub
 	}
-	dir, req = initLocal("")
+	dir, stub := initLocal("")
+	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	require.NoError(t, err)
+	req = stub.request()
 	alias, ok = req["alias"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "local", alias["kind"])
@@ -581,27 +584,27 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "chosen-local", cfg.Project.Name)
-}
 
-func TestInit_LocalNameRefusesOlderDaemon(t *testing.T) {
-	resetFlags(t)
-	dir := filepath.Join(t.TempDir(), "api")
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	runGit(t, dir, "init", "--quiet")
-	stub := newFakeDaemon(t)
-	stub.apiVersion = "0.132.0"
+	dir, stub = initLocal("")
+	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
+	require.NoError(t, err)
+	assert.Equal(t, "chosen", stub.request()["name"])
+	assert.Equal(t, true, stub.request()["explicit_name"])
 
-	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	dir, stub = initLocal(apiVersionBeforeLocalName)
+	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
 	var cliErr *cliError
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, "daemon_api_too_old", cliErr.Code)
-	assert.Contains(t, cliErr.Error(), "0.133.0")
+	assert.Contains(t, cliErr.Error(), apiVersionInitNameFromLocalPath)
 	assert.Nil(t, stub.request())
 	assert.NoFileExists(t, filepath.Join(dir, ".kata.toml"))
 
 	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
 	require.NoError(t, err)
 	assert.Equal(t, "chosen", stub.request()["name"])
+	assert.NotContains(t, stub.request(), "explicit_name")
+	assert.NotContains(t, stub.request(), "name_candidates")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
 }
 
