@@ -395,7 +395,7 @@ func runActionWithHeaders(
 			parentRef = response.JSON200.ParentReady.QualifiedID
 		}
 		if response.JSON200 != nil && len(response.JSON200.OpenBlockerFindings) > 0 {
-			hints = append(hints, openBlockerFindingsHint(response.JSON200.OpenBlockerFindings))
+			hints = append(hints, openBlockerFindingsHint(response.JSON200.OpenBlockerFindings, extra["dry_run"] == true))
 		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
@@ -468,10 +468,19 @@ func printActionResult(cmd *cobra.Command, bs []byte, project string, commentErr
 	return commentErr
 }
 
-func openBlockerFindingsHint(handles []string) cliHint {
+func openBlockerFindingsHint(handles []string, dryRun bool) cliHint {
 	return cliHint{Code: "open_blocker_findings", Message: fmt.Sprintf(
-		"%d open blocker finding(s): %s; reply from an open issue with --confirm, --refute, --supersede, or --accept-risk",
-		len(handles), strings.Join(handles, ", "))}
+		"%d open blocker finding(s): %s; %s --confirm, --refute, --supersede, or --accept-risk",
+		len(handles), strings.Join(handles, ", "), blockerReplyAction(dryRun))}
+}
+
+// blockerReplyAction names where a finding reply works: a dry run leaves the
+// issue open, while a completed close needs a reopen first.
+func blockerReplyAction(dryRun bool) string {
+	if dryRun {
+		return "reply from the open issue with"
+	}
+	return "reopen the issue and reply with"
 }
 
 func parentReadyHint(ref string) cliHint {
