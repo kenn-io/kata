@@ -93,6 +93,7 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, args...)), &result))
 		assert.Equal(t, want, result.Project.Federation.ConnectionState)
 	}
+	checkState("unknown")
 	binding, err := env.DB.FederationBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	binding.Enabled = false
