@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Agent workflows
@@ -35,8 +35,10 @@ guide's [sync explanation](../guide/project-relays.md#what-sync-means-for-your-w
 For consumer Muse, you can generate standing instructions, a Kata skill, and a
 recurring poll specification. This support requires Kata 0.19.0 or later.
 
+The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
+
 ```sh
-kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry --json
+kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent
 kata agent-hook instructions status muse --home /path/to/muse-home
 kata agent-hook instructions uninstall muse --home /path/to/muse-home
@@ -47,7 +49,7 @@ directory, the installer manages a block in `AGENTS.md`,
 `workspace/custom-skills/kata/SKILL.md`, and
 `workspace/custom-skills/kata/POLL.md`, all carrying the canonical hook
 contract, plus a block in `workspace/custom-skills/kata/skill.yaml`. Pass
-`--dry` to inspect existing files and print the proposed contents without
+`--dry-run` to inspect existing files and print the proposed contents without
 writing files or creating directories.
 
 In the reported consumer Muse deployment, custom skills are discovered in
@@ -173,7 +175,7 @@ Dedicated agent configuration directories count as evidence, while `.github/`
 and `.agents/` alone do not. `--all` uses the same discovery. You can also name
 agents explicitly to select them even before their configuration exists.
 
-Add `--dry` to install or uninstall to preview the
+Add `--dry-run` to install or uninstall to preview the
 selected changes without writing or prompting. OpenCode install previews still
 probe `opencode --version`. Muse previews need `--managed-attention` to include
 the user-wide forwarding policy change.
@@ -200,7 +202,7 @@ If a script only needs the contract, pass `--contract-only` or
 already supplies Kata's contract and you only want Kata's attention hooks, pass
 `--contract=false`: on install it writes or updates attention hooks, removes
 Kata's owned contract hook while keeping foreign hooks, and in default user
-scope (without `--local`, `--config`, or `--dry`) records
+scope (without `--local`, `--config`, or `--dry-run`) records
 `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
 `kata agent setup`, `kata agent setup --check`, and `kata doctor` accept
 attention-only hooks (`ok` with `contract supplied elsewhere`) without
@@ -359,6 +361,14 @@ launching environment must still supply `KATA_REF` and the usual Kata routing
 and identity variables. Project Muse hooks use launcher attention. Because
 native project discovery for Hermes, Kimi CLI, Kimi Code, and ZCode is
 unverified, Kata rejects `--scope project` for them.
+
+The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and links them to the agents doing
+the work. The plugin supports oh-my-pi, pi, OpenCode, Claude Code, Codex,
+dsh (the DeepSeek Harness), Antigravity, and Hermes Agent.
+On OpenCode, the plugin builds on `kata agent-hook install opencode`.
+See the plugin README for each host’s setup requirements.
+Kata does not ship or support the plugin.
 
 ### Inspect, customize and remove
 
@@ -959,7 +969,7 @@ kata mcp serve \
 ```
 
 The server starts with issue discovery and mutation tools, `kata_close`, and
-`kata_projects`. Section loaders add
+`kata_projects`, plus `kata_project_create` with `--all`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the

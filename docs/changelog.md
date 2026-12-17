@@ -1,211 +1,457 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## 0.27.0
-<small>2026-12-14</small>
+## Unreleased
+- Preview a close, move, or agent hook or instruction change with `--dry-run`.
+  Existing scripts can keep using `--dry`. Conflicting values stop the command
+  before it makes changes. This restores the spelling removed in
+  [0.19.0](#0190).
 
-- Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
-  move in the background while keyword search remains available. Shared-project
-  receivers follow their producer after restarting. Customized recipes stay in place.
+- Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 
-- A close with `--idempotency-key` no longer reads the project's whole event
-  history to check the key. On a large SQLite store on a small server that
-  check outlasted the CLI's 5 s response timeout, so the close failed with
-  "timed out while reading response headers" and the issue stayed open. Schema
-  62 adds `idx_events_close_idempotency`; SQLite upgrades in place and
-  PostgreSQL requires `kata storage postgres migrate`. See
-  [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index).
-- `kata search` now says when `[search].default_status` hid every match: if
-  the default leaves the first page empty and an issue with the other status
-  matches the query, a hint gives a `--status all` retry. JSON output
-  carries it as an `excluded_closed` or `excluded_open` entry in `hints`. An
-  explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
-  outside JSON output. See
-  [Default status for search](reference/configuration.md#default-status-for-search).
+- Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
+
+- `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's
   filters, so a client can nest a filtered list such as `label=epic` under its
   parents. Without the parameter the snapshot is unchanged. Requires daemon API
   `0.131.0` or newer. See
   [browser endpoints](reference/http-api.md#browser-ui-endpoints).
-- Scheduling a task in the web UI without sign-in no longer puts it in
-  **Needs attention** when the date arrives. It shows under **Today**, and
-  reminders already raised this way are withdrawn. Deadlines, dates set by
-  agents, and signed-in accounts keep their requests.
-- **Settings** in the web UI lists its categories as pills above the section
-  instead of underlined tabs. On narrow screens the pills wrap onto new lines.
-- Switch a shared-token server to per-person tokens from **Settings** >
-  **Access** in the web UI. Kata saves the setting and restarts. Afterward,
-  people, agents, command lines, and MCP clients need their own token to change
-  tasks. Per-person mode now ignores the `[mcp]` token settings instead of
-  refusing to start. Requires daemon API `0.124.0` or newer. See
+
+## 0.27.0
+<small>2026-12-14</small>
+
+Kata 0.27.0 switches built-in semantic search to Granite for much faster local
+indexing and brings search by meaning to the web search box. The Web UI adds
+one-click local **Done** closes, **Mark handled** on task pages, **Add
+repository** from the empty Inbox, **Connect Docbank** in **Settings ›
+Attachments**, per-person token switching in **Settings › Access**, and draft
+persistence across views and reloads. External sync adds GitLab issue sync and
+upstream issue publishing. Closing work gains claim verification and local file
+evidence, and `show`, `search`, and `list` display close reasons and
+successors. Cron expands with cross-project fleet reads, latest-run filters,
+portable export/import/copy bundles, local runtime heartbeats, batch run
+pruning, native delivery and `--why` dispatch diagnostics, mutation receipts,
+separate `define` and `observe` team grants, and TUI archive/restore and 30-day
+run statistics. This release also adds explicit teammate contributor
+attribution, unblock notifications, `kata notify --follow-up`,
+configured-daemon pinning in `.kata.local.toml`, faster keyed closes and
+comment verdict lookups, and schema 62.
+
+[Release downloads](https://github.com/kenn-io/kata/releases/tag/v0.27.0)
+· [Changes since 0.26.0](https://github.com/kenn-io/kata/compare/v0.26.0...v0.27.0)
+
+**Before upgrading**
+
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. Kata
+  0.27.0 upgrades the database from schema 60 to schema 62, and older binaries
+  cannot open the result. Rollback requires that backup and its matching binary.
+- SQLite upgrades in place at startup: schema 61 adds the empty
+  `cron_access_policies` and `cron_access_teams` tables and
+  `idx_cron_access_teams_team`, and schema 62 adds the partial index
+  `idx_events_close_idempotency`. Development builds now refuse to migrate an
+  existing SQLite database unless you pass
+  `kata daemon start --allow-dev-migration` or set
+  `KATA_ALLOW_DEV_MIGRATION=1` (release builds, fresh databases, and PostgreSQL
+  are unchanged).
+- PostgreSQL: stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials. Reapply
+  runtime role grants for `cron_access_policies` and `cron_access_teams` unless
+  default privileges already cover new tables; building
+  `idx_events_close_idempotency` in schema 62 reads `events` once and blocks
+  writes to `events` while it runs. See the
+  [upgrade procedure](operations/postgres.md#upgrade-ceremony),
+  [schema 61](development/postgres-migrations.md#schema-61-cron-access-policy-tables),
+  and [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index)
+  migration requirements.
+- Built-in embeddings: stock Nomic configurations switch to Granite (384
+  dimensions) and rebuild in the background while keyword search stays
+  available. Customized Nomic settings, chosen models, and models set through
+  the environment stay in place. Shared-project receivers follow their producer
+  after restarting.
+- Key file permissions: every configured token file, API key file, and GitHub
+  App key now follows one private-file rule. A user-owned `0644` GitHub App key
+  now fails until you run `chmod 600`.
+- Agent hooks: rerun `kata agent-hook install opencode` with your original
+  flags and restart OpenCode so task-tool subagents stop receiving the lead's
+  contract and inbox. Rerun `kata agent setup` or
+  `kata agent-hook install codex` to update Codex hook matchers so forked
+  sessions run Kata's start and contract hooks.
+- Federated unblock notifications: `notify_on_unblock` sweeps run on the
+  project's hub, so upgrade the hub to 0.27.0 before relying on it for a
+  federated project.
+- Cron run pruning: `kata cron run prune` runs only on the project's owning
+  hub (replicas refuse it) and rebuilds direct spokes, relays, and browser
+  streams without the removed runs.
+
+**New features**
+
+- Find tasks by meaning from the web search box when **Search by meaning** is
+  on (API `0.130.0`). Typing a description such as "stop brute force attacks"
+  now finds "Rate limit login attempts", as `kata search` already did. With the
+  setting off, or from another computer, search works as before. See
+  [Filters, columns, and layout](guide/web-ui.md#filters-columns-and-layout).
+- Close a task with **Done** and no note or evidence in a local web session,
+  from the task page or the Board's **Closed** column. The CLI, MCP tools,
+  remote sessions, and tasks marked as needing confirmation still require
+  evidence, and the task page shows a refused close's error inside the form.
+  See [Work on a board](guide/web-ui.md#work-on-a-board).
+- Clear a task's **Needs attention** box from its page with **Mark handled**,
+  clearing an agent's flag, a request, or the `needs-review` label while
+  keeping the task's status and owner. See
+  [Needs attention](guide/web-ui.md#needs-attention).
+- Link a Git repository from the empty web Inbox with **Add repository**, which
+  opens the folder picker in a direct local session (pages signed in with a
+  token still show `kata init`). The dialog hides `.git`, `.cache`, and other
+  dot-folders until you tick **Show hidden (N)** and remembers the choice for
+  the session. See
+  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
+- Turn on file attachments from the web UI with **Connect Docbank** in the new
+  **Settings › Attachments** category, or on a task after a "Kata isn't
+  connected to Docbank" error (API `0.125.0`). Requires Docbank on Kata's
+  machine and a daemon that can restart itself; otherwise Kata shows the setup
+  command or `[docbank]` config to add. See
+  [Connect from the web UI](guide/attachments.md#connect-from-the-web-ui).
+- Switch a shared-token server to per-person tokens from **Settings › Access**
+  in the web UI (API `0.124.0`). Kata saves `require_token_identity`, restarts,
+  and asks you to create your own token, refusing the switch if the restarted
+  server would start with a different shared token. Per-person mode now ignores
+  `[mcp]` token settings instead of refusing to start when MCP is on. See
   [Switch to per-person tokens](guide/web-ui.md#switch-to-per-person-tokens).
-- Go client: `DiscoveredDaemon` now reports the selecting catalog `Name` and a
-  `Source` matching `kata daemon locate` for a non-blank name (a blank
-  `DiscoverOptions.Daemon` counts as no name), and `CatalogDaemon` adds `URL`,
-  `Home`, `InstanceUID`, `AllowInsecure` and `TokenSource`, none of which
-  carry credentials. See
-  [Go client](reference/go-client.md#check-which-daemon-discover-selected).
+- Configure a plain-HTTP Docbank on a trusted private network with
+  `kata docbank setup --url <url> --trust-private-network`, which writes
+  `trust_private_network = true` into `[docbank]`. Public IP addresses stay
+  refused. See
+  [Connect from the terminal](guide/attachments.md#connect-from-the-terminal).
+- Mirror a GitLab.com or self-managed GitLab project's issues, user notes, and
+  same-project parent links into Kata with
+  `kata sync gitlab enable --repo group/subgroup/project`. Status sync is
+  one-way by default; `--status-sync=two-way` pushes Kata close and reopen
+  actions back to GitLab. Self-managed hosts must be listed in
+  `KATA_GITLAB_SYNC_ALLOWED_HOSTS`, and confidential issues, internal or system
+  notes, cross-project or epic parents, and post-import note edits or deletions
+  are not mirrored. See [GitLab sync](operations/gitlab-sync.md).
 - Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
-  `0.123.0`). The title and body become an upstream object linked to the same
-  Kata issue, so the next import updates that issue instead of adding a second
-  one. Kata sends each create once. If the result is uncertain, sync status
-  shows a `pending_publication` until you adopt the remote object or record
-  that none was created. See
-  [publishing and recovery](reference/cli.md#publish-a-native-issue) and
-  [restore reconciliation](operations/backup-restore.md#restore-with-published-issues).
-- `kata notify --follow-up <date-or-time>` saves an attention request and the
-  issue's shared follow-up date in one transaction, using the same dates as
-  `kata schedule`. A future date parks the issue until that date, when its owner,
-  or its author when unowned, gets the usual reminder. Requires daemon API
-  `0.120.0` or newer. See
-  [Waiting on a person](workflows/agents.md#waiting-on-a-person).
-- See native recurring job delivery progress and child evidence together in
-  `kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
-  `kata_cron_jobs` MCP tools (API `0.119.0`). Delivery status honors project
-  pause and delivery cutoffs the way dispatch does. Older daemons continue to
-  work via a plain job read without `delivery`.
-- Explain native recurring dispatch with `kata cron job show --why`, `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch`, and MCP `kata_cron_job_dispatch`. Requires daemon API `0.118.0` or newer.
-- Get a price for each session of a run with many recorded sessions in
-  `kata cron run usage`. The daemon now looks up all of a run's sessions in
-  AgentsView at once. It used to send four lookups at a time across every usage
-  read, so later sessions could report `usage lookup budget exhausted; retry`
-  while waiting their turn. See [live run cost](reference/cron.md#live-run-cost).
-- Say "Restart Kata to finish." in **Settings** > **Search by meaning** once
-  the model download is done and only a restart is left, naming the server's
-  host when it runs on another computer. The restart confirm says Kata
-  reconnects in a moment instead of describing the service manager.
-- Mirror a GitLab project's issues, user notes, and same-project parent links
-  into Kata with `kata sync gitlab enable`, including nested groups and
-  self-managed hosts. Status is one-way by default; `--status-sync=two-way`
-  sends explicit close and reopen back. Credentials stay host-scoped: an
-  environment token reaches one host, and `glab` supplies the rest. See
-  [GitLab sync](operations/gitlab-sync.md).
-- Fail over quickly when a remote hub or daemon name resolves to several
-  addresses and one stops answering. A connection to another host now gets 6
-  seconds split across the resolved addresses (3 seconds each for two). Remote
-  request budgets in the CLI, `kata tui`, the Web UI daemon switcher, and the
-  daemon's hub claim, connect, and rebind calls are at least 11 seconds so a
-  request can reach the next address, and HTTP/2 connections whose peer goes
-  silent are closed after a missed ping. Timed claims, which a spoke forwards
-  to its hub, wait 15 seconds in `kata claim` and 20 seconds in `kata tui`;
-  `kata federation bridge connect`, `bridge disconnect`, and `rebind` wait 25
-  seconds.
-  `kata events --tail` reconnects when its stream sends nothing, not even a
-  heartbeat, for 60 seconds.
-- `kata mcp serve` lists `kata_close` and `kata_projects` at startup, so clients
-  that keep the first tool list, such as Codex, can close tasks and list
-  projects.
-- Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
-  return a versioned JSON envelope holding the saved response and an advisory
-  schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).
-- Share one tab navigation header across every `kata tui` screen, with `Tab`
-  and `Shift+Tab` cycling tabs in full-width lists and the connection banner
-  shown only when the connection needs attention. Page a cron job's own runs
-  (20 at a time) and show its 30-day run count, success rate, median and p95
-  duration, and failure streak in its job detail (statistics require daemon API
-  `0.89.0` or newer). See [Terminal UI](reference/cli.md#terminal-ui) and
-  [cron statistics](reference/cron.md#run-statistics).
-- Tell a refused link apart from a read-only project. For projects without a
-  relay, a link write is refused with `409 link_server_mismatch` when one
-  project is a spoke (a disabled spoke binding counts) and the other is not a
-  spoke of the same hub, with the two projects in `data.spoke_project` and
-  `data.other_project`. A link write refused by a relay boundary returns
-  `409 relay_link_unsupported`. A client creating or editing an issue can retry
-  without the link (API `0.110.0`; older daemons return `federated_read_only`).
-  See [links between spoke projects](operations/federation.md#adopting-an-existing-project).
-- Hooks no longer inherit `KATA_TEAMMATE`; select a teammate explicitly for hook-initiated contributions.
-- Preserve explicit teammate contribution on native issue and existing live claim
-  events in raw event JSON, independently of comment addressing and the
-  accountable actor. CLI, Go-client, and per-call MCP selections use the optional
-  request header; older daemons still accept writes. See
-  [Request contribution](reference/http-api.md#request-contribution).
-- Keep OpenCode subagents focused: a session started with a parent, such as a
-  task-tool subagent, no longer gets the Kata contract or the lead's inbox in
-  either generated plugin; the lead keeps both. With v1 plugins, children still
-  get them when OpenCode passes no session id, or when the parent lookup
-  fails or takes longer than 10 seconds; that lookup is tried again on the
-  next call, while a resolved session's parent is reused. Rerun
-  `kata agent-hook install opencode` with your original flags and restart
-  OpenCode. See
-  [Native extension setup](workflows/agents.md#native-extension-setup).
-- Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
-  Jobs or Workflows tab to archive the selected definition, or restore it when
-  it is archived, and `a` on a list to show archived definitions. `x` acts on the
-  revision you selected, so a concurrent change is refused and nothing changes.
-  See the [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
-- Deduplicate MCP Events webhooks by `webhook-id`: each staged delivery now
-  signs its own message ID instead of reusing `eventId`, and a retry keeps the
-  same ID, including for messages staged before the upgrade. Native MCP
-  `events/subscribe` and refresh refuse a private callback without a trusted
-  grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
-  [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
-- Wake an agent when its work is unblocked: set `notify_on_unblock` to `true`
-  on an issue, and once no open issue blocks it, its owner (or author) gets an
-  inbox request saying that no open blockers remain. It names no blocker, and
-  reads leave it out for every restricted token or host when a blocker is in
-  another project, and for an issue-scoped token unless every blocker is a
-  live issue in its subtree.
-  Closing or deleting a blocker, or archiving its project, counts, including a
-  close from another instance; a new or reopened blocker withdraws an unread
-  request. The daemon that runs the sweep needs this release, so a federated
-  project's hub must be upgraded. See [issue metadata](reference/metadata.md).
-- Import cron bundles with `kata cron import`, preview them with `--dry-run`,
-  and copy jobs and workflows between projects or daemons with `kata cron copy`.
-  See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
-- Export and copy cron jobs and workflows through MCP with `kata_cron_export`
-  and `kata_cron_import`. See the [MCP reference](reference/mcp.md#native-cron-through-mcp).
-- See why a closed issue closed: `kata show` prints `[closed · done]`, or
-  `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the
-  close named a successor, and `kata search` and `kata list` show the same
-  reason and successor on closed rows. `--agent` output adds the reason and
-  successor, and show, list and search responses carry `successor` when the
-  caller's history shows the close and the caller can read it (API `0.121.0`;
-  older daemons omit it and the CLI prints the reason alone). See
+  `0.123.0`), linking the new upstream object to the same issue so future
+  imports update it instead of creating a duplicate. If the create response is
+  lost, sync status reports `pending_publication` until you adopt the remote
+  object with `--adopt <remote-id>` or record that none was created with
+  `--resolve-not-created`. See
+  [Publish a native issue](reference/cli.md#publish-a-native-issue) and
+  [Restore with published issues](operations/backup-restore.md#restore-with-published-issues).
+- Cite independently confirmed claims when closing with
+  `kata close --done --confirmed c:<claim>`, or refuted claims on `wontfix`,
+  `duplicate`, and `superseded` closes with `--refuted c:<claim>`, and set
+  `verify.required` to `true` on an issue to require a confirmed citation
+  before a `done` close (API `0.127.0`).
+- Cite local files as evidence on `done` and `audit-no-change` closes with
+  repeatable `--file <source>:<path>` flags pointing at directories configured
+  under `[file_evidence.sources.<alias>]` in the daemon `config.toml`, and
+  check whether cited files changed with `kata evidence <ref>` or the MCP
+  `kata_file_evidence` tool (API `0.127.0`). See
+  [File evidence](reference/configuration.md#file-evidence) and
+  [File Evidence Endpoint](reference/http-api.md#file-evidence-endpoint).
+- See why a closed issue closed in `kata show`, `kata search`, and `kata list`,
+  plus the replacing issue for `duplicate` and `superseded` closes. JSON
+  responses carry `successor` on API `0.121.0` or newer; against older daemons
+  the CLI prints the reason alone. See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
-- Search only open issues by default: set `[search] default_status = "open"`
-  (or `closed`, or `all`) in the user config, and `kata search` uses it when
-  `--status` is omitted. `--status all` searches open and closed issues again,
-  and `kata doctor` reports an invalid value. See
+- Wake an issue's owner (or author when unowned) when its last open blocker
+  closes by setting `notify_on_unblock` to `true` on the issue. Closing or
+  deleting a blocker, or archiving its project, triggers the inbox request, and
+  a new or reopened blocker withdraws an unread request. Federated projects
+  require a 0.27.0 hub. See [issue metadata](reference/metadata.md).
+- Request someone's attention and set the issue's follow-up date atomically
+  with `kata notify --follow-up <date-or-time>` (API `0.120.0`). Cannot be
+  combined with `--clear` or `--broadcast`. See
+  [Waiting on a person](workflows/agents.md#waiting-on-a-person).
+- Record which teammate made each native issue or claim change with
+  `--teammate`, `KATA_TEAMMATE`, `X-Kata-Teammate`, or per-call MCP `teammate`
+  (API `0.113.0`), and see retained display contributors such as
+  `coordinator / writer` in `kata show`, `kata events`, `kata tui`, MCP
+  summaries, and the Web UI (API `0.116.0`). Accountable actors and inbox
+  routing stay unchanged, and hooks no longer inherit `KATA_TEAMMATE`. See
+  [Request contribution](reference/http-api.md#request-contribution).
+- Link a folder and finish a write command in one step: running `create`,
+  `comment`, `edit`, or another issue mutation in an unlinked folder on an
+  interactive terminal asks `No Kata project here. Run kata init now? [y/N]`.
+- Configure `kata search`'s default status filter with `[search] default_status`
+  (`open`, `closed`, or `all`) in user `config.toml`; `--status all` overrides
+  it and `kata doctor` flags invalid values. See
   [Default status for search](reference/configuration.md#default-status-for-search).
-- Let the daemon owner limit who may define cron execution jobs and who may
-  report run evidence with separate team grants, managed by `kata cron access`
-  and owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access`.
-  Cron capabilities report the caller's effective grants. Existing projects
-  allow both until the owner sets a policy. Requires daemon API `0.128.0`. See
-  [cron permissions](reference/cron.md#permissions).
+- Pin a workspace to any configured daemon, including remotes, with
+  `server.daemon` in `.kata.local.toml`, using that catalog entry's settings
+  including `allow_insecure`. See
+  [Local override](reference/configuration.md#local-override).
+- Inspect which catalog entry and source Go client discovery chose on
+  `DiscoveredDaemon` (`Name`, `Source`) and read each `CatalogDaemon` entry's
+  non-secret fields (`URL`, `Home`, `InstanceUID`, `AllowInsecure`,
+  `TokenSource`). See
+  [Go client](reference/go-client.md#check-which-daemon-discover-selected).
+- Grant cron definition rights and run observation rights to separate teams
+  with `kata cron access show <project>` and `kata cron access set <project>`
+  (`--define`, `--define-team`, `--observe`, `--observe-team`, schema 61, API
+  `0.128.0`). Existing projects keep `any` for both until an owner sets a
+  policy. See [cron permissions](reference/cron.md#permissions).
+- Read cron jobs and runs across all authorized projects in one request with
+  `GET /api/v1/cron/jobs`, `GET /api/v1/cron/runs`, `kata cron job list --all`,
+  `kata cron run list --all`, and MCP `kata_cron_jobs` / `kata_cron_runs`
+  without `project` in `allowlist` and `all` modes, with run filters for
+  `--issue-uid`, `--executor-label`, `--by-teammate`, and `--since` (API
+  `0.109.0`). Job reads also include each job's latest run and filter by
+  last-run `--status`, including `never_ran` (API `0.117.0`). See
+  [Read cron across projects](reference/cron.md#read-cron-across-projects).
+- Export cron jobs and workflows to portable bundles with `kata cron export`
+  (`--all` requires API `0.112.0` to report held legacy workflows), load them
+  from a file or stdin with `kata cron import` (`--dry-run`, `--keep-enabled`,
+  `--map-issue`), copy them between projects or daemons with `kata cron copy`,
+  and use MCP `kata_cron_export` and `kata_cron_import`. See
+  [Export definitions](reference/cron.md#export-definitions),
+  [Copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows), and
+  [Native cron through MCP](reference/mcp.md#native-cron-through-mcp).
+- Inspect native recurring job delivery progress (pending due count, next due
+  time, latest delivered child) in `kata cron job show`, `kata cron job list`,
+  and MCP `kata_cron_job` / `kata_cron_jobs` (API `0.119.0`, with fallback on
+  older daemons), and ask why a job did not dispatch with
+  `kata cron job show <job-uid> --why` or MCP `kata_cron_job_dispatch` (API
+  `0.118.0`). See
+  [Delivery status](reference/cron.md#delivery-status) and
+  [Dispatch decisions and skipped occurrences](reference/cron.md#dispatch-decisions-and-skipped-occurrences).
+- Report local cron adapter heartbeats with `kata cron runtime beat` and
+  inspect reported adapters (including idle ones and version mismatches) with
+  `kata cron runtime list` or MCP `kata_cron_runtimes` (API `0.115.0`).
+  Observations live in daemon memory and clear on restart. See
+  [Runtime observations](reference/cron.md#runtime-observations).
+- Preview and delete old terminal cron runs in bounded batches on the owning
+  hub with `kata cron run prune --older-than <duration>` (API `0.114.0`,
+  previews by default, deletes with `--force`, keeps newest `--keep` runs per
+  job/workflow with default 10, preserves `running` runs). See
+  [Run retention](reference/cron.md#run-retention).
+- Pass `--receipt` to `kata cron job create`, `update`, or `restore` for a
+  versioned JSON envelope combining the saved job and an advisory schedule
+  preview. See [Mutation receipts](reference/cron.md#mutation-receipts).
+- Read a cron job's locally retained definition history from MCP with
+  `kata_cron_job_history`, with paging and optional diffs. See
+  [Native cron through MCP](reference/mcp.md#native-cron-through-mcp).
+- Archive and restore cron jobs and workflows in `kata tui` with `x` (checking
+  the selected revision) and toggle archived definitions with `a`; page a job's
+  own runs 20 at a time with **Load older runs** and inspect its 30-day run
+  count, success rate, median and p95 duration, and failure streak (API
+  `0.89.0`+); and view job/workflow authors and run actor and executor
+  attribution in `kata tui`. See
+  [Terminal UI](reference/cli.md#terminal-ui),
+  [Run statistics](reference/cron.md#run-statistics), and
+  [Actor and runtime visibility](reference/cron.md#actor-and-runtime-visibility).
+
+**Improvements**
+
+- Use Granite (384 dimensions) instead of Nomic for built-in semantic search
+  embeddings. On 500 synthetic issues on one CPU core with no GPU, indexing
+  dropped from 201 s to 24 s. Stock Nomic setups migrate in the background
+  while customized recipes stay in place. See
+  [Semantic search](guide/semantic-search.md#enabling-it).
+- Index keyed close receipts in schema 62 (`idx_events_close_idempotency`) so
+  `kata close --idempotency-key` checks keys without scanning a project's event
+  history. On a copy of a 2.6 GB SQLite store, end-to-end keyed closes dropped
+  from 0.43–0.72 s to 0.02 s. See
+  [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index).
+- Start comment verdict chain lookups from the task's own comments: opening a
+  task with 800 comments in a 50,000-task project dropped from 34,516 ms to
+  40 ms.
+- Verify streamed attachment downloads against their recorded SHA-256 digest
+  and exact size at every hop (API `0.122.0`), aborting truncated, oversized,
+  or substituted bodies while keeping older hubs, relays, and legacy unmarked
+  references streaming cleanly. See
+  [Use attachments through project relays](guide/attachments.md#use-attachments-through-project-relays).
+- Fail over quickly when a remote hub or daemon publishes multiple addresses
+  and one stops answering: connections split a 6 s budget across addresses
+  (~3 s each for two), remote request budgets (including `KATA_HTTP_TIMEOUT`)
+  are at least 11 s, dead HTTP/2 connections close after a missed ping, and
+  `kata events --tail` reconnects after 60 s without data.
+- Distinguish refused cross-server and relay links from read-only projects
+  (API `0.110.0`): cross-server link writes now return
+  `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`,
+  and relay-boundary refusals return `409 relay_link_unsupported` instead of
+  `federated_read_only`. See
+  [Adopting an existing project](operations/federation.md#adopting-an-existing-project).
+- Show a retry hint from `kata search` when `[search].default_status` hides
+  every match on the first page (`excluded_closed` or `excluded_open` in JSON
+  `hints`). See
+  [Default status for search](reference/configuration.md#default-status-for-search).
+- List `kata_close` and `kata_projects` in the startup tool list of
+  `kata mcp serve` so clients that cache only the first tool list, such as
+  Codex, can close tasks and list projects without refreshing.
+- Show on every daemon sharing a PostgreSQL database why a busy hub holds a
+  project's downloads and when the next retry runs (API `0.126.0`), surfacing
+  the runner leader's saved `sync_retry` for projects paused by another
+  project's `429` or `503`.
+- Recover provider-managed spokes automatically after an authorization denial
+  clears or a credential rotation ends an enrollment, without editing
+  `config.toml`, purging local data, or restarting Kata; `kata federation
+  status` reports `provider: denied` while retrying.
+- Guard existing SQLite databases from accidental migration by development
+  daemon builds unless `--allow-dev-migration` or `KATA_ALLOW_DEV_MIGRATION=1`
+  is set.
+- Keep PostgreSQL issue lookups by UID prefix on index plans instead of falling
+  back to sequential scans after repeated queries.
+- Apply one private-file rule to every configured token file, API key file, and
+  GitHub App key, and omit configured token and API key file paths from health
+  and error output.
+- Report accurate offline hook status for Pi, OpenCode, and other non-Claude /
+  non-Codex agents in `kata agent setup --check` and `kata doctor`, naming the
+  `kata agent-hook install` command for missing or partial installs.
+- Skip injecting the Kata contract and lead inbox into OpenCode subagents
+  started with a parent session, and cap the v1 plugin's parent lookup to one
+  call with a 10 s timeout. See
+  [Native extension setup](workflows/agents.md#native-extension-setup).
+- Share one top tab navigation bar across all `kata tui` screens (`Tab` /
+  `Shift+Tab` cycle all four tabs in full-width issue and cron lists) and show
+  the connection banner below it only when attention is needed.
+- Keep unsaved web task descriptions and comments per browser tab when opening
+  another task, visiting the board or Settings, or reloading the page (a
+  sign-in renewal clears description drafts).
+- Improve web UI feedback and layout: display **Settings** categories as
+  wrapping pills across the top, explain why a project's sync is held and when
+  it retries in Project sync, give actionable next steps on failed GitHub
+  imports and plain-folder Add repository attempts (plus Dismiss on Inbox
+  import errors), mark Evidence value required beside a disabled **Complete**
+  button, tell users "Restart Kata to finish." with a **Restart Kata…** button
+  in **Search by meaning**, open Inbox focused on "Add a task" when clicking
+  **New task** on a fresh Kata, and show "No tasks match" with a clear-filters
+  hint and a loading spinner while the app initializes.
 
 **Bug fixes**
 
-- Refuse a source import (the imports API or an issue sync) on SQLite when an
-  imported parent link would close a cycle with local parent links, writing
-  nothing from the batch, as PostgreSQL already did. Before, SQLite stored the
-  link and left a parent loop that kept both issues from closing.
-- Return `400 validation` from the imports API for an imported parent link that
-  would close a cycle, and `409 parent_already_set` for one that targets an
-  issue that already has a local parent, matching the links API. Before, both
-  backends answered these with `500`.
-- Accept a source import that swaps an imported parent and child in one batch,
-  whatever the order of its items. An import now removes every link its source
-  dropped, across the batch, before adding any, so a batch is judged on its end
-  state.
-  Before, PostgreSQL refused such a batch with a parent cycle when the item
-  adding the new parent came first.
-- Report an unusable `[federation.signing] external_url`, such as a plain
-  `http://` URL, as a configuration error that names the field and its https
-  rule instead of `invalid federation request signature`, and do the same for
-  `kata federation join --hub-url` with signing flags.
-- `kata docbank setup --url` can now configure a plain-HTTP Docbank on a
-  trusted private network: pass `--trust-private-network` and setup writes
-  `trust_private_network = true` with the rest of `[docbank]`. When the flag
-  would admit a refused plain-HTTP URL, setup's refusal names it.
+- Save the first task typed into a new web Inbox on the first Enter, and start
+  **New task** on a project page with that project selected.
+- Keep date-only issues ready when the local clock rolls back into the previous
+  day, and open skipped dates at the start of the next existing day.
+- Stop `kata agent setup --check` from flagging a working portable Codex hook
+  that invokes `kata` instead of an absolute path as outdated.
+- Strip surrounding quotes when pasting a Windows "Copy as path" folder into
+  the web **Add repository** dialog.
+- Fall back to the default horizontal split in the web issue list when a saved
+  split setting is broken, while preserving saved sorts, columns, widths, and
+  graph layouts.
+- Fix web layout alignment for 1px split handles, button text baselines,
+  desktop single copy-command widths, and empty Inbox option icons.
+- Give repositories whose Git remotes share a final path segment (such as
+  `personal-co/api` and `work-co/api`) separate projects on `kata init` (API
+  `0.129.0`), while `--project` and committed `.kata.toml` continue to share a
+  project explicitly. Existing shared repositories stay shared until split with
+  `kata init --project <new-name> --replace --reassign`.
+- Clear `Reconnecting` in `kata tui` after a successful reconnect even while
+  the event stream stays idle, and label counts as `loaded` in the TUI header
+  (including split and short layouts) when a project exceeds the working-set
+  cap.
+- Stop Pi child sessions from receiving the lead's contract and inbox on each
+  prompt while the lead is alive and the session, issue, daemon, and working
+  directory match.
+- Bind the comment graph issue scope as one parameter so tokens scoped to large
+  subtrees no longer hit SQLite's or PostgreSQL's SQL variable limits.
+- Refuse SQLite source imports and issue syncs that would store a parent cycle,
+  return `400 validation` for cycles and `409 parent_already_set` for an
+  already-parented child on both backends (instead of `500`), and accept
+  single-batch parent/child swaps regardless of item order.
+- Look up all of a cron run's sessions in AgentsView in parallel instead of
+  queuing four at a time, preventing false `usage lookup budget exhausted;
+  retry` errors in `kata cron run usage`. See
+  [Live run cost](reference/cron.md#live-run-cost).
+- Resolve visible cross-project issues passed to `kata close --superseded-by`
+  and `--duplicate-of` as qualified references or ULIDs.
+- Run Kata's attention-start and contract hooks on forked Codex sessions;
+  setup now recognizes older hook matchers as incomplete and refreshes them.
+- Allow an agent to claim a task assigned to it from the web task page without
+  `--force` on a local tokenless daemon while still refusing claims under a
+  different name once claimed.
+- Stop web scheduling without sign-in from raising **Needs attention**
+  reminders when the date arrives, withdrawing reminders already raised that
+  way while keeping tasks under **Today**.
+- Require browser sign-in setup on shared ports for requests carrying
+  `Sec-Fetch-Site` unless served over a direct loopback local session or
+  `--insecure-readonly`.
+- Detect GitHub CLI installed on Windows after Kata started by checking
+  `C:\Program Files\GitHub CLI\gh.exe` when `gh` is not on `PATH`.
+- Set Kata's Linux Unix socket to mode `0600` (exiting if that fails) so local
+  clients can connect cleanly with owner-only permissions.
+- Return MCP tool results as JSON text alongside structured content for every
+  tool except `kata_skills` so text-only clients can read them.
+- Report an unusable `[federation.signing] external_url` (or `--hub-url` with
+  signing flags) as a configuration error naming the field and its `https` rule
+  instead of reporting an invalid request signature.
+- Give each MCP Events webhook delivery its own `msg_` `webhook-id` (preserved
+  across retries) instead of reusing the event ID, and return `Forbidden`
+  (`-32024`) with `destination_not_allowed` when native MCP clients request a
+  private callback without a trusted grant. See
+  [Deduplicate by webhook-id](operations/mcp-events.md#deduplicate-by-webhook-id).
+- Keep `kata claim --if-unowned --ttl` on push-enabled spokes inside the client
+  budget when the hub is slow, returning retryable `federation_offline`,
+  `server_busy`, or `claim_pending` with exit code 7 instead of
+  `daemon_unavailable` at 5 s.
+
+**Dependency updates**
+
+- Update `go.kenn.io/kit` to `v0.67.1-0.20261214134858-ad8171bbfc0b` (from
+  `v0.66.0`).
+- Update `@kenn-io/kit-ui` to digest `68cd231`.
+- Update `golang.org/x/net` to `v0.64.0` for security fixes GO-2026-7051 and
+  GO-2026-7052.
+- Build with Go 1.27.5, which includes standard library security fixes
+  GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
+  GO-2026-7052.
+
+**Acknowledgements**
+
+- Thanks to [Rod Boev](https://github.com/rodboev) for Granite built-in
+  embeddings, web search by meaning, local web Done closes, task-page Mark
+  handled, empty-Inbox Add repository and hidden-folder filtering, web Connect
+  Docbank and per-person token switching, web draft persistence and Settings
+  pills, workspace `server.daemon` pinning, interactive `kata init` prompts on
+  unlinked writes, remote-derived project naming, faster comment verdict chains
+  and single-parameter comment scopes, shared-PostgreSQL sync retry reporting,
+  unified key file rules, shared-port sign-in guards, owner-only Linux sockets,
+  text-only MCP results, and startup `kata_close` / `kata_projects` listing.
+- Thanks to [Wes McKinney](https://github.com/wesm) for GitLab issue sync,
+  upstream issue publishing, close claim verification and local file evidence,
+  separate cron `define` and `observe` grants (schema 61), cron job latest-run
+  visibility, portable bundle import/copy and MCP sync, local cron runtime
+  heartbeats, batch run pruning, native delivery status and `--why` dispatch
+  explanations, mutation receipts, teammate request attribution and display
+  contributors, `kata notify --follow-up`, streaming attachment SHA-256
+  verification, TUI shared tabs, run paging, and 30-day stats, offline hook
+  checks, dev-build SQLite migration guards, PostgreSQL UID prefix plan checks,
+  spoke timed-claim budget fixes, PyPI install docs, and the Go 1.27.5 update.
+- Thanks to [Rusty Shackleford](https://github.com/salmonumbrella) for
+  cross-project cron fleet reads and run filters, cron bundle export, TUI cron
+  actor and runtime attribution, MCP `kata_cron_job_history`, MCP Events
+  per-delivery `webhook-id` generation, `kata close --file`, cross-project
+  close successors, Pi child-session filtering, forked and portable Codex hook
+  fixes, date-only midnight rollback fixes, and TUI `loaded` count and idle
+  reconnect fixes.
+- Thanks to [Dangerboi](https://github.com/Dangerboi) for TUI cron archive and
+  restore, `notify_on_unblock` wakeups, closed issue reasons and successors,
+  configurable `[search].default_status` and hidden-match hints, distinct
+  cross-server and relay link refusal codes, OpenCode subagent skipping and
+  bounded parent lookups, `kata docbank setup --trust-private-network`,
+  signing `external_url` error diagnostics, and Go client discovery metadata.
+- Thanks to [Phillip Cloud](https://github.com/cpcloud) for multi-address
+  remote failover and `kata events --tail` idle reconnect, parallel AgentsView
+  usage lookups, and provider-managed spoke recovery.
+- Thanks to [Joi Ito](https://github.com/Joi) for indexing keyed close receipts
+  (schema 62).
+- Thanks to [Drew Robinson](https://github.com/ocean) for refusing parent-cycle
+  imports on SQLite and returning consistent validation and conflict codes.
+- Thanks to [Marius van Niekerk](https://github.com/mariusvniekerk) for
+  pinning the CI pgvector image by digest.
+- Thanks to fmcmac for co-authoring GitLab issue sync.
 
 ## 0.26.0
 <small>2026-12-08</small>

@@ -180,6 +180,8 @@ type SearchConfig struct {
 // EmbeddingsConfig opts into semantic search with Local or a BaseURL and Model.
 // Credentials use inline > file > environment precedence.
 type EmbeddingsConfig struct {
+	// Off keeps search by meaning off even when a provider is configured or shared.
+	Off bool `toml:"off"`
 	// API selects the embedding protocol. Empty selects OpenAI-compatible.
 	API embedconfig.API `toml:"api"`
 	// Local uses the shared built-in embeddings server.
@@ -228,12 +230,17 @@ type EmbeddingsConfig struct {
 
 // Enabled reports whether semantic search uses a local or configured server.
 func (e EmbeddingsConfig) Enabled() bool {
+	return !e.Off && e.HasProvider()
+}
+
+// HasProvider reports whether a provider is configured, even while switched off.
+func (e EmbeddingsConfig) HasProvider() bool {
 	return e.Local || strings.TrimSpace(e.BaseURL) != "" && strings.TrimSpace(e.Model) != ""
 }
 
 // UsesLocal reports whether the built-in server is selected without a configured endpoint.
 func (e EmbeddingsConfig) UsesLocal() bool {
-	return e.Local && strings.TrimSpace(e.BaseURL) == ""
+	return !e.Off && e.Local && strings.TrimSpace(e.BaseURL) == ""
 }
 
 // LocalRecipeCompatible reports whether the built-in server supports this model and width.
@@ -244,12 +251,13 @@ func (e EmbeddingsConfig) LocalRecipeCompatible() bool {
 
 func resolveBuiltInDefault(cfg *DaemonConfig) {
 	e := &cfg.Search.Embeddings
+	selectedLocal := e.Local && strings.TrimSpace(e.BaseURL) == ""
 	info, known := embedlocal.TextInfoFor(e.Model)
-	stock := e.UsesLocal() && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
+	stock := selectedLocal && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
 	if stock && cfg.Sources["search_embeddings_model"] != "KATA_SEARCH_EMBEDDINGS_MODEL" && cfg.Sources["search_embeddings_dims"] != "KATA_SEARCH_EMBEDDINGS_DIMS" {
 		granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
 		e.Model, e.Dims, e.BuiltInDefault = embedlocal.Granite30MModel, granite.Dimensions, true
-	} else if e.Model == "" && (e.UsesLocal() || e.Local && cfg.Sources["search_embeddings_base_url"] == "KATA_SEARCH_EMBEDDINGS_BASE_URL") {
+	} else if e.Model == "" && (selectedLocal || e.Local && cfg.Sources["search_embeddings_base_url"] == "KATA_SEARCH_EMBEDDINGS_BASE_URL") {
 		e.Model = embedlocal.TextModel
 	}
 }
@@ -1106,7 +1114,7 @@ func ValidateEmbeddings(e EmbeddingsConfig) error {
 	if e.API == embedconfig.APIVertex && (!hasBase || !hasModel) {
 		return errors.New("search.embeddings: vertex requires base_url and model")
 	}
-	if e.UsesLocal() {
+	if e.Local && !hasBase {
 		// Kit provides the built-in model aliases and widths.
 		if !e.LocalRecipeCompatible() {
 			return errors.New("search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)")

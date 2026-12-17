@@ -4492,8 +4492,13 @@ components:
           $ref: "#/components/schemas/AliasInput"
           description: client-derived alias metadata; only honored when start_path is empty
         name:
-          description: project name; when start_path is empty it may be omitted only if a git alias is supplied
+          description: project name; when start_path is empty it may be omitted only if alias metadata is supplied
           type: string
+        name_candidates:
+          description: client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+          items:
+            type: string
+          type: array
         reassign:
           type: boolean
         replace:
@@ -5649,6 +5654,8 @@ components:
         total:
           format: int64
           type: integer
+        turning_off:
+          type: boolean
       required:
         - state
         - downloaded
@@ -5659,6 +5666,8 @@ components:
         can_change:
           type: boolean
         can_restart:
+          type: boolean
+        can_turn_off:
           type: boolean
         dimensions:
           format: int64
@@ -7707,6 +7716,54 @@ components:
         - snapshot_uid
         - snapshot_digest
         - hop_baselines
+      type: object
+    RelayRootKeyPin:
+      additionalProperties: false
+      properties:
+        authority_uid:
+          type: string
+        key_id:
+          type: string
+        project_uid:
+          type: string
+        public_key:
+          format: base64
+          type: string
+        retired:
+          type: boolean
+      required:
+        - project_uid
+        - authority_uid
+        - key_id
+        - public_key
+      type: object
+    RelayRootKeyTransition:
+      additionalProperties: false
+      properties:
+        next:
+          $ref: "#/components/schemas/RelayRootKeyPin"
+        previous_key_id:
+          type: string
+        signature:
+          format: base64
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - version
+        - previous_key_id
+        - next
+      type: object
+    RelayRootKeyTransitionsRequestBody:
+      additionalProperties: false
+      properties:
+        transitions:
+          items:
+            $ref: "#/components/schemas/RelayRootKeyTransition"
+          type: array
+      required:
+        - transitions
       type: object
     RelayStreamCursors:
       properties:
@@ -10204,6 +10261,39 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
   /api/v1/embeddings/local:
+    delete:
+      operationId: turnOffLocalEmbeddings
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalEmbeddingsStatus"
+          description: Accepted
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Internal Server Error
     get:
       operationId: getLocalEmbeddings
       responses:
@@ -13530,6 +13620,35 @@ paths:
             X-Kata-Required-Event-Features:
               schema:
                 type: string
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/federation/relay/root-key-transitions:
+    post:
+      operationId: relayRootKeyTransitions
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelayRootKeyTransitionsRequestBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
         default:
           content:
             application/json:

@@ -37,6 +37,17 @@ func TestRelayActivationRequested(t *testing.T) {
 	}
 }
 
+func TestRelayUpstreamEarlierEpoch(t *testing.T) {
+	grant := db.FederationEnrollment{RelayResetEpoch: 3}
+	require.True(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamEvent, 1))
+	require.False(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamEvent, 0))
+	require.False(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamEvent, 3))
+	require.False(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamEvent, 4))
+	require.False(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamReceipt, 1))
+	grant.ID = 1
+	require.False(t, db.RelayUpstreamEarlierEpoch(grant, db.RelayStreamEvent, 1))
+}
+
 func TestRelayPostCheckpointHighWater(t *testing.T) {
 	epoch, sequence := db.RelayPostCheckpointHighWater(nil)
 	require.Zero(t, epoch)

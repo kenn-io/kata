@@ -386,15 +386,16 @@ type AliasInput struct {
 //
 // Two modes:
 //
-// Exactly one of start_path or name must be set.
+// Supply start_path, name, or alias metadata. A local alias without name needs name_candidates.
 type InitProjectRequest struct {
 	Body struct {
-		StartPath string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
-		Name      string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if a git alias is supplied"`
-		Replace   bool        `json:"replace,omitempty,omitzero"`
-		Reassign  bool        `json:"reassign,omitempty,omitzero"`
-		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
-		Actor     string      `json:"actor,omitempty"`
+		StartPath      string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
+		Name           string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if alias metadata is supplied"`
+		Replace        bool        `json:"replace,omitempty,omitzero"`
+		Reassign       bool        `json:"reassign,omitempty,omitzero"`
+		Alias          *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
+		NameCandidates []string    `json:"name_candidates,omitempty" doc:"client-derived project names for a local alias, shortest first; path-free init without name takes the first available one"`
+		Actor          string      `json:"actor,omitempty"`
 	}
 }
 
@@ -1912,6 +1913,7 @@ type LocalEmbeddingsStatus struct {
 	DownloadBytes     int64                    `json:"download_bytes"`
 	OllamaAvailable   bool                     `json:"ollama_available"`
 	CanChange         bool                     `json:"can_change"`
+	CanTurnOff        bool                     `json:"can_turn_off,omitempty"`
 	CanRestart        bool                     `json:"can_restart,omitempty"`
 	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
 	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
@@ -1924,6 +1926,8 @@ type LocalEmbeddingsJob struct {
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
+	// TurningOff marks a restart that applies a saved Turn off.
+	TurningOff bool `json:"turning_off,omitempty"`
 }
 
 // LocalEmbeddingsIndexing reports indexing progress.

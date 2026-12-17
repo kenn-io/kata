@@ -108,12 +108,14 @@
       <FolderBrowser
         path={listing?.path ?? ''}
         parent={listing?.parent ?? ''}
-        folders={readError ? [] : (listing?.folders ?? [])}
-        emptyLabel={readError || loading || !listing
+        folders={loading ? [] : (listing?.folders ?? [])}
+        emptyLabel={loading || !listing
           ? ''
           : listing.folders.length
             ? 'Only hidden folders here.'
             : 'No folders here.'}
+        error={readError ?? ''}
+        onretry={() => void load(path.trim() ? path : undefined)}
         bind:showHidden
         bind:text={
           () => path,
@@ -126,7 +128,6 @@
         onnavigate={(nextPath) => void load(nextPath || undefined)}
       />
     </fieldset>
-    {#if readError}<p class="repo-error" role="alert">{readError}</p>{/if}
     <div class="repo-project">
       <TextInput
         bind:value={name}

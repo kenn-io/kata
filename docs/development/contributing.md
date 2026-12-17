@@ -382,8 +382,8 @@ When changing behavior:
   obvious from the code.
 
 Run the [documentation checks](#documentation-checks) before committing.
-Use the Makefile's publication commands and follow
-[Deploying docs](deploying-docs.md) when publishing.
+Follow [Deploying docs](deploying-docs.md) for how the public site is built and
+published.
 
 ### Page frontmatter
 

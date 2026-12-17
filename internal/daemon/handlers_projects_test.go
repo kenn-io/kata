@@ -1941,6 +1941,48 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 	})
 }
 
+// localRepo makes a remote-less Git repository at root/parent/api.
+func localRepo(t *testing.T, root, parent string) string {
+	t.Helper()
+	dir := filepath.Join(root, parent, "api")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	testfix.RunGit(t, dir, "init", "--quiet")
+	return dir
+}
+
+func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	root := t.TempDir()
+	work, personal := localRepo(t, root, "work"), localRepo(t, root, "personal")
+	firstID, first := initForProject(t, ts, map[string]any{"start_path": work})
+	secondID, second := initForProject(t, ts, map[string]any{"start_path": personal})
+	assert.Equal(t, "api", first)
+	assert.Equal(t, "personal-api", second)
+	assert.NotEqual(t, firstID, secondID)
+	againID, _ := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
+	assert.Equal(t, secondID, againID)
+
+	_, _, err := h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: firstID, Actor: "admin", Force: true})
+	require.NoError(t, err)
+	_, name := initForProject(t, ts, map[string]any{"start_path": localRepo(t, root, "other")})
+	assert.Equal(t, "other-api", name)
+}
+
+func localInitRequest(identity string, candidates ...string) map[string]any {
+	return map[string]any{
+		"alias":           map[string]any{"identity": identity, "kind": "local"},
+		"name_candidates": candidates,
+	}
+}
+
+func TestInit_LocalNameCandidatesFromClient(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	firstID, _ := initForProject(t, ts, localInitRequest("local:///work/api", "api", "work-api"))
+	secondID, name := initForProject(t, ts, localInitRequest("local:///personal/api", "api", "personal-api"))
+	assert.Equal(t, "personal-api", name)
+	assert.NotEqual(t, firstID, secondID)
+}
+
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)

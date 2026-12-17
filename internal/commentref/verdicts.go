@@ -51,7 +51,7 @@ func Evaluate(comments []Record, issueUID string) db.Verification {
 		defer delete(path, r.UID)
 		unknown := false
 		for _, reply := range incoming[r.UID] {
-			if reply.ReplyKind == "refute" {
+			if reply.ReplyKind == "refute" && db.VerdictBodyQualifies(reply.Body) {
 				child := dispute(reply, depth+1, path)
 				if child.known && child.open {
 					return disputeState{false, true}
@@ -78,7 +78,8 @@ func Evaluate(comments []Record, issueUID string) db.Verification {
 			if r.ReplyKind == "confirm" || r.ReplyKind == "refute" {
 				v.Activity = true
 			}
-			if r.ReplyKind == "confirm" && !superseded(r.UID) && confirmationFollowsEdit(r.CreatedAt, target.EditedAt) && independentPrincipal(r, target) {
+			if r.ReplyKind == "confirm" && !superseded(r.UID) && confirmationFollowsEdit(r.CreatedAt, target.EditedAt) &&
+				independentPrincipal(r, target) && db.VerdictBodyQualifies(r.Body) {
 				confirmations++
 				claimVerdict.Confirmations = append(claimVerdict.Confirmations, verdictHandle(r, issueUID))
 			}
@@ -89,7 +90,9 @@ func Evaluate(comments []Record, issueUID string) db.Verification {
 			if result.open || !result.known {
 				hasOpenRefutation = true
 				claimVerdict.OpenRefutations = append(claimVerdict.OpenRefutations, verdictHandle(r, issueUID))
-				if independentPrincipal(r, target) {
+				// Redacting an objection does not withdraw it, but its current
+				// body must still qualify to support a refuted close.
+				if independentPrincipal(r, target) && db.VerdictBodyQualifies(r.Body) {
 					claimVerdict.IndependentRefutations = append(claimVerdict.IndependentRefutations, verdictHandle(r, issueUID))
 				}
 				if kind == "refute" {
