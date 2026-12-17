@@ -23,7 +23,7 @@ import (
 )
 
 func cronForwardUnavailable(message string) error {
-	return api.NewError(503, "federation_offline", message, "Retry shortly, or run the command against the owning hub with --daemon <hub-name>.", nil)
+	return api.NewError(503, "federation_offline", message, "Check federation connectivity and credentials, then retry.", nil)
 }
 
 // forwardCronJob never applies hub response events locally. Portable event UIDs

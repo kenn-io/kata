@@ -28,6 +28,15 @@ func registerFederationHistoryHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
+		if hostAccessGoverns(ctx) {
+			issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedNo)
+			if errors.Is(err, db.ErrNotFound) || err == nil && issue.ProjectID != in.ProjectID {
+				return nil, api.NewError(404, "not_found", "issue not found", "", nil)
+			}
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+		}
 		n, err := cfg.DB.ClearFederationHistory(ctx, in.ProjectID, in.IssueUID)
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -47,19 +56,31 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	if err != nil {
 		return nil, err
 	}
-	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedYes)
+	include := db.IncludeDeletedYes
+	if hostAccessGoverns(ctx) {
+		include = db.IncludeDeletedNo
+	}
+	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, include)
 	if errors.Is(err, db.ErrNotFound) || err == nil && issue.ProjectID != project.ID {
 		return nil, api.NewError(404, "not_found", "issue not found", "", nil)
 	}
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
+	after := int64(0)
+	if in.AfterHubEventID.IsSet {
+		after = in.AfterHubEventID.Value
+	}
 	if fetch {
-		if err := fetchIssueHistoryPage(ctx, cfg, project, issue.UID, limit); err != nil {
+		var checkpoint int64
+		if err := fetchIssueHistoryPage(ctx, cfg, project, issue.UID, limit, &checkpoint); err != nil {
 			return nil, err
 		}
+		if !in.AfterHubEventID.IsSet {
+			after = checkpoint
+		}
 	}
-	page, err := cfg.DB.FederationHistory(ctx, project.ID, issue.UID, in.AfterHubEventID, limit)
+	page, err := cfg.DB.FederationHistory(ctx, project.ID, issue.UID, after, limit)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, api.NewError(404, "federation_history_not_found", "no retained history transfer for this issue", "", nil)
 	}
@@ -78,14 +99,14 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	out.Body.Transfer = api.FederationAuditHistoryTransfer{IssueUID: t.IssueUID, HorizonEventID: t.HorizonEventID, AcknowledgedThroughEventID: t.AcknowledgedThroughEventID, Complete: t.Complete}
 	out.Body.Events = make([]api.EventEnvelope, len(page.Events))
 	for i, e := range page.Events {
-		if err := json.Unmarshal(e.Envelope, &out.Body.Events[i]); err != nil {
+		if err := json.Unmarshal(e.Envelope, &out.Body.Events[i], json.RejectUnknownMembers(true)); err != nil {
 			return nil, internalAPIError(err)
 		}
 	}
 	return out, nil
 }
 
-func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Project, uid string, limit int) error {
+func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Project, uid string, limit int, checkpoint *int64) error {
 	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 	if errors.Is(err, db.ErrNotFound) || err == nil && (!binding.IsDirectSpoke() || !binding.Enabled) {
 		return api.NewError(409, "federation_history_unsupported", "issue history requires an enabled direct spoke binding", "", nil)
@@ -108,6 +129,7 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 		return internalAPIError(err)
 	}
 	t := page.Transfer
+	*checkpoint = t.AcknowledgedThroughEventID
 	if t.HorizonEventID != binding.ReplayHorizonEventID {
 		return api.NewError(409, "federation_history_changed", "replay horizon changed", "clear this issue's retained history before retrying", nil)
 	}
@@ -150,6 +172,10 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 
 func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.PollEventsBody, error) {
 	var poll api.PollEventsBody
+	var wire struct {
+		Schema             string `json:"$schema"`
+		api.PollEventsBody `json:",inline"`
+	}
 	ctx, cancel := context.WithTimeout(ctx, federationRebindRequestTimeout)
 	defer cancel()
 	client, _, origin, err := resolveFederationHubTransport(ctx, cfg, projectUID, binding)
@@ -166,9 +192,10 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 		Header:     &generated.PollFederationProjectEventsHeaders{XKataEventFeatures: &features},
 		Query:      &generated.PollFederationProjectEventsQuery{IssueUID: &t.IssueUID, AfterID: &t.AcknowledgedThroughEventID, Limit: new(int64(limit))},
 	})
-	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &poll, json.RejectUnknownMembers(true)) != nil || poll.Events == nil && !poll.ResetRequired {
+	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &wire, json.RejectUnknownMembers(true)) != nil || wire.Events == nil && !wire.ResetRequired {
 		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check enrollment, issue ownership and page size", nil)
 	}
+	poll = wire.PollEventsBody
 	if poll.ResetRequired {
 		return poll, api.NewError(409, "federation_history_reset", "hub no longer serves this range", "check federation status before retrying", nil)
 	}

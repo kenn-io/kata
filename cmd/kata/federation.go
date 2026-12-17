@@ -120,8 +120,12 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 			}
 			body, err = resp.Body, externalCLIResponseError(resp.StatusCode, resp.Body, callErr)
 		case http.MethodPost:
+			var displayAfter *int64
+			if cmd.Flags().Changed("after-hub-event-id") {
+				displayAfter = &after
+			}
 			resp, callErr := client.FetchIssueFederationHistoryWithResponse(a.ctx, &generated.FetchIssueFederationHistoryRequestOptions{
-				PathParams: &generated.FetchIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.FetchIssueFederationHistoryQuery{Limit: new(int64(limit)), AfterHubEventID: &after}})
+				PathParams: &generated.FetchIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.FetchIssueFederationHistoryQuery{Limit: new(int64(limit)), AfterHubEventID: displayAfter}})
 			if resp == nil {
 				return externalCLITransportError(resp, callErr)
 			}

@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -42,10 +44,12 @@ func TestFederationHistoryAudit(t *testing.T) {
 		}
 		id := 3
 		if r.URL.Query().Get("after_id") == "3" {
+			id = 7
+		} else if r.URL.Query().Get("after_id") == "7" {
 			id = 12
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"events":[{"event_id":%d,"event_uid":"01HZNQ7VFPK1XGD8R5MABCD4H1","issue_uid":%q,"type":"issue.edited","content_hash":"hash","actor":"alice","payload":{}}],"next_after_id":%d}`, id, uid, id)
+		_, _ = fmt.Fprintf(w, `{"events":[{"event_id":%d,"event_uid":"01HZNQ7VFPK1XGD8R5MABCD4H%d","issue_uid":%q,"type":"issue.edited","content_hash":"hash","actor":"alice","payload":{}}],"next_after_id":%d}`, id, id, uid, id)
 	}))
 	defer hub.Close()
 	credentials := newReplicaCredentialStore()
@@ -64,23 +68,36 @@ func TestFederationHistoryAudit(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/federation/history", p.ID, uid)
 	var out struct {
 		Transfer struct {
-			Complete bool
+			Complete bool  `json:"complete"`
 			Ack      int64 `json:"acknowledged_through_event_id"`
-		}
+		} `json:"transfer"`
 		Events []struct {
+			EventID int64 `json:"event_id"`
 			Actor   string
 			Payload map[string]any
-		}
+		} `json:"events"`
 	}
 	envPostJSON(t, env, path+"?limit=1", nil, &out)
 	require.False(t, out.Transfer.Complete)
 	require.Equal(t, int64(3), out.Transfer.Ack)
 	envPostJSON(t, env, path+"?limit=1", nil, &out)
-	require.True(t, out.Transfer.Complete)
-	envGetJSON(t, env, path, &out)
+	require.False(t, out.Transfer.Complete)
 	require.Len(t, out.Events, 1)
+	require.Equal(t, int64(7), out.Events[0].EventID)
+	envPostJSON(t, env, path+"?limit=1&after_hub_event_id=0", nil, &out)
+	require.Equal(t, int64(3), out.Events[0].EventID)
+	envGetJSON(t, env, path, &out)
+	require.Len(t, out.Events, 2)
 	require.Equal(t, "alice", out.Events[0].Actor)
 	require.NotNil(t, out.Events[0].Payload)
+	_, err = env.DB.ExecContext(ctx, `UPDATE federation_history_events SET envelope=$1 WHERE hub_event_id=$2`, `{"future_field":true}`, 3)
+	require.NoError(t, err)
+	respUnknown, _ := envGetRaw(t, env, path)
+	require.Equal(t, http.StatusInternalServerError, respUnknown.StatusCode)
+	valid, err := json.Marshal(map[string]any{"event_id": 3, "actor": "alice", "payload": map[string]any{}})
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(ctx, `UPDATE federation_history_events SET envelope=$1 WHERE hub_event_id=$2`, valid, 3)
+	require.NoError(t, err)
 	_, err = env.DB.ExecContext(ctx, `UPDATE issues SET deleted_at=$1 WHERE uid=$2`, "2026-01-01T00:00:00Z", uid)
 	require.NoError(t, err)
 	respDeleted, _ := envGetRaw(t, env, path)
@@ -120,4 +137,77 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
+}
+
+func TestFederationHistoryRealHub(t *testing.T) {
+	ctx := t.Context()
+	hub, hp, issue, _ := nativeCronEnrollmentFixture(t)
+	_, _, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "Older update"})
+	require.NoError(t, err)
+	credentials := newReplicaCredentialStore()
+	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FederationCredentials = credentials
+		cfg.FederationHubClient = federation.CredentialHTTPClient
+	})
+	sp, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-project", hp.UID)
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: sp.ID, UID: issue.UID, Title: "Current", Author: "tester"})
+	require.NoError(t, err)
+	grant := createClaimEnrollment(t, hub, hp.ID, spoke.DB.InstanceUID(), "pull")
+	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: sp.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hp.ID, HubProjectUID: hp.UID, Actor: "tester", Enabled: true, ReplayHorizonEventID: 100})
+	require.NoError(t, err)
+	credential := config.FederationCredential{HubURL: hub.URL, HubProjectID: hp.ID, Token: "invalid", Actor: "tester", Capabilities: "pull", AllowInsecure: true}
+	require.NoError(t, credentials.StoreFederationCredential(ctx, sp.UID, credential))
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/federation/history", sp.ID, issue.UID)
+	livePath := fmt.Sprintf("/api/v1/projects/%d/events?issue=%s", sp.ID, issue.UID)
+	_, before := envGetRaw(t, spoke, livePath)
+	resp, _ := envDoRaw(t, spoke, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	var out struct {
+		Transfer struct {
+			Complete bool  `json:"complete"`
+			Ack      int64 `json:"acknowledged_through_event_id"`
+		} `json:"transfer"`
+		Events []struct {
+			EventID int64 `json:"event_id"`
+		} `json:"events"`
+	}
+	envGetJSON(t, spoke, path, &out)
+	require.Zero(t, out.Transfer.Ack)
+	credential.Token = grant.Token
+	require.NoError(t, credentials.StoreFederationCredential(ctx, sp.UID, credential))
+	var last int64
+	count := 0
+	for range 10 {
+		resp, raw := envDoRaw(t, spoke, http.MethodPost, path+"?limit=1", nil, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &out))
+		for _, event := range out.Events {
+			require.Greater(t, event.EventID, last)
+			last = event.EventID
+			count++
+		}
+		if out.Transfer.Complete {
+			break
+		}
+	}
+	require.True(t, out.Transfer.Complete)
+	require.GreaterOrEqual(t, count, 2)
+	_, after := envGetRaw(t, spoke, livePath)
+	require.JSONEq(t, string(before), string(after))
+}
+
+func TestFederationHistoryDeletedHostBoundary(t *testing.T) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) { cfg.HostAccess = &hostAccess{} })
+	ctx := t.Context()
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/federation/history", f.sp.ID, f.parent.UID)
+	require.NoError(t, f.spoke.DB.PutFederationHistoryPage(ctx, db.FederationHistoryPage{Transfer: db.FederationHistoryTransfer{ProjectID: f.sp.ID, IssueUID: f.parent.UID, HorizonEventID: 1}}))
+	_, err := f.spoke.DB.ExecContext(ctx, `UPDATE issues SET deleted_at=$1 WHERE uid=$2`, "2026-01-01T00:00:00Z", f.parent.UID)
+	require.NoError(t, err)
+	resp, _ := envGetRaw(t, f.spoke, path)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		resp, _ = envDoRaw(t, f.target, method, path, nil, map[string]string{"X-Kata-Confirm": "CLEAR FEDERATION AUDIT HISTORY"})
+		require.Equal(t, http.StatusNotFound, resp.StatusCode, method)
+	}
 }

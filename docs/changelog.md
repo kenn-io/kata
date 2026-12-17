@@ -20,6 +20,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
+
+- Event responses preserve an empty payload as `{}`.
+
 - `kata federation status` shows where ordinary replay starts. On a direct
   spoke, `kata federation history fetch`, `show` and `clear` let you inspect
   [older changes to one issue](operations/federation.md#operator-commands)
