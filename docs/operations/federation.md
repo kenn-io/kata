@@ -2830,9 +2830,11 @@ fetches for the same issue may require a retry.
 Fetch displays the page just fetched; once complete, another fetch
 displays no events. Show displays the first 100 saved events by default. Set
 `--after-hub-event-id` to the last displayed ID to read the next saved page.
-A full human or agent show page reports the next display cursor using its last
-displayed event ID. This display filter leaves the fetch checkpoint alone. Use `--limit` to
-set the page size up to 1,000. JSON includes the event payloads.
+Human and agent show output reports the last displayed event ID as the next
+cursor when it is below `acknowledged_through_event_id`, regardless of page
+fullness. An exactly full final page reports no cursor. This display filter
+leaves the fetch checkpoint alone. Use `--limit` to set the page size up to
+1,000. JSON includes the event payloads.
 
 The local copy stays separate from `kata show`, the live event log, issue
 state, push and pull cursors, and JSONL exports. A project reset or removal
