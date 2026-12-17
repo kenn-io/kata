@@ -154,8 +154,20 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 			return err
 		}
 		t := history.Transfer
+		next := int64(0)
+		if action == "show" && len(history.Events) == limit && limit > 0 {
+			next = history.Events[len(history.Events)-1].EventID
+		}
 		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(out, "OK federation-history-%s issue_uid=%s horizon=%d through=%d complete=%t count=%d\n", action, args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete, len(history.Events)); err != nil {
+			if _, err := fmt.Fprintf(out, "OK federation-history-%s issue_uid=%s horizon=%d through=%d complete=%t count=%d", action, args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete, len(history.Events)); err != nil {
+				return err
+			}
+			if next > 0 {
+				if _, err := fmt.Fprintf(out, " next_after_hub_event_id=%d", next); err != nil {
+					return err
+				}
+			}
+			if _, err := fmt.Fprintln(out); err != nil {
 				return err
 			}
 			for _, e := range history.Events {
@@ -168,7 +180,13 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 		if _, err := fmt.Fprintf(out, "Audit history for %s before hub event %d (through %d, complete=%t)\n", args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete); err != nil {
 			return err
 		}
-		return printEventsHuman(cmd, body)
+		if err := printEventsHuman(cmd, body); err != nil {
+			return err
+		}
+		if next > 0 {
+			_, err = fmt.Fprintf(out, "Next page: --after-hub-event-id %d\n", next)
+		}
+		return err
 	}
 	return cmd
 }

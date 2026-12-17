@@ -24,11 +24,29 @@ func TestFederationHistoryAudit(t *testing.T) {
 	var reset atomic.Bool
 	var unknown atomic.Bool
 	var unsupported atomic.Bool
+	var status atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/projects/42/federation/events", r.URL.Path)
 		assert.Equal(t, uid, r.URL.Query().Get("issue_uid"))
 		assert.Equal(t, db.SupportedEventFeatures, r.Header.Get("X-Kata-Event-Features"))
 		assert.Equal(t, "1", r.URL.Query().Get("limit"))
+		if code := status.Load(); code != 0 {
+			if code == -1 {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
+			if code == -2 {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{bad`)
+				return
+			}
+			w.WriteHeader(int(code))
+			_, _ = fmt.Fprint(w, "secret hub response")
+			return
+		}
 		if unsupported.Load() {
 			w.Header().Set(db.RequiredEventFeaturesHeader, "future_feature_v999")
 		}
@@ -99,7 +117,7 @@ func TestFederationHistoryAudit(t *testing.T) {
 	_, err = env.DB.ExecContext(ctx, `UPDATE federation_history_events SET envelope=$1 WHERE hub_event_id=$2`, `{"future_field":true}`, 3)
 	require.NoError(t, err)
 	respUnknown, _ := envGetRaw(t, env, path)
-	require.Equal(t, http.StatusInternalServerError, respUnknown.StatusCode)
+	require.Equal(t, http.StatusConflict, respUnknown.StatusCode)
 	valid, err := json.Marshal(map[string]any{"event_id": 3, "actor": "alice", "payload": map[string]any{}})
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(ctx, `UPDATE federation_history_events SET envelope=$1 WHERE hub_event_id=$2`, valid, 3)
@@ -122,13 +140,34 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	resp, _ = envGetRaw(t, env, path)
 	require.Equal(t, 404, resp.StatusCode)
+	for _, tc := range []struct {
+		status int32
+		code   string
+	}{
+		{401, "federation_history_unauthorized"}, {403, "federation_history_forbidden"},
+		{404, "federation_history_hub_not_found"}, {500, "federation_history_unavailable"},
+		{-1, "federation_history_unavailable"}, {-2, "invalid_hub_response"},
+	} {
+		status.Store(tc.status)
+		resp, body = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+		require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+		require.Contains(t, string(body), tc.code)
+		require.NotContains(t, string(body), "secret hub response")
+		checkpoint, readErr := env.DB.FederationHistory(ctx, p.ID, uid, 0, 1)
+		require.NoError(t, readErr)
+		require.Zero(t, checkpoint.Transfer.AcknowledgedThroughEventID)
+		require.Empty(t, checkpoint.Events)
+	}
+	status.Store(0)
 	unsupported.Store(true)
-	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	resp, body = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
 	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Contains(t, string(body), "federation_history_unsupported_features")
 	unsupported.Store(false)
 	unknown.Store(true)
-	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	resp, body = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
 	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Contains(t, string(body), "invalid_hub_response")
 	unknown.Store(false)
 	reset.Store(true)
 	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)

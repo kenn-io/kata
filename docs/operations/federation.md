@@ -2820,14 +2820,18 @@ saved hub event ID. Completion covers the hub’s replay-visible feed for this i
 Move lineage retired behind a baseline is excluded, even when the hub retains
 those events. Completion cannot recover purged events or certify the whole
 project’s history.
-If the hub refuses a page, check that it still owns the issue and that the
-enrollment allows pull. Use a smaller `--limit` for large events. Simultaneous
+If the hub refuses a page, the error distinguishes rejected credentials, denied
+pull access, and an issue the hub cannot find. Check enrollment and issue
+ownership. Unsupported event features require an upgrade; malformed responses
+are rejected without saving a page. An unsupported stored envelope requires a
+compatible version or clearing and fetching the issue history again. Use a smaller `--limit` for large events. Simultaneous
 fetches for the same issue may require a retry.
 
 Fetch displays the page just fetched; once complete, another fetch
 displays no events. Show displays the first 100 saved events by default. Set
 `--after-hub-event-id` to the last displayed ID to read the next saved page.
-This display filter leaves the fetch checkpoint alone. Use `--limit` to
+A full human or agent show page reports the next display cursor using its last
+displayed event ID. This display filter leaves the fetch checkpoint alone. Use `--limit` to
 set the page size up to 1,000. JSON includes the event payloads.
 
 The local copy stays separate from `kata show`, the live event log, issue

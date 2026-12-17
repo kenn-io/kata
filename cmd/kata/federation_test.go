@@ -3704,8 +3704,12 @@ func TestFederationHistoryCommands(t *testing.T) {
 	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, start))
 	page, err := env.DB.FederationHistory(ctx, p.ID, issue.UID, 0, 1)
 	require.NoError(t, err)
-	page.Transfer.Complete = true
 	page.Events = []db.FederationHistoryEvent{{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4H1", HubEventID: 3, ContentHash: "hash", Envelope: []byte(`{"event_id":3,"type":"issue.edited","actor":"alice","project_id":42,"created_at":"2026-10-05T10:00:00Z","payload":{}}`)}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, page))
+	page, err = env.DB.FederationHistory(ctx, p.ID, issue.UID, 0, 1)
+	require.NoError(t, err)
+	page.Transfer.Complete = true
+	page.Events = []db.FederationHistoryEvent{{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4H2", HubEventID: 7, ContentHash: "hash2", Envelope: []byte(`{"event_id":7,"type":"issue.edited","actor":"bob","project_id":42,"created_at":"2026-10-05T10:00:00Z","payload":{}}`)}}
 	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, page))
 	run := func(args ...string) string {
 		t.Helper()
@@ -3716,9 +3720,11 @@ func TestFederationHistoryCommands(t *testing.T) {
 	require.Contains(t, human, "complete=true")
 	require.Contains(t, run("show", issue.UID, "--after-hub-event-id", "0"), "alice")
 	require.Contains(t, run("show", issue.UID, "--agent"), "hub_event_id=3")
+	require.Contains(t, run("show", issue.UID, "--limit", "1"), "--after-hub-event-id 3")
+	require.Contains(t, run("show", issue.UID, "--limit", "1", "--agent"), "next_after_hub_event_id=3")
 	var filtered api.FederationAuditHistoryBody
 	require.NoError(t, json.Unmarshal([]byte(run("show", issue.UID, "--json", "--after-hub-event-id", "3")), &filtered))
-	require.Empty(t, filtered.Events)
-	require.Equal(t, int64(3), filtered.Transfer.AcknowledgedThroughEventID)
+	require.Len(t, filtered.Events, 1)
+	require.Equal(t, int64(7), filtered.Transfer.AcknowledgedThroughEventID)
 	require.Contains(t, run("clear", issue.UID, "--confirm", "CLEAR FEDERATION AUDIT HISTORY"), "cleared=true")
 }

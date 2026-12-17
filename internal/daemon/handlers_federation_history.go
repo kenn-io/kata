@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -84,7 +85,7 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	out.Body.Events = make([]api.EventEnvelope, len(page.Events))
 	for i, e := range page.Events {
 		if err := json.Unmarshal(e.Envelope, &out.Body.Events[i], json.RejectUnknownMembers(true)); err != nil {
-			return nil, internalAPIError(err)
+			return nil, api.NewError(409, "federation_history_envelope_unsupported", "stored history envelope cannot be decoded", "upgrade Kata or clear and fetch this issue history again", nil)
 		}
 	}
 	return out, nil
@@ -154,13 +155,15 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 	return nil
 }
 
+const federationHistoryRequestTimeout = 15 * time.Second
+
 func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.PollEventsBody, error) {
 	var poll api.PollEventsBody
 	var wire struct {
 		Schema             string `json:"$schema"`
 		api.PollEventsBody `json:",inline"`
 	}
-	ctx, cancel := context.WithTimeout(ctx, federationRebindRequestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, federationHistoryRequestTimeout)
 	defer cancel()
 	client, _, origin, err := resolveCronHubTransport(ctx, cfg, projectUID, binding)
 	if err != nil {
@@ -176,8 +179,25 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 		Header:     &generated.PollFederationProjectEventsHeaders{XKataEventFeatures: &features},
 		Query:      &generated.PollFederationProjectEventsQuery{IssueUID: &t.IssueUID, AfterID: &t.AcknowledgedThroughEventID, Limit: new(int64(limit))},
 	})
-	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &wire, json.RejectUnknownMembers(true)) != nil || wire.Events == nil && !wire.ResetRequired {
-		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check enrollment, issue ownership and page size", nil)
+	if resp == nil {
+		return poll, api.NewError(502, "federation_history_unavailable", "could not contact hub for retained issue history", "check hub connectivity and page size", nil)
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return poll, api.NewError(502, "federation_history_unauthorized", "hub rejected federation credentials", "check enrollment and credentials", nil)
+	case http.StatusForbidden:
+		return poll, api.NewError(502, "federation_history_forbidden", "hub denied access to issue history", "check enrollment and pull authorization", nil)
+	case http.StatusNotFound:
+		return poll, api.NewError(502, "federation_history_hub_not_found", "hub could not find the issue history", "check issue ownership and enrollment", nil)
+	case http.StatusOK:
+	default:
+		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check hub status and enrollment", nil)
+	}
+	if db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil {
+		return poll, api.NewError(502, "federation_history_unsupported_features", "hub history requires unsupported event features", "upgrade Kata before retrying", nil)
+	}
+	if err != nil || json.Unmarshal(resp.Body, &wire, json.RejectUnknownMembers(true)) != nil || wire.Events == nil && !wire.ResetRequired {
+		return poll, api.NewError(502, "invalid_hub_response", "hub returned an invalid issue history page", "check hub compatibility", nil)
 	}
 	poll = wire.PollEventsBody
 	if poll.ResetRequired {

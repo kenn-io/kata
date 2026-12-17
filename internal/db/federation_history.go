@@ -89,7 +89,7 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
 		_, err := s.ExecContext(ctx, `INSERT INTO federation_history_transfers(project_id,issue_uid,horizon_event_id,complete,started_at)
   SELECT b.project_id,i.uid,b.replay_horizon_event_id,$4,$5 FROM federation_bindings b JOIN issues i ON i.project_id=b.project_id
   WHERE b.project_id=$1 AND i.uid=$2 AND b.replay_horizon_event_id=$3 AND b.role='spoke' AND b.enabled=1 AND b.relay_config IS NULL
-  ON CONFLICT(project_id,issue_uid) DO NOTHING`, t.ProjectID, t.IssueUID, t.HorizonEventID, boolIntHistory(t.HorizonEventID <= 1), time.Now().UTC().Format(time.RFC3339Nano))
+  ON CONFLICT(project_id,issue_uid) DO NOTHING`, t.ProjectID, t.IssueUID, t.HorizonEventID, mcpEventBool(t.HorizonEventID <= 1), time.Now().UTC().Format(time.RFC3339Nano))
 		return err
 	}
 	tx, err := s.BeginTx(ctx, nil)
@@ -108,7 +108,7 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
  WHERE project_id=$3 AND issue_uid=$4 AND started_at=$5 AND acknowledged_through_event_id=$6 AND complete=0 AND horizon_event_id=$7
  AND EXISTS(SELECT 1 FROM federation_bindings b JOIN issues i ON b.project_id=i.project_id
  WHERE b.project_id=$3 AND i.uid=$4 AND b.replay_horizon_event_id=$7 AND b.enabled=1)`,
-		last, boolIntHistory(t.Complete), t.ProjectID, t.IssueUID, t.StartedAt, t.AcknowledgedThroughEventID, t.HorizonEventID)
+		last, mcpEventBool(t.Complete), t.ProjectID, t.IssueUID, t.StartedAt, t.AcknowledgedThroughEventID, t.HorizonEventID)
 	if err != nil {
 		return err
 	}
@@ -132,13 +132,6 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
 		}
 	}
 	return tx.Commit()
-}
-
-func boolIntHistory(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // DeleteFederationHistory clears the checkpoint and cascades to audit rows.
