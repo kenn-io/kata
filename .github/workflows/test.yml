@@ -35,7 +35,6 @@ jobs:
               - '!{*.md,docs/**,web/**,packages/**}'
               - '**/*.go'
               - 'docs/screenshots/**'
-              - '.github/actions/**'
             embedded-docs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
@@ -667,6 +666,7 @@ jobs:
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          # TCP skips the socket-only server used during image initialization.
           for attempt in {1..60}; do
             if docker exec kata-postgres pg_isready -h 127.0.0.1 -U kata -d kata_test; then
               exit 0
@@ -737,13 +737,6 @@ jobs:
           path: gotestsum/postgres-${{ matrix.postgres }}-e2e.json
           retention-days: 14
           if-no-files-found: ignore
-
-      - name: Stop PostgreSQL
-        if: always()
-        run: |
-          if docker inspect kata-postgres > /dev/null 2>&1; then
-            docker rm --force kata-postgres
-          fi
 
   windows:
     needs: changes
