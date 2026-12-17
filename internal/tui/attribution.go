@@ -14,8 +14,8 @@ func creationAttributionLines(view db.AttributionView, author, teammate string, 
 		return nil
 	}
 	var fields []string
-	if state := view.Verification; state == "verified" || state == "pending" {
-		fields = append(fields, "creation: "+state)
+	if view.Verification == "verified" || view.Verification == "pending" {
+		fields = append(fields, "creation: "+view.Verification)
 	}
 	if view.Verification == "verified" && view.AccountableActor != "" {
 		fields = append(fields, "accountable: "+sanitizeForLine(authorname.Display(view.AccountableActor)))
