@@ -17,9 +17,20 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
+type usageDeadlineTransport struct {
+	base      http.RoundTripper
+	deadlines chan time.Time
+}
+
+func (transport usageDeadlineTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	deadline, _ := request.Context().Deadline()
+	transport.deadlines <- deadline
+	return transport.base.RoundTrip(request)
+}
+
 func TestCronRunUsageWireAndVersion(t *testing.T) {
 	const uid = "01HAAAAAAAAAAAAAAAAAAAAAAA"
-	const body = `{"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"complete","sessions":[{"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"}],"sessions_incomplete":false,"estimated":false,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
+	const body = `{"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"partial","sessions":[{"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"},{"agent":"pi","session_id":"missing-session","state":"not_found"}],"sessions_incomplete":false,"estimated":true,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
 	version := CronUsageAPIFloor
 	requests := 0
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +57,10 @@ func TestCronRunUsageWireAndVersion(t *testing.T) {
 	t.Cleanup(longDaemon.Close)
 	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
 	require.NoError(t, err)
-	longClient, err := kataclient.NewWithHTTPClient(longDaemon.URL, longDaemon.Client())
+	deadlines := make(chan time.Time, 1)
+	longHTTPClient := longDaemon.Client()
+	longHTTPClient.Transport = usageDeadlineTransport{base: longHTTPClient.Transport, deadlines: deadlines}
+	longClient, err := kataclient.NewWithHTTPClient(longDaemon.URL, longHTTPClient)
 	require.NoError(t, err)
 	options := defaultCatalogOptions(client)
 	options.Scope = NewAllScope()
@@ -62,7 +76,11 @@ func TestCronRunUsageWireAndVersion(t *testing.T) {
 		require.NoError(t, callErr)
 		return result
 	}
+	before := time.Now()
 	result := call()
+	deadline := <-deadlines
+	require.False(t, deadline.IsZero(), "usage transport must receive a deadline")
+	require.WithinDuration(t, before.Add(15*time.Second), deadline, time.Second)
 	require.False(t, result.IsError)
 	require.Len(t, result.Content, 1)
 	text := result.Content[0].(*sdkmcp.TextContent).Text

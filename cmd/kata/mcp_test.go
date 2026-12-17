@@ -112,8 +112,8 @@ func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs [
 		var lines []string
 		for scanner.Scan() {
 			line := scanner.Text()
-			if strings.HasPrefix(line, prefix) {
-				listening <- listenerOutput{endpoint: strings.TrimPrefix(line, prefix), lines: lines}
+			if endpoint, ok := strings.CutPrefix(line, prefix); ok {
+				listening <- listenerOutput{endpoint: endpoint, lines: lines}
 				for scanner.Scan() {
 				}
 				return
@@ -1079,6 +1079,7 @@ func TestMCPCronUsage(t *testing.T) {
 			if tc.warn {
 				require.Contains(t, diagnostic, "cron")
 				require.Contains(t, diagnostic, "usage")
+				require.Contains(t, diagnostic, "restart")
 			} else {
 				require.NotContains(t, diagnostic, "usage")
 			}

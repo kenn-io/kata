@@ -448,6 +448,6 @@ func resolveMCPCronUsage(ctx context.Context, stderr io.Writer, scope *mcpserver
 			return capabilities.Usage != nil && capabilities.Usage.Source == generated.CronUsageSourceAgentsView
 		}
 	}
-	fmt.Fprintln(stderr, "kata mcp: cron usage discovery failed; reconnect to retry")
+	_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage discovery failed; restart to retry")
 	return false
 }

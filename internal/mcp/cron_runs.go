@@ -20,6 +20,8 @@ import (
 // CronUsageAPIFloor is the first daemon API with live run usage.
 const CronUsageAPIFloor = "0.100.0"
 
+const cronUsageTimeout = 15 * time.Second
+
 // CronRunStatsInput selects a bounded execution-time window.
 type CronRunStatsInput struct {
 	CronProjectInput
@@ -210,5 +212,7 @@ func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolReques
 		return nil, generated.GetCronRunUsageResponse{}, err
 	}
 	h = h.withLongRunningClient()
+	ctx, cancel := context.WithTimeout(ctx, cronUsageTimeout)
+	defer cancel()
 	return cronResult(h.options.Client.GetCronRunUsage(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id}}))
 }

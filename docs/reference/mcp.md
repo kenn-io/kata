@@ -664,7 +664,8 @@ Use `kata_cron_run_usage` with the run's `uid` to read its
 daemon API `0.100.0` or later and AgentsView usage on the serving daemon.
 A standalone MCP server checks the first project in scope at startup.
 If it finds no project or cannot read capabilities, it omits the tool.
-Restart the MCP server to retry discovery.
+Restart the standalone MCP server after changing the daemon usage source, or to
+retry discovery.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
