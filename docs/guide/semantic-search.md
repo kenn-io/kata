@@ -71,11 +71,10 @@ name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata and Kata has no provider of its
 own.
 Kata sends Kit requests to `/embed`, marking issue chunks as documents and
-searches as queries. It supplies the role prefixes for the
-[Nemotron 3.5 Embed 8B preset](../reference/configuration.md#nemotron-35-embed-8b-on-sqlite).
-Other named models get no prefixes. For another model that needs them, such as
-Gemini Embedding 2, set `base_url`, `model`, `document_prefix` and `query_prefix`
-directly in Kata.
+searches as queries. It supplies the role prefixes Kit describes for each known
+model. For another model that needs prefixes, such as Gemini Embedding 2, set
+`base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata.
+Prefix settings alone are ignored for a named server with an unknown model.
 A provider configured in Kata takes precedence over both. PostgreSQL requires
 explicit setup in Kata. A saved built-in setting also starts with installed
 files. If those files are missing, SQLite downloads them for a saved stock

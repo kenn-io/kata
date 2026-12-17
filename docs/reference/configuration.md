@@ -1493,6 +1493,8 @@ dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
 unless you override them. If the server advertises a different width for
 this model, Kata logs the mismatch and keeps keyword search active without
 switching to a built-in model.
+Named servers running other models known to Kit get their model's prefixes,
+but not these batch and timeout defaults.
 
 Named servers receive the role and width at `/embed`. The example above
 uses `/embeddings` without `dimensions`. Switching APIs triggers a
