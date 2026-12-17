@@ -52,7 +52,7 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 	if err != nil {
 		return nil, issueSyncStorageError(err, provider)
 	}
-	in := db.IssueStatusLink{Binding: b, Issue: issue, Actor: actor}
+	in := db.IssueStatusLink{Binding: b, Issue: issue, Actor: actor, StaleBefore: time.Now().UTC().Add(-issuesync.DefaultStaleLockTTL)}
 	if remoteID != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)

@@ -11,6 +11,7 @@ import (
 )
 
 func checkStatusLinks(t *testing.T, s db.Storage) error {
+	statusLinkRegressions(t, s)
 	ctx := t.Context()
 	f, err := createIssueFixture(ctx, s, "example-project", "Native title", "worker", nil)
 	require.NoError(t, err)
@@ -26,6 +27,7 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	m, events, err := s.ChangeIssueStatusLink(ctx, in)
 	require.NoError(t, err)
 	require.True(t, m.StatusOnly)
+	require.Nil(t, m.SourceUpdatedAt, "observation time is not a provider content clock")
 	require.Len(t, events, 1)
 	require.Equal(t, "worker", events[0].Actor)
 	same, events, err := s.ChangeIssueStatusLink(ctx, in)
@@ -181,4 +183,102 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	_, _, err = s.ChangeIssueStatusLink(ctx, in)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	return nil
+}
+
+func statusLinkRegressions(t *testing.T, s db.Storage) {
+	t.Run("verified_clock_survives_local_edit", func(t *testing.T) {
+		ctx := t.Context()
+		f, err := createIssueFixture(ctx, s, "clock-project", "Original", "worker", nil)
+		require.NoError(t, err)
+		b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:clock", RemoteID: "clock", DisplayName: "Clock", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		at := f.Issue.CreatedAt.Add(-time.Hour)
+		remote := db.IssuePublicationRemote{ExternalID: "clock-item", Status: "open", Version: at, SourceUpdatedAt: &at}
+		_, _, err = s.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote})
+		require.NoError(t, err)
+		title := "Local edit"
+		_, err = s.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: f.Issue.ID, Actor: "worker", Title: &title})
+		require.NoError(t, err)
+		closed := at.Add(time.Minute)
+		_, _, err = s.ImportBatch(ctx, db.ImportBatchParams{ProjectID: f.Project.ID, Source: b.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Remote", Author: "remote", Status: "closed", ClosedReason: new("done"), CreatedAt: at, UpdatedAt: closed, ClosedAt: &closed}}})
+		require.NoError(t, err)
+		issue, err := s.IssueByID(ctx, f.Issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, "closed", issue.Status)
+		require.Equal(t, title, issue.Title)
+	})
+	t.Run("expired_claim_unlink_fences_writer", func(t *testing.T) {
+		ctx := t.Context()
+		f, err := createIssueFixture(ctx, s, "claim-project", "Original", "worker", nil)
+		require.NoError(t, err)
+		b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:claim", RemoteID: "claim", DisplayName: "Claim", Config: []byte(`{}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		remote := db.IssuePublicationRemote{ExternalID: "claim-item", Status: "open"}
+		in := db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote}
+		m, _, err := s.ChangeIssueStatusLink(ctx, in)
+		require.NoError(t, err)
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		_, ok, err := s.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
+		require.NoError(t, err)
+		require.True(t, ok)
+		b, err = s.DisableIssueSyncBindingByID(ctx, b.ID)
+		require.NoError(t, err)
+		in.Binding = b
+		in.Remote = nil
+		in.StaleBefore = at.Add(-time.Hour)
+		_, _, err = s.ChangeIssueStatusLink(ctx, in)
+		require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
+		_, err = s.(interface {
+			ExecContext(context.Context, string, ...any) (sql.Result, error)
+		}).ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=$1 WHERE binding_id=$2`, at.Add(-2*time.Hour).Format(time.RFC3339Nano), b.ID)
+		require.NoError(t, err)
+		old := at.Add(-2 * time.Hour)
+		_, _, err = s.ChangeIssueStatusLink(ctx, in)
+		require.NoError(t, err)
+		status, err := s.IssueSyncStatusByBinding(ctx, b.ID)
+		require.NoError(t, err)
+		require.Nil(t, status.SyncStartedAt)
+		_, err = s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: old}, m.ID)
+		require.Error(t, err)
+	})
+	t.Run("inbound_status_survives_publication_recovery", func(t *testing.T) {
+		ctx := t.Context()
+		f, err := createIssueFixture(ctx, s, "publish-project", "Original", "worker", nil)
+		require.NoError(t, err)
+		b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:linked", RemoteID: "linked", DisplayName: "Linked", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		_, err = s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:publish", RemoteID: "publish", DisplayName: "Publish", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		remote := db.IssuePublicationRemote{ExternalID: "linked-item", Status: "open", Version: at}
+		link, _, err := s.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote})
+		require.NoError(t, err)
+		p := s.(db.IssuePublicationStore)
+		c, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: at, StaleBefore: at.Add(-time.Hour)})
+		require.NoError(t, err)
+		attempt, err := p.BeginIssuePublication(ctx, c.Guard, publicationAttempt)
+		require.NoError(t, err)
+		_, ok, err := s.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
+		require.NoError(t, err)
+		require.True(t, ok)
+		guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at}
+		raw := "closed"
+		_, events, err := s.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: guard, MappingID: link.ID, ExternalID: link.ExternalID, IssueUID: f.Issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: at.Add(time.Minute)}, Status: "closed"})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		saved, err := p.PendingIssuePublication(ctx, f.Project.ID)
+		require.NoError(t, err)
+		require.Equal(t, events[0].UID, saved.PendingEventUID)
+		later := at.Add(2 * time.Hour)
+		recovery, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: later, StaleBefore: later.Add(-time.Hour), Recovery: true})
+		require.NoError(t, err)
+		mapped, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: attempt.AttemptUID, Remote: publicationRemote(), Actor: "worker"})
+		require.NoError(t, err)
+		state, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: recovery.Binding.ID, Provider: "notion", StartedAt: later}, mapped.ID)
+		require.NoError(t, err)
+		require.Equal(t, events[0].UID, state.State.PendingEventUID)
+		source, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, link.ID)
+		require.NoError(t, err)
+		require.Empty(t, source.State.PendingEventUID)
+	})
 }

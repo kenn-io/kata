@@ -13,10 +13,11 @@ import (
 // IssueStatusLink selects a verified existing object. A nil remote removes
 // only a status link, never a content mapping.
 type IssueStatusLink struct {
-	Binding IssueSyncBinding
-	Issue   Issue
-	Actor   string
-	Remote  *IssuePublicationRemote
+	Binding     IssueSyncBinding
+	Issue       Issue
+	Actor       string
+	Remote      *IssuePublicationRemote
+	StaleBefore time.Time
 }
 
 // ErrIssueStatusConflict indicates an incompatible status link.
@@ -68,16 +69,19 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 				return ErrNotFound
 			}
 			// Serialize unlink with status delivery, including admission of an outbound write.
-			q := `SELECT sync_started_at IS NOT NULL FROM issue_sync_status WHERE binding_id=$1`
+			q := `SELECT sync_started_at IS NOT NULL AND sync_started_at >= $2 FROM issue_sync_status WHERE binding_id=$1`
 			if a.Postgres {
 				q += " FOR UPDATE"
 			}
 			var busy bool
-			if err := tx.QueryRowContext(ctx, q, b.ID).Scan(&busy); err != nil {
+			if err := tx.QueryRowContext(ctx, q, b.ID, a.Time(in.StaleBefore)).Scan(&busy); err != nil {
 				return err
 			}
 			if busy {
 				return ErrIssueSyncAlreadyRunning
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=NULL WHERE binding_id=$1 AND sync_started_at < $2`, b.ID, a.Time(in.StaleBefore)); err != nil {
+				return err
 			}
 			kind = "issue.status_unlinked"
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1 AND status_only`, mapping.ID); err != nil {
@@ -135,13 +139,16 @@ func (a IssuePublicationSQL) insertStatusLink(ctx context.Context, tx *sql.Tx, b
 			return zero, err
 		}
 	}
-	var observed, raw any
+	var observed, raw, sourceUpdated any
 	if !r.Version.IsZero() {
 		observed = r.Version.UTC().Format(time.RFC3339Nano)
 		raw = r.RawStatus
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,status_only,project_id,issue_id,remote_locator,observed_status,observed_status_at)
- VALUES($1,$2,'issue',TRUE,$3,$4,NULLIF($5,''),$6,$7) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`, b.SourceKey, r.ExternalID, i.ProjectID, i.ID, r.Locator, raw, observed)
+	if r.SourceUpdatedAt != nil && !r.SourceUpdatedAt.IsZero() {
+		sourceUpdated = r.SourceUpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,status_only,project_id,issue_id,remote_locator,observed_status,observed_status_at,source_updated_at)
+ VALUES($1,$2,'issue',TRUE,$3,$4,NULLIF($5,''),$6,$7,$8) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`, b.SourceKey, r.ExternalID, i.ProjectID, i.ID, r.Locator, raw, observed, sourceUpdated)
 	if err != nil {
 		return zero, err
 	}

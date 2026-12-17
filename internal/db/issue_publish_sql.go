@@ -643,6 +643,9 @@ func (a IssuePublicationSQL) RecordStatusIntent(ctx context.Context, tx Transact
 	if err != nil || mode != "two-way" {
 		return err
 	}
+	if _, ok := IssueStatusEventDesiredForSource(event.Type, []byte(event.Payload), p.SourceKey); !ok {
+		return nil
+	}
 	p.PendingEventUID = event.UID
 	return a.Save(ctx, tx, p)
 }
