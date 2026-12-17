@@ -295,6 +295,26 @@ func (c *Client) projectFederationFeatures(ctx context.Context, hubProjectID int
 	return body, response.HTTPResponse.Header.Get(db.EventFeaturesHeader), err
 }
 
+// OfferRootKeyTransitions returns signed rotations to a restored root.
+func (c *Client) OfferRootKeyTransitions(ctx context.Context, projectID int64, transitions []db.RootKeyTransition) error {
+	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{c.client}))
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(struct {
+		Transitions []db.RootKeyTransition `json:"transitions"`
+	}{transitions})
+	if err != nil {
+		return err
+	}
+	var body generated.RelayRootKeyTransitionsBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return err
+	}
+	_, err = apiClient.RelayRootKeyTransitionsWithResponse(ctx, &generated.RelayRootKeyTransitionsRequestOptions{PathParams: &generated.RelayRootKeyTransitionsPath{ProjectID: projectID}, Body: &body})
+	return err
+}
+
 // RelayReset retrieves a retained root-signed checkpoint through the same
 // origin-pinned enrollment credential as ordinary relay delivery.
 func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64) (db.RelayResetCheckpoint, error) {

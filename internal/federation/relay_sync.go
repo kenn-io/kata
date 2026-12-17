@@ -55,7 +55,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	if err != nil {
 		return err
 	}
-	meta, features, err := client.projectFederationFeatures(ctx, remoteProjectID)
+	meta, features, err := relayMetadataWithRecovery(ctx, store, project.UID, client, remoteProjectID, validateLease)
 	if err != nil {
 		return err
 	}
@@ -514,4 +514,49 @@ func hubSignatureRejection(status *HubStatusError) bool {
 		return false
 	}
 	return envelope.Error.Code == "signature_invalid" || envelope.Error.Code == "signing_unavailable" || envelope.Error.Code == "hub_signing_required"
+}
+
+// Keep unavailable statuses and disconnects in the chain for retry backoff.
+// Other statuses stay out so a 401 or 404 cannot revoke the grant.
+func relayOfferFailure(err error) error {
+	if status, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(status.StatusCode) || !ok && noAnswer(err) {
+		return fmt.Errorf("relay root-key offer failed: %w", err)
+	}
+	return fmt.Errorf("relay root-key offer failed: %s", err)
+}
+
+func relayMetadataWithRecovery(ctx context.Context, store db.Storage, projectUID string, client *Client, remoteProjectID int64, validateLease func(context.Context) error) (api.ProjectFederationBody, string, error) {
+	meta, features, original := client.projectFederationFeatures(ctx, remoteProjectID)
+	status, ok := errors.AsType[*HubStatusError](original)
+	if !ok || status.StatusCode != http.StatusConflict || federationHubErrorCode(status.Body) != "root_signing_key_conflict" {
+		return meta, features, original
+	}
+	transitions, err := store.RootKeyTransitions(ctx, projectUID)
+	if err != nil {
+		return meta, features, errors.Join(original, err)
+	}
+	if len(transitions) == 0 {
+		return meta, features, original
+	}
+	if err = validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return meta, features, errors.Join(original, err)
+	}
+	if err = client.OfferRootKeyTransitions(ctx, remoteProjectID, transitions); err != nil {
+		if status, ok := errors.AsType[*HubStatusError](err); ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden) {
+			// Older hubs authenticate the missing offer route as an API token.
+			// Metadata shows whether the relay grant is still valid.
+			_, _, recheck := client.projectFederationFeatures(ctx, remoteProjectID)
+			if recheck != nil {
+				if rs, ok := errors.AsType[*HubStatusError](recheck); !ok || rs.StatusCode != http.StatusConflict || federationHubErrorCode(rs.Body) != "root_signing_key_conflict" {
+					return meta, features, errors.Join(recheck, original)
+				}
+			}
+		}
+		return meta, features, errors.Join(original, relayOfferFailure(err))
+	}
+	meta, features, err = client.projectFederationFeatures(ctx, remoteProjectID)
+	if err != nil {
+		return meta, features, errors.Join(err, original)
+	}
+	return meta, features, nil
 }
