@@ -1688,10 +1688,14 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				}
 				before := nextEpochState()
 				require.NotEmpty(t, before)
+				installedBefore := relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID)
+				require.NotEmpty(t, installedBefore)
 				restored := newRelayBackupRestoreStore(t, backend)
 				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 				root.store = restored
 				root.serve(t)
+				grantBefore, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+				require.NoError(t, err)
 				corrupt.Store(true)
 				counted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore)}
 				syncErr := federation.SyncFederationOnce(ctx, counted, binding, relay.credential)
@@ -1700,10 +1704,37 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				} else {
 					require.ErrorContains(t, syncErr, "relay reset translation does not match authenticated hop and root checkpoint")
 				}
+				require.ErrorContains(t, syncErr, "root hub lost 1 acknowledged relay edit; resending")
 				require.True(t, corrupted.Load(), "sync error: %v", syncErr)
-				require.Zero(t, counted.calls, "a rejected checkpoint must not rewind deliveries")
+				require.Equal(t, 1, counted.calls, "recovery rewinds deliveries before attempting activation")
+				grantAfter, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+				require.NoError(t, err)
+				require.Equal(t, grantBefore.RelayResetEpoch, grantAfter.RelayResetEpoch, "a rejected checkpoint must not activate the upstream reset generation")
+				bindingAfter, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, binding.RelayConfig.ResetEpoch, bindingAfter.RelayConfig.ResetEpoch, "a rejected checkpoint must not replace the installed snapshot")
+				require.Equal(t, installedBefore, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID), "a rejected checkpoint must not replace the installed snapshot")
+				expected := make([]db.ImportRecord, 0, len(before))
+				for _, record := range before {
+					switch row := record.(type) {
+					case *db.RelayCursorExport:
+						copied := *row
+						if copied.Stream == db.RelayStreamEvent {
+							copied.EmittedThrough = 0
+							copied.AcknowledgedThrough = 0
+						}
+						expected = append(expected, &copied)
+					case *db.RelayOutboxExport:
+						copied := *row
+						if copied.Stream == db.RelayStreamEvent {
+							copied.Emitted = false
+							copied.Acknowledged = false
+						}
+						expected = append(expected, &copied)
+					}
+				}
 				after := nextEpochState()
-				require.Equal(t, before, after)
+				require.Equal(t, expected, after)
 			})
 		}
 	}
