@@ -715,11 +715,9 @@ func newAgentSetupCmd() *cobra.Command {
 			agent := report.Rows[0]
 			report.Rows = append(report.Rows, agentsetup.Row{
 				Agent: agent.Agent, AgentName: agent.AgentName, Piece: "mcp kata",
-				Status: agentsetup.Status{
-					State:    agentsetup.StateMissing,
-					Reason:   "MCP setup requires Claude Code or Codex",
-					NextStep: "Install Claude Code or Codex, or name a supported agent",
-				},
+				State:    agentsetup.StateMissing,
+				Reason:   "MCP setup requires Claude Code or Codex",
+				NextStep: "Install Claude Code or Codex, or name a supported agent",
 			})
 		}
 		for _, warning := range warnings {
