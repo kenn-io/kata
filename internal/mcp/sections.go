@@ -68,10 +68,7 @@ type toolSection struct {
 
 func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 	handlers := toolHandlers{options: options}
-	sections := toolSections(
-		options.StorageAdmin != nil,
-		options.EnableTokenAdmin && options.Scope.Mode() == ScopeAll,
-	)
+	sections := options.toolSections()
 	if options.Events {
 		for i := range sections {
 			if sections[i].section == "coordination" {
@@ -142,6 +139,18 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 		}
 	}
 	return nil
+}
+
+func (o Options) toolSections() []toolSection {
+	sections := toolSections(o.StorageAdmin != nil, o.EnableTokenAdmin && o.Scope.Mode() == ScopeAll)
+	if o.CronUsage {
+		for i := range sections {
+			if sections[i].section == "cron" {
+				sections[i].tools = append(sections[i].tools, "kata.cron_run_usage")
+			}
+		}
+	}
+	return sections
 }
 
 func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {

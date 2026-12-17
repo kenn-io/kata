@@ -17,6 +17,9 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
+// CronUsageAPIFloor is the first daemon API with live run usage.
+const CronUsageAPIFloor = "0.100.0"
+
 // CronRunStatsInput selects a bounded execution-time window.
 type CronRunStatsInput struct {
 	CronProjectInput
@@ -93,6 +96,9 @@ func registerCronRunTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_run_stats", "Summarize cron runs", "Read bounded statistics for retained runs in a time window.", read, h.cronRunStats)
 	addCronTool(server, "kata.cron_runs", "List cron run evidence", "Read bounded run observations, filtered by job, status, reason, issue, executor label, teammate or recording time, with next_before_uid pagination. Omit project to read across the startup scope. Evidence does not prove or launch execution.", read, h.cronRuns)
+	if h.options.CronUsage {
+		addCronTool(server, "kata.cron_run_usage", "Read cron run usage", "Read the live AgentsView cost of a recorded cron run and each session it used.", toolHints(true, false, true), h.cronRunUsage)
+	}
 	addCronTool(server, "kata.cron_run", "Read cron run evidence", "Read one independently attributed run observation; never launches work or claims issue ownership.", read, h.cronRun)
 	addCronTool(server, "kata.cron_run_observe", "Record cron run evidence", "Record evidence using a retained run UID and expected_revision (0 for new). Status skipped records that a decided occurrence was not run: it needs no issue_uid or started_at and requires ended_at; put the reason in summary.message as a first line reason: <code>. Each observation replaces the previous summary, and omitting sessions clears them. Identical retries are replayed. Does not launch work, claim ownership, or change linked issue status.", toolHints(false, true, false), h.cronRunObserve)
 }
@@ -189,4 +195,20 @@ func (h toolHandlers) cronRunObserve(ctx context.Context, _ *sdkmcp.CallToolRequ
 		return nil, generated.ObserveCronRunResponse{}, err
 	}
 	return cronResult(h.options.Client.ObserveCronRun(ctx, &generated.ObserveCronRunRequestOptions{PathParams: &generated.ObserveCronRunPath{ProjectID: p.ID, RunUID: id}, Body: &generated.ObserveCronRunBody{Actor: &h.options.Actor, ExpectedRevision: in.ExpectedRevision, Teammate: optionalString(handle), JobUID: in.JobUID, DefinitionEventUID: in.DefinitionEventUID, WorkflowUID: in.WorkflowUID, WorkflowDefinitionEventUID: in.WorkflowDefinitionEventUID, IssueUID: in.IssueUID, OccurrenceKey: in.OccurrenceKey, ExecutorLabel: in.ExecutorLabel, Status: in.Status, Summary: summary, StartedAt: in.StartedAt, EndedAt: in.EndedAt}}))
+}
+
+func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.GetCronRunUsageResponse, error) {
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, err
+	}
+	if err := h.requireDaemonAPI(ctx, CronUsageAPIFloor, "cron run usage"); err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, err
+	}
+	project, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, err
+	}
+	h = h.withLongRunningClient()
+	return cronResult(h.options.Client.GetCronRunUsage(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id}}))
 }

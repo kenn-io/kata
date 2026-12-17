@@ -21,7 +21,7 @@ import (
 
 // CronProjectInput selects one project inside the MCP startup scope.
 type CronProjectInput struct {
-	Project string `json:"project,omitempty" jsonschema:"Project name; required outside a single bound project"`
+	Project string `json:"project,omitempty" jsonschema:"Project name"`
 }
 
 // CronListInput includes reversible tombstones when requested.
@@ -30,10 +30,10 @@ type CronListInput struct {
 	IncludeDeleted bool `json:"include_deleted,omitempty"`
 }
 
-// CronIdentityInput selects a retained definition UID.
+// CronIdentityInput selects an existing resource or a new UID for creation.
 type CronIdentityInput struct {
 	CronProjectInput
-	UID string `json:"uid" jsonschema:"Stable UID retained before creation; obtain one with kata_cron_new_uid"`
+	UID string `json:"uid" jsonschema:"Existing UID or one from kata_cron_new_uid"`
 }
 
 // CronActionInput requires the caller's current definition event.
