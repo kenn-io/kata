@@ -142,14 +142,14 @@ func cronTime(t *time.Time) string {
 
 // cronLastReal finds the newest loaded outcome, optionally before a skip.
 // Runs are read after Jobs and may already include a newer occurrence.
-func cronLastReal(runs []generated.CronRun, uid string, workflow bool, before string) *generated.CronRun {
+func cronLastReal(runs []generated.CronRun, uid string, workflow bool, before *generated.CronRun) *generated.CronRun {
 	for i := range runs {
 		r := &runs[i]
 		ref := r.JobUID
 		if workflow {
 			ref = r.WorkflowUID
 		}
-		if deref(ref) == uid && r.Status != "skipped" && (before == "" || r.UID < before) {
+		if deref(ref) == uid && r.Status != "skipped" && (before == nil || r.CreatedAt.Before(before.CreatedAt) || r.CreatedAt.Equal(before.CreatedAt) && r.UID < before.UID) {
 			return r
 		}
 	}
@@ -157,7 +157,7 @@ func cronLastReal(runs []generated.CronRun, uid string, workflow bool, before st
 }
 
 func cronLast(runs []generated.CronRun, uid string, workflow bool) string {
-	if r := cronLastReal(runs, uid, workflow, ""); r != nil {
+	if r := cronLastReal(runs, uid, workflow, nil); r != nil {
 		return cronRunStatus(*r) + " " + humanizeRelative(r.CreatedAt)
 	}
 	return "—"
@@ -171,13 +171,17 @@ func cronJobLastRun(p *cronData, uid string) (status, label string) {
 	}
 	r, ok := p.lastRuns[uid]
 	if !ok {
-		return "never_ran", "never ran"
+		return string(generated.ListCronJobsQueryStatusNeverRan), "never ran"
 	}
 	if r.Status != "skipped" {
 		return r.Status, cronRunStatus(r) + " " + humanizeRelative(r.CreatedAt)
 	}
-	if prev := cronLastReal(p.runs, uid, false, r.UID); prev != nil {
-		return r.Status, "skipped · " + prev.Status
+	if prev := cronLastReal(p.runs, uid, false, &r); prev != nil {
+		outcome := cronRunStatus(*prev)
+		if outcome == "running · stale" {
+			outcome = "run·stale"
+		}
+		return r.Status, "skipped·" + outcome
 	}
 	return r.Status, "skipped"
 }
@@ -281,55 +285,6 @@ func cronScreen(m Model) (string, string, []cronLine) {
 		cols = slices.Clone(cols)
 		cols[0].width = 15
 	}
-	// Filter every field before sizing columns so hidden skips cost no space.
-	type row struct {
-		uid   string
-		cells []string
-	}
-	var rows []row
-	add := func(uid string, cells []string, extra string) bool {
-		if !cronMatches(sanitizeForLine(strings.Join(cells, " ")+" "+extra), m.cron.lists[m.cron.tab].query) {
-			return false
-		}
-		rows = append(rows, row{uid, cells})
-		return true
-	}
-	if p := m.cron.data; p != nil {
-		runs := p.runs
-		switch m.cron.tab {
-		case cronJobs:
-			for _, j := range p.jobs {
-				if j.DeletedAt != nil && !m.cron.showArchived {
-					continue
-				}
-				status, last := cronJobLastRun(p, j.UID)
-				if jobStatus != "" && status != jobStatus {
-					continue
-				}
-				r, _ := cronJobResponsibility(j)
-				cells := []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
-				if add(j.UID, cells, cronPreferenceSearch(r)) && status == "skipped" {
-					cols[4].width = 19 // skipped · succeeded
-				}
-			}
-		case cronRuns:
-			for _, r := range runs {
-				add(r.UID, []string{cronRunStatus(r), cronRunName(*p, r), deref(r.OccurrenceKey), cronTime(r.StartedAt), cronTime(r.EndedAt), authorname.Display(r.Actor), cronExecutor(r), cronSummaryPreview(r.Summary)}, deref(r.Teammate))
-			}
-		case cronWorkflows:
-			for _, w := range p.workflows {
-				name := w.Name
-				if w.DeletedAt != nil {
-					if !m.cron.showArchived {
-						continue
-					}
-					name = "(archived) " + name
-				}
-				r, _ := cronWorkflowResponsibility(w)
-				add(w.UID, []string{name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt), authorname.Display(w.Author)}, cronPreferenceSearch(r))
-			}
-		}
-	}
 	visible, widths := cronVisibleColumns(cols, m.width)
 	// Wide Jobs rows share the name's surplus with Action (column 3), which
 	// keeps its own width when the name is narrower.
@@ -350,9 +305,46 @@ func cronScreen(m Model) (string, string, []cronLine) {
 	for i, c := range cols {
 		headers[i] = c.header
 	}
-	lines := make([]cronLine, len(rows))
-	for i, row := range rows {
-		lines[i] = cronLine{text: format(row.cells), target: cronRef{m.cron.tab, row.uid}}
+	lines := []cronLine{}
+	// Filtering matches every field, visible at this width or not.
+	add := func(uid string, cells []string, extra string) {
+		if cronMatches(sanitizeForLine(strings.Join(cells, " ")+" "+extra), m.cron.lists[m.cron.tab].query) {
+			lines = append(lines, cronLine{text: format(cells), target: cronRef{m.cron.tab, uid}})
+		}
+	}
+	if p := m.cron.data; p != nil {
+		runs := p.runs
+		switch m.cron.tab {
+		case cronJobs:
+			for _, j := range p.jobs {
+				if j.DeletedAt != nil && !m.cron.showArchived {
+					continue
+				}
+				status, last := cronJobLastRun(p, j.UID)
+				if jobStatus != "" && status != jobStatus {
+					continue
+				}
+				r, _ := cronJobResponsibility(j)
+				cells := []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
+				add(j.UID, cells, cronPreferenceSearch(r))
+			}
+		case cronRuns:
+			for _, r := range runs {
+				add(r.UID, []string{cronRunStatus(r), cronRunName(*p, r), deref(r.OccurrenceKey), cronTime(r.StartedAt), cronTime(r.EndedAt), authorname.Display(r.Actor), cronExecutor(r), cronSummaryPreview(r.Summary)}, deref(r.Teammate))
+			}
+		case cronWorkflows:
+			for _, w := range p.workflows {
+				name := w.Name
+				if w.DeletedAt != nil {
+					if !m.cron.showArchived {
+						continue
+					}
+					name = "(archived) " + name
+				}
+				r, _ := cronWorkflowResponsibility(w)
+				add(w.UID, []string{name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt), authorname.Display(w.Author)}, cronPreferenceSearch(r))
+			}
+		}
 	}
 	noun := []string{"", "job", "run", "workflow"}[m.cron.tab]
 	title := cronCount(len(lines), noun)

@@ -1180,7 +1180,7 @@ through `failed`, `running`, `succeeded`, `cancelled`, `unknown`, `skipped`,
 
 When the latest run was skipped, the row shows `skipped`. If **Runs** has an
 earlier run that was not skipped, the row adds its most recent outcome, for
-example `skipped · failed`. That job matches the `skipped` status filter only.
+example `skipped·failed`. A stale running outcome appears as `skipped·run·stale`. That job matches the `skipped` status filter only.
 On daemons before API `0.117.0`, **Last loaded run** shows the newest loaded
 run that was not skipped, or `—` if none is loaded. The `s` filter is unavailable.
 
