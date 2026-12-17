@@ -90,7 +90,8 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
   Human-mode look-alike refusals include the same refs after the message,
   for example `kata: 1 existing issue matches this title (example-project#abc4)`.
 - `<kind>` uses the CLI error taxonomy: `usage`, `validation`, `not_found`,
-  `conflict`, `confirm`, `daemon_unavailable`, `checks_failed`, or `internal`.
+  `conflict`, `confirm`, `daemon_unavailable`, `checks_failed`, `internal`,
+  `timeout`, or `canceled`.
   A `checks_failed` kind means `kata doctor` finished and found failed checks;
   read its findings for the setup problems and suggested fixes.
 - When present, an optional second line, `Hint: <next step>`, suggests a
