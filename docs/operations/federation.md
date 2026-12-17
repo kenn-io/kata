@@ -2353,7 +2353,7 @@ A missing `--hub <name>` entry, or one whose URL does not match the binding's
 hub URL, is rejected so a catalog admin token cannot leak to a different hub.
 Use `--hub-token-env` when you deliberately need to present a token the catalog
 does not associate with that hub.
-On an identity-mode hub, leave requires the hub's administrator token to list and revoke enrollments.
+On an identity-mode hub, the CLI-managed hub revoke requires the hub's administrator token to list and revoke enrollments.
 
 For plain-HTTP overlay hubs joined with `--allow-insecure`, Kata records the
 transport opt-in on both the binding and the credential, so the leave-time hub
