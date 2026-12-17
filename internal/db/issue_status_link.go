@@ -23,6 +23,9 @@ type IssueStatusLink struct {
 // ErrIssueStatusConflict indicates an incompatible status link.
 var ErrIssueStatusConflict = errors.New("status link conflict")
 
+// ErrIssueStatusLinkNotFound distinguishes an absent link from a missing binding.
+var ErrIssueStatusLinkNotFound = fmt.Errorf("status link not found: %w", ErrNotFound)
+
 // ChangeIssueStatusLink uses publication's project lock and local event log.
 // It never adopts content or enters the create recovery journal.
 func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in IssueStatusLink) (ImportMapping, []Event, error) {
@@ -66,7 +69,7 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 		kind := IssueStatusLinkedEventType
 		if in.Remote == nil {
 			if count == 0 {
-				return ErrNotFound
+				return ErrIssueStatusLinkNotFound
 			}
 			// Serialize unlink with status delivery, including admission of an outbound write.
 			q := `SELECT sync_started_at IS NOT NULL AND sync_started_at >= $2 FROM issue_sync_status WHERE binding_id=$1`

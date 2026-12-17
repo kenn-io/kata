@@ -117,3 +117,43 @@ func TestGitHubMetadataRefreshIgnoresPrivateScanProgress(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, b.UpdatedAt, refreshed.UpdatedAt, "scan progress alone must not refresh provider metadata")
 }
+
+type refreshCountingStore struct {
+	db.Storage
+	refreshes int
+}
+
+func (s *refreshCountingStore) RefreshIssueSyncBinding(ctx context.Context, p db.IssueSyncBindingUpdateParams) (db.IssueSyncBinding, error) {
+	s.refreshes++
+	return s.Storage.RefreshIssueSyncBinding(ctx, p)
+}
+
+func TestGitHubMetadataRefreshLinkedMode(t *testing.T) {
+	h := newRunnerHarness(t)
+	raw, err := db.WithLinkOnly(h.binding.Config)
+	require.NoError(t, err)
+	b, err := h.db.UpsertIssueSyncBinding(h.ctx, db.UpsertIssueSyncBindingParams{ProjectID: h.binding.ProjectID, Provider: "github", SourceKey: h.binding.SourceKey, RemoteID: h.binding.RemoteID, DisplayName: h.binding.DisplayName, Config: raw, IntervalSeconds: 300})
+	require.NoError(t, err)
+	_, claimed, err := h.db.ClaimIssueSyncBinding(h.ctx, b.ID, "github", h.now, h.now.Add(-DefaultStaleLockTTL))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	cfg, err := DecodeConfig(b.Config)
+	require.NoError(t, err)
+	a := &adapter{config: h.runner.config}
+	counting := &refreshCountingStore{Storage: h.db}
+	a.config.Store = counting
+	b, cfg, err = a.refreshRepository(h.ctx, b, cfg, h.fetcher.repo, h.now)
+	require.NoError(t, err)
+	counting.refreshes = 0
+	unchanged, _, err := a.refreshRepository(h.ctx, b, cfg, h.fetcher.repo, h.now)
+	require.NoError(t, err)
+	require.Equal(t, b.UpdatedAt, unchanged.UpdatedAt)
+	require.Zero(t, counting.refreshes)
+	renamed := h.fetcher.repo
+	renamed.FullName = "example/renamed"
+	changed, _, err := a.refreshRepository(h.ctx, b, cfg, renamed, h.now)
+	require.NoError(t, err)
+	require.Equal(t, 1, counting.refreshes)
+	require.Equal(t, "example/renamed", changed.DisplayName)
+	require.True(t, changed.LinkOnly())
+}

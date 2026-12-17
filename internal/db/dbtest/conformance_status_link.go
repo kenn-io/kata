@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,8 +11,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func checkStatusLinks(t *testing.T, s db.Storage) error {
-	statusLinkRegressions(t, s)
+func checkStatusLinks(t *testing.T, s db.Storage, backend Backend) error {
+	statusLinkRegressions(t, s, backend)
 	ctx := t.Context()
 	f, err := createIssueFixture(ctx, s, "example-project", "Native title", "worker", nil)
 	require.NoError(t, err)
@@ -185,7 +186,7 @@ func checkStatusLinks(t *testing.T, s db.Storage) error {
 	return nil
 }
 
-func statusLinkRegressions(t *testing.T, s db.Storage) {
+func statusLinkRegressions(t *testing.T, s db.Storage, backend Backend) {
 	t.Run("verified_clock_survives_local_edit", func(t *testing.T) {
 		ctx := t.Context()
 		f, err := createIssueFixture(ctx, s, "clock-project", "Original", "worker", nil)
@@ -241,44 +242,71 @@ func statusLinkRegressions(t *testing.T, s db.Storage) {
 		_, err = s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: old}, m.ID)
 		require.Error(t, err)
 	})
-	t.Run("inbound_status_survives_publication_recovery", func(t *testing.T) {
-		ctx := t.Context()
-		f, err := createIssueFixture(ctx, s, "publish-project", "Original", "worker", nil)
-		require.NoError(t, err)
-		b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:linked", RemoteID: "linked", DisplayName: "Linked", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
-		require.NoError(t, err)
-		_, err = s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:publish", RemoteID: "publish", DisplayName: "Publish", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
-		require.NoError(t, err)
-		at := time.Now().UTC().Truncate(time.Millisecond)
-		remote := db.IssuePublicationRemote{ExternalID: "linked-item", Status: "open", Version: at}
-		link, _, err := s.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote})
-		require.NoError(t, err)
-		p := s.(db.IssuePublicationStore)
-		c, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: at, StaleBefore: at.Add(-time.Hour)})
-		require.NoError(t, err)
-		attempt, err := p.BeginIssuePublication(ctx, c.Guard, publicationAttempt)
-		require.NoError(t, err)
-		_, ok, err := s.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
-		require.NoError(t, err)
-		require.True(t, ok)
-		guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at}
-		raw := "closed"
-		_, events, err := s.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: guard, MappingID: link.ID, ExternalID: link.ExternalID, IssueUID: f.Issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: at.Add(time.Minute)}, Status: "closed"})
-		require.NoError(t, err)
-		require.Len(t, events, 1)
-		saved, err := p.PendingIssuePublication(ctx, f.Project.ID)
-		require.NoError(t, err)
-		require.Equal(t, events[0].UID, saved.PendingEventUID)
-		later := at.Add(2 * time.Hour)
-		recovery, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: later, StaleBefore: later.Add(-time.Hour), Recovery: true})
-		require.NoError(t, err)
-		mapped, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: attempt.AttemptUID, Remote: publicationRemote(), Actor: "worker"})
-		require.NoError(t, err)
-		state, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: recovery.Binding.ID, Provider: "notion", StartedAt: later}, mapped.ID)
-		require.NoError(t, err)
-		require.Equal(t, events[0].UID, state.State.PendingEventUID)
-		source, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, link.ID)
-		require.NoError(t, err)
-		require.Empty(t, source.State.PendingEventUID)
-	})
+	for _, viaImport := range []bool{false, true} {
+		t.Run(fmt.Sprintf("inbound_status_survives_publication_recovery_import_%t", viaImport), func(t *testing.T) {
+			ctx := t.Context()
+			f, err := createIssueFixture(ctx, s, fmt.Sprintf("publish-project-%t", viaImport), "Original", "worker", nil)
+			require.NoError(t, err)
+			b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:linked", RemoteID: "linked", DisplayName: "Linked", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+			require.NoError(t, err)
+			_, err = s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:publish", RemoteID: "publish", DisplayName: "Publish", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+			require.NoError(t, err)
+			at := time.Now().UTC().Truncate(time.Millisecond)
+			remote := db.IssuePublicationRemote{ExternalID: "linked-item", Status: "open", Version: at}
+			link, _, err := s.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: b, Issue: f.Issue, Actor: "worker", Remote: &remote})
+			require.NoError(t, err)
+			p := s.(db.IssuePublicationStore)
+			c, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: at, StaleBefore: at.Add(-time.Hour)})
+			require.NoError(t, err)
+			attempt, err := p.BeginIssuePublication(ctx, c.Guard, publicationAttempt)
+			require.NoError(t, err)
+			_, ok, err := s.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
+			require.NoError(t, err)
+			require.True(t, ok)
+			guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at}
+			raw := "closed"
+			var events []db.Event
+			if viaImport {
+				closed := at.Add(time.Minute)
+				_, events, err = s.ImportBatch(ctx, db.ImportBatchParams{ProjectID: f.Project.ID, Source: b.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: link.ExternalID, Title: "Remote", Author: "remote", Status: "closed", ClosedReason: new("done"), ClosedAt: &closed, CreatedAt: at, UpdatedAt: closed}}})
+			} else {
+				_, events, err = s.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: guard, MappingID: link.ID, ExternalID: link.ExternalID, IssueUID: f.Issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: at.Add(time.Minute)}, Status: "closed"})
+			}
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			saved, err := p.PendingIssuePublication(ctx, f.Project.ID)
+			require.NoError(t, err)
+			require.Equal(t, events[0].UID, saved.PendingEventUID)
+			records, err := CollectImportRecords(ctx, s, db.ExportFilter{})
+			require.NoError(t, err)
+			require.NoError(t, db.ValidateImportRecords(records), "pending status-only delivery must survive replay validation")
+			later := at.Add(2 * time.Hour)
+			recovery, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: f.Project.ID, IssueID: f.Issue.ID, Provider: "notion", Now: later, StaleBefore: later.Add(-time.Hour), Recovery: true})
+			require.NoError(t, err)
+			mapped, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: attempt.AttemptUID, Remote: publicationRemote(), Actor: "worker"})
+			require.NoError(t, err)
+			state, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: recovery.Binding.ID, Provider: "notion", StartedAt: later}, mapped.ID)
+			require.NoError(t, err)
+			require.Equal(t, events[0].UID, state.State.PendingEventUID)
+			records, err = CollectImportRecords(ctx, s, db.ExportFilter{})
+			require.NoError(t, err)
+			require.NoError(t, db.ValidateImportRecords(records), "attached pending delivery must survive replay validation")
+			restored := backend.Open(t)
+			t.Cleanup(func() { require.NoError(t, restored.Close()) })
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{NewInstance: true, PreserveIssueSyncBindingEnabled: true}))
+			var replayed bool
+			for record, err := range restored.ExportImportMappings(ctx, db.ExportFilter{}) {
+				require.NoError(t, err)
+				if record.ProjectID == f.Project.ID && record.Source == recovery.Binding.SourceKey && record.ExternalID == mapped.ExternalID {
+					replayed = true
+					require.NotNil(t, record.PendingEventUID)
+					require.Equal(t, events[0].UID, *record.PendingEventUID)
+				}
+			}
+			require.True(t, replayed)
+			source, err := s.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, link.ID)
+			require.NoError(t, err)
+			require.Empty(t, source.State.PendingEventUID)
+		})
+	}
 }

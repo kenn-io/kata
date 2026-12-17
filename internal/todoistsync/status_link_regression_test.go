@@ -1,6 +1,7 @@
 package todoistsync
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -85,4 +86,39 @@ func TestRunnerStatusLinkIgnoresOlderClocklessCompletion(t *testing.T) {
 	mapping, err := store.ImportMappingBySource(ctx, binding.ProjectID, binding.SourceKey, "issue", remote.ExternalID)
 	require.NoError(t, err)
 	require.True(t, mapping.SourceUpdatedAt.Equal(verified))
+}
+
+// mappingOnlyStore deliberately exposes Storage without the optional status reader.
+type mappingOnlyStore struct {
+	db.Storage
+	mapping db.ImportMapping
+	err     error
+}
+
+func (s mappingOnlyStore) ImportMappingBySource(context.Context, int64, string, string, string) (db.ImportMapping, error) {
+	return s.mapping, s.err
+}
+
+func TestObserveLinkedTasksRequiresReaderOnlyForLiveLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mapping   db.ImportMapping
+		err       error
+		wantError bool
+	}{
+		{name: "unmapped", err: db.ErrNotFound},
+		{name: "content mapping"},
+		{name: "live link", mapping: db.ImportMapping{StatusOnly: true}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Adapter{store: mappingOnlyStore{mapping: tc.mapping, err: tc.err}}
+			batch := &db.ImportBatchParams{Items: []db.ImportItem{{ExternalID: "task:example"}}}
+			err := a.observeLinkedTasks(t.Context(), db.IssueSyncBinding{}, time.Now(), batch, []Task{{}})
+			if tc.wantError {
+				require.ErrorContains(t, err, "requires status reader")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }

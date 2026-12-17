@@ -57,6 +57,10 @@ func TestIssueStatusLinkAndUnlink(t *testing.T) {
 	require.Contains(t, string(raw), `"status":"open"`)
 	resp, raw = postJSON(t, h.server, endpoint("unlink", b.SourceKey), map[string]any{"actor": "worker"})
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "status link not found")
+	resp, raw = postJSON(t, h.server, endpoint("unlink", "github:missing"), map[string]any{"actor": "worker"})
+	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "no GitHub sync source")
 	_, err = h.store.ImportMappingBySource(t.Context(), h.project.ID, b.SourceKey, "issue", "remote:42")
 	require.ErrorIs(t, err, db.ErrNotFound)
 	m, err := h.store.ImportMappingBySource(t.Context(), h.project.ID, a.SourceKey, "issue", "remote:42")
@@ -127,6 +131,7 @@ func TestIssuePublishRetryAfterStatusLink(t *testing.T) {
 	require.Contains(t, string(body), "already_published")
 	resp, body = publish(second.SourceKey)
 	require.NotEqual(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "issue already linked in this source")
 	require.Equal(t, 1, fake.creates)
 }
 

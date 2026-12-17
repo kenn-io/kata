@@ -47,6 +47,9 @@ func checkIssueStatusSettingsKeepContentCursor(t *testing.T, store db.Storage) e
 	binding = upsert(`{"complete_group_id":"g-other","status_sync":"two-way","todo_group_id":"g-todo","title_prefix":false,"link_only":true}`)
 	require.Nil(t, binding.LastCursorAt, "switching to linked mode resets the content cursor")
 	setCursor()
+	seeded, err := store.IssueSyncBindingByID(ctx, binding.ID)
+	require.NoError(t, err)
+	require.NotNil(t, seeded.LastCursorAt, "linked mode has a cursor before resuming imports")
 	binding = upsert(`{"complete_group_id":"g-other","status_sync":"two-way","todo_group_id":"g-todo","title_prefix":false}`)
 	require.Nil(t, binding.LastCursorAt, "resuming imports resets the content cursor")
 	return nil

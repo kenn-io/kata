@@ -239,6 +239,10 @@ func (r *adapter) refreshRepository(ctx context.Context, binding db.IssueSyncBin
 	if err != nil {
 		return binding, ghConfig, err
 	}
+	configJSON, err = db.RefreshIssueSyncConfig(binding, db.IssueSyncBindingUpdateParams{Config: configJSON})
+	if err != nil {
+		return binding, ghConfig, err
+	}
 	matches, err := db.IssueSyncConfigMatches(binding.Config, configJSON)
 	if err != nil {
 		return binding, ghConfig, err

@@ -72,6 +72,9 @@ func changeIssueStatusLink(ctx context.Context, cfg ServerConfig, projectID int6
 		in.Remote = &remote
 	}
 	mapping, events, err := cfg.DB.ChangeIssueStatusLink(ctx, in)
+	if errors.Is(err, db.ErrIssueStatusLinkNotFound) {
+		return nil, api.NewError(http.StatusNotFound, "issue_sync_not_found", "status link not found", "", nil)
+	}
 	if errors.Is(err, db.ErrIssueStatusConflict) || errors.Is(err, db.ErrExternalRootIssueSyncConflict) {
 		return nil, api.NewError(http.StatusConflict, "issue_sync_link_conflict", err.Error(), "", nil)
 	}

@@ -119,12 +119,15 @@ func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, i
 		return nil, err
 	}
 	var id sql.NullInt64
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue' AND (source=$3 OR status_only=FALSE)`, projectID, issueID, source).Scan(&id, &count); err != nil {
+	var count, linked int
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*), COUNT(CASE WHEN source=$3 AND status_only=TRUE THEN 1 END) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue' AND (source=$3 OR status_only=FALSE)`, projectID, issueID, source).Scan(&id, &count, &linked); err != nil {
 		return nil, err
 	}
 	if count == 0 {
 		return nil, nil
+	}
+	if linked > 0 {
+		return nil, fmt.Errorf("%w: issue already linked in this source", ErrImportValidation)
 	}
 	m, err := a.MappingByID(ctx, tx, id.Int64)
 	if err != nil {
