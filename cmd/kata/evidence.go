@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -13,7 +14,7 @@ import (
 func newEvidenceCmd() *cobra.Command {
 	var event string
 	var index int64
-	var content bool
+	var content, historical bool
 	cmd := &cobra.Command{
 		Use:   "evidence <issue-ref>",
 		Short: "retrieve or verify a retained file evidence reference",
@@ -27,7 +28,11 @@ func newEvidenceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := requireDaemonAPIVersion(ctx, httpClient, base, apiVersionFileEvidence, "file evidence"); err != nil {
+			minimum := apiVersionFileEvidence
+			if historical {
+				minimum = api.FileEvidenceCaptureVersion
+			}
+			if err := requireDaemonAPIVersion(ctx, httpClient, base, minimum, "file evidence"); err != nil {
 				return err
 			}
 			client, err := kataclient.NewWithHTTPClient(base, httpClient)
@@ -37,6 +42,9 @@ func newEvidenceCmd() *cobra.Command {
 			query := &generated.ReadFileEvidenceQuery{
 				Index:   &index,
 				Content: &content,
+			}
+			if historical {
+				query.Historical = &historical
 			}
 			if event != "" {
 				query.EventUID = &event
@@ -82,6 +90,7 @@ func newEvidenceCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&event, "event", "", "retained close event UID; default effective current close")
 	cmd.Flags().Int64Var(&index, "index", 0, "zero-based index among file evidence entries")
+	cmd.Flags().BoolVar(&historical, "historical", false, "request retained bytes matching the recorded SHA-256 from the source")
 	cmd.Flags().BoolVar(&content, "content", false, "include complete bytes encoded as base64")
 	return cmd
 }

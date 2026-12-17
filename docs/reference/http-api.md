@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # HTTP API schema
@@ -472,6 +472,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.148.0` | Adds remote file references, explicit file digest capture and historical reads. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
@@ -1477,6 +1478,20 @@ event), `index` (zero-based index among file evidence items), and `content`
 (`unchanged`, `changed`, `unverified`, `missing`, `invalid-file`, `too-large`,
 `changed-during-read`, `unreachable`, `foreign-origin`, or `invalid`) alongside
 the frozen `reference`.
+
+From API 0.148.0, a close can request SHA-256 with
+`{"type":"file","file":{"source":"reports","path":"log.bin","capture_sha256":true}}`.
+Omitting the flag or setting it to false uses the source default.
+Remote references include a daemon-generated `resolver_id` containing
+`v1:` and the SHA-256 of the canonical resolver URL. Only the original
+daemon resolves the file, subject to [source grants](configuration.md#remote-file-sources).
+An unavailable grant or mismatched route returns `unreachable`.
+
+Set `historical=true` to request the version matching the recorded digest.
+Local roots, references without a digest and resolvers that lack that version
+return `history-unavailable`. A digest or byte count mismatch returns
+`changed` without historical content. Current reads can still return
+changed bytes when requested.
 
 ## Project Hygiene Endpoints
 

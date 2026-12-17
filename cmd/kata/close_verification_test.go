@@ -26,7 +26,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
-				"docs": {Root: root, SHA256: true},
+				"docs": {Root: root},
 			},
 		}
 	})
@@ -55,7 +55,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	// Close citing both confirmed claim and file evidence.
 	out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "close", issue.ShortID,
 		"--done", "--confirmed", claimHandle,
-		"--evidence", "file:docs:artifact.txt",
+		"--evidence", "file-sha256:docs:artifact.txt",
 		"-m", "Completed work with independent confirmation and verifiable file artifact.",
 		"--json")
 	require.NoError(t, err, out)
@@ -73,6 +73,11 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "unchanged docs:artifact.txt")
+
+	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID, "--historical", "--content")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "history-unavailable")
+	assert.NotContains(t, out, "Content (base64)")
 
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(filePath, []byte("mutated! output"), 0o600))

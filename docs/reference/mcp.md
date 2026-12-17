@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-17
 ---
 
 # Model Context Protocol server
@@ -469,6 +469,13 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+With daemon API 0.148.0 or newer, `kata_close` accepts
+`{"type":"file","file":{"source":"reports","path":"log.bin","capture_sha256":true}}`
+in `evidence` to request a digest. Pass `historical: true` to
+`kata_file_evidence` to verify a retained version by digest, and
+`content: true` to include the matching bytes. See
+[file evidence reads](http-api.md#file-evidence-endpoint).
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

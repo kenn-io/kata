@@ -17,6 +17,7 @@ import (
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
@@ -1690,6 +1691,12 @@ func (h toolHandlers) convertEvidence(ctx context.Context, project ProjectIdenti
 		result.File = &generated.FileEvidenceRef{
 			Source: input.File.Source,
 			Path:   input.File.Path,
+		}
+		if input.File.CaptureSHA256 {
+			if err := h.requireDaemonAPI(ctx, api.FileEvidenceCaptureVersion, "explicit file digest capture"); err != nil {
+				return generated.Evidence{}, err
+			}
+			result.File.CaptureSha256 = new(true)
 		}
 	case "confirmed", "refuted":
 		if result.Comment == nil {

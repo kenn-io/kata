@@ -208,7 +208,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					scopedCloseRefusal(ctx, refusal.Error(), "close temporarily refused by repeated-message policy"), "", nil)
 			}
 		}
-		if err := captureFileEvidence(ctx, cfg, dbEvidence); err != nil {
+		if err := captureFileEvidence(ctx, cfg, issue.ProjectUID, dbEvidence); err != nil {
 			return nil, api.NewError(400, "file_evidence_unavailable", err.Error(), "", nil)
 		}
 		// Dry-run: report what would happen after all guards run, but

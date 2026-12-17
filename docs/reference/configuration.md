@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Configuration
@@ -1217,7 +1217,7 @@ root = "/var/lib/example-workspace/docs"
 sha256 = true
 ```
 
-Each alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
+Each local alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
 absolute directory path. Setting `sha256 = true` captures a SHA-256 digest when
 closing with `file:<alias>:<relative-path>`. Kata reads files through the
 configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
@@ -1227,6 +1227,71 @@ Choose a narrow directory whose contents you can share with issue readers.
 A user who can close an issue can cite a file under that root with
 `--file docs:runbooks/restore.md`. Readers with access to the evidence on the
 origin daemon can request the current contents with `kata evidence --content`.
+
+### Remote file sources
+
+To cite a file held by a service, configure a read-only resolver on the
+daemon that closes the issue. Upgrade that daemon and all peers that ingest
+its close events to API 0.148.0 or newer first. Older peers reject the new
+remote reference field. Local citations keep their existing format.
+
+```toml
+[file_evidence.sources.reports]
+resolver_url = "https://resolver.example/read"
+project_uids = ["01ARZ3NDEKTSV4RRFFQ69G5FAV"]
+token_file = "/etc/kata/reports.token"
+```
+
+Use the same alias syntax as for local files. Choose either `root` or
+`resolver_url`. Supply at least one full uppercase project UID for a resolver.
+Only listed projects can cite or read remote files. After a move, both
+the project at close and the current project need grants. Issue and event
+permissions still apply. Removing a grant blocks further reads through that
+source after restart. Local roots remain available daemon-wide.
+
+Use HTTPS or a loopback HTTP URL without user information, query or fragment.
+Kata canonicalizes the URL, strips trailing slashes and refuses redirects.
+The optional `token_file` must be an absolute path to a private bearer token
+file. Grant it access only to files safe to share with those projects.
+Issue readers can request future contents at cited paths. Keep aliases and
+routes bound to the same dataset, including when rotating credentials.
+Kata stores the origin daemon, alias, relative path and a versioned fingerprint
+of the canonical route. A different route cannot resolve an old citation.
+Paths and digests are visible in history, exports and authorized replicas.
+
+### File resolver protocol v1
+
+Kata sends a JSON POST to the configured URL for each file. For example,
+closing with `--file reports:build/log.bin` sends this request.
+
+```json
+{"version":1,"source":"reports","path":"build/log.bin"}
+```
+
+For a historical read, the request also contains `sha256` with the recorded
+lowercase hex digest. The resolver must confine the path to the configured
+dataset, treat it as literal data and reject unsupported protocol versions.
+Paths use slash-separated relative components without empty segments, dots
+as components, backslashes, colons or NUL. Never execute a path or use it
+to choose credentials or a network destination.
+
+Return the header `Kata-File-Evidence: 1` on each response.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 200 | Complete raw bytes with an exact `Content-Length`, no range or content encoding, at most 16 MiB |
+| 404 | Missing file |
+| 409 | The resolver observed a change during the read |
+| 410 | Requested history unavailable |
+| 413 | File too large |
+
+Return 409 on any observable change during the read. Buffer the file before
+sending 200 if necessary. Other failures, incomplete bodies and missing
+protocol headers report `unreachable`. Kata allows 15 seconds per request,
+computes size and any digest from the same complete read, and refuses to
+close on failure. This check provides no atomic snapshot guarantee. The
+source controls retention. See [file evidence reads](http-api.md#file-evidence-endpoint)
+for verification results.
 
 ## MCP Events
 

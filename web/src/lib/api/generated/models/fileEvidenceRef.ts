@@ -3,8 +3,10 @@
  */
 
 export interface FileEvidenceRef {
+  capture_sha256?: boolean
   origin?: string
   path: string
+  readonly resolver_id?: string
   sha256?: string
   size?: number
   source: string

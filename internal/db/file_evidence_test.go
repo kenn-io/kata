@@ -59,3 +59,17 @@ func TestValidateFileEvidencePayload_RejectsInvalidAndPreservesLegacy(t *testing
 	mismatched := jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"abcdef1","file":{"source":"docs","path":"a.txt","origin":"inst-1","size":4}}]}`)
 	assert.ErrorIs(t, validateFileEvidencePayload(mismatched), ErrFederationIngestValidation)
 }
+
+func TestFileEvidenceRemoteReplay(t *testing.T) {
+	for _, tc := range []struct {
+		extra string
+		valid bool
+	}{
+		{`"resolver_id":"v1:` + strings.Repeat("a", 64) + `"`, true},
+		{`"resolver_id":"v2:other"`, false},
+		{`"capture_sha256":true`, false},
+	} {
+		payload := jsontext.Value(`{"evidence":[{"type":"file","file":{"source":"reports","path":"a.txt","origin":"inst-1","size":4,` + tc.extra + `}}]}`)
+		assert.Equal(t, tc.valid, validateFileEvidencePayload(payload) == nil, tc.extra)
+	}
+}

@@ -206,7 +206,7 @@ The close message has a minimum length that depends on the reason:
 		"typed evidence, repeatable: commit:<sha>, pr:<url>, test:<cmd>, "+
 			"reviewed-paths:<path>, external:<account>, no-change-audit:<text>, "+
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
-			"attachment:<id-or-suffix>, file:<source>:<path>")
+			"attachment:<id-or-suffix>, file:<source>:<path>, file-sha256:<source>:<path>")
 	registerDryRunFlags(cmd, &dryRun,
 		"validate without mutating; reports the would-be close event")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
@@ -225,7 +225,7 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&sugarPR, "pr", nil, "sugar for --evidence pr:<url>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarTest, "test", nil, "sugar for --evidence test:<command>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
-	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file under a configured daemon root as <source>:<relative-path>, repeatable")
+	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file from a configured source as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
 	addCommentFlag(cmd)
 	cmd.Flags().SetNormalizeFunc(normalizeCloseBodyFlag)
@@ -246,12 +246,12 @@ func parseEvidenceFlags(raw []string) ([]api.Evidence, error) {
 		}
 		kind, value := api.EvidenceType(before), after
 		switch kind {
-		case api.EvidenceFile:
+		case api.EvidenceFile, "file-sha256":
 			source, path, ok := strings.Cut(value, ":")
 			if !ok {
 				return nil, evidenceValueError("file evidence requires source:path")
 			}
-			ref := db.FileEvidenceRef{Source: source, Path: path}
+			ref := db.FileEvidenceRef{Source: source, Path: path, CaptureSHA256: kind == "file-sha256"}
 			if err := ref.ValidateRequest(); err != nil {
 				return nil, evidenceValueError("%s", err)
 			}

@@ -17,11 +17,12 @@ import (
 
 // FileEvidenceRequest selects a zero-based file-only index within a visible close event.
 type FileEvidenceRequest struct {
-	ProjectID int64  `path:"project_id"`
-	Ref       string `path:"ref"`
-	EventUID  string `query:"event_uid,omitempty"`
-	Index     int    `query:"index,omitempty" minimum:"0"`
-	Content   bool   `query:"content,omitempty"`
+	ProjectID  int64  `path:"project_id"`
+	Ref        string `path:"ref"`
+	EventUID   string `query:"event_uid,omitempty"`
+	Index      int    `query:"index,omitempty" minimum:"0"`
+	Historical bool   `query:"historical,omitempty"`
+	Content    bool   `query:"content,omitempty"`
 }
 
 // FileEvidenceResponse wraps a retained file reference and its verification result.
@@ -38,7 +39,7 @@ type FileEvidenceBody struct {
 	Content   []byte             `json:"content,omitzero"`
 }
 
-func captureFileEvidence(ctx context.Context, cfg ServerConfig, evidence []db.Evidence) error {
+func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID string, evidence []db.Evidence) error {
 	count := 0
 	for _, e := range evidence {
 		if e.Type != "file" {
@@ -66,7 +67,7 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, evidence []db.Ev
 		if e.Type != "file" {
 			continue
 		}
-		ref, err := captureLocalFileEvidence(ctx, cfg.FileEvidence, *e.File, origin, db.MaxFileEvidenceBytes)
+		ref, err := captureFileReference(ctx, cfg.FileEvidence, *e.File, origin, projectUID, db.MaxFileEvidenceBytes)
 		if err != nil {
 			return err
 		}
@@ -75,7 +76,7 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, evidence []db.Ev
 	return nil
 }
 
-func captureLocalFileEvidence(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin string, maxBytes int64) (db.FileEvidenceRef, error) {
+func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin, projectUID string, maxBytes int64) (db.FileEvidenceRef, error) {
 	if ctx.Err() != nil {
 		return db.FileEvidenceRef{}, errors.New("file evidence unreachable")
 	}
@@ -86,18 +87,25 @@ func captureLocalFileEvidence(ctx context.Context, cfg config.FileEvidenceConfig
 	if !ok {
 		return db.FileEvidenceRef{}, errors.New("file evidence source is not configured")
 	}
-	raw, status := readLocalFile(source.Root, ref.Path, maxBytes)
+	raw, status := readEvidenceSource(ctx, source, ref, projectUID, projectUID, false, maxBytes)
 	if status != "ok" {
 		return db.FileEvidenceRef{}, errors.New("file evidence " + status)
 	}
-	frozen := db.FreezeFileEvidence(ref, origin, raw, source.SHA256)
+	frozen := db.FreezeFileEvidence(ref, origin, raw, source.SHA256 || ref.CaptureSHA256)
+	if source.ResolverURL != "" {
+		endpoint, err := source.ResolverEndpoint()
+		if err != nil {
+			return db.FileEvidenceRef{}, err
+		}
+		frozen.ResolverID = resolverID(endpoint)
+	}
 	if err := frozen.ValidateRetained(); err != nil {
 		return db.FileEvidenceRef{}, err
 	}
 	return frozen, nil
 }
 
-func verifyLocalFileEvidence(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin string, maxBytes int64) (status string, content []byte) {
+func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin, projectUID, eventProjectUID string, historical bool, maxBytes int64) (status string, content []byte) {
 	if ctx.Err() != nil {
 		return "unreachable", nil
 	}
@@ -111,7 +119,7 @@ func verifyLocalFileEvidence(ctx context.Context, cfg config.FileEvidenceConfig,
 	if !ok || cfg.Validate() != nil {
 		return "unreachable", nil
 	}
-	raw, readStatus := readLocalFile(source.Root, ref.Path, maxBytes)
+	raw, readStatus := readEvidenceSource(ctx, source, ref, projectUID, eventProjectUID, historical, maxBytes)
 	if readStatus != "ok" {
 		return readStatus, nil
 	}
@@ -120,6 +128,9 @@ func verifyLocalFileEvidence(ctx context.Context, cfg config.FileEvidenceConfig,
 	}
 	got := db.FreezeFileEvidence(ref, origin, raw, true)
 	if got.SHA256 != ref.SHA256 || got.Size == nil || ref.Size == nil || *got.Size != *ref.Size {
+		if historical {
+			return "changed", nil
+		}
 		return "changed", raw
 	}
 	return "unchanged", raw
@@ -245,9 +256,9 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 				event = nil
 			}
 		}
-		canonicalOrigin := ""
+		canonicalOrigin, eventProjectUID := "", ""
 		if event != nil {
-			canonicalOrigin = event.OriginInstanceUID
+			canonicalOrigin, eventProjectUID = event.OriginInstanceUID, event.ProjectUID
 			resolved := attachResolvedIssueID(issue, []db.Event{*event})
 			event = &resolved[0]
 			event, err = scopedMutationEvent(ctx, cfg.DB, event)
@@ -274,7 +285,7 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		status := "invalid"
 		var content []byte
 		if ref.Origin == canonicalOrigin {
-			status, content = verifyLocalFileEvidence(ctx, cfg.FileEvidence, ref, cfg.DB.InstanceUID(), db.MaxFileEvidenceBytes)
+			status, content = verifyFileReference(ctx, cfg.FileEvidence, ref, cfg.DB.InstanceUID(), issue.ProjectUID, eventProjectUID, in.Historical, db.MaxFileEvidenceBytes)
 		}
 		if !in.Content {
 			content = nil

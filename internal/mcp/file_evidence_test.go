@@ -47,7 +47,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 		StartedAt: time.Now(),
 		FileEvidence: config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
-				"docs": {Root: root, SHA256: true},
+				"docs": {Root: root},
 			},
 		},
 	})
@@ -68,7 +68,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 		Message: "Completed task with confirmed claim and local file evidence.",
 		Evidence: []Evidence{
 			{Type: "confirmed", Comment: claim.UID},
-			{Type: "file", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt"}},
+			{Type: "file", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt", CaptureSHA256: true}},
 		},
 	})
 	require.NoError(t, err)
@@ -89,6 +89,10 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 	decoded, err := base64.StdEncoding.DecodeString(*ev.Content)
 	require.NoError(t, err)
 	assert.Equal(t, "original bytes", string(decoded))
+
+	_, history, err := handlers.fileEvidence(t.Context(), nil, FileEvidenceInput{Ref: issue.ShortID, Historical: true})
+	require.NoError(t, err)
+	assert.Equal(t, "history-unavailable", history.Status)
 
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(report, []byte("modified bytes"), 0o600))
