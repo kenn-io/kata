@@ -20,9 +20,7 @@ from html.parser import HTMLParser
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 ORIGIN = "https://katatracker.com"
-OG_IMAGE_ROUTE = "/assets/og.png"
-OG_IMAGE_URL = f"{ORIGIN}{OG_IMAGE_ROUTE}"
-OG_IMAGE_SIZE = (1200, 630)
+OG_IMAGES = [("/assets/og.png", 1200, 630), ("/assets/og-square.png", 1200, 1200)]
 
 REQUIRED_ROOT_ENTRIES = [
     "index.html",
@@ -33,6 +31,8 @@ REQUIRED_ROOT_ENTRIES = [
     "favicon.svg",
     "assets/og.svg",
     "assets/og.png",
+    "assets/og-square.svg",
+    "assets/og-square.png",
     "llms.txt",
     "sitemap.xml",
     "styles/site.css",
@@ -84,7 +84,7 @@ class LinkParser(HTMLParser):
         super().__init__()
         self.references: list[str] = []
         self.ids: set[str] = set()
-        self.meta: dict[str, str] = {}
+        self.meta: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {name: value for name, value in attrs if value is not None}
@@ -95,7 +95,7 @@ class LinkParser(HTMLParser):
             key = attributes.get("property") or attributes.get("name")
             content = attributes.get("content")
             if key and content is not None:
-                self.meta[key] = content
+                self.meta.append((key, content))
         for attribute in ("href", "src"):
             value = attributes.get(attribute)
             if value:
@@ -249,32 +249,33 @@ def check_public_site_file_inventory(site: pathlib.Path = SITE) -> None:
 
 
 def check_social_preview() -> None:
-    og_png = route_to_file(OG_IMAGE_ROUTE)
-    if og_png is None or not og_png.is_file():
-        fail(f"missing built social preview image: {OG_IMAGE_ROUTE}")
-    header = og_png.read_bytes()[:24]
-    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
-        fail(f"{og_png.relative_to(SITE)} is not a valid PNG file")
-    width, height = struct.unpack(">II", header[16:24])
-    if (width, height) != OG_IMAGE_SIZE:
-        fail(
-            f"{og_png.relative_to(SITE)} dimensions are {width}x{height}; "
-            f"expected {OG_IMAGE_SIZE[0]}x{OG_IMAGE_SIZE[1]}"
-        )
-    expected_w, expected_h = str(OG_IMAGE_SIZE[0]), str(OG_IMAGE_SIZE[1])
+    for route, width, height in OG_IMAGES:
+        image = SITE / route.lstrip("/")
+        header = image.read_bytes()[:24]
+        if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+            fail(f"{route} is not a valid PNG file")
+        actual = struct.unpack(">II", header[16:24])
+        if actual != (width, height):
+            fail(f"{route} dimensions are {actual}, expected {width}x{height}")
+    wide, width, height = OG_IMAGES[0]
+    expected = [
+        ("og:image", ORIGIN + wide),
+        ("og:image:width", str(width)),
+        ("og:image:height", str(height)),
+        ("og:image:type", "image/png"),
+    ]
+
     for name in ("index.html", "guide/index.html", "docs/index.html"):
-        page = SITE / name
-        meta = parse_html(page).meta
-        if meta.get("og:image") != OG_IMAGE_URL:
-            fail(f"{name}: og:image must be {OG_IMAGE_URL}, got {meta.get('og:image')!r}")
-        if meta.get("twitter:image") != OG_IMAGE_URL:
-            fail(f"{name}: twitter:image must be {OG_IMAGE_URL}, got {meta.get('twitter:image')!r}")
-        if meta.get("og:image:width") != expected_w:
-            fail(f"{name}: og:image:width must be {expected_w}, got {meta.get('og:image:width')!r}")
-        if meta.get("og:image:height") != expected_h:
-            fail(f"{name}: og:image:height must be {expected_h}, got {meta.get('og:image:height')!r}")
-        if not meta.get("og:image:alt", "").strip():
+        meta = parse_html(SITE / name).meta
+        images = [(key, value) for key, value in meta if key.startswith("og:image") and key != "og:image:alt"]
+        if images != expected:
+            fail(f"{name}: expected only the wide image metadata, got {images!r}")
+        alts = [value.strip() for key, value in meta if key == "og:image:alt"]
+        if len(alts) != 1 or not alts[0]:
             fail(f"{name}: missing og:image:alt")
+        twitter = [value for key, value in meta if key == "twitter:image"]
+        if twitter != [ORIGIN + wide]:
+            fail(f"{name}: twitter:image must use the wide image")
 
 
 def main() -> None:

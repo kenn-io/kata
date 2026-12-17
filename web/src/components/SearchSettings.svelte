@@ -2,6 +2,7 @@
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import {
+    Button,
     Disclosure,
     Notice,
     SearchByMeaningRow,
@@ -14,16 +15,18 @@
   import {
     getLocalEmbeddings,
     getRestartLocalEmbeddingsUrl,
+    getTurnOffLocalEmbeddingsUrl,
     getTurnOnLocalEmbeddingsUrl,
     type LocalEmbeddingsStatus,
+    type turnOffLocalEmbeddingsResponse,
     type turnOnLocalEmbeddingsResponse,
   } from '../lib/api/generated'
 
   interface Props {
     canAdministerDaemon: boolean
     /**
-     * Sends Turn on to the daemon serving this page, bypassing the daemon
-     * switcher's proxy, which refuses it, with the same sign-in path as reads.
+     * Sends Turn on and Turn off to the daemon serving this page, bypassing the
+     * daemon switcher's proxy, which refuses them, with the same sign-in path as reads.
      */
     postFetch: typeof fetch
     /** Host the built-in server downloads to, when the daemon isn't on this computer. */
@@ -46,6 +49,7 @@
     downloaded: 'Keyword search works meanwhile',
   }
   const requestFailure = "Couldn't turn on search by meaning. Try again."
+  const turnOffFailure = "Couldn't turn off search by meaning. Try again."
 
   let status = $state<LocalEmbeddingsStatus>()
   let loading = $state(true)
@@ -59,6 +63,9 @@
   let page: AbortController | undefined
   // Fences reads across setup requests and settled restart responses.
   let posts = 0
+  let reads = 0
+  // The newest read whose response was adopted; older responses are dropped.
+  let adopted = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
@@ -71,6 +78,7 @@
       : undefined,
   )
   let restarting = $derived(job?.state === 'restart')
+  let turningOff = $derived(job?.turning_off === true)
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
   let turning = $derived(restarting || countFree)
@@ -87,7 +95,12 @@
   )
   let restartLabels = $derived({
     name: 'Status',
-    off: restartPending || status?.restart_in_progress ? 'Restarting…' : 'Turning on',
+    off:
+      restartPending || status?.restart_in_progress
+        ? 'Restarting…'
+        : turningOff
+          ? 'Turning off'
+          : 'Turning on',
     turnOn: 'Restart Kata…',
     downloaded:
       status?.restart_in_progress || restartPending
@@ -109,6 +122,11 @@
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.
   let indexingFailed = $derived(status?.indexing?.failed === true)
 
+  // Turn off sits beside the status while search by meaning is active and idle.
+  // The daemon that answers the read says whether it applies, so one that
+  // predates the field never shows it.
+  let canTurnOff = $derived(canAdministerDaemon && status?.can_turn_off === true && !restartPending)
+
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
     restarting
@@ -119,10 +137,17 @@
   $effect(() => {
     const abort = new AbortController()
     page = abort
+    const visibility = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', visibility)
     // Reads state such as `posting`, which mustn't restart the page.
     untrack(() => void refresh())
     return () => {
       abort.abort()
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', visibility)
       clearTimeout(timer)
     }
   })
@@ -142,6 +167,7 @@
       }
     switch (current.provider) {
       case 'none':
+        if (current.can_turn_off) return { kind: 'on' }
         return current.ollama_available || current.download_bytes === 0
           ? { kind: 'downloaded' }
           : {
@@ -168,6 +194,7 @@
     if (!page || page.signal.aborted || posting) return
     const signal = page.signal
     const readSignal = AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)])
+    const read = ++reads
     const post = posts
     let next: LocalEmbeddingsStatus | undefined
     try {
@@ -176,8 +203,9 @@
     } catch {
       // Keep polling while setup is under way.
     }
-    if (signal.aborted || post !== posts) return
+    if (signal.aborted || post !== posts || read < adopted) return
     if (next) {
+      adopted = read
       if (
         next.restart_in_progress ||
         next.job?.error !== status?.job?.error ||
@@ -249,7 +277,19 @@
     }
   }
 
-  async function turnOn(): Promise<void> {
+  function turnOn(): Promise<void> {
+    return changeSearch(getTurnOnLocalEmbeddingsUrl(), 'POST', requestFailure)
+  }
+
+  function turnOff(): Promise<void> {
+    return changeSearch(getTurnOffLocalEmbeddingsUrl(), 'DELETE', turnOffFailure)
+  }
+
+  async function changeSearch(
+    url: string,
+    method: 'POST' | 'DELETE',
+    failure: string,
+  ): Promise<void> {
     if (posting || !page) return
     const signal = page.signal
     posting = true
@@ -257,11 +297,9 @@
     clearTimeout(timer)
     let accepted: LocalEmbeddingsStatus | undefined
     try {
-      const response = await orvalFetch<turnOnLocalEmbeddingsResponse>(
-        getTurnOnLocalEmbeddingsUrl(),
-        { method: 'POST', signal },
-        postFetch,
-      )
+      const response = await orvalFetch<
+        turnOnLocalEmbeddingsResponse | turnOffLocalEmbeddingsResponse
+      >(url, { method, signal }, postFetch)
       if (response.status === 202) accepted = response.data
     } catch {
       // Refused or lost; one read shows what happened.
@@ -273,7 +311,7 @@
       requestError = undefined
       poll()
     } else {
-      requestError = requestFailure
+      requestError = failure
       void refresh()
     }
   }
@@ -287,8 +325,8 @@
   <SettingsSection title="Search by meaning">
     {#if row}
       <div class="search-row" class:turning-on={turning}>
-        <!-- Disables Turn on while its request is in flight. -->
-        <fieldset class="row-actions" disabled={posting}>
+        <!-- Disables Turn on and Turn off while a request is in flight. -->
+        <fieldset class="row-actions" class:has-turn-off={canTurnOff} disabled={posting}>
           <SearchByMeaningRow
             state={row}
             itemNoun={count === 1 ? 'task' : 'tasks'}
@@ -297,6 +335,11 @@
             onturnon={restarting ? restartDaemon : turnOn}
             onusebuiltin={() => {}}
           />
+          {#if canTurnOff}
+            <div class="turn-off">
+              <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+            </div>
+          {/if}
         </fieldset>
         {#if server}
           <p class="settings-note server-detail">{server}</p>
@@ -387,6 +430,37 @@
     margin: 0;
     padding: 0;
     border: 0;
+  }
+
+  /* Turn off sits where Turn on does, at the right edge of the title's line. */
+  .has-turn-off {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    column-gap: var(--space-5);
+    align-items: start;
+  }
+
+  /* Centers on the title's line, which the row keeps at the line height. */
+  .turn-off {
+    display: flex;
+    align-items: center;
+    height: 1lh;
+    font-size: var(--font-size-md);
+  }
+
+  @media (min-width: 641px) {
+    /* The button is taller than the title's line, so the row keeps the part
+       that overhangs below it, and a failure sits the usual distance under it. */
+    .turn-off {
+      margin-block-end: max(0px, calc((var(--control-height-sm) - 1lh) / 2));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .has-turn-off {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-3);
+    }
   }
 
   .settings-note {

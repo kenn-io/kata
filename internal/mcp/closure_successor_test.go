@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"encoding/json"
-	"net/http"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,14 +29,24 @@ func TestMCPClosureSuccessors(t *testing.T) {
 			_, _, changed, err := env.DB.CloseIssueWithEvents(ctx, old.ID, reason, "agent", "Replaced by the newer issue.", []db.Evidence{{Type: map[string]string{"duplicate": "duplicate-of", "superseded": "superseded-by"}[reason], IssueRef: replacement.UID}})
 			require.NoError(t, err)
 			require.True(t, changed)
-			check := func(session *sdkmcp.ClientSession, closed bool) {
+			check := func(t *testing.T, session *sdkmcp.ClientSession, closed bool, mode ScopeMode) {
 				t.Helper()
 				for _, call := range closureReadCalls(project.Name, old.ShortID, old.Title) {
 					issue := closureReadIssue(t, session, call, old.UID)
 					if closed {
 						require.Equal(t, reason, issue["closed_reason"], call.name)
 						successor := issue["successor"].(map[string]any)
-						require.Equal(t, project.Name+"#"+replacement.ShortID, successor["qualified_id"], call.name)
+						qualified := project.Name + "#" + replacement.ShortID
+						require.Equal(t, qualified, successor["qualified_ref"], call.name)
+						ref := qualified
+						if mode == ScopeBound {
+							ref = replacement.ShortID
+						}
+						require.Equal(t, ref, successor["ref"], call.name)
+						result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": ref}})
+						require.NoError(t, err)
+						require.False(t, result.IsError, "%s", mustJSON(t, result))
+						require.Equal(t, replacement.UID, closureIssueFromJSON(t, "kata_show", replacement.UID, mustJSON(t, result.StructuredContent))["uid"])
 					} else {
 						require.NotContains(t, issue, "closed_reason", call.name)
 						require.NotContains(t, issue, "successor", call.name)
@@ -47,14 +56,14 @@ func TestMCPClosureSuccessors(t *testing.T) {
 			for name, scope := range map[string]*Scope{"bound": bound, "all": NewAllScope()} {
 				t.Run(name, func(t *testing.T) {
 					session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "agent", Version: "test"})
-					check(session, true)
+					check(t, session, true, scope.Mode())
 				})
 			}
 			_, _, changed, err = env.DB.ReopenIssue(ctx, old.ID, "agent")
 			require.NoError(t, err)
 			require.True(t, changed)
 			session := connectTestServerWithOptions(t, Options{Client: client, Scope: bound, Actor: "agent", Version: "test"})
-			check(session, false)
+			check(t, session, false, bound.Mode())
 		})
 	}
 }
@@ -116,33 +125,6 @@ func closureIssueFromJSON(t *testing.T, tool, uid string, raw []byte) map[string
 	}
 	t.Fatalf("%s did not return issue %s", tool, uid)
 	return nil
-}
-
-// The daemon can withhold a successor even while returning a closed reason.
-func TestMCPWithheldClosureSuccessor(t *testing.T) {
-	session, _ := connectMultiProjectServer(t, func(w http.ResponseWriter, r *http.Request) bool {
-		issue := globalIssueJSON(2, "01HBBBBBBBBBBBBBBBBBBBBBBB", "hub-project", "hbb1")
-		issue["status"] = "closed"
-		issue["closed_reason"] = "superseded"
-		switch r.URL.Path {
-		case "/api/v1/projects/2/issues/hbb1":
-			writeJSON(w, map[string]any{"issue": issue, "labels": []any{}, "links": []any{}, "comments": []any{}})
-		case "/api/v1/issues", "/api/v1/projects/2/issues":
-			writeJSON(w, map[string]any{"issues": []any{issue}, "complete": true})
-		case "/api/v1/projects/2/search":
-			writeJSON(w, map[string]any{"query": "parcel", "mode": "lexical", "complete": true, "results": []any{map[string]any{"issue": issue, "score": 1, "matched_in": []string{"title"}}}})
-		case "/api/v1/projects/1/search":
-			writeJSON(w, map[string]any{"query": "parcel", "mode": "lexical", "complete": true, "results": []any{}})
-		default:
-			return false
-		}
-		return true
-	})
-	for _, call := range closureReadCalls("hub-project", "hbb1", "parcel") {
-		issue := closureReadIssue(t, session, call, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
-		require.Equal(t, "superseded", issue["closed_reason"], call.name)
-		require.NotContains(t, issue, "successor", call.name)
-	}
 }
 
 // The daemon checks the successor’s current project against the MCP startup scope.

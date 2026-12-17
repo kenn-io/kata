@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -168,7 +169,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: hit.Successor},
+				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
 				Score:     hit.Score,
 				MatchedIn: nonNilStrings(hit.MatchedIn),
 			}})
@@ -307,7 +308,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
 			if _, ok := allowed[issue.ProjectID]; ok {
-				issues = append(issues, summaryFromReadyGlobalIssue(issue))
+				issues = append(issues, summaryFromReadyGlobalIssue(h.options.Scope.Mode(), issue))
 			}
 		}
 		truncated = len(response.Issues) > limit || len(issues) > limit
@@ -476,7 +477,7 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		Verification:  response.Verification,
 		Project:       project,
 		Issue: IssueDetail{
-			IssueReadSummary: IssueReadSummary{IssueSummary: summary, ClosedReason: response.Issue.ClosedReason, Successor: response.Issue.Successor},
+			IssueReadSummary: IssueReadSummary{IssueSummary: summary, ClosedReason: response.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), response.Issue.Successor)},
 			Labels:           labels,
 			Body:             response.Issue.Body,
 			Author:           authorname.Display(response.Issue.Author),
@@ -505,7 +506,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := validatePriority(input.Priority); err != nil {
 		return nil, MutationOutput{}, err
 	}
-	project, err := h.createTarget(ctx, input.Project)
+	project, err := h.issueCreateTarget(ctx, input.Project)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
@@ -575,20 +576,29 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, EditOutput{}, err
 	}
+	if input.ExpectedContentRevision != nil {
+		if err := h.requireDaemonAPI(ctx, "0.53.0", "expected_content_revision"); err != nil {
+			return nil, EditOutput{}, err
+		}
+	}
 	body := generated.EditIssueBody{
-		Actor:         &h.options.Actor,
-		Title:         input.Title,
-		Body:          input.Body,
-		Owner:         input.Owner,
-		SetPriority:   input.Priority,
-		ClearPriority: optionalTrue(input.ClearPriority),
-		LinksDelta:    delta,
+		ExpectedContentRevision: input.ExpectedContentRevision,
+		Actor:                   &h.options.Actor,
+		Title:                   input.Title,
+		Body:                    input.Body,
+		Owner:                   input.Owner,
+		SetPriority:             input.Priority,
+		ClearPriority:           optionalTrue(input.ClearPriority),
+		LinksDelta:              delta,
 	}
 	if input.ClearOwner {
 		empty := ""
 		body.Owner = &empty
 	}
 	hasIssueEdit := body.Title != nil || body.Body != nil || body.Owner != nil || body.SetPriority != nil || body.ClearPriority != nil || body.LinksDelta != nil
+	if input.ExpectedContentRevision != nil && !hasIssueEdit {
+		return nil, EditOutput{}, errors.New("expected_content_revision requires an issue field edit")
+	}
 	if !hasIssueEdit && !linksRequested && len(metadataPatch) == 0 {
 		return nil, EditOutput{}, errors.New("edit requires at least one change")
 	}
@@ -622,7 +632,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		mainEvent = eventSummary(&response.Event)
 		scopedChanges, changesErr := h.scopedLinkChanges(ctx, response.Changes)
 		if changesErr == nil {
-			changes = linkChangesSummary(scopedChanges)
+			changes = linkChangesSummary(h.options.Scope.Mode(), scopedChanges)
 		}
 		for index := range response.Events {
 			if event := eventSummary(&response.Events[index]); event != nil {
@@ -1123,6 +1133,23 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 	return h.options.Scope.Projects(ctx, h.options.Client, false)
 }
 
+func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
+	if strings.TrimSpace(selector) == "" && h.options.ResolveCreateProject != nil {
+		id, err := h.options.ResolveCreateProject(ctx)
+		if err != nil {
+			return ProjectIdentity{}, fmt.Errorf("multi-project operations require project: %w", err)
+		}
+		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
+		if err != nil {
+			return ProjectIdentity{}, err
+		}
+		if i := slices.IndexFunc(projects, func(p ProjectIdentity) bool { return p.ID == id }); i >= 0 {
+			return projects[i], nil
+		}
+	}
+	return h.createTarget(ctx, selector)
+}
+
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
 	selector = strings.TrimSpace(selector)
 	if h.options.Scope.Mode() != ScopeBound && selector == "" {
@@ -1283,6 +1310,20 @@ func projectIDSet(projects []ProjectIdentity) map[int64]struct{} {
 	return result
 }
 
+func outputRef(mode ScopeMode, shortID, qualified string) string {
+	if mode == ScopeBound {
+		return shortID
+	}
+	return qualified
+}
+
+func successorSummary(mode ScopeMode, issue *generated.IssueRef) *LinkPeerSummary {
+	if issue == nil {
+		return nil
+	}
+	return &LinkPeerSummary{UID: issue.UID, Ref: outputRef(mode, issue.ShortID, issue.QualifiedID), QualifiedRef: issue.QualifiedID, Status: issue.Status}
+}
+
 func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.Issue) IssueSummary {
 	return IssueSummary{
 		Author:              authorname.Display(issue.Author),
@@ -1292,7 +1333,7 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		Teammate:            issue.Teammate,
 		Verification:        (*string)(issue.Verification),
 		UID:                 issue.UID,
-		Ref:                 issue.ShortID,
+		Ref:                 outputRef(h.options.Scope.Mode(), issue.ShortID, project.Name+"#"+issue.ShortID),
 		QualifiedRef:        project.Name + "#" + issue.ShortID,
 		Title:               issue.Title,
 		Status:              issue.Status,
@@ -1300,6 +1341,7 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1327,7 +1369,7 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		Verification:        (*string)(issue.Verification),
 		WebURL:              issue.WebURL,
 		UID:                 issue.UID,
-		Ref:                 issue.ShortID,
+		Ref:                 outputRef(h.options.Scope.Mode(), issue.ShortID, qualified),
 		QualifiedRef:        qualified,
 		Title:               issue.Title,
 		Status:              issue.Status,
@@ -1337,6 +1379,7 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		Labels:              new(nonNilStrings(issue.Labels)),
 		Blocked:             issue.Blocked,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1347,7 +1390,7 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 	}
 }
 
-func summaryFromGlobalIssue(issue generated.ListGlobalIssueOut) IssueSummary {
+func summaryFromGlobalIssue(mode ScopeMode, issue generated.ListGlobalIssueOut) IssueSummary {
 	projectUID := ""
 	if issue.ProjectUID != nil {
 		projectUID = *issue.ProjectUID
@@ -1362,18 +1405,18 @@ func summaryFromGlobalIssue(issue generated.ListGlobalIssueOut) IssueSummary {
 		Teammate:         issue.Teammate,
 		Verification:     (*string)(issue.Verification),
 		WebURL:           issue.WebURL,
-		UID:              issue.UID, Ref: issue.ShortID, QualifiedRef: issue.QualifiedID,
+		UID:              issue.UID, Ref: outputRef(mode, issue.ShortID, issue.QualifiedID), QualifiedRef: issue.QualifiedID,
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt, metadata: issue.Metadata,
 	}
 }
 
-func summaryFromReadyGlobalIssue(issue generated.ReadyGlobalIssueOut) IssueSummary {
+func summaryFromReadyGlobalIssue(mode ScopeMode, issue generated.ReadyGlobalIssueOut) IssueSummary {
 	return IssueSummary{
 		Author:           authorname.Display(issue.Author),
 		AccountableActor: displayActor(issue.AccountableActor),
@@ -1382,11 +1425,11 @@ func summaryFromReadyGlobalIssue(issue generated.ReadyGlobalIssueOut) IssueSumma
 		Teammate:         issue.Teammate,
 		Verification:     (*string)(issue.Verification),
 		WebURL:           issue.WebURL,
-		UID:              issue.UID, Ref: issue.ShortID, QualifiedRef: issue.QualifiedID,
+		UID:              issue.UID, Ref: outputRef(mode, issue.ShortID, issue.QualifiedID), QualifiedRef: issue.QualifiedID,
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt,
@@ -1562,40 +1605,45 @@ func (h toolHandlers) scopedLinkChanges(ctx context.Context, changes *generated.
 	return changes, nil
 }
 
-func linkChangesSummary(changes *generated.LinkChanges) *LinkChangesSummary {
+func linkChangesSummary(mode ScopeMode, changes *generated.LinkChanges) *LinkChangesSummary {
 	if changes == nil {
 		return nil
 	}
 	return &LinkChangesSummary{
-		BlockedByAdded:   linkPeerSummaries(changes.BlockedByAdded),
-		BlockedByRemoved: linkPeerSummaries(changes.BlockedByRemoved),
-		BlocksAdded:      linkPeerSummaries(changes.BlocksAdded),
-		BlocksRemoved:    linkPeerSummaries(changes.BlocksRemoved),
-		ParentRemoved:    linkPeerSummary(changes.ParentRemoved),
-		ParentSet:        linkPeerSummary(changes.ParentSet),
-		RelatedAdded:     linkPeerSummaries(changes.RelatedAdded),
-		RelatedRemoved:   linkPeerSummaries(changes.RelatedRemoved),
+		BlockedByAdded:   linkPeerSummaries(mode, changes.BlockedByAdded),
+		BlockedByRemoved: linkPeerSummaries(mode, changes.BlockedByRemoved),
+		BlocksAdded:      linkPeerSummaries(mode, changes.BlocksAdded),
+		BlocksRemoved:    linkPeerSummaries(mode, changes.BlocksRemoved),
+		ParentRemoved:    linkPeerSummary(mode, changes.ParentRemoved),
+		ParentSet:        linkPeerSummary(mode, changes.ParentSet),
+		RelatedAdded:     linkPeerSummaries(mode, changes.RelatedAdded),
+		RelatedRemoved:   linkPeerSummaries(mode, changes.RelatedRemoved),
 	}
 }
 
-func linkPeerSummaries(peers []generated.LinkPeer) []LinkPeerSummary {
+func linkPeerSummaries(mode ScopeMode, peers []generated.LinkPeer) []LinkPeerSummary {
 	if len(peers) == 0 {
 		return nil
 	}
 	result := make([]LinkPeerSummary, 0, len(peers))
 	for index := range peers {
-		result = append(result, *linkPeerSummary(&peers[index]))
+		result = append(result, linkPeerSummaryValue(mode, peers[index]))
 	}
 	return result
 }
 
-func linkPeerSummary(peer *generated.LinkPeer) *LinkPeerSummary {
+func linkPeerSummary(mode ScopeMode, peer *generated.LinkPeer) *LinkPeerSummary {
 	if peer == nil {
 		return nil
 	}
-	return &LinkPeerSummary{
+	summary := linkPeerSummaryValue(mode, *peer)
+	return &summary
+}
+
+func linkPeerSummaryValue(mode ScopeMode, peer generated.LinkPeer) LinkPeerSummary {
+	return LinkPeerSummary{
 		UID:          peer.UID,
-		Ref:          peer.ShortID,
+		Ref:          outputRef(mode, peer.ShortID, peer.QualifiedID),
 		QualifiedRef: peer.QualifiedID,
 		Status:       peer.Status,
 	}

@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -354,6 +354,26 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.27.0 includes API `0.130.0` (the changes from `0.109.0` through
+  `0.130.0` below; `0.111.0` was skipped). Cross-project cron fleet reads and
+  run filters require `0.109.0`, link server and relay refusal codes require
+  `0.110.0`, `kata cron export --all` requires `0.112.0`, cron run pruning
+  requires `0.114.0`, local cron runtime heartbeats require `0.115.0`, cron job
+  latest-run filtering requires `0.117.0`, native recurring dispatch
+  explanations require `0.118.0`, opt-in delivery status requires `0.119.0`,
+  `kata notify --follow-up` requires `0.120.0`, closed-issue `successor` fields
+  require `0.121.0`, streaming attachment SHA-256 verification requires
+  `0.122.0`, upstream issue publishing requires `0.123.0`, web per-person token
+  switching requires `0.124.0`, web Docbank setup requires `0.125.0`, close
+  claim verification and local file evidence require `0.127.0`, separate cron
+  `define` and `observe` grants require `0.128.0`, remote-derived project naming
+  requires `0.129.0`, and web search-by-meaning snapshot reporting requires
+  `0.130.0`.
+- Kata 0.26.0 includes API `0.108.0` (the changes from `0.102.0` through
+  `0.108.0` below). Structured cron run summaries (`cron_run_summary_v2`)
+  require `0.102.0`, cron definition `updated_by` requires `0.106.0`, literal
+  `argv` workflow steps (`cron_workflow_argv_v1`) require `0.107.0`, and
+  reaping abandoned cron runs requires `0.108.0`.
 - Kata 0.25.0 includes API `0.101.0` (the changes from `0.72.0` through
   `0.101.0` below). `If-Match` write guards require `0.75.0`,
   `kata notify --no-replace` requires `0.78.0`, replica cron execution policy
@@ -452,7 +472,11 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
+| `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
+| `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
+| `0.130.0` | `GET /api/v1/ui/snapshot` reports `search_by_meaning` when its text search also lists meaning matches from every project. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
 | `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |

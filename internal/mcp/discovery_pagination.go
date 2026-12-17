@@ -91,7 +91,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		out.Total = response.Total
 		for _, issue := range response.Issues {
 			summary := h.summaryFromIssueOut(projects[0], issue)
-			out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summary, ClosedReason: issue.ClosedReason, Successor: issue.Successor})
+			out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summary, ClosedReason: issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), issue.Successor)})
 		}
 	} else {
 		var projectIDs []int64
@@ -115,7 +115,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
 			if _, ok := allowed[issue.ProjectID]; ok {
-				out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summaryFromGlobalIssue(issue), ClosedReason: issue.ClosedReason, Successor: issue.Successor})
+				out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summaryFromGlobalIssue(h.options.Scope.Mode(), issue), ClosedReason: issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), issue.Successor)})
 			}
 		}
 	}

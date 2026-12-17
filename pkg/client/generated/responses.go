@@ -74,6 +74,16 @@ type DoctorResponse = DoctorResponseBody
 
 type DoctorErrorResponse = ErrorEnvelope
 
+type TurnOffLocalEmbeddingsResponse = LocalEmbeddingsStatus
+
+type TurnOffLocalEmbeddingsErrorResponse = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
+
 type GetLocalEmbeddingsResponse = LocalEmbeddingsStatus
 
 type GetLocalEmbeddingsErrorResponse = ErrorEnvelope
@@ -476,6 +486,8 @@ type OfferRelayDeliveriesErrorResponse = ErrorEnvelope
 type GetRelayResetResponse = RelayResetCheckpoint
 
 type GetRelayResetErrorResponse = ErrorEnvelope
+
+type RelayRootKeyTransitionsErrorResponse = ErrorEnvelope
 
 type AcceptRelayDeliveriesResponse = RelayAcceptance
 
@@ -934,6 +946,17 @@ type DoctorResp struct {
 	StatusCode   int
 	JSON200      *DoctorResponse
 	JSONDefault  *DoctorErrorResponse
+}
+
+type TurnOffLocalEmbeddingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON202      *TurnOffLocalEmbeddingsResponse
+	JSON403      *TurnOffLocalEmbeddingsErrorResponse
+	JSON404      *TurnOffLocalEmbeddingsErrorResponseJSON
+	JSON409      *TurnOffLocalEmbeddingsErrorResponseJSON409
+	JSON500      *TurnOffLocalEmbeddingsErrorResponseJSON500
 }
 
 type GetLocalEmbeddingsResp struct {
@@ -1767,6 +1790,13 @@ type GetRelayResetResp struct {
 	JSON200      *GetRelayResetResponse
 	Headers200   *GetRelayResetResp200Headers
 	JSONDefault  *GetRelayResetErrorResponse
+}
+
+type RelayRootKeyTransitionsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSONDefault  *RelayRootKeyTransitionsErrorResponse
 }
 
 type AcceptRelayDeliveriesResp struct {

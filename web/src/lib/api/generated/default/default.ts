@@ -315,6 +315,8 @@ import type {
   RelayBatch,
   RelayBatchResponse,
   RelayResetCheckpoint,
+  RelayRootKeyTransitionsPathParameters,
+  RelayRootKeyTransitionsRequestBody,
   ReleaseIssueLeasePathParameters,
   RemoveLabelParams,
   RemoveLabelPathParameters,
@@ -1107,6 +1109,60 @@ export const doctor = async (
   return orvalFetch<doctorResponse>(getDoctorUrl(), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type turnOffLocalEmbeddingsResponse202 = {
+  data: LocalEmbeddingsStatus
+  status: 202
+}
+
+export type turnOffLocalEmbeddingsResponse403 = {
+  data: ErrorEnvelope
+  status: 403
+}
+
+export type turnOffLocalEmbeddingsResponse404 = {
+  data: ErrorEnvelope
+  status: 404
+}
+
+export type turnOffLocalEmbeddingsResponse409 = {
+  data: ErrorEnvelope
+  status: 409
+}
+
+export type turnOffLocalEmbeddingsResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type turnOffLocalEmbeddingsResponseSuccess = turnOffLocalEmbeddingsResponse202 & {
+  headers: Headers
+}
+export type turnOffLocalEmbeddingsResponseError = (
+  | turnOffLocalEmbeddingsResponse403
+  | turnOffLocalEmbeddingsResponse404
+  | turnOffLocalEmbeddingsResponse409
+  | turnOffLocalEmbeddingsResponse500
+) & {
+  headers: Headers
+}
+
+export type turnOffLocalEmbeddingsResponse =
+  | turnOffLocalEmbeddingsResponseSuccess
+  | turnOffLocalEmbeddingsResponseError
+
+export const getTurnOffLocalEmbeddingsUrl = () => {
+  return `/api/v1/embeddings/local`
+}
+
+export const turnOffLocalEmbeddings = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<turnOffLocalEmbeddingsResponse> => {
+  return orvalFetch<turnOffLocalEmbeddingsResponse>(getTurnOffLocalEmbeddingsUrl(), {
+    ...options,
+    method: 'DELETE',
   })
 }
 
@@ -5565,6 +5621,54 @@ export const getRelayReset = async (
   return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }, params), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type relayRootKeyTransitionsResponse204 = {
+  data: void
+  status: 204
+}
+
+export type relayRootKeyTransitionsResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 204>
+}
+
+export type relayRootKeyTransitionsResponseSuccess = relayRootKeyTransitionsResponse204 & {
+  headers: Headers
+}
+export type relayRootKeyTransitionsResponseError = relayRootKeyTransitionsResponseDefault & {
+  headers: Headers
+}
+
+export type relayRootKeyTransitionsResponse =
+  | relayRootKeyTransitionsResponseSuccess
+  | relayRootKeyTransitionsResponseError
+
+export const getRelayRootKeyTransitionsUrl = ({
+  projectId,
+}: RelayRootKeyTransitionsPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/root-key-transitions`
+}
+
+export const relayRootKeyTransitions = async (
+  { projectId }: RelayRootKeyTransitionsPathParameters,
+  relayRootKeyTransitionsRequestBody: RelayRootKeyTransitionsRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<relayRootKeyTransitionsResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<relayRootKeyTransitionsResponse>(getRelayRootKeyTransitionsUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(relayRootKeyTransitionsRequestBody),
   })
 }
 

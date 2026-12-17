@@ -40,6 +40,7 @@ var federationTransportOperations = map[string]HostFederationOperation{
 	// revocation transaction; it cannot acquire project data or write authority.
 	"disconnectRelayEnrollment": {ID: "disconnectRelayEnrollment", Mutation: true},
 	"getRelayReset":             {ID: "getRelayReset", Mutation: true},
+	"relayRootKeyTransitions":   {ID: "relayRootKeyTransitions", Mutation: true},
 	"offerRelayDeliveries":      {ID: "offerRelayDeliveries", Mutation: true},
 	"acceptRelayDeliveries":     {ID: "acceptRelayDeliveries", Mutation: true},
 	"ackRelayDeliveries":        {ID: "ackRelayDeliveries", Mutation: true},

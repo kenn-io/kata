@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -86,6 +86,11 @@ Kata writes errors to stderr in your selected output mode.
 | 6 | Confirmation required. |
 | 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
+| 130 | The caller canceled `kata wait`, including via SIGINT (Ctrl-C) or SIGTERM. |
+
+If you cancel `kata wait`, `--agent` reports `ERR wait canceled` and `--json`
+sets both `error.kind` and `error.code` to `canceled`. A wait that reaches
+its own `--timeout` still exits with code 8 and lists the pending refs.
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
 panics keep diagnostic traces.
@@ -737,7 +742,7 @@ project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
 contains issue discovery and mutation tools, `kata_close`, `kata_projects`, and
-section loaders for other tools.
+section loaders for other tools. With `--all`, it also contains `kata_project_create`.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -1053,6 +1058,7 @@ Edit:
 kata edit <issue-ref> \
   [--title TEXT] \
   [--body TEXT | --body-file PATH | --body-stdin] \
+  [--expected-content-revision N] \
   [--owner NAME] \
   [--priority 0..4 | --priority -] \
   [--parent <ref>] \
@@ -1068,6 +1074,8 @@ kata edit <issue-ref> \
 
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
+
+Use `--expected-content-revision N` with the `content_revision` from `kata show --json` to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
@@ -1353,7 +1361,10 @@ short ID resolves in the project selected for the close command.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply.
+comment itself, not the `confirm` or `refute` reply. A successful `--agent`
+close lists evidence in the returned close event. Claim citations use the full
+claim UID. File evidence shows only the source alias and relative path, without
+the local root path or file contents.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
@@ -1769,6 +1780,11 @@ kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
 completes the wait. A timeout covers the whole command, including project/ref
 resolution and polling, and exits with a dedicated nonzero code.
 
+Kata validates refs and resolves projects before checking issue state, even
+with `--any`. When you wait on several issues, the first state check names
+any missing refs in the error. With `--any`, that check succeeds if another
+issue already meets the condition.
+
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
@@ -1780,7 +1796,7 @@ the equivalent seconds-qualified spelling in the error.
 ## Ready work
 
 ```sh
-kata ready [--limit N] [--unowned] [--owner NAME]
+kata ready [--limit N] [--unowned] [--owner NAME] [--sort priority]
 kata ready [--label LABEL] [--no-label LABEL]
 kata ready --all
 kata next [--unowned] [--owner NAME]
@@ -1801,6 +1817,12 @@ non-archived project and composes with the scoped filters (`--unowned`,
 `--owner`, `--label`, `--no-label`), so a cross-project queue view such as
 "every unowned ready issue labeled `handoff-to:example-host`" is a single query.
 You cannot combine `--all` with `--project` or `--workspace`.
+
+`kata ready` defaults to most recently updated first. With `--sort priority`,
+the daemon puts P0 first and unset priorities last before applying `--limit`,
+for both a selected project and `--all`. Equal priorities keep the default
+order (last updated first, then descending issue ID). This option requires
+daemon API 0.41.0 or newer; older daemons report that the sort is unsupported.
 
 `kata next` picks one issue from the same ready candidates deterministically:
 any explicitly prioritized candidate beats every unprioritized candidate, and
@@ -2383,7 +2405,7 @@ kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
 kata daemon restart [--listen <host:port>] [--insecure-readonly]
 kata daemon reload
-kata daemon local-embeddings [--yes]
+kata daemon local-embeddings [--server <url> --model <name> --dimension <n>] [--yes]
 kata daemon logs --hooks [--tail]
 kata health
 kata doctor [--json | --agent] [--workspace <path>] [--project <name>] [--daemon <name>]
@@ -2543,6 +2565,15 @@ built-in server, run the command again. Otherwise, it shows the missing download
 size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
+To follow the shared embedding server recorded for Kata, pass `--server`,
+`--model`, and `--dimension` matching that choice. Search must already be enabled
+and the database must use SQLite. The command probes the server, asks for
+confirmation (or accepts `--yes`), removes the active provider settings, and
+restarts running daemons. It reports the selected model and follows subsequent
+shared model choices. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment overrides
+before switching; service environment settings can still override the choice.
+The command edits the shared `config.toml`, so a PostgreSQL daemon using the same Kata home loses its provider on its next restart unless you set it again.
+
 The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
@@ -2559,7 +2590,8 @@ below it, uncomment the copies, and run `kata daemon restart`.
 
 The result includes `index`, which is `new`, `kept`, or `rebuilt`, and
 `progress`, which gives the `kata health --json` command for watching indexing
-progress. JSON and agent output use those field names.
+progress. A named server switch also reports `model`. JSON and agent output use
+those field names.
 
 `daemon start` and `daemon restart` keep waiting while a SQLite upgrade or a
 PostgreSQL migration in `bootstrap` schema mode runs, and report progress on

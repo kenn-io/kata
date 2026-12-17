@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,10 +70,13 @@ type Options struct {
 	Version           string
 	StorageAdmin      *storageadmin.Admin
 	EnableTokenAdmin  bool
+
+	// ResolveCreateProject resolves the local repository for issue creation.
+	ResolveCreateProject func(context.Context) (int64, error)
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
-	// ServeStartup also lists kata_close and kata_projects at startup, so
-	// clients that keep the first tool list can close tasks and list projects.
+	// ServeStartup lists kata_close and kata_projects at startup, plus
+	// kata_project_create in daemon-wide scope, for clients that keep the first list.
 	ServeStartup bool
 	// ObserveToolCall must return immediately; nil disables activity reporting.
 	ObserveToolCall func()
@@ -159,6 +163,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.ObserveToolCall,
 	))
 	server.AddReceivingMiddleware(cacheHintsMiddleware)
+	server.AddReceivingMiddleware(projectSchemaMiddleware(options))
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
 			return nil, err
@@ -170,6 +175,42 @@ func New(options Options) (*sdkmcp.Server, error) {
 	registerSkillsTool(server)
 	registerToolSearch(server, options)
 	return server, nil
+}
+
+// These tools can operate across the startup scope without a project argument.
+var optionalProjectTools = []string{
+	"kata_search", "kata_list", "kata_ready", "kata_next", "kata_labels",
+	"kata_digest", "kata_events", "kata_inbox", "kata_projects", "kata_storage_export",
+	"kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid",
+}
+
+func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
+			result, err := next(ctx, method, request)
+			if err != nil || options.Scope.Mode() == ScopeBound {
+				return result, err
+			}
+			listed, ok := result.(*sdkmcp.ListToolsResult)
+			if !ok {
+				return result, nil
+			}
+			copyResult := *listed
+			copyResult.Tools = slices.Clone(listed.Tools)
+			for i, tool := range listed.Tools {
+				schema, ok := tool.InputSchema.(*jsonschema.Schema)
+				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && options.ResolveCreateProject != nil) {
+					continue
+				}
+				copyTool := *tool
+				copySchema := *schema
+				copySchema.Required = append(slices.Clone(schema.Required), "project")
+				copyTool.InputSchema = &copySchema
+				copyResult.Tools[i] = &copyTool
+			}
+			return &copyResult, nil
+		}
+	}
 }
 
 func publicToolName(name string) string {
@@ -468,6 +509,10 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("idempotency_key", 1, 256)
 		setNumberBounds("priority", 0, 4)
 	case "kata.edit":
+		if field := property("expected_content_revision"); field != nil {
+			minimum := float64(0)
+			field.Type, field.Types, field.Minimum = "integer", nil, &minimum
+		}
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("priority", 0, 4)
 		forbidTrueWith("clear_owner", "owner")
@@ -844,7 +889,7 @@ type ShowInput struct {
 // CreateInput creates one issue and its initial relationships.
 type CreateInput struct {
 	Teammate       *string        `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
-	Project        string         `json:"project,omitempty" jsonschema:"Target project; required in multi-project modes"`
+	Project        string         `json:"project,omitempty" jsonschema:"Target project; defaults to the linked repository when it is in scope on local stdio connections; otherwise required in multi-project modes"`
 	Title          string         `json:"title" jsonschema:"Concise issue title"`
 	Body           string         `json:"body,omitempty" jsonschema:"Issue context, reason, and acceptance details"`
 	Owner          string         `json:"owner,omitempty" jsonschema:"Initial owner"`
@@ -864,26 +909,27 @@ type CreateInput struct {
 // EditInput applies issue field and relationship deltas atomically.
 type EditInput struct {
 	ContributionInput
-	Ref              string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
-	Title            *string        `json:"title,omitempty" jsonschema:"Replacement title"`
-	Body             *string        `json:"body,omitempty" jsonschema:"Replacement body"`
-	Owner            *string        `json:"owner,omitempty" jsonschema:"Replacement owner"`
-	ClearOwner       bool           `json:"clear_owner,omitempty" jsonschema:"Remove the current owner"`
-	Priority         *int64         `json:"priority,omitempty" jsonschema:"Replacement priority from 0 through 4"`
-	ClearPriority    bool           `json:"clear_priority,omitempty" jsonschema:"Remove the current priority"`
-	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Issue metadata merge patch; JSON null removes a key"`
-	ScheduledOn      *string        `json:"scheduled_on,omitempty" jsonschema:"Schedule as YYYY-MM-DD or local YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], or an RFC 3339 UTC instant ending in Z"`
-	Timezone         *string        `json:"timezone,omitempty" jsonschema:"IANA timezone for scheduled_on values without an explicit zone"`
-	ClearScheduledOn bool           `json:"clear_scheduled_on,omitempty" jsonschema:"Remove scheduled_on"`
-	ClearTimezone    bool           `json:"clear_timezone,omitempty" jsonschema:"Remove timezone"`
-	Parent           *string        `json:"parent,omitempty" jsonschema:"Replacement parent reference"`
-	RemoveParent     *string        `json:"remove_parent,omitempty" jsonschema:"Current parent reference to remove strictly"`
-	AddBlocks        []string       `json:"add_blocks,omitempty" jsonschema:"Issue references to add as blocked by this issue"`
-	RemoveBlocks     []string       `json:"remove_blocks,omitempty" jsonschema:"Blocking relationships to remove"`
-	AddBlockedBy     []string       `json:"add_blocked_by,omitempty" jsonschema:"Issue references that block this issue"`
-	RemoveBlockedBy  []string       `json:"remove_blocked_by,omitempty" jsonschema:"Blocked-by relationships to remove"`
-	AddRelated       []string       `json:"add_related,omitempty" jsonschema:"Related issue references to add"`
-	RemoveRelated    []string       `json:"remove_related,omitempty" jsonschema:"Related issue references to remove"`
+	Ref                     string         `json:"ref" jsonschema:"Issue ref; project#ref in multi-project mode"`
+	ExpectedContentRevision *int64         `json:"expected_content_revision,omitempty" jsonschema:"Content revision read before editing; API 0.53.0+"`
+	Title                   *string        `json:"title,omitempty"`
+	Body                    *string        `json:"body,omitempty"`
+	Owner                   *string        `json:"owner,omitempty"`
+	ClearOwner              bool           `json:"clear_owner,omitempty"`
+	Priority                *int64         `json:"priority,omitempty"`
+	ClearPriority           bool           `json:"clear_priority,omitempty"`
+	Metadata                map[string]any `json:"metadata,omitempty" jsonschema:"Merge patch; null removes a key"`
+	ScheduledOn             *string        `json:"scheduled_on,omitempty" jsonschema:"YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], or RFC 3339 UTC (Z)"`
+	Timezone                *string        `json:"timezone,omitempty" jsonschema:"IANA zone for unzoned scheduled_on"`
+	ClearScheduledOn        bool           `json:"clear_scheduled_on,omitempty"`
+	ClearTimezone           bool           `json:"clear_timezone,omitempty"`
+	Parent                  *string        `json:"parent,omitempty"`
+	RemoveParent            *string        `json:"remove_parent,omitempty" jsonschema:"Must match the current parent ref"`
+	AddBlocks               []string       `json:"add_blocks,omitempty" jsonschema:"Issues this issue blocks"`
+	RemoveBlocks            []string       `json:"remove_blocks,omitempty" jsonschema:"Issues this issue stops blocking"`
+	AddBlockedBy            []string       `json:"add_blocked_by,omitempty" jsonschema:"Issues blocking this issue"`
+	RemoveBlockedBy         []string       `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
+	AddRelated              []string       `json:"add_related,omitempty"`
+	RemoveRelated           []string       `json:"remove_related,omitempty"`
 }
 
 // CommentInput appends an idempotent comment.
@@ -1001,6 +1047,7 @@ type IssueSummary struct {
 	Labels              *[]string `json:"labels,omitempty"`
 	Blocked             *bool     `json:"blocked,omitempty"`
 	Revision            int64     `json:"revision"`
+	ContentRevision     *int64    `json:"content_revision,omitempty"`
 	UpdatedAt           string    `json:"updated_at"`
 	ScheduledOn         *string   `json:"scheduled_on,omitempty"`
 	Timezone            *string   `json:"timezone,omitempty"`
@@ -1015,8 +1062,8 @@ type IssueSummary struct {
 // IssueReadSummary adds closure information to issue discovery reads.
 type IssueReadSummary struct {
 	IssueSummary
-	ClosedReason *string             `json:"closed_reason,omitempty"`
-	Successor    *generated.IssueRef `json:"successor,omitempty"`
+	ClosedReason *string          `json:"closed_reason,omitempty"`
+	Successor    *LinkPeerSummary `json:"successor,omitempty"`
 }
 
 // issueListOutput is the shared envelope for bounded issue collections.

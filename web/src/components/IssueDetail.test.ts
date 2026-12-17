@@ -176,6 +176,30 @@ describe('IssueDetail', () => {
     expect(screen.queryByText('Needs attention')).toBeNull()
   })
 
+  it('shows the review note once when the task is also stuck', () => {
+    const issue = makeIssue({
+      metadata: { 'work.attention': 'stuck', 'work.attention_msg': 'Commit the fix' },
+    })
+    issue.labels = [
+      { issue_id: 1, label: 'needs-review', author: 'agent-a', created_at: '2026-06-01T12:00:00Z' },
+    ]
+    renderDetail({ issue })
+
+    expect(screen.getByText('Stuck: Commit the fix')).toBeTruthy()
+    expect(screen.getByText('Needs review')).toBeTruthy()
+    expect(screen.queryByText('Needs review: Commit the fix')).toBeNull()
+  })
+
+  it('shows the review note on the task page', () => {
+    const issue = makeIssue({ metadata: { 'work.attention_msg': 'Commit the fix' } })
+    issue.labels = [
+      { issue_id: 1, label: 'needs-review', author: 'agent-a', created_at: '2026-06-01T12:00:00Z' },
+    ]
+    renderDetail({ issue })
+
+    expect(screen.getByText('Needs review: Commit the fix')).toBeTruthy()
+  })
+
   it('keeps an empty description as a one-line section with its Edit action', async () => {
     renderDetail({ issue: makeIssue({ body: '' }) })
     const section = screen.getByRole('region', { name: 'Description' })
