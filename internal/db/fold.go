@@ -521,7 +521,6 @@ func (p *FoldProjection) applyComment(e FoldEvent, payload map[string]jsontext.V
 	finding.FindingSeverity, _ = stringValue(payload["finding_severity"])
 	finding.FindingScope, _ = stringValue(payload["finding_scope"])
 	finding.FindingKey, _ = stringValue(payload["finding_key"])
-	finding.FindingDisposition, _ = stringValue(payload["finding_disposition"])
 	if createdAt == "" {
 		createdAt = e.CreatedAt
 	}
@@ -561,7 +560,7 @@ func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attr
 	comment.CommentFinding = finding
 	if existing, exists := p.Comments[commentUID]; exists {
 		if existing.CreatedAt == "" {
-			if ValidateFindingRationale(comment.FindingDisposition, existing.Body) == nil {
+			if ValidateFindingRationale(comment.ReplyKind, existing.Body) == nil {
 				comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock
 			} else {
 				p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
@@ -586,7 +585,7 @@ func (p *FoldProjection) editCommentBody(commentUID, issueUID, body, editedAt st
 	if !exists {
 		comment = FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}
 	}
-	if err := ValidateFindingRationale(comment.FindingDisposition, body); err != nil {
+	if err := ValidateFindingRationale(comment.ReplyKind, body); err != nil {
 		p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
 		return
 	}

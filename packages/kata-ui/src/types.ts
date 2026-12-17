@@ -60,7 +60,7 @@ export interface KataIssueReferenceWire {
   status?: string | undefined
 }
 
-export type KataReplyKind = 'reply' | 'confirm' | 'refute' | 'supersede'
+export type KataReplyKind = 'reply' | 'confirm' | 'refute' | 'supersede' | 'accept_risk'
 export interface KataCommentLink {
   attributed_teammate?: string | null | undefined
   uid?: string | undefined

@@ -437,15 +437,13 @@ type IssueContent struct {
 	ContentRevision int64
 }
 
-// CommentFinding marks a root comment as a review finding, or a reply as a
-// disposition of one. A finding has a severity and optionally a scope and a
-// caller-supplied key; a plain reply with FindingDisposition accepted_risk
-// resolves its target finding without a fix.
+// CommentFinding marks a root comment as a review finding. A finding has a
+// severity and optionally a scope and a caller-supplied key; an accept_risk
+// reply resolves its target finding without a fix.
 type CommentFinding struct {
-	FindingSeverity    string `json:"finding_severity,omitempty"`
-	FindingScope       string `json:"finding_scope,omitempty"`
-	FindingKey         string `json:"finding_key,omitempty"`
-	FindingDisposition string `json:"finding_disposition,omitempty"`
+	FindingSeverity string `json:"finding_severity,omitempty"`
+	FindingScope    string `json:"finding_scope,omitempty"`
+	FindingKey      string `json:"finding_key,omitempty"`
 }
 
 // Comment mirrors a row in comments.

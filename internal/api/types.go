@@ -726,7 +726,7 @@ type IssueRef struct {
 type CommentSelectors struct {
 	Thread  string `query:"thread,omitempty"`
 	Inbound string `query:"inbound,omitempty"`
-	Kind    string `query:"kind,omitempty" enum:"reply,confirm,refute,supersede"`
+	Kind    string `query:"kind,omitempty" enum:"reply,confirm,refute,supersede,accept_risk"`
 	Since   string `query:"since,omitempty"`
 
 	Findings string `query:"findings,omitempty" enum:"open,all" doc:"List this issue's review findings, most severe first: open (unresolved only) or all"`
@@ -1005,13 +1005,12 @@ type CommentRequest struct {
 		Actor    string  `json:"actor,omitempty"`
 		Body     string  `json:"body" required:"true"`
 		ReplyTo  string  `json:"reply_to,omitempty"`
-		Kind     string  `json:"kind,omitempty" enum:"reply,confirm,refute,supersede" doc:"reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)"`
+		Kind     string  `json:"kind,omitempty" enum:"reply,confirm,refute,supersede,accept_risk" doc:"reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale"`
 		Force    bool    `json:"force,omitempty"`
 
-		FindingSeverity    string `json:"finding_severity,omitempty" enum:"blocker,major,nit" doc:"Marks a root comment as a review finding"`
-		FindingScope       string `json:"finding_scope,omitempty" maxLength:"512" doc:"Path, path:L10-L20, or section the finding covers"`
-		FindingKey         string `json:"finding_key,omitempty" maxLength:"256" doc:"Caller key; a finding with this key on the issue is returned instead of a new one"`
-		FindingDisposition string `json:"finding_disposition,omitempty" enum:"accepted_risk" doc:"With kind reply, accepts the target finding's risk without a fix; needs 40 characters of rationale"`
+		FindingSeverity string `json:"finding_severity,omitempty" enum:"blocker,major,nit" doc:"Marks a root comment as a review finding"`
+		FindingScope    string `json:"finding_scope,omitempty" maxLength:"512" doc:"Path, path:L10-L20, or section the finding covers"`
+		FindingKey      string `json:"finding_key,omitempty" maxLength:"256" doc:"Caller key; a finding with this key on the issue is returned instead of a new one"`
 	}
 }
 

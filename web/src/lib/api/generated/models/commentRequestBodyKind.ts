@@ -3,7 +3,7 @@
  */
 
 /**
- * reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
+ * reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
  */
 export type CommentRequestBodyKind =
   (typeof CommentRequestBodyKind)[keyof typeof CommentRequestBodyKind]
@@ -13,4 +13,5 @@ export const CommentRequestBodyKind = {
   confirm: 'confirm',
   refute: 'refute',
   supersede: 'supersede',
+  accept_risk: 'accept_risk',
 } as const

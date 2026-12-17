@@ -56,12 +56,16 @@ func TestFoldCommentFindingFields(t *testing.T) {
 	features, err := PayloadRequiredFeatures("issue.commented", fmt.Sprintf(`{"comment_uid":%q,"body":"Plain"}`, replyTestUID))
 	require.NoError(t, err)
 	require.NotContains(t, features, CommentFindingsEventFeature)
-	// Each payload is the only one that reads its field, so each runs once,
-	// and each event path runs at least one.
-	disposition := fmt.Sprintf(`{"reply_to_uid":%q,"reply_kind":"confirm","finding_disposition":"accepted_risk"}`, targetTestUID)
-	for _, payload := range []string{`{"finding_severity":"critical"}`, disposition} {
-		require.ErrorIs(t, ValidateFederationEntries("issue.commented", "event", jsontext.Value(payload)), ErrFederationIngestValidation, payload)
+	acceptRisk := fmt.Sprintf(`{"comment_uid":%q,"body":"This accepted risk has a sufficiently detailed rationale.","reply_to_uid":%q,"reply_kind":"accept_risk"}`, replyTestUID, targetTestUID)
+	for typ, payload := range map[string]string{"issue.commented": acceptRisk, "issue.snapshot": `{"comments":[` + acceptRisk + `]}`} {
+		features, err := PayloadRequiredFeatures(typ, payload)
+		require.NoError(t, err)
+		require.Contains(t, features, CommentFindingsEventFeature, "an older peer would reject the accept_risk reply kind")
 	}
+	features, err = PayloadRequiredFeatures("issue.commented", fmt.Sprintf(`{"comment_uid":%q,"body":"Answer","reply_to_uid":%q,"reply_kind":"reply"}`, replyTestUID, targetTestUID))
+	require.NoError(t, err)
+	require.NotContains(t, features, CommentFindingsEventFeature)
+	require.ErrorIs(t, ValidateFederationEntries("issue.commented", "event", jsontext.Value(`{"finding_severity":"critical"}`)), ErrFederationIngestValidation)
 	require.ErrorIs(t, ValidateFederationEntries("issue.snapshot", "event", jsontext.Value(`{"comments":[{"finding_scope":"a.go"}]}`)), ErrFederationIngestValidation)
 }
 
@@ -119,7 +123,7 @@ func TestFoldReplyNotificationIsExplicitMetadataOnly(t *testing.T) {
 func TestFederationFindingRationaleValidation(t *testing.T) {
 	for _, typ := range []string{"issue.commented", "issue.snapshot"} {
 		for _, body := range []string{"short", "This accepted risk has a sufficiently detailed rationale."} {
-			entry := fmt.Sprintf(`{"comment_uid":%q,"reply_to_uid":%q,"reply_kind":"reply","finding_disposition":"accepted_risk","body":%q}`, replyTestUID, targetTestUID, body)
+			entry := fmt.Sprintf(`{"comment_uid":%q,"reply_to_uid":%q,"reply_kind":"accept_risk","body":%q}`, replyTestUID, targetTestUID, body)
 			if typ == "issue.snapshot" {
 				entry = `{"comments":[` + entry + `]}`
 			}
@@ -132,11 +136,11 @@ func TestFederationFindingRationaleValidation(t *testing.T) {
 		}
 	}
 	require.NoError(t, ValidateFederationEntries("issue.comment_edited", "event", jsontext.Value(`{"comment_uid":"`+replyTestUID+`","body":"short"}`)))
-	require.Error(t, ValidateFederationEntries("issue.comment_edited", "event", jsontext.Value(`{"comment_uid":"`+replyTestUID+`","reply_to_uid":"`+targetTestUID+`","reply_kind":"reply","finding_disposition":"accepted_risk","body":"short"}`)))
+	require.Error(t, ValidateFederationEntries("issue.comment_edited", "event", jsontext.Value(`{"comment_uid":"`+replyTestUID+`","reply_to_uid":"`+targetTestUID+`","reply_kind":"accept_risk","body":"short"}`)))
 }
 
 func TestFoldAcceptedRiskRejectsShortEdits(t *testing.T) {
-	creation := testEvent("issue.commented", 2, fmt.Sprintf(`{"comment_uid":%q,"body":"This accepted risk has a sufficiently detailed rationale.","reply_to_uid":%q,"reply_kind":"reply","finding_disposition":"accepted_risk"}`, replyTestUID, targetTestUID))
+	creation := testEvent("issue.commented", 2, fmt.Sprintf(`{"comment_uid":%q,"body":"This accepted risk has a sufficiently detailed rationale.","reply_to_uid":%q,"reply_kind":"accept_risk"}`, replyTestUID, targetTestUID))
 	edit := testEvent("issue.comment_edited", 3, fmt.Sprintf(`{"comment_uid":%q,"body":"short"}`, replyTestUID))
 	got := FoldEvents([]FoldEvent{creation, edit}).Comments[replyTestUID]
 	require.Equal(t, "This accepted risk has a sufficiently detailed rationale.", got.Body)

@@ -682,15 +682,17 @@ matching older binary.
 
 ## Schema 66: comment review findings
 
-The 62→66 migration adds nullable `finding_severity`, `finding_scope`,
-`finding_key` and `finding_disposition` columns to `comments`. Existing
-comments receive NULL in all four and stay plain comments. The migration adds
+The 62→66 migration adds nullable `finding_severity`, `finding_scope` and
+`finding_key` columns to `comments`. Existing comments receive NULL in all
+three and stay plain comments. The migration adds
 no constraints or indexes. Kata validates the fields in Go before native
 writes, JSONL import and federation ingest: a severity is `blocker`, `major`
 or `nit` and appears only on a root comment; a scope and key need a severity;
-a disposition is `accepted_risk` and appears only on a plain reply.
+accepting a finding's risk is the `accept_risk` reply kind, which
+`reply_kind` stores as text like the other kinds, so it needs no column.
 
-A federated comment or issue document that carries any finding field requires
+A federated comment or issue document that carries any finding field or an
+`accept_risk` reply requires
 the `comment_findings_v1` event feature; peers without it refuse the event as
 schema skew instead of storing a plain comment. Upgrade every peer before
 recording findings in a federated project.

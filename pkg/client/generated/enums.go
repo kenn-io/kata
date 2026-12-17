@@ -190,23 +190,6 @@ func (c CommentOutVerification) Validate() error {
 	}
 }
 
-// CommentRequestBodyFindingDisposition With kind reply, accepts the target finding's risk without a fix; needs 40 characters of rationale
-type CommentRequestBodyFindingDisposition string
-
-const (
-	AcceptedRisk CommentRequestBodyFindingDisposition = "accepted_risk"
-)
-
-// Validate checks if the CommentRequestBodyFindingDisposition value is valid
-func (c CommentRequestBodyFindingDisposition) Validate() error {
-	switch c {
-	case AcceptedRisk:
-		return nil
-	default:
-		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CommentRequestBodyFindingDisposition value, got: %v", c))
-	}
-}
-
 // CommentRequestBodyFindingSeverity Marks a root comment as a review finding
 type CommentRequestBodyFindingSeverity string
 
@@ -226,20 +209,21 @@ func (c CommentRequestBodyFindingSeverity) Validate() error {
 	}
 }
 
-// CommentRequestBodyKind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
+// CommentRequestBodyKind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
 type CommentRequestBodyKind string
 
 const (
-	Confirm   CommentRequestBodyKind = "confirm"
-	Refute    CommentRequestBodyKind = "refute"
-	Reply     CommentRequestBodyKind = "reply"
-	Supersede CommentRequestBodyKind = "supersede"
+	AcceptRisk CommentRequestBodyKind = "accept_risk"
+	Confirm    CommentRequestBodyKind = "confirm"
+	Refute     CommentRequestBodyKind = "refute"
+	Reply      CommentRequestBodyKind = "reply"
+	Supersede  CommentRequestBodyKind = "supersede"
 )
 
 // Validate checks if the CommentRequestBodyKind value is valid
 func (c CommentRequestBodyKind) Validate() error {
 	switch c {
-	case Confirm, Refute, Reply, Supersede:
+	case AcceptRisk, Confirm, Refute, Reply, Supersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CommentRequestBodyKind value, got: %v", c))
@@ -1178,16 +1162,17 @@ func (l ListAllIssuesQuerySort) Validate() error {
 type ShowIssueByUIDQueryKind string
 
 const (
-	ShowIssueByUIDQueryKindConfirm   ShowIssueByUIDQueryKind = "confirm"
-	ShowIssueByUIDQueryKindRefute    ShowIssueByUIDQueryKind = "refute"
-	ShowIssueByUIDQueryKindReply     ShowIssueByUIDQueryKind = "reply"
-	ShowIssueByUIDQueryKindSupersede ShowIssueByUIDQueryKind = "supersede"
+	ShowIssueByUIDQueryKindAcceptRisk ShowIssueByUIDQueryKind = "accept_risk"
+	ShowIssueByUIDQueryKindConfirm    ShowIssueByUIDQueryKind = "confirm"
+	ShowIssueByUIDQueryKindRefute     ShowIssueByUIDQueryKind = "refute"
+	ShowIssueByUIDQueryKindReply      ShowIssueByUIDQueryKind = "reply"
+	ShowIssueByUIDQueryKindSupersede  ShowIssueByUIDQueryKind = "supersede"
 )
 
 // Validate checks if the ShowIssueByUIDQueryKind value is valid
 func (s ShowIssueByUIDQueryKind) Validate() error {
 	switch s {
-	case ShowIssueByUIDQueryKindConfirm, ShowIssueByUIDQueryKindRefute, ShowIssueByUIDQueryKindReply, ShowIssueByUIDQueryKindSupersede:
+	case ShowIssueByUIDQueryKindAcceptRisk, ShowIssueByUIDQueryKindConfirm, ShowIssueByUIDQueryKindRefute, ShowIssueByUIDQueryKindReply, ShowIssueByUIDQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryKind value, got: %v", s))
@@ -1348,16 +1333,17 @@ func (l ListIssuesQuerySort) Validate() error {
 type ShowIssueQueryKind string
 
 const (
-	ShowIssueQueryKindConfirm   ShowIssueQueryKind = "confirm"
-	ShowIssueQueryKindRefute    ShowIssueQueryKind = "refute"
-	ShowIssueQueryKindReply     ShowIssueQueryKind = "reply"
-	ShowIssueQueryKindSupersede ShowIssueQueryKind = "supersede"
+	ShowIssueQueryKindAcceptRisk ShowIssueQueryKind = "accept_risk"
+	ShowIssueQueryKindConfirm    ShowIssueQueryKind = "confirm"
+	ShowIssueQueryKindRefute     ShowIssueQueryKind = "refute"
+	ShowIssueQueryKindReply      ShowIssueQueryKind = "reply"
+	ShowIssueQueryKindSupersede  ShowIssueQueryKind = "supersede"
 )
 
 // Validate checks if the ShowIssueQueryKind value is valid
 func (s ShowIssueQueryKind) Validate() error {
 	switch s {
-	case ShowIssueQueryKindConfirm, ShowIssueQueryKindRefute, ShowIssueQueryKindReply, ShowIssueQueryKindSupersede:
+	case ShowIssueQueryKindAcceptRisk, ShowIssueQueryKindConfirm, ShowIssueQueryKindRefute, ShowIssueQueryKindReply, ShowIssueQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueQueryKind value, got: %v", s))
@@ -1385,16 +1371,17 @@ func (s ShowIssueQueryFindings) Validate() error {
 type IssuePlanningDatesQueryKind string
 
 const (
-	IssuePlanningDatesQueryKindConfirm   IssuePlanningDatesQueryKind = "confirm"
-	IssuePlanningDatesQueryKindRefute    IssuePlanningDatesQueryKind = "refute"
-	IssuePlanningDatesQueryKindReply     IssuePlanningDatesQueryKind = "reply"
-	IssuePlanningDatesQueryKindSupersede IssuePlanningDatesQueryKind = "supersede"
+	IssuePlanningDatesQueryKindAcceptRisk IssuePlanningDatesQueryKind = "accept_risk"
+	IssuePlanningDatesQueryKindConfirm    IssuePlanningDatesQueryKind = "confirm"
+	IssuePlanningDatesQueryKindRefute     IssuePlanningDatesQueryKind = "refute"
+	IssuePlanningDatesQueryKindReply      IssuePlanningDatesQueryKind = "reply"
+	IssuePlanningDatesQueryKindSupersede  IssuePlanningDatesQueryKind = "supersede"
 )
 
 // Validate checks if the IssuePlanningDatesQueryKind value is valid
 func (i IssuePlanningDatesQueryKind) Validate() error {
 	switch i {
-	case IssuePlanningDatesQueryKindConfirm, IssuePlanningDatesQueryKindRefute, IssuePlanningDatesQueryKindReply, IssuePlanningDatesQueryKindSupersede:
+	case IssuePlanningDatesQueryKindAcceptRisk, IssuePlanningDatesQueryKindConfirm, IssuePlanningDatesQueryKindRefute, IssuePlanningDatesQueryKindReply, IssuePlanningDatesQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid IssuePlanningDatesQueryKind value, got: %v", i))

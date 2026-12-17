@@ -38,7 +38,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		finding := db.CommentFinding{
 			FindingSeverity: in.Body.FindingSeverity, FindingScope: strings.TrimSpace(in.Body.FindingScope),
-			FindingKey: strings.TrimSpace(in.Body.FindingKey), FindingDisposition: in.Body.FindingDisposition,
+			FindingKey: strings.TrimSpace(in.Body.FindingKey),
 		}
 		var issue db.Issue
 		resolved := false

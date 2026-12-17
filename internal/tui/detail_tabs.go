@@ -381,14 +381,16 @@ func commentOutgoingLabel(kind string) string {
 		return "Refutes"
 	case "supersede":
 		return "Supersedes"
+	case "accept_risk":
+		return "Accepts risk of"
 	default:
 		return kind
 	}
 }
 
 func commentRelationSummaryLines(c CommentEntry, width int) []string {
-	kinds := []string{"reply", "confirm", "refute", "supersede"}
-	labels := []string{"Replies", "Confirmations", "Refutations", "Superseding replies"}
+	kinds := []string{"reply", "confirm", "refute", "supersede", "accept_risk"}
+	labels := []string{"Replies", "Confirmations", "Refutations", "Superseding replies", "Accepted risks"}
 	counts := make(map[string]int)
 	for _, link := range c.Backlinks {
 		counts[link.Kind]++

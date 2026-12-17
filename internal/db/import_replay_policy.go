@@ -373,10 +373,10 @@ func validateImportRecord(record ImportRecord) error {
 		if err := ValidateCommentReply(rec.UID, rec.ReplyToUID, rec.ReplyKind); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
-		if err := ValidateCommentFinding(rec.ReplyToUID, rec.ReplyKind, rec.CommentFinding); err != nil {
+		if err := ValidateCommentFinding(rec.ReplyToUID, rec.CommentFinding); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
-		if err := ValidateFindingRationale(rec.FindingDisposition, rec.Body); err != nil {
+		if err := ValidateFindingRationale(rec.ReplyKind, rec.Body); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
 		if rec.EditedAt != "" {

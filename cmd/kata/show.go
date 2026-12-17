@@ -419,7 +419,6 @@ type cliShowComment struct {
 	FindingSeverity    string            `json:"finding_severity,omitempty"`
 	FindingScope       string            `json:"finding_scope,omitempty"`
 	FindingKey         string            `json:"finding_key,omitempty"`
-	FindingDisposition string            `json:"finding_disposition,omitempty"`
 	FindingStatus      string            `json:"finding_status,omitempty"`
 	Reply              *commentref.Link  `json:"reply,omitempty"`
 	Backlinks          []commentref.Link `json:"backlinks,omitempty"`
@@ -446,11 +445,6 @@ func printCommentAnnotations(w io.Writer, c cliShowComment) error {
 			parts = append(parts, "key "+c.FindingKey)
 		}
 		if _, err := fmt.Fprintln(w, "  ! "+textsafe.Line(strings.Join(parts, " · "))); err != nil {
-			return err
-		}
-	}
-	if c.FindingDisposition == db.FindingDispositionAcceptedRisk {
-		if _, err := fmt.Fprintln(w, "  (accepted risk)"); err != nil {
 			return err
 		}
 	}
@@ -689,7 +683,7 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 			}
 			for _, field := range []struct{ name, value string }{
 				{"finding_severity", c.FindingSeverity}, {"finding_status", c.FindingStatus}, {"finding_scope", c.FindingScope},
-				{"finding_key", c.FindingKey}, {"finding_disposition", c.FindingDisposition},
+				{"finding_key", c.FindingKey},
 			} {
 				if field.value != "" {
 					fields = append(fields, agentRowField(field.name, field.value))

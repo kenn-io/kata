@@ -1,1 +1,0 @@
-Comments gain review finding severity, scope, key and accepted-risk disposition.

@@ -47,7 +47,6 @@ func TestMCPCommentFindingFields(t *testing.T) {
 			require.Equal(t, "blocker", sent["finding_severity"])
 			require.Equal(t, "a.go:L3", sent["finding_scope"])
 			require.Equal(t, "r1-1", sent["finding_key"])
-			require.NotContains(t, sent, "finding_disposition")
 			require.Equal(t, "blocker", out.Comment.FindingSeverity)
 			require.Equal(t, "r1-1", out.Comment.FindingKey)
 			require.False(t, out.Changed)
@@ -108,4 +107,25 @@ func TestMCPCloseWarningOutputSchema(t *testing.T) {
 		}
 	}
 	require.True(t, foundClose)
+}
+
+func TestMCPAcceptRiskRequiresFindingsAPI(t *testing.T) {
+	var sent bool
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.134.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+		default:
+			sent = true
+			http.NotFound(w, r)
+		}
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+	_, _, err = h.comment(t.Context(), nil, CommentInput{Ref: "example-project#aaaa", Body: "Only the retired importer reaches this path; we keep the risk.", IdempotencyKey: "accept-key", ReplyTo: "c:aaaaaa", Kind: "accept_risk"})
+	require.ErrorContains(t, err, "review findings requires daemon API 0.145.0")
+	require.False(t, sent, "an older daemon must not receive the request")
 }

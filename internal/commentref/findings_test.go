@@ -31,8 +31,7 @@ func TestSelectFindingsOrdersAndResolves(t *testing.T) {
 	nitSuperseded := findingRecord(7, "ab12", db.FindingSeverityNit)
 	otherIssue := findingRecord(8, "cd34", db.FindingSeverityBlocker)
 	plain := findingGraphRecord(9, "ab12", "", "")
-	accepted := findingGraphRecord(14, "ab12", majorAccepted.UID, "reply")
-	accepted.FindingDisposition = db.FindingDispositionAcceptedRisk
+	accepted := findingGraphRecord(14, "ab12", majorAccepted.UID, db.ReplyKindAcceptRisk)
 	records := []Record{
 		nitOpen, blockerConfirmed, majorOpen, blockerOpen, majorAccepted, majorRefuted, nitSuperseded, otherIssue, plain,
 		findingGraphRecord(10, "cd34", blockerConfirmed.UID, "confirm"), // resolution from another issue in the project

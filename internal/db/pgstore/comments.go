@@ -26,7 +26,7 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 	if err := db.ValidateCommentReply("", params.ReplyToUID, params.ReplyKind); err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
-	if err := db.ValidateCommentFinding(params.ReplyToUID, params.ReplyKind, params.CommentFinding); err != nil {
+	if err := db.ValidateCommentFinding(params.ReplyToUID, params.CommentFinding); err != nil {
 		return db.Comment{}, db.Event{}, fmt.Errorf("%w: %v", db.ErrCommentReplyInvalid, err)
 	}
 	var comment db.Comment
@@ -63,11 +63,11 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 		}
 		createdAt := nowStoredTimestamp()
 		comment, err = scanComment(tx.QueryRowContext(ctx,
-			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, finding_severity, finding_scope, finding_key, finding_disposition)
-			 VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''),NULLIF($9, ''),NULLIF($10, ''),NULLIF($11, ''),NULLIF($12, ''))
+			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, finding_severity, finding_scope, finding_key)
+			 VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''),NULLIF($9, ''),NULLIF($10, ''),NULLIF($11, ''))
 			 RETURNING `+commentColumns,
 			commentUID, issue.ID, effectiveActor, params.Body, createdAt, params.Teammate, params.ReplyToUID, params.ReplyKind,
-			params.FindingSeverity, params.FindingScope, params.FindingKey, params.FindingDisposition,
+			params.FindingSeverity, params.FindingScope, params.FindingKey,
 		))
 		if err != nil {
 			return err
@@ -188,7 +188,7 @@ func (s *Store) editComment(
 			return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr)
 		}
 		if params.ValidateFinding {
-			if err := db.ValidateFindingRationale(comment.FindingDisposition, params.Body); err != nil {
+			if err := db.ValidateFindingRationale(comment.ReplyKind, params.Body); err != nil {
 				return err
 			}
 		}
@@ -435,7 +435,7 @@ func scanComment(row rowScanner) (db.Comment, error) {
 	var teammate, replyTo, replyKind, editedAt sql.NullString
 	err := row.Scan(
 		&comment.ID, &comment.UID, &comment.IssueID, &comment.Author, &comment.Body, &createdAt, &teammate, &replyTo, &replyKind, &editedAt,
-		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition, &comment.AttributionView,
+		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.AttributionView,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Comment{}, db.ErrNotFound

@@ -79,11 +79,11 @@ func ValidateLocalCommentFinding(p CreateCommentParams, targetSeverity string, e
 	if !p.ValidateReply {
 		return nil
 	}
-	if p.FindingDisposition == FindingDispositionAcceptedRisk {
+	if p.ReplyKind == ReplyKindAcceptRisk {
 		if targetSeverity == "" {
 			return fmt.Errorf("%w: accepted risk must reply to a finding", ErrCommentReplyInvalid)
 		}
-		if err := ValidateFindingRationale(p.FindingDisposition, p.Body); err != nil {
+		if err := ValidateFindingRationale(p.ReplyKind, p.Body); err != nil {
 			return err
 		}
 	}
@@ -99,8 +99,8 @@ func HasVerdictEvidence(body string) bool {
 }
 
 // ValidateFindingRationale keeps the same minimum on create and edit.
-func ValidateFindingRationale(disposition, body string) error {
-	if disposition == FindingDispositionAcceptedRisk && !HasVerdictEvidence(body) {
+func ValidateFindingRationale(replyKind, body string) error {
+	if replyKind == ReplyKindAcceptRisk && !HasVerdictEvidence(body) {
 		return fmt.Errorf("%w: accepted risk needs at least 40 characters of rationale after whitespace normalization", ErrCommentReplyInvalid)
 	}
 	return nil

@@ -21,7 +21,7 @@ func dropCommentFindingColumns(ctx context.Context, t *testing.T, admin *sql.DB,
 	if !present {
 		return
 	}
-	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.comments DROP COLUMN IF EXISTS finding_severity, DROP COLUMN IF EXISTS finding_scope, DROP COLUMN IF EXISTS finding_key, DROP COLUMN IF EXISTS finding_disposition`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.comments DROP COLUMN IF EXISTS finding_severity, DROP COLUMN IF EXISTS finding_scope, DROP COLUMN IF EXISTS finding_key`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 

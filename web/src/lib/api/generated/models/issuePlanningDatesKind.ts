@@ -10,4 +10,5 @@ export const IssuePlanningDatesKind = {
   confirm: 'confirm',
   refute: 'refute',
   supersede: 'supersede',
+  accept_risk: 'accept_risk',
 } as const

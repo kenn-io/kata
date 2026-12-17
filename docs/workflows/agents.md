@@ -814,7 +814,7 @@ and states when results are truncated. `--inbound [<actor>[/<teammate>]]` finds
 comments anywhere in the project that link to that author's comments on this
 issue. The actor is optional: use `--inbound` for your own actor, or attach
 an explicit actor with `=`, for example `--inbound=coordinator`. Combine
-either view with `--kind <reply|confirm|refute|supersede>` to filter by kind.
+either view with `--kind <reply|confirm|refute|supersede|accept_risk>` to filter by kind.
 
 `--since <cref>` reads comments after that handle in `(created_at, uid)` order.
 A late federated comment can sort before the handle, so use the inbox to learn
@@ -823,7 +823,7 @@ about replies and treat `--since` as a reading aid.
 The TUI and Web UI show nonzero counts for authorized direct incoming kinds on
 original comments, placed immediately below the comment body and before expanded
 backlinks. Zero kinds are omitted, and the order stays reply, confirm, refute,
-supersede. For example:
+supersede, accept_risk. For example:
 
 ```text
 Replies 1 | Confirmations 2 | Refutations 1 | Superseding replies 1

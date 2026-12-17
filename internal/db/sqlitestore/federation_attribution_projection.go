@@ -13,4 +13,4 @@ const commentAttributionColumn = `COALESCE((SELECT ` + attributionObject + ` ` +
 const commentColumns = `id, uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, edited_at, ` + commentFindingColumns + `, ` + commentAttributionColumn
 
 // commentFindingColumns reads the finding fields as empty strings when unset.
-const commentFindingColumns = `COALESCE(finding_severity, ''), COALESCE(finding_scope, ''), COALESCE(finding_key, ''), COALESCE(finding_disposition, '')`
+const commentFindingColumns = `COALESCE(finding_severity, ''), COALESCE(finding_scope, ''), COALESCE(finding_key, '')`

@@ -1232,8 +1232,8 @@ origin daemon can request the current contents with `kata evidence --content`.
 
 `[close.verification]` sets what close does while the issue still has
 unresolved `blocker` review findings, the ones `kata show --findings open`
-lists. A finding is resolved once a confirm, refute, or supersede reply, or an
-accepted-risk reply, targets it and that reply is not withdrawn by a standing
+lists. A finding is resolved once a confirm, refute, supersede, or
+`accept_risk` reply targets it and that reply is not withdrawn by a standing
 refute. The check
 applies to `done` and `audit-no-change` closes; other close reasons skip it.
 

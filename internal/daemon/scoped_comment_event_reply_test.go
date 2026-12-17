@@ -272,8 +272,8 @@ func assertScopedCommentEventReplyRedacted(
 	}
 }
 
-// A scoped reader sees a finding's severity, scope and key; the disposition
-// stays stripped with the other reply fields.
+// A scoped reader sees a finding's severity, scope and key, and an in-scope
+// accept_risk reply keeps its kind with the other restored reply fields.
 func TestIssueScopedFindingEventKeepsFindingFields(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
@@ -290,7 +290,7 @@ func TestIssueScopedFindingEventKeepsFindingFields(t *testing.T) {
 	require.NoError(t, err)
 	accepted, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: source.ID, Author: "owner", Body: "Only the retired importer reaches this parser path; we keep the risk.",
-		ReplyToUID: finding.UID, ReplyKind: "reply", FindingDisposition: db.FindingDispositionAcceptedRisk,
+		ReplyToUID: finding.UID, ReplyKind: db.ReplyKindAcceptRisk,
 	})
 	require.NoError(t, err)
 	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
@@ -311,5 +311,5 @@ func TestIssueScopedFindingEventKeepsFindingFields(t *testing.T) {
 	require.Equal(t, "internal/example.go:L3-L9", payloads[finding.UID]["finding_scope"])
 	require.Equal(t, "r1-3", payloads[finding.UID]["finding_key"])
 	require.Contains(t, payloads, accepted.UID)
-	require.NotContains(t, payloads[accepted.UID], "finding_disposition")
+	require.Equal(t, db.ReplyKindAcceptRisk, payloads[accepted.UID]["reply_kind"])
 }

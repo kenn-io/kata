@@ -105,7 +105,6 @@ CREATE TABLE comments (
   finding_severity TEXT,
   finding_scope TEXT,
   finding_key TEXT,
-  finding_disposition TEXT,
   CHECK (length(uid) = 26),
   CHECK (length(trim(author)) > 0),
   CHECK (length(trim(body))   > 0)

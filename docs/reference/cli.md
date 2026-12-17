@@ -835,7 +835,7 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
               [--label LABEL] [--no-label LABEL] [--meta key[=value]]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
-                     [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--kind reply|confirm|refute|supersede|accept_risk] [--since COMMENT]
 kata show <issue-ref> --findings open|all
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
@@ -918,7 +918,7 @@ issue's unresolved review findings, or `--findings all` to include resolved
 ones. Findings sort blocker, major, then nit, and oldest first within a
 severity; plain comments and findings on other issues stay out. Each finding
 shows its severity, status (`open` or `resolved`), scope, and key. Other
-comment views retain finding fields and reply dispositions, but omit
+comment views retain finding fields and `accept_risk` replies, but omit
 `finding_status` in `--agent` and `--json` output. A reply on another issue in the project can resolve a finding.
 The status counts replies outside your token scope without showing their contents. `--findings` cannot be combined with `--thread`,
 `--inbound`, `--kind`, or `--since`. See [Comment](#issue-lifecycle) for what
@@ -1280,8 +1280,8 @@ A finding stays open until a `--confirm`, `--refute`, or `--supersede` reply
 targets it, or until someone accepts its risk. On a finding, `--confirm`
 asserts that its fix is verified, so name the fix commit in the body; to say
 that you reproduced a finding, use `--reply`, which leaves it open.
-`--accept-risk COMMENT` posts a plain reply to the finding that records the
-decision to keep the risk without a fix; its body is the rationale and needs at
+`--accept-risk COMMENT` posts an `accept_risk` reply to the finding that
+records the decision to keep the risk without a fix; its body is the rationale and needs at
 least 40 Unicode characters after whitespace normalization. The same minimum
 applies to edits of that rationale. Other replies leave the finding open. A `--refute` aimed at a resolving reply withdraws it, so a fix that
 does not hold reopens the finding until a new resolving reply targets the
@@ -2878,7 +2878,7 @@ duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
 `]` to select a reply target or backlink evidence kind, then press `Enter` to
 open its issue and focus that comment. Back returns to the original selection.
 Originals show nonzero direct counts for Replies, Confirmations, Refutations,
-and Superseding replies, and the selected kind shows each visible reply's
+Superseding replies, and Accepted risks, and the selected kind shows each visible reply's
 author, time, and evidence. Conflicting assertions stay visible, and superseding
 replies never hide the original body. Typed replies require daemon API `0.28.0`
 or newer and follow the comment rules above.

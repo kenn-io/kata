@@ -25,7 +25,7 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 			target = &issue
 		}
 		if !p.Force {
-			comment, err := scanComment(tx.QueryRowContext(ctx, `SELECT `+commentColumns+` FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id=?) AND reply_to_uid=? AND reply_kind=? AND author=? AND COALESCE(teammate,'')=? AND COALESCE(finding_disposition,'')=? ORDER BY created_at,uid LIMIT 1`, source.ProjectID, p.ReplyToUID, p.ReplyKind, p.Author, p.Teammate, p.FindingDisposition))
+			comment, err := scanComment(tx.QueryRowContext(ctx, `SELECT `+commentColumns+` FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id=?) AND reply_to_uid=? AND reply_kind=? AND author=? AND COALESCE(teammate,'')=? ORDER BY created_at,uid LIMIT 1`, source.ProjectID, p.ReplyToUID, p.ReplyKind, p.Author, p.Teammate))
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}

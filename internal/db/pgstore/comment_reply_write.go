@@ -27,7 +27,7 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 		// The predicate is read inside SERIALIZABLE, so competing inserts on
 		// different source issues force a retry before either can duplicate it.
 		if !p.Force {
-			comment, err := scanComment(tx.QueryRowContext(ctx, `SELECT `+commentColumns+` FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1) AND reply_to_uid=$2 AND reply_kind=$3 AND author=$4 AND COALESCE(teammate,'')=$5 AND COALESCE(finding_disposition,'')=$6 ORDER BY created_at,uid LIMIT 1`, source.ProjectID, p.ReplyToUID, p.ReplyKind, p.Author, p.Teammate, p.FindingDisposition))
+			comment, err := scanComment(tx.QueryRowContext(ctx, `SELECT `+commentColumns+` FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1) AND reply_to_uid=$2 AND reply_kind=$3 AND author=$4 AND COALESCE(teammate,'')=$5 ORDER BY created_at,uid LIMIT 1`, source.ProjectID, p.ReplyToUID, p.ReplyKind, p.Author, p.Teammate))
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				return err
 			}

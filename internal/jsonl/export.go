@@ -1047,10 +1047,9 @@ func exportComments(ctx context.Context, d exportQuerier, enc *Encoder, opts Exp
 		ReplyKind  *string `json:"reply_kind,omitempty"`
 		EditedAt   *string `json:"edited_at,omitempty"`
 
-		FindingSeverity    *string `json:"finding_severity,omitempty"`
-		FindingScope       *string `json:"finding_scope,omitempty"`
-		FindingKey         *string `json:"finding_key,omitempty"`
-		FindingDisposition *string `json:"finding_disposition,omitempty"`
+		FindingSeverity *string `json:"finding_severity,omitempty"`
+		FindingScope    *string `json:"finding_scope,omitempty"`
+		FindingKey      *string `json:"finding_key,omitempty"`
 	}
 	teammateColumn := "NULL"
 	if sourceSchemaVersion >= 27 {
@@ -1060,9 +1059,9 @@ func exportComments(ctx context.Context, d exportQuerier, enc *Encoder, opts Exp
 	if sourceSchemaVersion >= 32 {
 		replyColumns = "comments.reply_to_uid, comments.reply_kind, CAST(comments.edited_at AS TEXT)"
 	}
-	findingColumns := "NULL, NULL, NULL, NULL"
+	findingColumns := "NULL, NULL, NULL"
 	if sourceSchemaVersion >= 66 {
-		findingColumns = "comments.finding_severity, comments.finding_scope, comments.finding_key, comments.finding_disposition"
+		findingColumns = "comments.finding_severity, comments.finding_scope, comments.finding_key"
 	}
 	query := `SELECT comments.id, comments.uid, comments.issue_id, comments.author, comments.body, CAST(comments.created_at AS TEXT), ` + teammateColumn + ", " + replyColumns + ", " + findingColumns + `
 	          FROM comments
@@ -1076,7 +1075,7 @@ func exportComments(ctx context.Context, d exportQuerier, enc *Encoder, opts Exp
 	return scanRecords(rows, KindComment, enc, func(rows *sql.Rows) (record, error) {
 		var rec record
 		err := rows.Scan(&rec.ID, &rec.UID, &rec.IssueID, &rec.Author, &rec.Body, &rec.CreatedAt, &rec.Teammate, &rec.ReplyToUID, &rec.ReplyKind, &rec.EditedAt,
-			&rec.FindingSeverity, &rec.FindingScope, &rec.FindingKey, &rec.FindingDisposition)
+			&rec.FindingSeverity, &rec.FindingScope, &rec.FindingKey)
 		return rec, err
 	})
 }

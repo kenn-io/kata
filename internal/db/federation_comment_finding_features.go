@@ -6,30 +6,38 @@ import (
 	"strings"
 )
 
-// CommentFindingsEventFeature identifies support for review finding fields on
-// comments. A peer without it would store such a comment as a plain comment.
+// CommentFindingsEventFeature identifies support for review finding fields
+// and accept_risk replies on comments. A peer without it would store a finding
+// as a plain comment and reject an accept_risk reply.
 const CommentFindingsEventFeature = "comment_findings_v1"
 
 // payloadCommentFindingsFeature fences comment events and issue documents
-// that carry a finding severity, scope, key or disposition.
+// that carry a finding severity, scope or key, or an accept_risk reply.
 func payloadCommentFindingsFeature(kind, payload string) (string, error) {
 	if kind != "projection.issue" && !strings.HasPrefix(kind, "issue.") {
 		return "", nil
 	}
-	var body struct {
+	type findingComment struct {
 		CommentFinding
-		Comments []struct{ CommentFinding } `json:"comments"`
-		Snapshot jsontext.Value             `json:"snapshot"`
+		ReplyKind string `json:"reply_kind"`
+	}
+	var body struct {
+		findingComment
+		Comments []findingComment `json:"comments"`
+		Snapshot jsontext.Value   `json:"snapshot"`
 	}
 	// An unparsable payload names no feature; the entry validators report it.
 	if payload == "" || json.Unmarshal([]byte(payload), &body) != nil {
 		return "", nil
 	}
-	carries := body.CommentFinding != CommentFinding{}
-	for _, comment := range body.Comments {
-		carries = carries || comment.CommentFinding != CommentFinding{}
+	carries := func(c findingComment) bool {
+		return c.CommentFinding != CommentFinding{} || c.ReplyKind == ReplyKindAcceptRisk
 	}
-	if carries {
+	found := carries(body.findingComment)
+	for _, comment := range body.Comments {
+		found = found || carries(comment)
+	}
+	if found {
 		return CommentFindingsEventFeature, nil
 	}
 	if kind == "issue.moved" && len(body.Snapshot) > 0 {

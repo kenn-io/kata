@@ -682,8 +682,6 @@ components:
         edited_at:
           format: date-time
           type: string
-        finding_disposition:
-          type: string
         finding_key:
           type: string
         finding_scope:
@@ -788,8 +786,6 @@ components:
         edited_at:
           format: date-time
           type: string
-        finding_disposition:
-          type: string
         finding_key:
           type: string
         finding_scope:
@@ -854,11 +850,6 @@ components:
           type: string
         body:
           type: string
-        finding_disposition:
-          description: With kind reply, accepts the target finding's risk without a fix; needs 40 characters of rationale
-          enum:
-            - accepted_risk
-          type: string
         finding_key:
           description: Caller key; a finding with this key on the issue is returned instead of a new one
           maxLength: 256
@@ -877,12 +868,13 @@ components:
         force:
           type: boolean
         kind:
-          description: reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
+          description: reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
           enum:
             - reply
             - confirm
             - refute
             - supersede
+            - accept_risk
           type: string
         reply_to:
           type: string
@@ -11386,6 +11378,7 @@ paths:
               - confirm
               - refute
               - supersede
+              - accept_risk
             type: string
         - explode: false
           in: query
@@ -14636,6 +14629,7 @@ paths:
               - confirm
               - refute
               - supersede
+              - accept_risk
             type: string
         - explode: false
           in: query
@@ -16308,6 +16302,7 @@ paths:
               - confirm
               - refute
               - supersede
+              - accept_risk
             type: string
         - explode: false
           in: query

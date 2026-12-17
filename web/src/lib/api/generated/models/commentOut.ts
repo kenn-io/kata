@@ -16,7 +16,6 @@ export interface CommentOut {
   body: string
   created_at: string
   edited_at?: string
-  finding_disposition?: string
   finding_key?: string
   finding_scope?: string
   finding_severity?: string

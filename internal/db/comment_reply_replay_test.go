@@ -11,7 +11,7 @@ func TestCommentReplyReplayValidation(t *testing.T) {
 		name    string
 		comment *CommentExport
 	}{
-		{name: "short risk rationale", comment: &CommentExport{UID: replyTestUID, ReplyToUID: targetTestUID, ReplyKind: "reply", Body: "short", FindingDisposition: FindingDispositionAcceptedRisk}},
+		{name: "short risk rationale", comment: &CommentExport{UID: replyTestUID, ReplyToUID: targetTestUID, ReplyKind: ReplyKindAcceptRisk, Body: "short"}},
 		{name: "missing kind", comment: &CommentExport{UID: replyTestUID, ReplyToUID: targetTestUID}},
 		{name: "missing target", comment: &CommentExport{UID: replyTestUID, ReplyKind: "reply"}},
 		{name: "self target", comment: &CommentExport{UID: replyTestUID, ReplyToUID: replyTestUID, ReplyKind: "reply"}},

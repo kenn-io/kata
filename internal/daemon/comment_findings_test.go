@@ -44,10 +44,10 @@ func TestCommentFindingWriteAndKeyReuse(t *testing.T) {
 	require.Equal(t, 400, postWithHeader(t, ts, path, nil, bad).status, "a scope without a severity reaches the store validator")
 
 	handle := "c:" + strings.ToLower(created.Comment.UID[20:])
-	accept := map[string]any{"actor": "owner", "body": "The parser path only runs in the offline importer, which nobody uses.", "reply_to": handle, "kind": "reply", "finding_disposition": "accepted_risk"}
+	accept := map[string]any{"actor": "owner", "body": "The parser path only runs in the offline importer, which nobody uses.", "reply_to": handle, "kind": "accept_risk"}
 	accepted := postWithHeader(t, ts, path, nil, accept)
 	requireOK(t, accepted)
-	require.Contains(t, string(accepted.body), `"finding_disposition":"accepted_risk"`)
+	require.Contains(t, string(accepted.body), `"reply_kind":"accept_risk"`)
 
 	var acceptedOut struct{ Comment db.Comment }
 	require.NoError(t, json.Unmarshal(accepted.body, &acceptedOut))
@@ -98,7 +98,7 @@ func TestShowFindingsAndOpenBlockerCloseGuard(t *testing.T) {
 				require.Equal(t, 409, closed.status, string(closed.body))
 				require.Contains(t, string(closed.body), "open_blocker_findings")
 				require.Contains(t, string(closed.body), blockerHandle)
-				accept := map[string]any{"actor": "owner", "body": "The blocking path only runs in the retired importer; we keep the risk.", "reply_to": blockerHandle, "kind": "reply", "finding_disposition": "accepted_risk"}
+				accept := map[string]any{"actor": "owner", "body": "The blocking path only runs in the retired importer; we keep the risk.", "reply_to": blockerHandle, "kind": "accept_risk"}
 				requireOK(t, postWithHeader(t, ts, issuePathRef(pid, issue.ShortID, "comments"), nil, accept))
 				closed = postWithHeader(t, ts, path, nil, body)
 				requireOK(t, closed)
@@ -138,7 +138,7 @@ var doneClose = map[string]any{"actor": "worker", "reason": "done", "message": "
 func TestRefutedResolutionReopensBlocker(t *testing.T) {
 	for _, resolution := range []db.CreateCommentParams{
 		{ReplyKind: "confirm", Body: "Fixed in abc1234 and verified with the parser regression test."},
-		{ReplyKind: "reply", FindingDisposition: db.FindingDispositionAcceptedRisk, Body: "We accept this risk because the importer has been retired."},
+		{ReplyKind: db.ReplyKindAcceptRisk, Body: "We accept this risk because the importer has been retired."},
 	} {
 		t.Run(resolution.ReplyKind, func(t *testing.T) {
 			h, pid := bootstrapProject(t, blockOpenBlockers)

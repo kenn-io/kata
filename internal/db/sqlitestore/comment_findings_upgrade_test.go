@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-var commentFindingColumns = []string{"finding_severity", "finding_scope", "finding_key", "finding_disposition"}
+var commentFindingColumns = []string{"finding_severity", "finding_scope", "finding_key"}
 
 // dropCommentFindingColumns returns comments to its shape before schema 66.
 // Every fixture stamped below 66 calls it.

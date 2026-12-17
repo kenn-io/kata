@@ -501,7 +501,7 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.cron_job_history":
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.show":
-		setEnum("kind", "reply", "confirm", "refute", "supersede")
+		setEnum("kind", "reply", "confirm", "refute", "supersede", "accept_risk")
 		setEnum("findings", "open", "all")
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("comment_limit", 1, maximumResultLimit)
@@ -522,9 +522,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		forbidTrueWith("clear_timezone", "timezone")
 		forbidTogether("parent", "remove_parent")
 	case "kata.comment":
-		setEnum("kind", "reply", "confirm", "refute", "supersede")
+		setEnum("kind", "reply", "confirm", "refute", "supersede", "accept_risk")
 		setEnum("finding_severity", "blocker", "major", "nit")
-		setEnum("finding_disposition", "accepted_risk")
 		setStringBounds("finding_scope", 1, 512)
 		setStringBounds("finding_key", 1, 256)
 		setStringBounds("ref", 1, 256)
@@ -943,18 +942,17 @@ type EditInput struct {
 
 // CommentInput appends an idempotent comment.
 type CommentInput struct {
-	ReplyTo string `json:"reply_to,omitempty" jsonschema:"Comment reference to reply to, confirm, refute, or supersede"`
-	Kind    string `json:"kind,omitempty" jsonschema:"reply, confirm, refute, or supersede; confirm asserts verification/reproduction (on a finding, a verified fix that resolves it; report a reproduction with reply); confirm/refute need 40 evidence characters"`
+	ReplyTo string `json:"reply_to,omitempty" jsonschema:"Comment reference to reply to, confirm, refute, supersede, or accept the risk of"`
+	Kind    string `json:"kind,omitempty" jsonschema:"reply, confirm, refute, supersede, or accept_risk; confirm asserts verification/reproduction (on a finding, a verified fix that resolves it; report a reproduction with reply); accept_risk accepts the reply_to finding's risk without a fix; confirm/refute/accept_risk need 40 evidence or rationale characters"`
 	Force   bool   `json:"force,omitempty" jsonschema:"Allow another same-kind reply by this actor and teammate"`
-	// Finding fields record a review finding or accept one's risk.
-	FindingSeverity    string  `json:"finding_severity,omitempty" jsonschema:"Record a root review finding: blocker, major, or nit"`
-	FindingScope       string  `json:"finding_scope,omitempty" jsonschema:"Finding scope: path, path:LINE, path:START-END, or a section"`
-	FindingKey         string  `json:"finding_key,omitempty" jsonschema:"Stable finding key; an existing finding is returned unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"`
-	FindingDisposition string  `json:"finding_disposition,omitempty" jsonschema:"accepted_risk with kind reply accepts the reply_to finding's risk without a fix; needs 40 rationale characters"`
-	Teammate           *string `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
-	Ref                string  `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
-	Body               string  `json:"body" jsonschema:"Comment body"`
-	IdempotencyKey     string  `json:"idempotency_key" jsonschema:"Stable unique key for safe retries"`
+	// Finding fields record a review finding.
+	FindingSeverity string  `json:"finding_severity,omitempty" jsonschema:"Record a root review finding: blocker, major, or nit"`
+	FindingScope    string  `json:"finding_scope,omitempty" jsonschema:"Finding scope: path, path:LINE, path:START-END, or a section"`
+	FindingKey      string  `json:"finding_key,omitempty" jsonschema:"Stable finding key; an existing finding is returned unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"`
+	Teammate        *string `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
+	Ref             string  `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
+	Body            string  `json:"body" jsonschema:"Comment body"`
+	IdempotencyKey  string  `json:"idempotency_key" jsonschema:"Stable unique key for safe retries"`
 }
 
 // ClaimInput claims an issue, optionally replacing its current owner.
@@ -1148,7 +1146,6 @@ type CommentSummary struct {
 	FindingSeverity    string            `json:"finding_severity,omitempty"`
 	FindingScope       string            `json:"finding_scope,omitempty"`
 	FindingKey         string            `json:"finding_key,omitempty"`
-	FindingDisposition string            `json:"finding_disposition,omitempty"`
 	FindingStatus      string            `json:"finding_status,omitempty"`
 	Reply              *commentref.Link  `json:"reply,omitempty"`
 	Backlinks          []commentref.Link `json:"backlinks,omitempty"`

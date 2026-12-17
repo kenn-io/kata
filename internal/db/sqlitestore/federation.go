@@ -2124,7 +2124,7 @@ func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]
 			editedAt           sql.NullTime
 		)
 		if err := rows.Scan(&comment.CommentUID, &comment.Author, &comment.Body, &createdAt, &teammate, &replyTo, &replyKind, &editedAt,
-			&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition); err != nil {
+			&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey); err != nil {
 			return nil, fmt.Errorf("scan federation snapshot comment: %w", err)
 		}
 		if createdAt.Valid {
@@ -2792,17 +2792,17 @@ func reconcileFederatedCommentsFromRows(ctx context.Context, tx *sql.Tx, issueID
 				continue
 			}
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE comments SET issue_id = ?, author = ?, body = ?, created_at = ?, teammate = NULLIF(?, ''), reply_to_uid=NULLIF(?, ''), reply_kind=NULLIF(?, ''), edited_at=NULLIF(?, ''), finding_severity=NULLIF(?, ''), finding_scope=NULLIF(?, ''), finding_key=NULLIF(?, ''), finding_disposition=NULLIF(?, '') WHERE id = ?`,
+				`UPDATE comments SET issue_id = ?, author = ?, body = ?, created_at = ?, teammate = NULLIF(?, ''), reply_to_uid=NULLIF(?, ''), reply_kind=NULLIF(?, ''), edited_at=NULLIF(?, ''), finding_severity=NULLIF(?, ''), finding_scope=NULLIF(?, ''), finding_key=NULLIF(?, '') WHERE id = ?`,
 				issueID, nonEmptyAuthor(comment.Author), comment.Body, nonEmptyTime(comment.CreatedAt), comment.Teammate, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt,
-				comment.FindingSeverity, comment.FindingScope, comment.FindingKey, comment.FindingDisposition, row.id); err != nil {
+				comment.FindingSeverity, comment.FindingScope, comment.FindingKey, row.id); err != nil {
 				return fmt.Errorf("update federated comment %s: %w", uid, err)
 			}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, edited_at, finding_severity, finding_scope, finding_key, finding_disposition) VALUES(?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))`,
+			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, edited_at, finding_severity, finding_scope, finding_key) VALUES(?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))`,
 			comment.UID, issueID, nonEmptyAuthor(comment.Author), comment.Body, nonEmptyTime(comment.CreatedAt), comment.Teammate, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt,
-			comment.FindingSeverity, comment.FindingScope, comment.FindingKey, comment.FindingDisposition); err != nil {
+			comment.FindingSeverity, comment.FindingScope, comment.FindingKey); err != nil {
 			return fmt.Errorf("insert federated comment %s: %w", uid, err)
 		}
 	}

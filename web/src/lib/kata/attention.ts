@@ -64,8 +64,8 @@ export const attentionBadgeLabels: Record<AttentionKind, string> = {
 
 const notifyPrefix = 'notify.'
 
-// The kinds `kata comment --reply/--confirm/--refute/--supersede` report.
-const replyReportKinds = new Set(['reply', 'confirm', 'refute', 'supersede'])
+// The kinds `kata comment --reply/--confirm/--refute/--supersede/--accept-risk` report.
+const replyReportKinds = new Set(['reply', 'confirm', 'refute', 'supersede', 'accept_risk'])
 
 /** Why an open issue needs attention, most urgent first; empty when it does not. */
 export function attentionReasons(

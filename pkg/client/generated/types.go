@@ -939,7 +939,6 @@ type Comment struct {
 	Body               string               `json:"body" validate:"required"`
 	CreatedAt          time.Time            `json:"created_at" validate:"required"`
 	EditedAt           *time.Time           `json:"edited_at,omitempty"`
-	FindingDisposition *string              `json:"finding_disposition,omitempty"`
 	FindingKey         *string              `json:"finding_key,omitempty"`
 	FindingScope       *string              `json:"finding_scope,omitempty"`
 	FindingSeverity    *string              `json:"finding_severity,omitempty"`
@@ -1012,7 +1011,6 @@ type CommentOut struct {
 	Body               string        `json:"body" validate:"required"`
 	CreatedAt          time.Time     `json:"created_at" validate:"required"`
 	EditedAt           *time.Time    `json:"edited_at,omitempty"`
-	FindingDisposition *string       `json:"finding_disposition,omitempty"`
 	FindingKey         *string       `json:"finding_key,omitempty"`
 	FindingScope       *string       `json:"finding_scope,omitempty"`
 	FindingSeverity    *string       `json:"finding_severity,omitempty"`
@@ -1088,9 +1086,6 @@ type CommentRequestBody struct {
 	Actor *string `json:"actor,omitempty"`
 	Body  string  `json:"body" validate:"required"`
 
-	// FindingDisposition With kind reply, accepts the target finding's risk without a fix; needs 40 characters of rationale
-	FindingDisposition *CommentRequestBodyFindingDisposition `json:"finding_disposition,omitempty"`
-
 	// FindingKey Caller key; a finding with this key on the issue is returned instead of a new one
 	FindingKey *string `json:"finding_key,omitempty" validate:"omitempty,max=256"`
 
@@ -1101,7 +1096,7 @@ type CommentRequestBody struct {
 	FindingSeverity *CommentRequestBodyFindingSeverity `json:"finding_severity,omitempty"`
 	Force           *bool                              `json:"force,omitempty"`
 
-	// Kind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
+	// Kind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
 	Kind     *CommentRequestBodyKind `json:"kind,omitempty"`
 	ReplyTo  *string                 `json:"reply_to,omitempty"`
 	Teammate *string                 `json:"teammate,omitempty"`
@@ -1111,13 +1106,6 @@ func (c CommentRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(c.Body, "required"); err != nil {
 		errors = errors.Append("Body", err)
-	}
-	if c.FindingDisposition != nil {
-		if v, ok := any(c.FindingDisposition).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("FindingDisposition", err)
-			}
-		}
 	}
 	if c.FindingKey != nil {
 		if err := typesValidator.Var(c.FindingKey, "omitempty,max=256"); err != nil {

@@ -293,9 +293,8 @@ selector behavior, reply validation, and handle syntax.
 
 With daemon API `0.145.0` or newer, `kata_comment` also accepts
 `finding_severity` (`blocker`, `major`, or `nit`), `finding_scope`, and
-`finding_key` to record a root review finding, and `finding_disposition:
-"accepted_risk"` with `kind: "reply"` to accept the `reply_to` finding's risk
-with at least 40 characters of rationale. A finding key the issue already holds
+`finding_key` to record a root review finding, and `kind: "accept_risk"` to
+accept the `reply_to` finding's risk with at least 40 characters of rationale. A finding key the issue already holds
 returns that finding with `changed: false`. Older daemons produce a tool error
 before the request is sent. `kata_show` accepts `findings: "open"` or
 `findings: "all"` to return the issue's review findings most severe first, with

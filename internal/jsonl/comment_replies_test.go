@@ -57,8 +57,7 @@ func roundTripReply(t *testing.T, source, target db.Storage) {
 		FindingSeverity: "blocker", FindingScope: "internal/parser.go:L3-L9", FindingKey: "review-r1-1",
 	})
 	require.NoError(t, err)
-	accepted, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Only the offline importer reaches this parser path, and nobody runs it.", ReplyToUID: finding.UID, ReplyKind: "reply",
-		FindingDisposition: db.FindingDispositionAcceptedRisk})
+	accepted, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Only the offline importer reaches this parser path, and nobody runs it.", ReplyToUID: finding.UID, ReplyKind: db.ReplyKindAcceptRisk})
 	require.NoError(t, err)
 	var out bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, source, &out, jsonl.ExportOptions{}))
@@ -69,7 +68,7 @@ func roundTripReply(t *testing.T, source, target db.Storage) {
 	require.NoError(t, err)
 	require.Len(t, comments, 3)
 	require.Equal(t, finding.CommentFinding, comments[1].CommentFinding)
-	require.Equal(t, accepted.CommentFinding, comments[2].CommentFinding)
+	require.Equal(t, accepted.ReplyKind, comments[2].ReplyKind)
 	require.Equal(t, c.ReplyToUID, comments[0].ReplyToUID)
 	require.Equal(t, c.ReplyKind, comments[0].ReplyKind)
 	require.True(t, c.EditedAt.Equal(*comments[0].EditedAt))

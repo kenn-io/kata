@@ -32,8 +32,7 @@ func TestCommentFindingFlagsCLI(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, comments, 2)
 	require.Equal(t, comments[0].UID, comments[1].ReplyToUID)
-	require.Equal(t, "reply", comments[1].ReplyKind)
-	require.Equal(t, db.FindingDispositionAcceptedRisk, comments[1].FindingDisposition)
+	require.Equal(t, db.ReplyKindAcceptRisk, comments[1].ReplyKind)
 }
 
 func TestCommentFindingFlagsUsage(t *testing.T) {

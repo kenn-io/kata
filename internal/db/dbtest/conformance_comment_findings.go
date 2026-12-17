@@ -55,7 +55,7 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 
 	short := db.CreateCommentParams{
 		IssueID: issue.ID, Author: "owner", Body: "Accepted.", ValidateReply: true,
-		ReplyToUID: finding.UID, ReplyKind: "reply", FindingDisposition: db.FindingDispositionAcceptedRisk,
+		ReplyToUID: finding.UID, ReplyKind: db.ReplyKindAcceptRisk,
 	}
 	_, _, err = store.CreateComment(ctx, short)
 	require.ErrorIs(t, err, db.ErrCommentReplyInvalid)
@@ -71,7 +71,7 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 	accepted.ReplyToUID = finding.UID
 	reply, _, err := store.CreateComment(ctx, accepted)
 	require.NoError(t, err, "a plain reply by the same author must not block accepting the risk")
-	require.Equal(t, db.FindingDispositionAcceptedRisk, reply.FindingDisposition)
+	require.Equal(t, db.ReplyKindAcceptRisk, reply.ReplyKind)
 	edit := db.EditCommentParams{IssueID: issue.ID, CommentUID: reply.UID, Actor: "owner", Body: "ok", ValidateFinding: true}
 	_, _, _, err = store.EditComment(ctx, edit)
 	require.ErrorIs(t, err, db.ErrCommentReplyInvalid, "a local edit must keep the accepted-risk rationale")
@@ -92,7 +92,7 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 	require.Equal(t, "major", byUID[finding.UID].FindingSeverity)
 	require.Equal(t, "internal/parser.go:10-20", byUID[finding.UID].FindingScope)
 	require.Equal(t, "review-r1-1", byUID[finding.UID].FindingKey)
-	require.Equal(t, db.FindingDispositionAcceptedRisk, byUID[reply.UID].FindingDisposition)
+	require.Equal(t, db.ReplyKindAcceptRisk, byUID[reply.UID].ReplyKind)
 
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Reply finding", ReplyToUID: plain.UID, ReplyKind: "reply", FindingSeverity: "nit"})
 	require.ErrorIs(t, err, db.ErrCommentReplyInvalid, "the store applies the finding validator")

@@ -77,7 +77,7 @@ work.attention_msg, and add the needs-review label.`,
 			return err
 		}
 		replyTo, kind := "", ""
-		for _, link := range []struct{ ref, kind, flag string }{{reply, "reply", "reply"}, {confirm, "confirm", "confirm"}, {refute, "refute", "refute"}, {supersede, "supersede", "supersede"}, {acceptRisk, "reply", "accept-risk"}} {
+		for _, link := range []struct{ ref, kind, flag string }{{reply, "reply", "reply"}, {confirm, "confirm", "confirm"}, {refute, "refute", "refute"}, {supersede, "supersede", "supersede"}, {acceptRisk, db.ReplyKindAcceptRisk, "accept-risk"}} {
 			if cmd.Flags().Changed(link.flag) {
 				if strings.TrimSpace(link.ref) == "" {
 					return fmt.Errorf("--%s requires a comment reference", link.flag)
@@ -141,10 +141,6 @@ work.attention_msg, and add the needs-review label.`,
 			payload.FindingSeverity = &severity
 			payload.FindingScope = optionalString(findingScope)
 			payload.FindingKey = optionalString(findingKey)
-		}
-		if acceptRisk != "" {
-			disposition := generated.CommentRequestBodyFindingDisposition(db.FindingDispositionAcceptedRisk)
-			payload.FindingDisposition = &disposition
 		}
 		if handle != "" {
 			payload.Teammate = &handle

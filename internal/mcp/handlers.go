@@ -679,7 +679,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 }
 
 func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, input CommentInput) (*sdkmcp.CallToolResult, CommentOutput, error) {
-	if input.FindingSeverity != "" || input.FindingScope != "" || input.FindingKey != "" || input.FindingDisposition != "" {
+	if input.FindingSeverity != "" || input.FindingScope != "" || input.FindingKey != "" || input.Kind == string(generated.AcceptRisk) {
 		if err := h.requireDaemonAPI(ctx, api.CommentFindingsAPIVersion, "review findings"); err != nil {
 			return nil, CommentOutput{}, err
 		}
@@ -724,7 +724,6 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	body.FindingSeverity = optionalCommentEnum[generated.CommentRequestBodyFindingSeverity](input.FindingSeverity)
 	body.FindingScope = optionalString(input.FindingScope)
 	body.FindingKey = optionalString(input.FindingKey)
-	body.FindingDisposition = optionalCommentEnum[generated.CommentRequestBodyFindingDisposition](input.FindingDisposition)
 	response, err := h.options.Client.CreateComment(ctx, &generated.CreateCommentRequestOptions{
 		PathParams: &generated.CreateCommentPath{ProjectID: strconv.FormatInt(project.ID, 10), Ref: ref},
 		Body:       body,
@@ -1502,7 +1501,6 @@ func commentSummary(comment generated.Comment) CommentSummary {
 		FindingSeverity:    commentValue(comment.FindingSeverity),
 		FindingScope:       commentValue(comment.FindingScope),
 		FindingKey:         commentValue(comment.FindingKey),
-		FindingDisposition: commentValue(comment.FindingDisposition),
 		UID:                comment.UID,
 		Author:             authorname.Display(comment.Author),
 		AuthorFilter:       comment.Author,
@@ -1867,7 +1865,6 @@ func commentReadSummary(c generated.CommentOut) CommentSummary {
 		FindingSeverity:    commentValue(c.FindingSeverity),
 		FindingScope:       commentValue(c.FindingScope),
 		FindingKey:         commentValue(c.FindingKey),
-		FindingDisposition: commentValue(c.FindingDisposition),
 		FindingStatus:      string(commentValue(c.FindingStatus)),
 		Author:             authorname.Display(c.Author),
 		AuthorFilter:       c.Author,

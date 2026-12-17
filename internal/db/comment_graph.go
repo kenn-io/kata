@@ -191,7 +191,6 @@ func ReadCommentGraphTx(
 			data.Comments[index].OriginalReplyKind = data.Comments[index].Comment.ReplyKind
 			data.Comments[index].Comment.ReplyToUID = ""
 			data.Comments[index].Comment.ReplyKind = ""
-			data.Comments[index].Comment.FindingDisposition = ""
 			continue
 		}
 		if query.SelectedIssueID > 0 && record.Comment.IssueID != query.SelectedIssueID {
@@ -264,16 +263,16 @@ func ReadCommentGraphTx(
 	return data, nil
 }
 
-const commentGraphVerdict = `(reply_kind IN ('confirm','refute','supersede') OR finding_disposition='accepted_risk')`
+const commentGraphVerdictKinds = `('confirm','refute','supersede','accept_risk')`
 
 func selectedCommentGraphSQL(commentSelect, where, issueParam string, closure bool) string {
 	with, step := `WITH `, ``
 	if closure {
 		with = `WITH RECURSIVE `
-		step = ` UNION SELECT v.uid,v.reply_to_uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid AND ` + commentGraphVerdict
+		step = ` UNION SELECT v.uid,v.reply_to_uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid AND v.reply_kind IN ` + commentGraphVerdictKinds
 	}
 	// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
-	return with + `visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid,c.reply_kind,c.finding_disposition` + commentGraphFrom + where + `),
+	return with + `visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid,c.reply_kind` + commentGraphFrom + where + `),
 selected(uid,reply_to_uid) AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + issueParam + step + `)
 ` + commentSelect + ` WHERE c.uid IN (
  SELECT uid FROM selected
@@ -292,7 +291,7 @@ func commentGraphSuffixScope(where string, args []any, issueID int64, closure bo
 		own = `SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + next()
 	} else {
 		own = `WITH RECURSIVE chain(uid) AS (SELECT uid FROM comments WHERE issue_id=` + next() + `
- UNION SELECT r.uid FROM chain ch CROSS JOIN comments r WHERE r.reply_to_uid=ch.uid AND ` + commentGraphVerdict + `)
+ UNION SELECT r.uid FROM chain ch CROSS JOIN comments r WHERE r.reply_to_uid=ch.uid AND r.reply_kind IN ` + commentGraphVerdictKinds + `)
  SELECT lower(substr(uid,21)) FROM chain`
 	}
 	// CROSS JOIN keeps SQLite on the suffix index without planner statistics.
@@ -348,7 +347,7 @@ type commentGraphScanner interface{ Scan(...any) error }
 
 const commentGraphFrom = ` FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id`
 
-const commentGraphFindingColumns = `COALESCE(c.finding_severity,''),COALESCE(c.finding_scope,''),COALESCE(c.finding_key,''),COALESCE(c.finding_disposition,'')`
+const commentGraphFindingColumns = `COALESCE(c.finding_severity,''),COALESCE(c.finding_scope,''),COALESCE(c.finding_key,'')`
 
 func scanCommentGraphRecord(row commentGraphScanner, parseTime func(string) (time.Time, error)) (CommentGraphRecord, error) {
 	var record CommentGraphRecord
@@ -357,7 +356,7 @@ func scanCommentGraphRecord(row commentGraphScanner, parseTime func(string) (tim
 	comment := &record.Comment
 	err := row.Scan(&comment.ID, &comment.UID, &comment.IssueID, &comment.Author, &comment.Body,
 		&created, &teammate, &replyTo, &replyKind, &edited,
-		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition,
+		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey,
 		&comment.AttributionView, &record.IssueUID,
 		&record.IssueShortID, &record.ProjectID, &record.ProjectUID, &record.ProjectName)
 	if err != nil {

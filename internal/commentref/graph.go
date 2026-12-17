@@ -109,7 +109,6 @@ func Project(records []Record, states map[string]TargetState) []Record {
 			}
 			result[i].ReplyToUID = ""
 			result[i].ReplyKind = ""
-			result[i].FindingDisposition = ""
 			continue
 		}
 		if !ok || state.Status == "" {
@@ -376,7 +375,7 @@ func HandleForIssue(handle, endpointIssue, shortID, shownIssue string) string {
 
 // ValidKind reports whether kind names a supported typed reply.
 func ValidKind(kind string) bool {
-	return kind == "reply" || kind == "confirm" || kind == "refute" || kind == "supersede"
+	return db.ValidCommentReplyKind(kind)
 }
 func compareRecords(a, b Record) int {
 	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.UID, b.UID))
