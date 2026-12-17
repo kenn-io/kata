@@ -455,7 +455,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		}
 		return printAgentHookMutations(cmd, verb, dryRun, results)
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry", false, "preview without writing; install may probe opencode --version")
+	registerDryRunFlags(cmd, &dryRun, "preview without writing; install may probe opencode --version")
 	cmd.Flags().BoolVar(&all, "all", false, "discover configured harnesses")
 	cmd.Flags().BoolVar(&local, "local", false, "use project scope in the selected workspace")
 	cmd.Flags().BoolVar(&contractOnly, "contract-only", false, "select only contract hooks; preserve existing attention on install")
