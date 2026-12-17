@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,11 +30,11 @@ type auditGitDriftGroup struct {
 }
 
 func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.Client, pid int64, dir, requested string, bs []byte) error {
-	root, err := gitcmd.New().Output(ctx, dir, "rev-parse", "--show-toplevel")
+	root, err := gitrepo.Root(ctx, dir)
 	if err != nil {
 		return err
 	}
-	dir = strings.TrimSpace(string(root))
+	dir = root
 	base, err := resolveAuditGitBase(ctx, dir, requested)
 	if err != nil {
 		return err
@@ -42,7 +43,7 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 	if err := json.Unmarshal(bs, &response); err != nil {
 		return err
 	}
-	var groups []auditGitDriftGroup
+	groups := make([]auditGitDriftGroup, 0)
 	indexes := make(map[string]int)
 	count := 0
 	for _, row := range response.Rows {
@@ -127,11 +128,15 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 		switch api.EvidenceType(e.Type) {
 		case api.EvidenceCommit:
 			sha := strings.TrimSpace(e.SHA)
+			if !gitrepo.LooksLikeSHA(sha) {
+				items = append(items, auditGitDrift{sha, "unknown commit"})
+				continue
+			}
 			commit, err := auditGitObject(ctx, dir, sha+"^{commit}")
 			if err != nil {
 				return nil, err
 			}
-			if !gitrepo.LooksLikeSHA(sha) || !strings.HasPrefix(commit, strings.ToLower(sha)) {
+			if !strings.HasPrefix(commit, strings.ToLower(sha)) {
 				items = append(items, auditGitDrift{sha, "unknown commit"})
 				continue
 			}
@@ -144,6 +149,13 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 		case api.EvidenceReviewedPaths:
 			for _, p := range e.Paths {
+				if p == "." || p == "./" {
+					continue
+				}
+				if filepath.IsAbs(p) || strings.Contains(p, "\x00") || slices.Contains(strings.Split(p, "/"), "..") || strings.Contains(p, "//") {
+					items = append(items, auditGitDrift{p, "missing path"})
+					continue
+				}
 				object, err := auditGitObject(ctx, dir, base+":"+p)
 				if err != nil {
 					return nil, err
@@ -166,7 +178,7 @@ func auditCloseEvidence(events *generated.PollEventsBody, eventID int64) ([]db.E
 
 func auditGitObject(ctx context.Context, dir, ref string) (string, error) {
 	out, err := gitcmd.New().Output(ctx, dir, "rev-parse", "--quiet", "--verify", "--end-of-options", ref)
-	if gitcmd.IsExitCode(err, 1) || gitcmd.IsExitCode(err, 128) {
+	if gitcmd.IsExitCode(err, 1) {
 		return "", nil
 	}
 	return strings.TrimSpace(string(out)), err

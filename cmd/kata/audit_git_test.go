@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	kataclient "go.kenn.io/kata/pkg/client"
 	gitcmd "go.kenn.io/kit/git/cmd"
@@ -91,9 +92,9 @@ func TestAuditGitResetHistory(t *testing.T) {
 					_, _ = w.Write([]byte(`{"reset_required":true,"events":[]}`))
 					return
 				}
-				require.Equal(t, "abcd", r.URL.Query().Get("issue"))
-				require.Equal(t, "10", r.URL.Query().Get("after_id"))
-				require.Equal(t, "1", r.URL.Query().Get("limit"))
+				assert.Equal(t, "abcd", r.URL.Query().Get("issue"))
+				assert.Equal(t, "10", r.URL.Query().Get("after_id"))
+				assert.Equal(t, "1", r.URL.Query().Get("limit"))
 				if status != http.StatusOK {
 					w.WriteHeader(status)
 					return
@@ -131,7 +132,7 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	runGit(t, dir, "add", "readme", "outside")
 	runGit(t, dir, "commit", "-qm", "base")
 	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/missing")
-	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
+	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "./readme", "--reviewed", ".", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
 	other := createIssue(t, env, pid, "another path")
 	runCLI(t, env, dir, "close", other, "--done", "--reviewed", "gone", "--message", "Reviewed another recorded path for this fixture change.")
 	out, err := runCLICapture(t, env, filepath.Join(dir, "sub"), "audit", "closes", "--verify-git", "--json")
@@ -141,4 +142,37 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	require.Contains(t, out, "../outside")
 	require.Contains(t, out, "gone")
 	require.NotContains(t, out, `"evidence":"readme"`)
+	require.NotContains(t, out, `"evidence":"./readme"`)
+	require.NotContains(t, out, `"evidence":"."`)
+}
+
+func TestAuditGitEvidenceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		want          []auditGitDrift
+		wantErr       bool
+	}{
+		{"malformed SHA", `{"type":"commit","sha":"HEAD:../x"}`, []auditGitDrift{{"HEAD:../x", "unknown commit"}}, false},
+		{"outside path", `{"type":"reviewed-paths","paths":["../outside"]}`, []auditGitDrift{{"../outside", "missing path"}}, false},
+		{"valid SHA Git error", `{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}`, nil, true},
+		{"valid path Git error", `{"type":"reviewed-paths","paths":["readme"]}`, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"events":[{"event_id":11,"event_uid":"close","type":"issue.closed","payload":{"evidence":[` + tc.payload + `]}}]}`))
+			}))
+			t.Cleanup(server.Close)
+			client, err := kataclient.New(server.URL)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			items, err := auditGitClose(t.Context(), client, 1, 11, "abcd", dir, "HEAD")
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, items)
+			}
+		})
+	}
 }
