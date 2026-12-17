@@ -67,7 +67,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		return prepared, err
 	}
 	batch.ProjectID = binding.ProjectID
-	if err := a.versionUnknownUpdates(ctx, binding, &batch, tasks); err != nil {
+	if err := a.prepareTaskVersions(ctx, binding, startedAt, c, &batch, tasks); err != nil {
 		return prepared, err
 	}
 	issuesync.ReportProgress(ctx, "content", len(tasks), len(tasks))
@@ -84,6 +84,63 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	}
 	prepared.Batch = batch
 	return prepared, nil
+}
+
+// prepareTaskVersions preserves content versioning and tracks linked status independently.
+func (a *Adapter) prepareTaskVersions(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time, c Config, batch *db.ImportBatchParams, tasks []Task) error {
+	if err := a.versionUnknownUpdates(ctx, binding, batch, tasks); err != nil {
+		return err
+	}
+	if c.StatusSync != "one-way" {
+		return nil
+	}
+	return a.observeLinkedTasks(ctx, binding, startedAt, batch, tasks)
+}
+
+func (a *Adapter) observeLinkedTasks(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time, batch *db.ImportBatchParams, tasks []Task) error {
+	reader, ok := a.store.(db.IssueStatusReader)
+	if !ok {
+		return fmt.Errorf("todoist status observation requires status reader")
+	}
+	guard := db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: startedAt, BindingUpdatedAt: &binding.UpdatedAt}
+	for i, task := range tasks {
+		item := &batch.Items[i]
+		mapping, err := a.store.ImportMappingBySource(ctx, binding.ProjectID, binding.SourceKey, "issue", item.ExternalID)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !mapping.StatusOnly {
+			continue
+		}
+		if staleLinkedTask(task, mapping) {
+			item.UpdatedAt = task.UpdatedAt.Truncate(time.Millisecond)
+			continue
+		}
+		state, err := reader.IssueStatusMappingByID(ctx, guard, mapping.ID)
+		if err != nil {
+			return err
+		}
+		obs := observation(task)
+		if task.UpdatedAtUnknown {
+			obs = observationAfter(task, state.State.Observed)
+			if mapping.SourceUpdatedAt != nil && item.UpdatedAt.Before(*mapping.SourceUpdatedAt) {
+				item.UpdatedAt = *mapping.SourceUpdatedAt
+			}
+		}
+		if batch.ImportStatusObservations == nil {
+			batch.ImportStatusObservations = make(map[string]db.IssueStatusObservation)
+		}
+		batch.ImportStatusObservations[item.ExternalID] = db.IssueStatusObservation{Raw: obs.RawStatus, Version: obs.Version}
+	}
+	return nil
+}
+
+// Older versioned tasks and older clockless completions are history replays.
+func staleLinkedTask(task Task, mapping db.ImportMapping) bool {
+	return (!task.UpdatedAtUnknown || task.Checked) && mapping.SourceUpdatedAt != nil && task.UpdatedAt.Truncate(time.Millisecond).Before(*mapping.SourceUpdatedAt)
 }
 
 // versionUnknownUpdates keeps a task whose updated_at Todoist reports as null

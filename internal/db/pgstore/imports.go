@@ -295,12 +295,11 @@ func acknowledgeImportStatusObservationTx(
 
 func (s *Store) importStatusOnlyIssue(ctx context.Context, tx *sql.Tx, params db.ImportBatchParams, item db.ImportItem, existing db.Issue, mapping db.ImportMapping, hasStatusObservation bool, project db.Project) (*importIssueState, *db.Event, error) {
 	state := &importIssueState{issue: existing, item: item, statusOnly: true}
-	if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
+	skip, applyStatus, advanceSource := db.StatusOnlyImportPolicy(mapping, item, existing, hasStatusObservation)
+	if skip {
 		return state, nil, nil
 	}
-	sourceNew := mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
-	applyStatus := existing.Status != item.Status && (hasStatusObservation || sourceNew || (mapping.SourceUpdatedAt == nil && item.UpdatedAt.After(existing.UpdatedAt)))
-	if mapping.SourceUpdatedAt == nil || sourceNew {
+	if advanceSource {
 		_, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: params.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &item.UpdatedAt})
 		if err != nil {
 			return nil, nil, err

@@ -167,6 +167,15 @@ func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
 	return item
 }
 
+// StatusOnlyImportPolicy decides whether a linked import may advance status and its source clock.
+func StatusOnlyImportPolicy(mapping ImportMapping, item ImportItem, existing Issue, hasStatusObservation bool) (skip, applyStatus, advanceSource bool) {
+	if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
+		return true, false, false
+	}
+	sourceNew := mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
+	return false, existing.Status != item.Status && (hasStatusObservation || sourceNew || (mapping.SourceUpdatedAt == nil && item.UpdatedAt.After(existing.UpdatedAt))), mapping.SourceUpdatedAt == nil || sourceNew
+}
+
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
 // workflow schema changes without advancing its item version.
 func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {
