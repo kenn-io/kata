@@ -130,6 +130,47 @@ func includeContains(includeParam, token string) bool {
 // per spec §2.4 so all clients (CLI, TUI, future) see identical behavior.
 func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "readWorkspaceProject",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/projects/workspace",
+	}, func(ctx context.Context, in *api.ReadWorkspaceProjectRequest) (*api.ReadWorkspaceProjectResponse, error) {
+		alias := &api.AliasInput{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}
+		resolved, err := resolveByAliasInput(ctx, cfg.DB, alias, in.Name, false)
+		if err != nil {
+			return nil, hideMissingProject(ctx, err)
+		}
+		project := resolved.Project
+		ctx, err = authorizeHostProjectScope(ctx, []int64{project.ID}, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		if !hostAllowsFederationStatus(ctx) {
+			return nil, projectAccessDenied()
+		}
+		// A stale name can survive a rename. A different live project with
+		// that name is ambiguous, even though ordinary resolve prefers the alias.
+		if name := strings.TrimSpace(in.Name); name != "" && name != project.Name {
+			other, err := cfg.DB.ProjectByName(ctx, name)
+			if err == nil && other.ID != project.ID {
+				if restrictedProjectLookup(ctx) {
+					return nil, projectAccessDenied()
+				}
+				return nil, api.NewError(http.StatusConflict, "project_ambiguous", "workspace alias and .kata.toml select different projects", "", nil)
+			}
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				return nil, internalAPIError(err)
+			}
+		}
+		project.Federation, err = workspaceFederationSummary(ctx, cfg, project)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		out := &api.ReadWorkspaceProjectResponse{}
+		out.Body.Project = project
+		return out, nil
+	})
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readProjectByName",
 		Method:      "GET",
 		Path:        "/api/v1/projects/resolve",

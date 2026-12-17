@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -467,13 +468,16 @@ func projectConfigReferencesSource(name string, source projectRef) bool {
 
 func projectsShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <project>",
-		Short: "show project details",
-		Args:  cobra.ExactArgs(1),
+		Use:   "show [project]",
+		Short: "show project details or inspect the workspace binding without changing it",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := dialDaemon(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if len(args) == 0 {
+				return showWorkspaceProject(cmd, a)
 			}
 			project, err := resolveProjectSelectorOrID(a, args[0])
 			var cliErr *cliError
@@ -495,32 +499,7 @@ func projectsShowCmd() *cobra.Command {
 			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
-			if err != nil || emitted {
-				return err
-			}
-			var b struct {
-				Project struct {
-					ID   int64  `json:"id"`
-					Name string `json:"name"`
-				} `json:"project"`
-			}
-			if err := json.Unmarshal(bs, &b); err != nil {
-				return err
-			}
-			if currentOutputMode() == outputAgent {
-				out := cmd.OutOrStdout()
-				if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
-					return err
-				}
-				return writeAgentKVRow(out,
-					agentRowField("project", b.Project.Name),
-					agentRowField("id", fmt.Sprint(b.Project.ID)),
-				)
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s\n",
-				b.Project.ID, textsafe.Line(b.Project.Name))
-			return err
+			return printProjectDetails(cmd, response.Body)
 		},
 	}
 }
@@ -530,6 +509,76 @@ func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error
 		return projectRef{ID: id}, nil
 	}
 	return resolveProjectSelector(a, selector)
+}
+
+func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
+	if strings.TrimSpace(flags.Project) != "" {
+		return externalCLIValidation("pass a project as an argument to projects show or omit --project for workspace lookup")
+	}
+	start, err := resolveStartPath(flags.Workspace)
+	if err != nil {
+		return err
+	}
+	// Even on a local daemon, never send start_path or run the rename repair.
+	ctx := context.WithValue(a.ctx, pathFreeProjectContextKey{}, true)
+	body, _, err := buildResolveRequest(ctx, start)
+	if err != nil {
+		return err
+	}
+	alias, ok := body["alias"].(map[string]any)
+	if !ok {
+		return externalCLIValidation("cannot determine the workspace alias")
+	}
+	identity, _ := alias["identity"].(string)
+	kind, _ := alias["kind"].(string)
+	name, _ := body["name"].(string)
+	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return err
+	}
+	response, callErr := apiClient.ReadWorkspaceProjectWithResponse(a.ctx, &generated.ReadWorkspaceProjectRequestOptions{
+		Header: &generated.ReadWorkspaceProjectHeaders{XKataProjectAlias: identity, XKataProjectAliasKind: kind},
+		Query:  &generated.ReadWorkspaceProjectQuery{Name: &name},
+	})
+	if err := externalCLITransportError(response, callErr); err != nil {
+		return err
+	}
+	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return err
+	}
+	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role == "" {
+		return &cliError{Message: "daemon returned incomplete workspace project details", Kind: kindInternal, ExitCode: ExitInternal}
+	}
+	return printProjectDetails(cmd, response.Body)
+}
+
+func printProjectDetails(cmd *cobra.Command, raw []byte) error {
+	bs, emitted, err := emitPassthrough(cmd, raw)
+	if err != nil || emitted {
+		return err
+	}
+	var b struct {
+		Project struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(bs, &b); err != nil {
+		return err
+	}
+	if currentOutputMode() == outputAgent {
+		out := cmd.OutOrStdout()
+		if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
+			return err
+		}
+		return writeAgentKVRow(out,
+			agentRowField("project", b.Project.Name),
+			agentRowField("id", fmt.Sprint(b.Project.ID)),
+		)
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s\n",
+		b.Project.ID, textsafe.Line(b.Project.Name))
+	return err
 }
 
 func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {

@@ -2002,3 +2002,24 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bound.ProjectID)
 }
+
+func TestReadWorkspaceProjectAccess(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		const identity = "example.org/group/restricted"
+		_, err := store.AttachAlias(t.Context(), f.private.ID, identity, "git")
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectUID: f.private.UID, Enabled: true})
+		require.NoError(t, err)
+		headers := map[string]string{"X-Kata-Project-Alias": identity, "X-Kata-Project-Alias-Kind": "git"}
+		const path = "/api/v1/projects/workspace"
+		status, _, body := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "nonmember", nil, headers)
+		require.Equal(t, http.StatusNotFound, status, string(body))
+		assert.NotContains(t, string(body), f.private.UID)
+		assert.NotContains(t, string(body), f.public.UID)
+		status, _, body = f.request(t, http.MethodGet, path, "member", nil, headers)
+		require.Equal(t, http.StatusOK, status, string(body))
+		assert.Contains(t, string(body), f.private.UID)
+		assert.NotContains(t, string(body), store.InstanceUID())
+	})
+}

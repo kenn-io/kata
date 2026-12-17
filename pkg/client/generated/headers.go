@@ -15,6 +15,18 @@ type LeaveFederationReplicaHeaders struct {
 	XKataConfirm *string `json:"X-Kata-Confirm,omitempty"`
 }
 
+type ReadWorkspaceProjectHeaders struct {
+	// XKataProjectAlias Normalized workspace alias identity
+	XKataProjectAlias string `json:"X-Kata-Project-Alias" validate:"required"`
+
+	// XKataProjectAliasKind Workspace alias kind
+	XKataProjectAliasKind string `json:"X-Kata-Project-Alias-Kind" validate:"required"`
+}
+
+func (r ReadWorkspaceProjectHeaders) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type PurgeProjectHeaders struct {
 	XKataConfirm *string `json:"X-Kata-Confirm,omitempty"`
 }
