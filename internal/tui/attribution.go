@@ -13,15 +13,11 @@ func creationAttributionLines(view db.AttributionView, author, teammate string, 
 	if view.Verification == "" {
 		return nil
 	}
-	state := view.Verification
-	if state != "verified" && state != "pending" {
-		state = "legacy"
-	}
 	var fields []string
-	if state != "legacy" {
+	if state := view.Verification; state == "verified" || state == "pending" {
 		fields = append(fields, "creation: "+state)
 	}
-	if state == "verified" && view.AccountableActor != "" {
+	if view.Verification == "verified" && view.AccountableActor != "" {
 		fields = append(fields, "accountable: "+sanitizeForLine(authorname.Display(view.AccountableActor)))
 	}
 	source := view.SourceActor
