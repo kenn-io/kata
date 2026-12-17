@@ -86,7 +86,7 @@ func TestCronRunCommentRefresh(t *testing.T) {
 	require.Len(t, a.reads, 2)
 	m, cmd = pressEnter(sendRune(m, 'h'))
 	require.NotContains(t, m.viewBody(), "Refreshed reply")
-	m = deliverCron(m, cmd)
+	deliverCron(m, cmd)
 	require.Len(t, a.reads, 3)
 }
 
