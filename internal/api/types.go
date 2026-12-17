@@ -1353,10 +1353,10 @@ type ClaimResponseBody struct {
 }
 
 // NextClaimAPIVersion is the first daemon API with atomic ready claims.
-const NextClaimAPIVersion = "0.134.0"
+const NextClaimAPIVersion = "0.135.0"
 
 // NextClaimForwardAPIVersion is the first API supporting spoke-to-hub ready claims.
-const NextClaimForwardAPIVersion = "0.135.0"
+const NextClaimForwardAPIVersion = "0.136.0"
 
 // ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
 type ClaimNextReadyIssueRequest struct {

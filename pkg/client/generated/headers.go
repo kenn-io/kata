@@ -109,6 +109,10 @@ type GetRelayResetHeaders struct {
 	Authorization      *string `json:"Authorization,omitempty"`
 }
 
+type RelayRootKeyTransitionsHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
 type AcceptRelayDeliveriesHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }

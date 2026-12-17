@@ -132,6 +132,7 @@ type Storage interface {
 	RootKeyTransitions(ctx context.Context, projectUID string) ([]RootKeyTransition, error)
 	PinRootAuthority(ctx context.Context, pin RootKeyPin) error
 	RootAuthority(ctx context.Context, projectUID string) (RootKeyPin, error)
+	RootAuthorityKey(ctx context.Context, projectUID, keyID string) (RootKeyPin, error)
 	RecordRootAttribution(ctx context.Context, enrollmentID int64, event RemoteEvent, signer RootAttributionSigner) (AttributionReceipt, error)
 	ApplyUpstreamAttribution(ctx context.Context, pin RootKeyPin, receipt AttributionReceipt) error
 	EntityAttribution(ctx context.Context, projectUID, kind, entityUID string) (AttributionReceipt, error)

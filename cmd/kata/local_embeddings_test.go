@@ -5,9 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -498,6 +503,146 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "provider.toml", link)
 			}
+		})
+	}
+}
+
+func TestLocalEmbeddingsNamedServer(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "")
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	var probes atomic.Int32
+	paths := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		select {
+		case paths <- r.URL.Path:
+		default:
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[3,4]}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	server := embedlocal.Server{URL: srv.URL, Model: "example", Dimensions: 2, Apps: []string{"kata"}}
+	require.NoError(t, embedlocal.RecordServer(t.Context(), server))
+	path := filepath.Join(home, "config.toml")
+	original := "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='old'\ndims=768\napi_key='secret'\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0600))
+	out, stderr, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--server", srv.URL+"/", "--model", "example", "--dimension", "2", "--yes")
+	require.NoError(t, err, out+stderr)
+	require.Contains(t, out, "example")
+	require.Contains(t, stderr, "index will be rebuilt")
+	require.EqualValues(t, 1, probes.Load())
+	require.Equal(t, "/embed", <-paths)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is in the test home
+	require.NoError(t, err)
+	require.Contains(t, string(data), `# api_key = "secret"`)
+	parsed, err := config.ParseSearchFile(data)
+	require.NoError(t, err)
+	require.False(t, parsed.Embeddings.HasProvider())
+	require.Empty(t, parsed.Embeddings.APIKey)
+}
+
+func TestLocalEmbeddingsNamedServerRefusals(t *testing.T) {
+	for _, tc := range []struct{ scenario, message string }{
+		{"disabled", "search embeddings are disabled"}, {"missing", "no shared embedding server"},
+		{"url", "does not match"}, {"model", "does not match"}, {"dimension", "does not match"},
+		{"unreachable", "probe shared embedding server"}, {"wrong width", "probe shared embedding server"},
+		{"timeout", "probe shared embedding server"}, {"environment", "KATA_SEARCH_EMBEDDINGS_MODEL"},
+		{"changed url", "shared embedding server changed"},
+		{"changed model", "shared embedding server changed"}, {"changed dimension", "shared embedding server changed"},
+		{"removed", "shared embedding server changed"},
+	} {
+		scenario := tc.scenario
+		t.Run(scenario, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			t.Setenv("KATA_SERVER", "")
+			body := `{"data":[{"index":0,"embedding":[3,4]}]}`
+			if scenario == "wrong width" {
+				body = `{"data":[{"index":0,"embedding":[3,4,5]}]}`
+			}
+			finished := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario == "timeout" {
+					_, _ = io.Copy(io.Discard, r.Body)
+					select {
+					case <-r.Context().Done():
+					case <-finished:
+					}
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(finished) })
+			url := srv.URL
+			if scenario == "unreachable" {
+				srv.Close()
+			}
+			server := embedlocal.Server{URL: url, Model: "example", Dimensions: 2, Apps: []string{"kata"}}
+			if scenario != "missing" {
+				require.NoError(t, embedlocal.RecordServer(t.Context(), server))
+			}
+			path := filepath.Join(home, "config.toml")
+			original := []byte("[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='old'\ndims=768\n")
+			if scenario == "disabled" {
+				original = append(original, []byte("off=true\n")...)
+			}
+			if scenario == "timeout" {
+				original = append(original, []byte("timeout_seconds=1\n")...)
+			}
+			require.NoError(t, os.WriteFile(path, original, 0600))
+			if scenario == "environment" {
+				t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "other")
+			}
+			requested := server
+			if scenario == "url" {
+				requested.URL += "/other"
+			}
+			if scenario == "model" {
+				requested.Model = "other"
+			}
+			if scenario == "dimension" {
+				requested.Dimensions = 3
+			}
+			run := localEmbeddingsRun{server: &requested, dsn: "kata.db", notice: func(string) error { return nil }, confirm: func(context.Context, int64) (bool, error) { return scenario != "timeout", nil }, restart: func(context.Context, func() error) error {
+				t.Fatal("refusal must precede restart")
+				return nil
+			}}
+			if strings.HasPrefix(scenario, "changed ") || scenario == "removed" {
+				run.confirm = func(ctx context.Context, _ int64) (bool, error) {
+					updated, _, err := embedlocal.ReadServer()
+					require.NoError(t, err)
+					switch scenario {
+					case "changed url":
+						updated.URL += "/other"
+					case "changed model":
+						updated.Model = "other"
+					case "changed dimension":
+						updated.Dimensions = 3
+					case "removed":
+						updated.Apps = nil
+					}
+					require.NoError(t, embedlocal.RecordServer(ctx, updated))
+					return true, nil
+				}
+			}
+			ctx := t.Context()
+			if scenario == "timeout" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+			}
+			_, err := enableLocalEmbeddings(ctx, run)
+			require.ErrorContains(t, err, tc.message)
+			if scenario == "timeout" {
+				require.ErrorContains(t, err, "embed request timed out")
+				require.NoError(t, ctx.Err())
+			}
+			got, readErr := os.ReadFile(path) // #nosec G304 -- path is in the test home
+			require.NoError(t, readErr)
+			require.Equal(t, original, got, strings.TrimSpace(err.Error()))
 		})
 	}
 }

@@ -120,7 +120,7 @@ type FederationProjectMetadataRequest struct {
 // begins project-scoped event polling.
 type ProjectFederationBody struct {
 	APISchemaVersion       string          `json:"api_schema_version,omitempty" doc:"HTTP API version of the responding daemon. Older daemons omit it."`
-	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.135.0 or newer and claim, pull and push authority."`
+	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.136.0 or newer and claim, pull and push authority."`
 	NativeCronWrites       bool            `json:"native_cron_writes,omitempty" doc:"Supports native recurring job writes using direct project-scoped push enrollments."`
 	Relay                  *RelayHandshake `json:"relay,omitempty"`
 	ProjectID              int64           `json:"project_id"`
@@ -329,6 +329,35 @@ type RelayResetResponse struct {
 	RequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
 	Body                  db.RelayResetCheckpoint
 }
+
+// RelayRootKeyTransitionsRequest offers retained signed rotations to a restored root.
+type RelayRootKeyTransitionsRequest struct {
+	ProjectID     int64  `path:"project_id"`
+	Authorization string `header:"Authorization"`
+	Body          struct {
+		Transitions []RelayRootKeyTransition `json:"transitions"`
+	}
+}
+
+// RelayRootKeyPin identifies a root authority's public key.
+type RelayRootKeyPin struct {
+	ProjectUID   string `json:"project_uid"`
+	AuthorityUID string `json:"authority_uid"`
+	KeyID        string `json:"key_id"`
+	PublicKey    []byte `json:"public_key"`
+	Retired      bool   `json:"retired,omitzero"`
+}
+
+// RelayRootKeyTransition carries a signed change to a root authority's key.
+type RelayRootKeyTransition struct {
+	Version       int             `json:"version"`
+	PreviousKeyID string          `json:"previous_key_id"`
+	Next          RelayRootKeyPin `json:"next"`
+	Signature     []byte          `json:"signature,omitzero"`
+}
+
+// RelayRootKeyTransitionsResponse confirms that transitions were accepted.
+type RelayRootKeyTransitionsResponse struct{}
 
 // RelayOfferResponse returns the emitted prefix retained for retry.
 type RelayOfferResponse struct {

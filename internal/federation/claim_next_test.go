@@ -519,7 +519,7 @@ func TestForwardNextFailure(t *testing.T) {
 			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if scenario == "local-only" && strings.HasSuffix(r.URL.Path, "/metadata") {
 					// A stale capability bit cannot opt a local-only hub into forwarding.
-					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q,"claim_next_ready":true,"api_schema_version":"0.134.0"}`, root.project.ID, root.project.UID)
+					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q,"claim_next_ready":true,"api_schema_version":"0.135.0"}`, root.project.ID, root.project.UID)
 					return
 				}
 				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {

@@ -7103,7 +7103,7 @@ type ProjectFederationBody struct {
 	APISchemaVersion       *string `json:"api_schema_version,omitempty"`
 	BaselineThroughEventID int64   `json:"baseline_through_event_id"`
 
-	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.135.0 or newer and claim, pull and push authority.
+	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.136.0 or newer and claim, pull and push authority.
 	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
@@ -8260,6 +8260,63 @@ func (r RelayResetTranslation) Validate() error {
 	}
 	if err := typesValidator.Var(r.SnapshotUID, "required"); err != nil {
 		errors = errors.Append("SnapshotUID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyPin struct {
+	AuthorityUID string `json:"authority_uid" validate:"required"`
+	KeyID        string `json:"key_id" validate:"required"`
+	ProjectUID   string `json:"project_uid" validate:"required"`
+	PublicKey    string `json:"public_key" validate:"required"`
+	Retired      *bool  `json:"retired,omitempty"`
+}
+
+func (r RelayRootKeyPin) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RelayRootKeyTransition struct {
+	Next          RelayRootKeyPin `json:"next"`
+	PreviousKeyID string          `json:"previous_key_id" validate:"required"`
+	Signature     *string         `json:"signature,omitempty"`
+	Version       int64           `json:"version"`
+}
+
+func (r RelayRootKeyTransition) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(r.Next).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Next", err)
+		}
+	}
+	if err := typesValidator.Var(r.PreviousKeyID, "required"); err != nil {
+		errors = errors.Append("PreviousKeyID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyTransitionsRequestBody struct {
+	Transitions []RelayRootKeyTransition `json:"transitions" validate:"required"`
+}
+
+func (r RelayRootKeyTransitionsRequestBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Transitions, "required"); err != nil {
+		errors = errors.Append("Transitions", err)
+	}
+	for i, item := range r.Transitions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Transitions[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

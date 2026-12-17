@@ -487,6 +487,8 @@ type GetRelayResetResponse = RelayResetCheckpoint
 
 type GetRelayResetErrorResponse = ErrorEnvelope
 
+type RelayRootKeyTransitionsErrorResponse = ErrorEnvelope
+
 type AcceptRelayDeliveriesResponse = RelayAcceptance
 
 type AcceptRelayDeliveriesErrorResponse = ErrorEnvelope
@@ -1792,6 +1794,13 @@ type GetRelayResetResp struct {
 	JSON200      *GetRelayResetResponse
 	Headers200   *GetRelayResetResp200Headers
 	JSONDefault  *GetRelayResetErrorResponse
+}
+
+type RelayRootKeyTransitionsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSONDefault  *RelayRootKeyTransitionsErrorResponse
 }
 
 type AcceptRelayDeliveriesResp struct {
