@@ -20,6 +20,7 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		headers []string
 		cells   []string
 	}{
+		{'2', 70, []string{"State", "Trigger", "Last run"}, []string{"enabled", "Daily 07:00", "succeeded"}},
 		{'2', 80, []string{"State", "Trigger", "Action", "Last run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}},
 		{'2', 160, []string{"State", "Trigger", "Action", "Last run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}},
 		{'3', 80, []string{"Status", "Job", "Actor", "Executor", "Summary"}, []string{"succeeded", "Daily summary", "runner", "executor-a", "Report ready"}},
@@ -35,6 +36,9 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: m.cron.data.runs[0]}
 		_, header, lines := cronScreen(m)
 		require.Len(t, lines, 1)
+		if tc.tab == '2' && tc.width == 70 {
+			require.NotContains(t, header, "Action")
+		}
 		for _, h := range tc.headers {
 			require.Contains(t, header, h, "tab %c width %d", tc.tab, tc.width)
 		}

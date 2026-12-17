@@ -770,16 +770,12 @@ func TestCronJobFilterReset(t *testing.T) {
 	m = sendRune(m, '/')
 	m = sendRune(m, 'x')
 	m = sendKey(m, tea.KeyEsc)
-	require.Empty(t, m.cron.jobStatus)
+	require.Equal(t, "failed", m.cron.jobStatus)
 	require.Empty(t, m.cron.lists[cronJobs].query)
-	m = sendRune(m, 's')
-	data := *m.cron.data
-	data.lastRuns = nil
-	m = m.cronLoaded(cronLoadedMsg(data))
-	require.Empty(t, m.cron.jobStatus)
-	data.lastRuns = map[string]generated.CronRun{}
-	m = m.cronLoaded(cronLoadedMsg(data))
-	require.Empty(t, m.cron.jobStatus)
+	// A hidden status filter must not consume Esc on an older daemon.
+	m.cron.data.lastRuns = nil
+	m = sendKey(m, tea.KeyEsc)
+	require.NotEqual(t, viewCron, m.view)
 }
 
 func TestCronJobStatusAvailability(t *testing.T) {

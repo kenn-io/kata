@@ -309,9 +309,6 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 			data.runs = previous.runs
 		}
 	}
-	if data.jobsErr == nil && data.lastRuns == nil {
-		m.cron.jobStatus = ""
-	}
 	return m.cronReplaceData(&data)
 }
 
@@ -423,9 +420,6 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		case "esc":
 			m.cron.filtering = false
 			m = m.cronFilter("")
-			if m.cron.tab == cronJobs {
-				m.cron.jobStatus = ""
-			}
 		case "backspace":
 			r := []rune(query)
 			m = m.cronFilter(string(r[:max(len(r)-1, 0)]))
@@ -500,7 +494,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {
 			m.cron.stack = m.cron.stack[:len(m.cron.stack)-1]
-		} else if key == "esc" && (m.cron.lists[m.cron.tab].query != "" || m.cron.tab == cronJobs && m.cron.jobStatus != "") {
+		} else if key == "esc" && (m.cron.lists[m.cron.tab].query != "" || m.cronJobStatusAvailable() && m.cron.jobStatus != "") {
 			m = m.cronFilter("")
 			if m.cron.tab == cronJobs {
 				m.cron.jobStatus = ""

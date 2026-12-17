@@ -15,7 +15,8 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 The Jobs and Workflows lists add an **Author** column: the definition's
 creator, preserved when someone edits it. On narrow terminals the lists drop
 Author first, then other columns, so each list keeps its name and Jobs keeps
-**State**. Filtering still matches every column.
+**State**. When latest run status is available, Jobs drops Action before Last
+run. Filtering still matches every column.
 
 Open a definition to see who is responsible for running it:
 

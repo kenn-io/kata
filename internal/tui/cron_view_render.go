@@ -273,6 +273,7 @@ func cronScreen(m Model) (string, string, []cronLine) {
 		if m.cronJobStatusAvailable() {
 			jobStatus = m.cron.jobStatus
 			cols[4].header = "Last run"
+			cols[3].drop, cols[4].drop = 2, 3
 		}
 		if m.cron.showArchived && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }) {
 			cols[1].width = 8
