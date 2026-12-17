@@ -1866,7 +1866,7 @@ the same key returns `idempotency_mismatch` for a visible issue.
 Without `--idempotency-key`, retrying after a lost reply can claim a second issue.
 
 The daemon decides locally on a hub or an unfederated project. API versions
-before `0.134.0` return `daemon_api_too_old` from the CLI. There is no
+before `0.135.0` return `daemon_api_too_old` from the CLI. There is no
 read-then-claim fallback. On a writable spoke, `federated_claim_next_unsupported`
 means you must [preview and claim by reference](../workflows/agents.md#claim-work).
 
@@ -2428,7 +2428,7 @@ kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
 kata daemon restart [--listen <host:port>] [--insecure-readonly]
 kata daemon reload
-kata daemon local-embeddings [--yes]
+kata daemon local-embeddings [--server <url> --model <name> --dimension <n>] [--yes]
 kata daemon logs --hooks [--tail]
 kata health
 kata doctor [--json | --agent] [--workspace <path>] [--project <name>] [--daemon <name>]
@@ -2588,6 +2588,15 @@ built-in server, run the command again. Otherwise, it shows the missing download
 size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
+To follow the shared embedding server recorded for Kata, pass `--server`,
+`--model`, and `--dimension` matching that choice. Search must already be enabled
+and the database must use SQLite. The command probes the server, asks for
+confirmation (or accepts `--yes`), removes the active provider settings, and
+restarts running daemons. It reports the selected model and follows subsequent
+shared model choices. Unset any `KATA_SEARCH_EMBEDDINGS_*` environment overrides
+before switching; service environment settings can still override the choice.
+The command edits the shared `config.toml`, so a PostgreSQL daemon using the same Kata home loses its provider on its next restart unless you set it again.
+
 The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
@@ -2604,7 +2613,8 @@ below it, uncomment the copies, and run `kata daemon restart`.
 
 The result includes `index`, which is `new`, `kept`, or `rebuilt`, and
 `progress`, which gives the `kata health --json` command for watching indexing
-progress. JSON and agent output use those field names.
+progress. A named server switch also reports `model`. JSON and agent output use
+those field names.
 
 `daemon start` and `daemon restart` keep waiting while a SQLite upgrade or a
 PostgreSQL migration in `bootstrap` schema mode runs, and report progress on

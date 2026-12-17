@@ -318,6 +318,8 @@ import type {
   RelayBatch,
   RelayBatchResponse,
   RelayResetCheckpoint,
+  RelayRootKeyTransitionsPathParameters,
+  RelayRootKeyTransitionsRequestBody,
   ReleaseIssueLeasePathParameters,
   RemoveLabelParams,
   RemoveLabelPathParameters,
@@ -5622,6 +5624,54 @@ export const getRelayReset = async (
   return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }, params), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type relayRootKeyTransitionsResponse204 = {
+  data: void
+  status: 204
+}
+
+export type relayRootKeyTransitionsResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 204>
+}
+
+export type relayRootKeyTransitionsResponseSuccess = relayRootKeyTransitionsResponse204 & {
+  headers: Headers
+}
+export type relayRootKeyTransitionsResponseError = relayRootKeyTransitionsResponseDefault & {
+  headers: Headers
+}
+
+export type relayRootKeyTransitionsResponse =
+  | relayRootKeyTransitionsResponseSuccess
+  | relayRootKeyTransitionsResponseError
+
+export const getRelayRootKeyTransitionsUrl = ({
+  projectId,
+}: RelayRootKeyTransitionsPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/root-key-transitions`
+}
+
+export const relayRootKeyTransitions = async (
+  { projectId }: RelayRootKeyTransitionsPathParameters,
+  relayRootKeyTransitionsRequestBody: RelayRootKeyTransitionsRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<relayRootKeyTransitionsResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<relayRootKeyTransitionsResponse>(getRelayRootKeyTransitionsUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(relayRootKeyTransitionsRequestBody),
   })
 }
 
