@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -8,6 +9,47 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
+
+func TestBriefReadingListShapes(t *testing.T) {
+	for _, key := range []string{"context.paths", "context.urls"} {
+		for _, value := range []any{"text", []any{"ok", 3}, []any{"ok", nil}, map[string]any{}} {
+			t.Run(fmt.Sprint(key, value), func(t *testing.T) {
+				client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v1/projects":
+						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+					default:
+						writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1, "metadata": map[string]any{key: value}}})
+					}
+				})
+				scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
+				require.NoError(t, err)
+				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+				_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
+				require.ErrorContains(t, err, key)
+			})
+		}
+	}
+	for _, value := range []any{nil, []any{}, []any{"one", "two"}} {
+		got, err := briefStrings("context.paths", value)
+		require.NoError(t, err)
+		if value != nil && len(value.([]any)) > 0 {
+			require.Equal(t, []string{"one", "two"}, got)
+		} else {
+			require.Empty(t, got)
+		}
+	}
+}
+
+func TestBriefOutputSchemaDescribesContext(t *testing.T) {
+	schema := schemaFor[BriefOutput]()
+	for _, key := range []string{"project", "issue", "context"} {
+		require.NotEmpty(t, schema.Properties[key].Properties, key)
+	}
+	for _, key := range []string{"issues", "findings", "paths", "urls", "guidance"} {
+		require.Contains(t, schema.Properties["context"].Properties, key)
+	}
+}
 
 func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	store, wrapped, session, source, target, excluded, issue := mcpFixedScopeFixture(t)

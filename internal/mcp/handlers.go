@@ -372,22 +372,30 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if shown.CommentsTruncated {
 		packet.Guidance += "\nComments are truncated; findings may be incomplete."
 	}
-	for _, path := range briefStrings(shown.Issue.Metadata["context.paths"]) {
-		packet.Paths = append(packet.Paths, brief.Path{Path: path})
+	if err := briefReadingList(&packet, shown.Issue.Metadata); err != nil {
+		return nil, BriefOutput{}, err
 	}
-	packet.URLs = briefStrings(shown.Issue.Metadata["context.urls"])
 	return result, BriefOutput{ShowOutput: shown, Context: packet}, nil
 }
 
-func briefStrings(value any) []string {
-	var result []string
-	values, _ := value.([]any)
-	for _, entry := range values {
-		if text, ok := entry.(string); ok {
-			result = append(result, text)
-		}
+func briefReadingList(packet *brief.Context, metadata map[string]any) error {
+	paths, err := briefStrings("context.paths", metadata["context.paths"])
+	if err != nil {
+		return err
 	}
-	return result
+	for _, path := range paths {
+		packet.Paths = append(packet.Paths, brief.Path{Path: path})
+	}
+	packet.URLs, err = briefStrings("context.urls", metadata["context.urls"])
+	return err
+}
+
+func briefStrings(key string, value any) ([]string, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be an array of strings", key)
+	}
+	return brief.Strings(key, raw)
 }
 
 func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input ShowInput) (*sdkmcp.CallToolResult, ShowOutput, error) {

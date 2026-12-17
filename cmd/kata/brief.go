@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -46,14 +47,26 @@ func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, proj
 	for _, comment := range b.Comments {
 		packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
 	}
-	var paths, urls []string
-	if json.Unmarshal(b.Issue.Metadata["context.urls"], &urls) == nil {
-		packet.URLs = urls
-	}
-	if json.Unmarshal(b.Issue.Metadata["context.paths"], &paths) == nil && len(paths) > 0 {
-		packet.Paths = briefPaths(paths, project)
+	if err := briefReadingList(&packet, b.Issue.Metadata, project); err != nil {
+		return nil, err
 	}
 	return &packet, nil
+}
+
+func briefReadingList(packet *brief.Context, metadata map[string]jsontext.Value, project string) error {
+	urls, err := brief.Strings("context.urls", metadata["context.urls"])
+	if err != nil {
+		return err
+	}
+	packet.URLs = urls
+	paths, err := brief.Strings("context.paths", metadata["context.paths"])
+	if err != nil {
+		return err
+	}
+	if len(paths) > 0 {
+		packet.Paths = briefPaths(paths, project)
+	}
+	return nil
 }
 
 func briefPaths(paths []string, project string) []brief.Path {

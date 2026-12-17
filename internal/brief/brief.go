@@ -3,12 +3,33 @@ package brief
 
 import (
 	"context"
+	"encoding/json/v2"
+	"fmt"
 
 	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/commentref"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
+
+// Strings decodes a reading-list value, accepting an absent or null value.
+func Strings(key string, raw []byte) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var values []*string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, fmt.Errorf("%s must be an array of strings", key)
+	}
+	var result []string
+	for _, value := range values {
+		if value == nil {
+			return nil, fmt.Errorf("%s must be an array of strings", key)
+		}
+		result = append(result, *value)
+	}
+	return result, nil
+}
 
 // Context supplements show. Findings refer to the original comments by UID.
 type Context struct {

@@ -368,21 +368,6 @@ func addTool[In, Out any](
 }
 
 func schemaFor[T any]() *jsonschema.Schema {
-	// Brief returns all show fields. Describe its envelope without duplicating
-	// the entire show schema in the discovery catalog.
-	if reflect.TypeFor[T]() == reflect.TypeFor[BriefOutput]() {
-		return &jsonschema.Schema{
-			Schema: "https://json-schema.org/draft/2020-12/schema",
-			Type:   "object",
-			Properties: map[string]*jsonschema.Schema{
-				"project":            {Type: "object"},
-				"issue":              {Type: "object"},
-				"context":            {Type: "object"},
-				"comments_truncated": {Type: "boolean"},
-			},
-			Required: []string{"project", "issue", "context", "comments_truncated"},
-		}
-	}
 	// Raw cron definitions and bundles are JSON objects, rather than byte arrays.
 	schema, err := jsonschema.ForType(reflect.TypeFor[T](), &jsonschema.ForOptions{
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{

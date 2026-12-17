@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Baselines are 22,489, 103,283, and 310,480 bytes. Allow 10% growth, rounded up to KB.
+// Baselines are 22,489, 114,915, and 349,110 bytes. Allow 10% growth, rounded up to KB.
 const firstCatalogBudget = 25_000
-const serveCatalogBudget = 114_000
-const loadedCatalogBudget = 342_000
+const serveCatalogBudget = 127_000
+const loadedCatalogBudget = 385_000
 
 func catalogJSONSize(value any) int {
 	var buffer bytes.Buffer

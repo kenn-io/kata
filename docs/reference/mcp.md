@@ -479,6 +479,9 @@ supersede reply among the returned comments,
 server leaves paths as supplied and never checks its own filesystem. These
 comment UIDs are reading hints, distinct from the verification verdict.
 Check `comments_truncated` for an incomplete window.
+The daemon redacts the reply link when its target is invisible to the caller,
+so the visible reply can appear as an open finding. Older daemons without reply
+annotations can also over-report findings.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new
