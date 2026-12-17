@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-// ClearIfFrom reads only metadata, and clears the slot if its value still matches.
+// ClearIfFrom clears the slot if its sender and value still match.
 // A nil response means the slot was absent, had another sender, or changed.
 func ClearIfFrom(ctx context.Context, client generated.ClientInterface, projectID int64, ref, actor, to, from string) (*generated.PatchIssueMetadataResponse, []byte, error) {
-	metadata, err := client.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{PathParams: &generated.GetIssueMetadataPath{ProjectID: projectID, Ref: ref}})
+	metadata, err := client.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: ref}})
 	if metadata != nil && metadata.StatusCode >= 400 {
 		return nil, nil, responseError(metadata.StatusCode, metadata.Body)
 	}
@@ -34,17 +35,11 @@ func ClearIfFrom(ctx context.Context, client generated.ClientInterface, projectI
 		return nil, nil, nil
 	}
 	held, _, err := DecodeValue(raw)
-	if err != nil || held.From != from {
+	if err != nil || Address(held.From, held.Teammate) != from {
 		return nil, nil, nil
 	}
-	encoded, err := json.Marshal(map[string]string{"key": key, "if_value": string(raw)})
-	if err != nil {
-		return nil, nil, err
-	}
-	var guard generated.MetadataPatchGuard
-	if err := json.Unmarshal(encoded, &guard); err != nil {
-		return nil, nil, err
-	}
+	union := generated.MetadataPatchGuard_OneOf{Either: runtime.NewEitherFromA[generated.MetadataPatchGuard_OneOf_0, generated.MetadataPatchGuard_OneOf_1](generated.MetadataPatchGuard_OneOf_0{Key: key, IfValue: string(raw)})}
+	guard := generated.MetadataPatchGuard{MetadataPatchGuard_OneOf: &union}
 	response, err := client.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{
 		PathParams: &generated.PatchIssueMetadataPath{ProjectID: projectID, Ref: ref},
 		Body:       &generated.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{key: nil}, Guard: &guard},

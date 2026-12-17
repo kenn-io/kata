@@ -140,6 +140,25 @@ func TestMCPNotifyGuardsAgainstDaemon(t *testing.T) {
 	require.Equal(t, true, cleared["changed"])
 }
 
+func TestMCPNotifyClearMatchesSenderAddress(t *testing.T) {
+	session, _ := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Teammate requests", "idempotency_key": "notify-teammate-guards"})
+	ref := created["issue"].(map[string]any)["ref"].(string)
+	callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "message": "first", "teammate": "tester"})
+	inbox := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "worker"})
+	address := inbox["requests"].([]any)[0].(map[string]any)["from_address"]
+	require.Equal(t, "example-agent/tester", address)
+	callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "message": "replacement", "teammate": "reviewer"})
+	for _, from := range []any{address, "example-agent"} {
+		cleared := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "clear": true, "if_from": from})
+		require.Equal(t, false, cleared["changed"])
+	}
+	inbox = callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "worker"})
+	require.Equal(t, "replacement", inbox["requests"].([]any)[0].(map[string]any)["message"])
+	cleared := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "clear": true, "if_from": "example-agent/reviewer"})
+	require.Equal(t, true, cleared["changed"])
+}
+
 func TestMCPNotifyGuardConcurrentReplacement(t *testing.T) {
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
 	require.NoError(t, err)
@@ -181,7 +200,7 @@ func TestMCPNotifyGuardConcurrentReplacement(t *testing.T) {
 	reads := showReads.Load()
 	result = callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "bob"})
 	require.Equal(t, true, result["changed"])
-	require.Equal(t, reads, showReads.Load(), "a successful clear should not load the issue graph")
+	require.Equal(t, reads+1, showReads.Load())
 }
 
 func TestMCPNotifyGuardHiddenConflict(t *testing.T) {

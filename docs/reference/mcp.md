@@ -740,11 +740,11 @@ they are visible to the caller.
 `kata_set_schedule` call.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
-recipient's slot. Add `if_from` with the exact stored sender actor to clear only
-if that sender still holds the slot. Use `from_address` from `kata_inbox`,
-removing the trailing `/` and `teammate` when a teammate is present; `from`
-may be shortened for display. A changed or invisible request is left
-unchanged. Clear cannot include `message`, `re`, `broadcast`, or
+recipient's slot. Add `if_from` with `from_address` from `kata_inbox` unchanged
+to clear only if that sender still holds the slot; `from` may be shortened for
+display. A request from a different sender, an invisible request, or a request
+changed during the clear is left unchanged. A replacement from the same sender
+before the clear reads it still matches and is cleared. Clear cannot include `message`, `re`, `broadcast`, or
 `teammates`. To request attention from the daemon's bounded participant
 audience, use `broadcast: true` instead of `to`; optional `teammates: true`
 includes teammate inboxes. Broadcast retries remain rate limited.

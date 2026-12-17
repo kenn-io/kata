@@ -34,10 +34,9 @@ func newNotifyCmd() *cobra.Command {
 issue and recipient; a new one replaces the old unless --no-replace, which
 fails with a conflict naming the held request's sender and message and leaves
 it in place. A retry can conflict if an earlier send succeeded.
-Clear it after handling; --clear --if-from <actor> clears only
-while the stored sender is that actor (a check of the request's from field,
-not of who wrote it). Use the full stored sender, including any federation
-suffix, shown in a conflict or in the issue metadata.
+Clear it after handling; --clear --if-from <address> clears only
+while the stored sender address matches. Use from_address from the inbox,
+including any teammate and federation suffix.
 --re <comment> asks the recipient to answer that comment. Their answer with
 comment --reply, --confirm, --refute, or --supersede clears the request and
 tells you on this issue, so wait --until reply here wakes.
@@ -94,7 +93,7 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 				return notificationValidationError("--if-from requires --clear")
 			}
 			if cmd.Flags().Changed("if-from") && strings.TrimSpace(ifFrom) == "" {
-				return notificationValidationError("--if-from must be a nonblank actor")
+				return notificationValidationError("--if-from must be a nonblank address")
 			}
 			if noReplace && (clearRequest || broadcast) {
 				return notificationValidationError("--no-replace cannot be combined with --clear or --broadcast")
@@ -228,7 +227,7 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 	cmd.Flags().StringVar(&message, "message", "", "why their attention is needed (required unless --clear; max 1024 bytes)")
 	cmd.Flags().BoolVar(&clearRequest, "clear", false, "remove this teammate's request")
 	cmd.Flags().BoolVar(&noReplace, "no-replace", false, "fail with a conflict instead of replacing the recipient's held request")
-	cmd.Flags().StringVar(&ifFrom, "if-from", "", "with --clear: clear only while the request's stored sender is this actor")
+	cmd.Flags().StringVar(&ifFrom, "if-from", "", "with --clear: clear only while the request's stored sender address matches")
 	return cmd
 }
 
