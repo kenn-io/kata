@@ -373,27 +373,29 @@ A local `kata claim --ttl 2h` sets an assignment with an absolute deadline
 
 To release the assignment early in the SQLite copy only, use the copy home
 printed above. Replace `sample#abc4` and `alice` with the issue and its expected
-owner. If the owner has changed, `--expect-owner` prevents clearing the new
-assignment.
+owner. Replace `bob` with the operator's identity for the audit trail, since
+`env -i` removes `USER`. If the owner has changed, `--expect-owner` prevents
+clearing the new assignment.
 
 ```sh
 copy_home=/absolute/path/to/copy
-(cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
-  KATA_DB="$copy_home/kata.db" kata unassign sample#abc4 --expect-owner alice)
+copy_kata() (
+  cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
+    KATA_DB="$copy_home/kata.db" kata "$@"
+)
+copy_kata unassign sample#abc4 --expect-owner alice --as bob
 ```
 
-For a Postgres copy, use the same command with `KATA_DSN` set to the copy's
-runtime DSN instead of `KATA_DB`, and pass the copy's schema settings explicitly
-inside `env -i` as in [PostgreSQL operations](postgres.md#configure-the-runtime).
+For a Postgres copy, replace `KATA_DB` inside `env -i` with `KATA_DSN` for the
+copy's runtime DSN, `KATA_POSTGRES_SCHEMA` for its schema,
+`KATA_POSTGRES_SCHEMA_MODE=validate`, and `KATA_POSTGRES_SCHEMA_OWNER` for its
+schema owner as in [PostgreSQL operations](postgres.md#configure-the-runtime).
 The unassign command can start the copy's daemon. To stop it after rehearsal,
-use the same isolated home and database settings:
+use the same function.
 
 ```sh
-(cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
-  KATA_DB="$copy_home/kata.db" kata daemon stop)
+copy_kata daemon stop
 ```
-
-For Postgres, again use the copy's runtime `KATA_DSN` and schema settings.
 
 Keep the new home separate. Do not copy the source's daemon configuration,
 credential files, or environment into it, because those live outside the JSONL
