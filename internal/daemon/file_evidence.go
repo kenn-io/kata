@@ -98,7 +98,7 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 			return db.FileEvidenceRef{}, err
 		}
 	}
-	raw, status := readEvidenceSource(ctx, source, endpoint, nil, ref, projectUID, projectUID, false, maxBytes)
+	raw, status := readEvidenceSource(ctx, source, endpoint, nil, ref, projectUID, false, maxBytes)
 	if ctx.Err() != nil {
 		return db.FileEvidenceRef{}, errors.New("file evidence unreachable")
 	}
@@ -107,7 +107,7 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	}
 	frozen := db.FreezeFileEvidence(ref, origin, raw, source.SHA256 || ref.CaptureSHA256)
 	if endpoint != "" {
-		frozen.ResolverID = resolverID(endpoint)
+		frozen.ResolverID = resolverID(endpoint, projectUID)
 	}
 	if err := frozen.ValidateRetained(); err != nil {
 		return db.FileEvidenceRef{}, err
@@ -115,7 +115,7 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	return frozen, nil
 }
 
-func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin, projectUID, eventProjectUID string, historical bool, maxBytes int64) (status string, content []byte) {
+func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin, projectUID string, historical bool, maxBytes int64) (status string, content []byte) {
 	if ctx.Err() != nil {
 		return "unreachable", nil
 	}
@@ -140,12 +140,12 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 			return "unreachable", nil
 		}
 	}
-	raw, readStatus := readEvidenceSource(ctx, source, endpoint, &ref.ResolverID, ref, projectUID, eventProjectUID, historical, maxBytes)
+	raw, readStatus := readEvidenceSource(ctx, source, endpoint, &ref.ResolverID, ref, projectUID, historical, maxBytes)
 	if ctx.Err() != nil {
 		return "unreachable", nil
 	}
 	if readStatus != "ok" {
-		return readStatus, nil
+		return fileReadStatus(readStatus), nil
 	}
 	if ref.SHA256 == "" {
 		return "unverified", raw
@@ -161,6 +161,13 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 		return "history-verified", raw
 	}
 	return "unchanged", raw
+}
+
+func fileReadStatus(status string) string {
+	if status == "grant-denied" {
+		return "unreachable"
+	}
+	return status
 }
 
 func readLocalFile(root, name string, maxBytes int64) ([]byte, string) {
@@ -283,9 +290,9 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 				event = nil
 			}
 		}
-		canonicalOrigin, eventProjectUID := "", ""
+		canonicalOrigin := ""
 		if event != nil {
-			canonicalOrigin, eventProjectUID = event.OriginInstanceUID, event.ProjectUID
+			canonicalOrigin = event.OriginInstanceUID
 			resolved := attachResolvedIssueID(issue, []db.Event{*event})
 			event = &resolved[0]
 			event, err = scopedMutationEvent(ctx, cfg.DB, event)
@@ -312,7 +319,7 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		status := "invalid"
 		var content []byte
 		if ref.Origin == canonicalOrigin {
-			status, content = verifyFileReference(ctx, cfg.FileEvidence, ref, cfg.DB.InstanceUID(), issue.ProjectUID, eventProjectUID, in.Historical, db.MaxFileEvidenceBytes)
+			status, content = verifyFileReference(ctx, cfg.FileEvidence, ref, cfg.DB.InstanceUID(), issue.ProjectUID, in.Historical, db.MaxFileEvidenceBytes)
 		}
 		if !in.Content {
 			content = nil

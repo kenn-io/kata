@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/kata/internal/api"
@@ -19,12 +20,12 @@ type FileEvidenceInput struct {
 
 func (h toolHandlers) fileEvidence(ctx context.Context, _ *sdkmcp.CallToolRequest, in FileEvidenceInput) (*sdkmcp.CallToolResult, generated.FileEvidenceBody, error) {
 	h = h.withLongRunningClient()
-	var historical *bool
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if in.Historical {
 		if err := h.requireDaemonAPI(ctx, api.FileEvidenceCaptureVersion, "historical file evidence"); err != nil {
 			return nil, generated.FileEvidenceBody{}, err
 		}
-		historical = &in.Historical
 	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, in.Ref, false)
 	if err != nil {
@@ -45,7 +46,7 @@ func (h toolHandlers) fileEvidence(ctx context.Context, _ *sdkmcp.CallToolReques
 		Query: &generated.ReadFileEvidenceQuery{
 			EventUID: optionalString(in.EventUID),
 			Index:    &in.Index,
-			Content:  &in.Content, Historical: historical,
+			Content:  &in.Content, Historical: optionalTrue(in.Historical),
 		},
 	})
 	if err != nil {

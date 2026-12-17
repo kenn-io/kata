@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,7 +83,7 @@ func TestFileEvidence_SecurityConfinementSizeCapAndForeignOrigin(t *testing.T) {
 
 	// Foreign origin never touches local disk even when the alias and file exist.
 	foreignRef := db.FreezeFileEvidence(db.FileEvidenceRef{Source: "docs", Path: "small.txt"}, "other-daemon", []byte("1234567890"), true)
-	status, content := verifyFileReference(t.Context(), cfg, foreignRef, "local-daemon", "project", "project", false, db.MaxFileEvidenceBytes)
+	status, content := verifyFileReference(t.Context(), cfg, foreignRef, "local-daemon", "project", false, db.MaxFileEvidenceBytes)
 	assert.Equal(t, "foreign-origin", status)
 	assert.Nil(t, content)
 
@@ -104,16 +106,28 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 	source := config.FileEvidenceSource{ResolverURL: srv.URL, ProjectUIDs: []string{original, moved}}
 	cfg := config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"reports": source}}
 	ref := db.FreezeFileEvidence(db.FileEvidenceRef{Source: "reports", Path: "a"}, "origin", []byte("file"), true)
-	ref.ResolverID = resolverID(srv.URL)
+	ref.ResolverID = fmt.Sprintf("v1:%x", sha256.Sum256([]byte(srv.URL+"\x00"+original)))
 	verify := func(origin, want string) {
 		t.Helper()
-		status, raw := verifyFileReference(t.Context(), cfg, ref, origin, moved, original, false, 4)
+		status, raw := verifyFileReference(t.Context(), cfg, ref, origin, moved, false, 4)
 		require.Equal(t, want, status)
 		if want != "unchanged" {
 			require.Nil(t, raw)
 		}
 	}
+	t.Run("close grant refusal", func(t *testing.T) {
+		cfg.Sources["reports"] = config.FileEvidenceSource{ResolverURL: srv.URL, ProjectUIDs: []string{moved}}
+		_, err := captureFileReference(t.Context(), cfg, db.FileEvidenceRef{Source: "reports", Path: "a"}, "origin", original, 4)
+		require.ErrorContains(t, err, "grant")
+		cfg.Sources["reports"] = source
+	})
 	verify("origin", "unchanged")
+	// A merge rewrites event ownership to the target project. The close-time
+	// grant must still be checked independently of that rewritten association.
+	cfg.Sources["reports"] = config.FileEvidenceSource{ResolverURL: srv.URL, ProjectUIDs: []string{moved}}
+	status, raw := verifyFileReference(t.Context(), cfg, ref, "origin", moved, false, 4)
+	require.Equal(t, "unreachable", status)
+	require.Nil(t, raw)
 	for _, grant := range []string{original, moved} {
 		cfg.Sources["reports"] = config.FileEvidenceSource{ResolverURL: srv.URL, ProjectUIDs: []string{grant}}
 		verify("origin", "unreachable")
@@ -121,7 +135,7 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 	cfg.Sources["reports"] = config.FileEvidenceSource{Root: t.TempDir()}
 	verify("origin", "unreachable")
 	cfg.Sources["reports"] = source
-	ref.ResolverID = resolverID(srv.URL + "/different")
+	ref.ResolverID = resolverID(srv.URL+"/different", original)
 	verify("origin", "unreachable")
 	ref.ResolverID = ""
 	verify("origin", "unreachable")
@@ -130,12 +144,12 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 
 func TestFileEvidenceResolverIDV1Vectors(t *testing.T) {
 	for _, tc := range []struct{ raw, id string }{
-		{" HTTPS://Example.COM:443/read/ ", "v1:d63030270405ff2db526ebb6a82bad1541343a00a9d17a5c6c2505744b580394"},
-		{"https://example.com/a%2Fb", "v1:1a5c33d5e6c4f38f2ce14c4ecc172c0487d5b93aae5efd22cc8145dddb054bc1"},
-		{"http://127.0.0.1:8080/read", "v1:e90c129852cf84b58e85f73e4fb40ccda51c5a5d7164c9fe7eec0d0949809e44"},
+		{" HTTPS://Example.COM:443/read/ ", "v1:a40fbec1c249ae8c0108e2aa04421bb29510daa29b3a3f90a47c05487f83aa13"},
+		{"https://example.com/a%2Fb", "v1:00e57ef103327bd3c1cbec7c99e46518c26ddcd93893f7be082e4cf460ab5e00"},
+		{"http://127.0.0.1:8080/read", "v1:998852742307d87f75a9054bf478fba26671ca7ea32f881aa47556b23467617a"},
 	} {
 		endpoint, err := (config.FileEvidenceSource{ResolverURL: tc.raw}).ResolverEndpoint()
 		require.NoError(t, err)
-		assert.Equal(t, tc.id, resolverID(endpoint))
+		assert.Equal(t, tc.id, resolverID(endpoint, "01ARZ3NDEKTSV4RRFFQ69G5FAV"))
 	}
 }

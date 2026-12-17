@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, digest, got.Reference.SHA256)
 	require.Equal(t, int64(len(original)), *got.Reference.Size)
 	require.Equal(t, original, got.Content)
-	require.Equal(t, fmt.Sprintf("v1:%x", sha256.Sum256([]byte(resolver.URL+"/read"))), got.Reference.ResolverID)
+	require.Equal(t, fmt.Sprintf("v1:%x", sha256.Sum256([]byte(resolver.URL+"/read\x00"+project.UID))), got.Reference.ResolverID)
 	reply.Store(1)
 	require.Equal(t, "changed", read(url, "").Status)
 	got = read(url, "&historical=true")
@@ -139,5 +140,19 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, "unverified", read(unverified, "").Status)
 	before := calls.Load()
 	require.Equal(t, "history-unavailable", read(unverified, "&historical=true").Status)
+	require.Equal(t, before, calls.Load())
+
+	// Merge rewrites the event project. Removing the source grant must still
+	// reject the read without exposing the path to the resolver.
+	sources["reports"] = config.FileEvidenceSource{ResolverURL: resolver.URL + "/read", TokenFile: tokenFile, ProjectUIDs: []string{project.UID, other.UID}}
+	_, err = env.DB.MergeProjects(t.Context(), db.MergeProjectsParams{SourceProjectID: project.ID, TargetProjectID: other.ID, Actor: "alice"})
+	require.NoError(t, err)
+	mergedURL := strings.Replace(url, fmt.Sprintf("/projects/%d/", project.ID), fmt.Sprintf("/projects/%d/", other.ID), 1)
+	require.Equal(t, "unchanged", read(mergedURL, "").Status)
+	sources["reports"] = config.FileEvidenceSource{ResolverURL: resolver.URL + "/read", TokenFile: tokenFile, ProjectUIDs: []string{other.UID}}
+	before = calls.Load()
+	got = read(mergedURL, "")
+	require.Equal(t, "unreachable", got.Status)
+	require.Nil(t, got.Content)
 	require.Equal(t, before, calls.Load())
 }

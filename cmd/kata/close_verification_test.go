@@ -21,6 +21,7 @@ import (
 )
 
 func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "report.txt"), []byte("fixture"), 0o600))
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
@@ -33,12 +34,14 @@ func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
 
 	previous := http.DefaultTransport
 	seen := map[string]bool{}
+	budget := 30 * time.Second
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		for _, path := range []string{"/actions/close", "/file-evidence"} {
 			if strings.HasSuffix(r.URL.Path, path) {
 				seen[path] = true
-				if _, limited := r.Context().Deadline(); limited {
-					return nil, fmt.Errorf("unexpected short client for %s", path)
+				deadline, limited := r.Context().Deadline()
+				if remaining := time.Until(deadline); !limited || remaining < budget-2*time.Second || remaining > budget {
+					return nil, fmt.Errorf("missing or short client budget for %s", path)
 				}
 			}
 		}
@@ -46,6 +49,17 @@ func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
 	})
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--file", "reports:report.txt", "--sha256", "-m", "Verified the report against the completed task.")
+	require.NoError(t, err, out)
+	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
+	require.NoError(t, err, out)
+	require.True(t, seen["/actions/close"])
+	require.True(t, seen["/file-evidence"])
+	t.Setenv("KATA_HTTP_TIMEOUT", "40s")
+	budget = 40 * time.Second
+	seen = map[string]bool{}
+	issue, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Second report", Author: "alice"})
+	require.NoError(t, err)
+	out, err = executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--file", "reports:report.txt", "--sha256", "-m", "Verified the second report against the completed task.")
 	require.NoError(t, err, out)
 	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
 	require.NoError(t, err, out)

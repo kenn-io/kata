@@ -59,7 +59,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 
 	client, err := kataclient.NewWithHTTPClient(ts.URL, &http.Client{Transport: fileEvidenceShortTransport{}})
 	require.NoError(t, err)
-	longClient, err := kataclient.New(ts.URL)
+	longClient, err := kataclient.NewWithHTTPClient(ts.URL, &http.Client{Transport: fileEvidenceBudgetTransport{}})
 	require.NoError(t, err)
 	scope, err := NewBoundScope(ProjectIdentity{ID: project.ID, UID: project.UID, Name: project.Name})
 	require.NoError(t, err)
@@ -112,6 +112,19 @@ type fileEvidenceShortTransport struct{}
 func (fileEvidenceShortTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if strings.HasSuffix(r.URL.Path, "/actions/close") || strings.HasSuffix(r.URL.Path, "/file-evidence") {
 		return nil, errors.New("short client cannot complete file operation")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// The long-running client must still apply a finite file-operation deadline.
+type fileEvidenceBudgetTransport struct{}
+
+func (fileEvidenceBudgetTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/actions/close") || strings.HasSuffix(r.URL.Path, "/file-evidence") {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 30*time.Second || time.Until(deadline) < 15*time.Second {
+			return nil, errors.New("file operation requires a 30-second deadline")
+		}
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }

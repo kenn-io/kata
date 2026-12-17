@@ -1484,9 +1484,13 @@ From API 0.148.0, a close can request SHA-256 with
 `{"type":"file","file":{"source":"reports","path":"log.bin","capture_sha256":true}}`.
 Omitting the flag or setting it to false uses the source default. The `capture_sha256` value is part of close retry identity.
 Remote references include a daemon-generated `resolver_id` containing
-`v1:` and the SHA-256 of the canonical resolver URL. Only the original
+`v1:` and the SHA-256 of the canonical resolver URL, a NUL byte, and the
+close-time project UID. Only the original
 daemon resolves the file, subject to [source grants](configuration.md#remote-file-sources).
-An unavailable grant or mismatched route returns `unreachable`.
+An unavailable grant or mismatched route returns `unreachable` on reads. A
+close reports a missing project grant as `grant-denied`. Dry-run close checks
+files and can call the resolver. An idempotent receipt replay or already closed
+issue returns before file capture.
 
 Set `historical=true` to request the version matching the recorded digest.
 Local roots, references without a digest and resolvers that lack that version

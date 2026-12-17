@@ -475,7 +475,8 @@ With daemon API 0.148.0 or newer, `kata_close` accepts
 in `evidence` to request a digest. Pass `historical: true` to
 `kata_file_evidence` to verify a retained version by digest, and
 `content: true` to include the matching bytes. See
-[file evidence reads](http-api.md#file-evidence-endpoint).
+[file evidence reads](http-api.md#file-evidence-endpoint). File close and file
+evidence calls have a 30-second budget under the caller context.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

@@ -24,7 +24,7 @@ func newEvidenceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			httpClient, err := longRunningClientFor(ctx, base)
+			httpClient, err := fileEvidenceClientFor(ctx, base)
 			if err != nil {
 				return err
 			}

@@ -352,7 +352,7 @@ func runActionWithHeaders(
 		if evidence, ok := body["evidence"].([]api.Evidence); ok {
 			for _, item := range evidence {
 				if item.File != nil {
-					clientFor = longRunningClientFor
+					clientFor = fileEvidenceClientFor
 					break
 				}
 			}

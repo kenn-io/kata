@@ -18,13 +18,13 @@ import (
 
 // A reference binds the alias on its originating daemon to one versioned
 // route without publishing the operator's network configuration.
-func resolverID(endpoint string) string {
-	return fmt.Sprintf("v1:%x", sha256.Sum256([]byte(endpoint)))
+func resolverID(endpoint, projectUID string) string {
+	return fmt.Sprintf("v1:%x", sha256.Sum256([]byte(endpoint+"\x00"+projectUID)))
 }
 
 // Both the original close and the issue's current project must still have
 // access. Check before loading a credential or sending the path anywhere.
-func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, endpoint string, expectedResolverID *string, ref db.FileEvidenceRef, projectUID, eventProjectUID string, historical bool, maxBytes int64) ([]byte, string) {
+func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, endpoint string, expectedResolverID *string, ref db.FileEvidenceRef, projectUID string, historical bool, maxBytes int64) ([]byte, string) {
 	if source.ResolverURL == "" {
 		if expectedResolverID != nil && *expectedResolverID != "" {
 			return nil, "unreachable"
@@ -35,10 +35,10 @@ func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, e
 		raw, status := readLocalFile(source.Root, ref.Path, maxBytes)
 		return raw, status
 	}
-	if !slices.Contains(source.ProjectUIDs, projectUID) || !slices.Contains(source.ProjectUIDs, eventProjectUID) {
-		return nil, "unreachable"
+	if !slices.Contains(source.ProjectUIDs, projectUID) {
+		return nil, "grant-denied"
 	}
-	if expectedResolverID != nil && *expectedResolverID != resolverID(endpoint) {
+	if expectedResolverID != nil && !slices.ContainsFunc(source.ProjectUIDs, func(uid string) bool { return *expectedResolverID == resolverID(endpoint, uid) }) {
 		return nil, "unreachable"
 	}
 	var digest string

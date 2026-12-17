@@ -863,11 +863,11 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 }
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
-	for _, item := range input.Evidence {
-		if strings.TrimSpace(item.Type) == "file" {
-			h = h.withLongRunningClient()
-			break
-		}
+	if slices.ContainsFunc(input.Evidence, func(item Evidence) bool { return strings.TrimSpace(item.Type) == "file" }) {
+		h = h.withLongRunningClient()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
 	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
