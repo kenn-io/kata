@@ -178,24 +178,20 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return 0, err
 	}
-	var n int
-	if epoch == c.ResetEpoch {
-		var err error
-		n, err = store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
-		if err != nil {
-			return 0, err
-		}
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return n, err
-		}
-		_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
-		if err == nil {
-			return n, nil
-		}
-		status, ok := errors.AsType[*HubStatusError](err)
-		if !ok || status.StatusCode != http.StatusBadRequest {
-			return n, err
-		}
+	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return n, err
+	}
+	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
+	if err == nil {
+		return n, nil
+	}
+	status, ok := errors.AsType[*HubStatusError](err)
+	if !ok || status.StatusCode != http.StatusBadRequest {
+		return n, err
 	}
 	checkpoint, err := client.RelayReset(ctx, remoteProjectID, epoch)
 	if err != nil {
@@ -210,15 +206,6 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return n, err
-	}
-	if epoch != c.ResetEpoch {
-		n, err = store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
-		if err != nil {
-			return 0, err
-		}
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return n, err
-		}
 	}
 	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
 	return n, err

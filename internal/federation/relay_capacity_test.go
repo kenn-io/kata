@@ -18,7 +18,7 @@ import (
 
 func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		for _, scenario := range []string{"match", "interrupt"} {
+		for _, scenario := range []string{"match", "interrupt", "two-resets-behind"} {
 			t.Run(backend+"/"+scenario, func(t *testing.T) {
 				ctx := t.Context()
 				const capacity = 16384
@@ -44,6 +44,13 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				acknowledged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
 				require.NoError(t, err)
 				syncRelayMatrixNode(t, relay)
+				if scenario == "two-resets-behind" {
+					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					later, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+					require.NoError(t, err)
+					require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
+				}
 				restored := openRelayMatrixStore(t, backend, false, db.WithRelayCheckpointCapacity(capacity))
 				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 				root.store = restored
@@ -76,6 +83,19 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 					require.Less(t, grant.RelayResetEpoch, checkpoint.Translation.Authority.Epoch)
 				} else {
 					require.ErrorContains(t, err, "root hub lost")
+				}
+				if scenario == "two-resets-behind" {
+					grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, project.ID, "pull")
+					require.NoError(t, err)
+					require.Equal(t, checkpoint.Translation.Authority.Epoch, grant.RelayResetEpoch)
+					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+					require.ErrorContains(t, err, "relay_project_too_large")
+					_, err = restored.IssueByUID(ctx, acknowledged.UID, db.IncludeDeletedNo)
+					require.NoError(t, err)
+					require.Equal(t, prepared, relayRestoreMeta(t, restored, checkpointKey), "intermediate recovery activates the retained checkpoint without rebuilding it")
+					return
 				}
 				for range 3 {
 					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)

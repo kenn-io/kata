@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -70,9 +68,9 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			syncRelayMatrixNode(t, relay)
 			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
-			checkpoint, err = root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+			later, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
 			require.NoError(t, err)
-			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
 			syncRelayMatrixNode(t, relay)
 			restored := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
@@ -80,6 +78,7 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			root.serve(t)
 			old, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
+			require.Equal(t, old.KeyID, checkpoint.Manifest.KeyID)
 			public, private, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: old.ProjectUID, AuthorityUID: old.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
@@ -87,29 +86,6 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, root.store.RotateRootAuthority(ctx, transition))
 			root.useRootKey(t, private)
-			var servedOldKey atomic.Bool
-			inner := *root.handler.Load()
-			var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !strings.HasSuffix(r.URL.Path, "/federation/relay/reset") {
-					inner.ServeHTTP(w, r)
-					return
-				}
-				recorder := httptest.NewRecorder()
-				r.Header.Set("Accept-Encoding", "identity")
-				inner.ServeHTTP(recorder, r)
-				var served db.RelayResetCheckpoint
-				if recorder.Code == http.StatusOK && json.Unmarshal(recorder.Body.Bytes(), &served) == nil && served.Manifest.KeyID == old.KeyID {
-					servedOldKey.Store(true)
-				}
-				for key, values := range recorder.Header() {
-					for _, value := range values {
-						w.Header().Add(key, value)
-					}
-				}
-				w.WriteHeader(recorder.Code)
-				_, _ = w.Write(recorder.Body.Bytes())
-			})
-			root.handler.Store(&handler)
 			active, err := root.store.RootAuthority(ctx, root.project.UID)
 			require.NoError(t, err)
 			require.Equal(t, next.KeyID, active.KeyID)
@@ -118,7 +94,9 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
-			require.True(t, servedOldKey.Load(), "recovery fetched the checkpoint signed by the retired key")
+			grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+			require.NoError(t, err)
+			require.Equal(t, later.Translation.Authority.Epoch, grant.RelayResetEpoch)
 			syncRelayMatrixNode(t, relay)
 			_, err = root.store.IssueByUID(ctx, queued.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
