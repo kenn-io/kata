@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+const fileEvidenceTimeout = 15 * time.Second
+
 // FileEvidenceRequest selects a zero-based file-only index within a visible close event.
 type FileEvidenceRequest struct {
 	ProjectID  int64  `path:"project_id"`
@@ -64,7 +66,7 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID strin
 		return err
 	}
 	origin := cfg.DB.InstanceUID()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, fileEvidenceTimeout)
 	defer cancel()
 	for i, e := range evidence {
 		if e.Type != "file" {
@@ -90,13 +92,9 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	if !ok {
 		return db.FileEvidenceRef{}, errors.New("file evidence source is not configured")
 	}
-	endpoint := ""
-	if source.ResolverURL != "" {
-		var err error
-		endpoint, err = source.ResolverEndpoint()
-		if err != nil {
-			return db.FileEvidenceRef{}, err
-		}
+	endpoint, err := source.ResolverEndpoint()
+	if err != nil {
+		return db.FileEvidenceRef{}, err
 	}
 	raw, status := readEvidenceSource(ctx, source, endpoint, nil, ref, projectUID, false, maxBytes)
 	if ctx.Err() != nil {
@@ -116,6 +114,8 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 }
 
 func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref db.FileEvidenceRef, origin, projectUID string, historical bool, maxBytes int64) (status string, content []byte) {
+	ctx, cancel := context.WithTimeout(ctx, fileEvidenceTimeout)
+	defer cancel()
 	if ctx.Err() != nil {
 		return "unreachable", nil
 	}
@@ -132,13 +132,9 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 	if cfg.Validate() != nil {
 		return "unreachable", nil
 	}
-	endpoint := ""
-	if source.ResolverURL != "" {
-		var err error
-		endpoint, err = source.ResolverEndpoint()
-		if err != nil {
-			return "unreachable", nil
-		}
+	endpoint, err := source.ResolverEndpoint()
+	if err != nil {
+		return "unreachable", nil
 	}
 	raw, readStatus := readEvidenceSource(ctx, source, endpoint, &ref.ResolverID, ref, projectUID, historical, maxBytes)
 	if ctx.Err() != nil {

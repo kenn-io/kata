@@ -1231,9 +1231,11 @@ origin daemon can request the current contents with `kata evidence --content`.
 ### Remote file sources
 
 To cite a file held by a service, configure a read-only resolver on the
-daemon that closes the issue. Upgrade that daemon and all peers that ingest
-its close events to API 0.148.0 or newer first. Older peers reject the new
-remote reference field. Local citations keep their existing format.
+daemon that closes the issue. Federation requires the
+`file_evidence_resolver_v1` event capability, shipped in Kata 0.148.0. Upgrade
+the closing daemon and all peers that ingest its close events to 0.148.0 or
+newer first. Older peers reject the new remote reference field. Local citations
+keep their existing format.
 
 ```toml
 [file_evidence.sources.reports]

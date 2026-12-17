@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,28 @@ import (
 type expiredAfterFirstCheck struct {
 	context.Context
 	checks int
+}
+
+type deadlineObservedContext struct {
+	context.Context
+	observed bool
+}
+
+func (c *deadlineObservedContext) Deadline() (time.Time, bool) {
+	c.observed = true
+	return c.Context.Deadline()
+}
+
+func TestFileEvidenceVerificationSetsLocalReadDeadline(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report"), []byte("content"), 0o600))
+	cfg := config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"docs": {Root: root}}}
+	ref := db.FreezeFileEvidence(db.FileEvidenceRef{Source: "docs", Path: "report"}, "origin", []byte("content"), true)
+	ctx := &deadlineObservedContext{Context: t.Context()}
+	status, raw := verifyFileReference(ctx, cfg, ref, "origin", "project", false, db.MaxFileEvidenceBytes)
+	require.Equal(t, "unchanged", status)
+	require.Equal(t, []byte("content"), raw)
+	require.True(t, ctx.observed, "verification must derive a deadline even for local reads")
 }
 
 func (c *expiredAfterFirstCheck) Err() error {

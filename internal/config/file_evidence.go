@@ -63,6 +63,9 @@ func (c FileEvidenceConfig) Validate() error {
 
 // ResolverEndpoint pins validation and requests to the same canonical URL.
 func (s FileEvidenceSource) ResolverEndpoint() (string, error) {
+	if s.ResolverURL == "" {
+		return "", nil
+	}
 	endpoint, err := httpurl.CanonicalHTTPBaseURL(s.ResolverURL)
 	origin, trustErr := (BearerPolicy{}).OriginForBaseURL(endpoint)
 	// BearerPolicy accepts this Unix-socket sentinel, but resolvers use network URLs.
