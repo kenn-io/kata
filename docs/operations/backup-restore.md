@@ -376,11 +376,12 @@ printed above. Replace `sample#abc4` and `alice` with the issue and its expected
 owner. Replace `bob` with the operator's identity for the audit trail, since
 `env -i` removes `USER`. If the owner has changed, `--expect-owner` prevents
 clearing the new assignment.
+Run the command outside any directory that has a `.kata.local.toml` file.
 
 ```sh
 copy_home=/absolute/path/to/copy
 copy_kata() (
-  cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
+  cd / && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
     KATA_DB="$copy_home/kata.db" kata "$@"
 )
 copy_kata unassign sample#abc4 --expect-owner alice --as bob
