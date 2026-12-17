@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"time"
 
@@ -71,16 +70,8 @@ func (d *Store) removeProject(ctx context.Context, p db.RemoveProjectParams) (db
 	if err != nil {
 		return db.Project{}, nil, err
 	}
-	var bindings []db.IssueSyncBinding
-	for rows.Next() {
-		binding, err := scanIssueSyncBinding(rows)
-		if err != nil {
-			_ = rows.Close()
-			return db.Project{}, nil, err
-		}
-		bindings = append(bindings, binding)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	bindings, err := scanIssueSyncBindings(rows)
+	if err != nil {
 		return db.Project{}, nil, err
 	}
 	for _, binding := range bindings {

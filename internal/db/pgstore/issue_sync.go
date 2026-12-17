@@ -50,6 +50,13 @@ func (s *Store) UpsertIssueSyncBinding(
 		if bindingCount > 1 {
 			return db.ErrIssueSyncProjectAlreadyBound
 		}
+		var sourceOwned bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings WHERE project_id=$1 AND source_key=$2 AND provider<>$3)`, params.ProjectID, params.SourceKey, params.Provider).Scan(&sourceOwned); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if sourceOwned {
+			return db.ErrIssueSyncProjectAlreadyBound
+		}
 		if err := rejectExternalRootIssueSyncSourceTx(ctx, tx, params.ProjectID, params.SourceKey); err != nil {
 			return err
 		}
@@ -181,16 +188,25 @@ func (s *Store) IssueSyncBindingsByProjectProvider(ctx context.Context, projectI
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
-	defer func() { _ = rows.Close() }()
+	bindings, err := scanIssueSyncBindings(rows)
+	return bindings, mapSQLError(err, nil)
+}
+
+// scanIssueSyncBindings consumes and closes rows before callers issue writes.
+func scanIssueSyncBindings(rows *sql.Rows) ([]db.IssueSyncBinding, error) {
 	bindings := []db.IssueSyncBinding{}
 	for rows.Next() {
 		binding, err := scanIssueSyncBinding(rows)
 		if err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		bindings = append(bindings, binding)
 	}
-	return bindings, mapSQLError(rows.Err(), nil)
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return bindings, nil
 }
 
 // IssueSyncStatusByBinding returns the runner status for one binding.

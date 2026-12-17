@@ -20,7 +20,11 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
-	other, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	other, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "gitlab", SourceKey: "gitlab:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	oneWay, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	oneWayMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: oneWay.SourceKey, ExternalID: "issue-2", ObjectType: "issue", IssueID: &fixture.Issue.ID})
 	require.NoError(t, err)
 	otherMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: other.SourceKey, ExternalID: "issue-1", ObjectType: "issue", IssueID: &fixture.Issue.ID})
 	require.NoError(t, err)
@@ -91,6 +95,9 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 	var otherPending sql.NullString
 	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, otherMapping.ID).Scan(&otherPending))
 	require.Equal(t, closed.EventUID, otherPending.String)
+	var oneWayPending sql.NullString
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, oneWayMapping.ID).Scan(&oneWayPending))
+	require.False(t, oneWayPending.Valid)
 
 	require.Zero(t, ingest(closed).Accepted)
 	require.Equal(t, closed.EventUID, read().State.PendingEventUID)

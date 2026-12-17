@@ -36,6 +36,9 @@ func checkIssueSyncDistinctProviders(t *testing.T, store db.Storage) error {
 	}
 	first, err := store.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
+	params.Provider = "todoist"
+	_, err = store.UpsertIssueSyncBinding(ctx, params)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound, "providers must not share mapping source keys")
 	params.Provider, params.SourceKey, params.RemoteID = "todoist", "todoist:example", "example"
 	second, err := store.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
@@ -103,6 +106,16 @@ func checkIssueSyncDistinctProviders(t *testing.T, store db.Storage) error {
 	params.SourceKey, params.RemoteID = "todoist:other", "other"
 	_, err = store.UpsertIssueSyncBinding(ctx, params)
 	assert.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
+	require.NoError(t, err)
+	for _, record := range records {
+		if b, ok := record.(*db.IssueSyncBindingExport); ok && b.ID == second.ID {
+			b.SourceKey = first.SourceKey
+		}
+	}
+	require.Error(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, err = store.IssueSyncBindingByID(ctx, second.ID)
+	require.NoError(t, err, "rejected replay must leave existing data intact")
 	return nil
 }
 

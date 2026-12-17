@@ -69,16 +69,8 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 		if err != nil {
 			return err
 		}
-		var bindings []db.IssueSyncBinding
-		for rows.Next() {
-			binding, err := scanIssueSyncBinding(rows)
-			if err != nil {
-				_ = rows.Close()
-				return err
-			}
-			bindings = append(bindings, binding)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		bindings, err := scanIssueSyncBindings(rows)
+		if err != nil {
 			return err
 		}
 		for _, binding := range bindings {

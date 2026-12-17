@@ -99,3 +99,13 @@ func TestOrderImportRecordsPlacesDependenciesFirst(t *testing.T) {
 		db.ImportKindIssue, db.ImportKindEvent,
 	}, kinds)
 }
+
+func TestValidateImportReplayBindingSourceOwnership(t *testing.T) {
+	binding := func(project int64, provider, source string) db.ImportRecord {
+		return &db.IssueSyncBindingExport{ProjectID: project, Provider: provider, SourceKey: source}
+	}
+	records := []db.ImportRecord{binding(1, "github", "legacy"), binding(1, "github", "other"), binding(2, "notion", "legacy")}
+	require.NoError(t, db.ValidateImportReplay(records, db.ImportOptions{}))
+	records = append(records, binding(1, "notion", "legacy"))
+	require.Error(t, db.ValidateImportReplay(records, db.ImportOptions{}))
+}
