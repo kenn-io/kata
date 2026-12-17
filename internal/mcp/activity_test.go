@@ -186,10 +186,12 @@ func TestNextClaimReceiptDoesNotBlockScopedPoll(t *testing.T) {
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{Client: client, Scope: scope}}
 	ctx := t.Context()
-	after, err := store.MaxEventID(ctx)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: "claimed", Author: "worker"})
 	require.NoError(t, err)
-	_, err = store.ClaimNextReady(ctx, spoke.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	claim, err := store.ClaimNextReady(ctx, spoke.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request"})
 	require.NoError(t, err)
+	// The receipt follows the assignment in the same transaction.
+	after := claim.Event.ID
 	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: "visible", Author: "worker"})
 	require.NoError(t, err)
 	out, err := handlers.pollScopedEvents(ctx, "", after, 1)

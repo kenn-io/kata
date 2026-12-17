@@ -537,10 +537,12 @@ func TestNextClaimReceiptDoesNotConsumeSSEDrainLimit(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	after, err := store.MaxEventID(ctx)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
 	require.NoError(t, err)
-	_, err = store.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	claim, err := store.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request"})
 	require.NoError(t, err)
+	// The receipt follows the assignment in the same transaction.
+	after := claim.Event.ID
 	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "visible", Author: "worker"})
 	require.NoError(t, err)
 	for _, pid := range []int64{0, project.ID} {

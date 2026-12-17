@@ -247,36 +247,28 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	p := nextClaim(store, "worker")
 	p.TTL = time.Hour
-	p.IdempotencyKey = "empty"
+	p.IdempotencyKey = "retry-key"
 	p.IdempotencyFingerprint = "fingerprint"
-	cursor, err := store.MaxEventID(ctx)
+	// An empty queue writes no receipt and leaves the key unused.
+	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	empty, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.Zero(t, empty)
-	issue, err := createFixtureIssue(ctx, store, project.ID, "expired", "author", nil)
-	require.NoError(t, err)
-	before, err := store.MaxEventID(ctx)
-	require.NoError(t, err)
-	page, err := store.EventsAfter(ctx, db.EventsAfterParams{AfterID: cursor, ProjectID: project.ID, Limit: 1, ExcludeNextClaimReceipts: true})
-	require.NoError(t, err)
-	require.Len(t, page, 1)
-	require.Equal(t, "issue.created", page[0].Type)
-	replay, err := store.ClaimNextReady(ctx, project.ID, p)
-	require.NoError(t, err)
-	require.False(t, replay.Changed)
-	require.NotNil(t, replay.Receipt)
-	require.Empty(t, replay.Receipt.IssueUID)
-	require.Equal(t, p.IdempotencyFingerprint, replay.Receipt.Fingerprint)
 	after, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	p.IdempotencyKey = "retry-key"
+	issue, err := createFixtureIssue(ctx, store, project.ID, "expired", "author", nil)
+	require.NoError(t, err)
 	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "previous", TTL: time.Hour, Now: p.Now.Add(-time.Hour)})
 	require.NoError(t, err)
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	// Retrying the unused key selects again, like a fresh call.
 	result, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.True(t, result.Changed)
+	require.Equal(t, issue.UID, result.Issue.UID)
 	require.NotNil(t, result.PreviousOwner)
 	require.NotNil(t, result.Issue.AssignmentExpiresOn)
 	require.Equal(t, "previous", *result.PreviousOwner)
@@ -287,11 +279,30 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.Same(t, &result.Events[1], result.Event)
 	require.Equal(t, "issue.assigned", result.Event.Type)
 	require.NotContains(t, result.Event.Payload, "idempotency_key")
+	page, err := store.EventsAfter(ctx, db.EventsAfterParams{AfterID: cursor, ProjectID: project.ID, Limit: 10, ExcludeNextClaimReceipts: true})
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	require.Equal(t, []string{"issue.assignment_expired", "issue.assigned"}, []string{page[0].Type, page[1].Type})
+	// A retry after a lost reply returns the claimed issue, even with other work ready.
+	_, err = createFixtureIssue(ctx, store, project.ID, "other", "author", nil)
+	require.NoError(t, err)
+	before, err = store.MaxEventID(ctx)
+	require.NoError(t, err)
+	replay, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.False(t, replay.Changed)
+	require.NotNil(t, replay.Receipt)
+	require.Equal(t, issue.UID, replay.Receipt.IssueUID)
+	require.Equal(t, issue.UID, replay.Issue.UID)
+	require.Equal(t, p.IdempotencyFingerprint, replay.Receipt.Fingerprint)
+	require.True(t, replay.AssignmentCurrent)
+	after, err = store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	// A claimed key stays reserved with no time limit, even after a purge.
 	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at=$1 WHERE type='project.next_claim_resolved'`, time.Now().UTC().Add(-30*24*time.Hour).Format("2006-01-02T15:04:05.000Z"))
 	require.NoError(t, err)
 	_, err = store.PurgeIssue(ctx, issue.ID, "worker", nil)
-	require.NoError(t, err)
-	_, err = createFixtureIssue(ctx, store, project.ID, "other", "author", nil)
 	require.NoError(t, err)
 	replay, err = store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
@@ -301,14 +312,14 @@ func checkClaimNextReceipts(t *testing.T, store db.Storage) error {
 	require.Equal(t, result.Event.UID, replay.Receipt.AssignmentEventUID)
 	require.False(t, replay.AssignmentCurrent)
 	p.IdempotencyKey = ""
-	before, err = store.MaxEventID(ctx)
-	require.NoError(t, err)
 	keyless, err := store.ClaimNextReady(ctx, project.ID, p)
 	require.NoError(t, err)
 	require.True(t, keyless.Changed)
-	after, err = store.MaxEventID(ctx)
+	require.Len(t, keyless.Events, 1)
+	// Purge leaves gaps in event IDs, so count receipts instead.
+	receipts, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 2})
 	require.NoError(t, err)
-	require.Equal(t, before+1, after)
+	require.Len(t, receipts, 1, "keyless claims write no receipt")
 	return nil
 }
 
@@ -609,79 +620,23 @@ func checkClaimNextReceiptVersion(t *testing.T, store db.Storage) error {
 	p := nextClaim(store, "worker")
 	p.IdempotencyKey = "key"
 	p.IdempotencyFingerprint = "request"
-	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	_, err = createFixtureIssue(ctx, store, project.ID, "work", "author", nil)
 	require.NoError(t, err)
+	claimed, err := store.ClaimNextReady(ctx, project.ID, p)
+	require.NoError(t, err)
+	require.True(t, claimed.Changed)
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z', payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":999,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":999,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
 	require.NoError(t, err)
 	_, err = store.ClaimNextReady(ctx, project.ID, p)
 	require.ErrorContains(t, err, "unsupported next claim receipt version 999")
-	return nil
-}
-
-func checkClaimNextRetention(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "receipt-retention")
+	// Only a claim writes a receipt, so one without an issue is corrupt.
+	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, fmt.Sprintf(`{"version":1,"project_uid":"%s","idempotency_key":"key","idempotency_fingerprint":"request"}`, project.UID), events[0].ID)
 	require.NoError(t, err)
-	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	p := nextClaim(store, "worker")
-	p.IdempotencyFingerprint = "request"
-	p.TTL = time.Hour
-	claim := func(key string) db.ClaimResult {
-		t.Helper()
-		p.IdempotencyKey = key
-		result, err := store.ClaimNextReady(ctx, project.ID, p)
-		require.NoError(t, err)
-		return result
-	}
-	receipts := func() []db.Event {
-		t.Helper()
-		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 100})
-		require.NoError(t, err)
-		return rows
-	}
-	_, err = createFixtureIssue(ctx, store, project.ID, "first", "author", nil)
-	require.NoError(t, err)
-	first := claim("claimed")
-	require.True(t, first.Changed)
-	for i := range db.NextClaimPruneBatch {
-		require.False(t, claim(fmt.Sprint(i)).Changed)
-	}
-	require.False(t, claim("expired").Changed)
-	require.False(t, claim("recent").Changed)
-	rows := receipts()
-	require.Len(t, rows, db.NextClaimPruneBatch+3)
-	expired, recent := rows[len(rows)-2], rows[len(rows)-1]
-	age := func(days int) string {
-		return time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z")
-	}
-	_, err = store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at=CASE WHEN id=$1 THEN $2 ELSE $3 END
-		WHERE project_id=$4 AND type='project.next_claim_resolved'`, recent.ID, age(6), age(8), project.ID)
-	require.NoError(t, err)
-	second, err := createFixtureIssue(ctx, store, project.ID, "second", "author", nil)
-	require.NoError(t, err)
-	require.NotNil(t, claim("recent").Receipt, "recent empty result still replays")
-	require.Len(t, receipts(), len(rows), "replay does not run cleanup")
-	// The requested key lies beyond the first cleanup batch.
-	require.Equal(t, second.UID, claim("expired").Issue.UID)
-	remaining := receipts()
-	require.Len(t, remaining, 4)
-	require.Equal(t, expired.ID, remaining[1].ID)
-	require.Equal(t, first.Issue.UID, claim("claimed").Issue.UID)
-	require.Equal(t, second.UID, claim("expired").Issue.UID)
-	// A direct pull from an expired receipt must still reach the next event.
-	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: rows[1].ID, Limit: 1, Features: db.SupportedEventFeatures})
-	require.NoError(t, err)
-	require.Len(t, page.Events, 1)
-	require.Equal(t, expired.UID, page.Events[0].UID)
-	claim("empty")
-	remaining = receipts()
-	require.Len(t, remaining, 4)
-	require.Equal(t, recent.ID, remaining[1].ID)
-	require.NotNil(t, claim("recent").Receipt)
+	_, err = store.ClaimNextReady(ctx, project.ID, p)
+	require.ErrorContains(t, err, "next claim receipt has no issue or assignment")
 	return nil
 }
 

@@ -38,10 +38,7 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 		ProjectID: pid, Title: "excluded", Author: "tester", Labels: []string{"api", "queue", "paused"}, Priority: new(int64(0)),
 	})
 	require.NoError(t, err)
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
-	headers["Idempotency-Key"] = "run-2"
+	// An empty result leaves the key unused, so retrying it selects again.
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"held":true`)
@@ -59,6 +56,13 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	require.Equal(t, "issue.assigned", out.Events[0].Type)
 	require.Equal(t, &out.Events[0], out.Event)
 	require.NotContains(t, string(raw), "run-1")
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, headers)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var retry api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(raw, &retry))
+	require.False(t, retry.Changed)
+	require.True(t, retry.Held)
+	require.Equal(t, issue.UID, retry.Issue.UID)
 }
 
 func TestClaimNextReadyValidation(t *testing.T) {
@@ -504,15 +508,18 @@ func TestClaimNextReadyHostActor(t *testing.T) {
 	require.Equal(t, new("agent-a"), current.Owner)
 }
 
-func TestClaimNextReadyEmptyReceiptIsNotDigestActivity(t *testing.T) {
+func TestClaimNextReadyReceiptIsNotDigestActivity(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
+	mkIssue(t, env, pid, "work")
 	now := time.Now()
 	digest := func() digestBody {
 		return fetchDigest(t, env, pid, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
 	}
 	before := digest()
-	_, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "empty", IdempotencyFingerprint: "request"})
+	_, err := env.DB.ClaimNextReady(t.Context(), pid, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request"})
 	require.NoError(t, err)
-	require.Equal(t, before, digest())
+	after := digest()
+	require.Equal(t, before.EventCount+1, after.EventCount, "only the assignment counts")
+	require.Equal(t, before.Totals.Other, after.Totals.Other)
 }
