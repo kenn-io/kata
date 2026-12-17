@@ -100,3 +100,27 @@ test('failed pages do not advance selection requests and off-page children becom
   await page.goBack()
   await expect(page.getByText('100 of 1001 closed tasks')).toBeVisible()
 })
+
+test('a refresh during a pending page asks for the requested page', async ({ page, kata }) => {
+  kata.seedLogbook()
+  await kata.launch(page, `/kata?view=logbook&scope=${kata.projectUID}`)
+  await expect(page.getByText('100 of 1001 closed tasks')).toBeVisible()
+  const limits: (string | null)[] = []
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/v1/ui/snapshot?*', async (route) => {
+    limits.push(new URL(route.request().url()).searchParams.get('closed_limit'))
+    if (limits.length === 1) await held
+    await route.continue().catch(() => {})
+  })
+  try {
+    await page.getByRole('button', { name: 'Show more', exact: true }).click()
+    await expect.poll(() => limits.length).toBe(1)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(() => limits.length).toBe(2)
+  } finally {
+    release()
+  }
+  expect(limits).toEqual(['200', '200'])
+  await expect(page.getByText('200 of 1001 closed tasks')).toBeVisible()
+})

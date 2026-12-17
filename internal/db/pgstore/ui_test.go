@@ -555,17 +555,21 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	require.NoError(t, err)
 	names[undated.UID] = "undated"
 
-	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "logbook", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
-	})
-	require.NoError(t, err)
-	var got []string
-	for _, issue := range data.Issues {
-		got = append(got, names[issue.UID])
+	for _, view := range []string{"all-open", "logbook"} {
+		t.Run(view, func(t *testing.T) {
+			data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+				View: view, ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
+			})
+			require.NoError(t, err)
+			var got []string
+			for _, issue := range data.Issues {
+				got = append(got, names[issue.UID])
+			}
+			assert.ElementsMatch(t, []string{"synced-offset", "later ID"}, got)
+			require.NotNil(t, data.ClosedTotal)
+			assert.Equal(t, 7, *data.ClosedTotal)
+		})
 	}
-	assert.ElementsMatch(t, []string{"synced-offset", "later ID"}, got)
-	require.NotNil(t, data.ClosedTotal)
-	assert.Equal(t, 7, *data.ClosedTotal)
 }
 
 func TestReadCronDeliveryConsistent(t *testing.T) {

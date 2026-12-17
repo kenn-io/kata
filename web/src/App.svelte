@@ -1403,19 +1403,25 @@
     void refreshSnapshot(false)
   }
 
-  function showMoreLogbook(): void {
+  async function showMoreLogbook(): Promise<void> {
     const { intent, loading } = snapshots.state
+    const accepted = logbookLimit
     if (
       loading ||
+      accepted === 'all' ||
       route.kind === 'route-error' ||
       route.view !== 'logbook' ||
-      intent?.view !== 'logbook' ||
-      !intent.closedLimit
+      intent?.view !== 'logbook'
     )
       return
-    const nextLimit =
-      intent.closedLimit >= maxDoneLimit ? 'all' : intent.closedLimit + logbookPageSize
-    void refreshSnapshot(false, nextLimit)
+    // Set before refreshing so a refresh from any other source asks for the
+    // same page instead of aborting this one.
+    const nextLimit = accepted >= maxDoneLimit ? 'all' : accepted + logbookPageSize
+    logbookLimit = nextLimit
+    await refreshSnapshot(false)
+    // A failed page falls back to the accepted one; a superseded or reset one
+    // leaves the limit to whichever load replaced it.
+    if (snapshots.state.error && logbookLimit === nextLimit) logbookLimit = accepted
   }
 
   function serializeFilters(value: AppRoute): string {
@@ -1785,7 +1791,7 @@
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
   }
 
-  async function refreshSnapshot(full: boolean, pageLimit?: number | 'all'): Promise<boolean> {
+  async function refreshSnapshot(full: boolean): Promise<boolean> {
     if (route.kind === 'route-error') return false
     if (route.link && !route.issueUID) {
       linkUpgradeRequired = false
@@ -1834,13 +1840,7 @@
     }
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
-    const request = requestIntentForRoute(snapshotRoute)
-    if (pageLimit !== undefined) {
-      if (pageLimit === 'all') delete request.closedLimit
-      else request.closedLimit = pageLimit
-    }
-    const accepted = await snapshots.load(request, { full })
-    if (accepted && pageLimit !== undefined && route === snapshotRoute) logbookLimit = pageLimit
+    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute), { full })
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
@@ -2090,7 +2090,7 @@
         onCompleteBoardIssue={completeBoardIssue}
         onAskBoardIssue={askBoardIssue}
         onShowMoreBoardDone={showMoreBoardDone}
-        onShowMoreLogbook={showMoreLogbook}
+        onShowMoreLogbook={() => void showMoreLogbook()}
         onCreateBoardIssue={createBoardIssue}
       />
     {/if}
