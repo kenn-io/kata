@@ -857,7 +857,10 @@ func discoveryHealth(w http.ResponseWriter, r *http.Request) bool {
 func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	requests := make(chan capturedRequest, 20)
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if discoveryHealth(writer, request) {
+		if request.URL.Path == "/api/v1/health" {
+			requests <- capturedRequest{Method: request.Method, Path: request.URL.Path, Query: request.URL.RawQuery}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"ok":true,"api_schema_version":"0.28.0"}`))
 			return
 		}
 		body, err := io.ReadAll(request.Body)
@@ -928,6 +931,12 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 			require.Equal(t, "spoke-project", project["name"])
 			require.Contains(t, string(mustJSON(t, structured)), tt.wantMatch)
 			assertSummaryHydration(t, tt.tool, structured)
+			if tt.tool == "kata_brief" || tt.tool == "kata_search" || tt.tool == "kata_list" {
+				probe := <-requests
+				require.Equal(t, http.MethodGet, probe.Method)
+				require.Equal(t, "/api/v1/health", probe.Path)
+				require.Empty(t, probe.Query)
+			}
 			if tt.tool == "kata_edit" {
 				require.Len(t, structured["events"], 2)
 				changes := structured["changes"].(map[string]any)
@@ -975,6 +984,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 				require.Equal(t, http.MethodGet, scopeRequest.Method)
 				require.Equal(t, "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAW", scopeRequest.Path)
 			}
+			require.Empty(t, requests, "unexpected additional daemon requests")
 		})
 	}
 }
