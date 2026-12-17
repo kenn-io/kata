@@ -112,6 +112,7 @@
     selectsInSameList,
     SnapshotController,
     isOpenSubview,
+    reuseOpenSnapshotIntent,
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
@@ -624,10 +625,12 @@
       void startAuthority()
       return
     }
-    // The poll timer and focus refresh still keep the open list current.
+    // Skip only warm view switches within a project; project changes, the poll
+    // timer, and focus still refresh the list on polling daemons.
     const switchingOpenView =
       snapshots.state.intent?.view === 'all-open' &&
       !next.board &&
+      acceptedRoute?.projectUID === next.projectUID &&
       acceptedRoute?.view !== next.view &&
       (isOpenSubview(next.view) || isOpenSubview(acceptedRoute?.view))
     acceptedRoute = next
@@ -661,12 +664,19 @@
   }
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
-    const intent = snapshotIntentForRoute(next, undefined, undefined, {
-      closedLimit: boardClosedLimit,
-    })
-    if (activeDaemonID) intent.daemonID = activeDaemonID
+    const intent = snapshotRequestIntent(
+      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
+    )
+    const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
     const accepted = snapshots.state
-    return snapshotRequestIntent(intent, accepted.stale ? undefined : accepted.intent)
+    const healthy =
+      accepted.snapshot &&
+      !accepted.loading &&
+      !accepted.stale &&
+      !accepted.authenticationRequired &&
+      !daemonSwitching &&
+      daemonError === undefined
+    return reuseOpenSnapshotIntent(request, healthy ? accepted.intent : undefined)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {

@@ -323,28 +323,34 @@ export function isOpenSubview(view: string | undefined): boolean {
 // Moving between projects then needs no request. Paged boards and text searches
 // keep the project: the daemon pages its closed issues, and another project's
 // word matches must not stop its meaning search.
-export function snapshotRequestIntent(
-  intent: UISnapshotIntent,
-  loaded?: UISnapshotIntent,
-): UISnapshotIntent {
+export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotIntent {
   if (intent.closedLimit !== undefined || intent.text) return { ...intent }
   const request = { ...intent }
   delete request.projectUID
+  return request
+}
+
+export function reuseOpenSnapshotIntent(
+  request: UISnapshotIntent,
+  loaded?: UISnapshotIntent,
+): UISnapshotIntent {
   // Only the default open rows have the same membership in the browser and
   // on the server. Keep the smaller server view on cold entry.
   if (
     loaded?.view === 'all-open' &&
-    isOpenSubview(intent.view) &&
-    !intent.selectedIssueUID &&
-    !intent.projectUID &&
-    !intent.statuses.length &&
-    !intent.owners.length &&
-    !intent.labels.length &&
-    !intent.relationships.length
+    isOpenSubview(request.view) &&
+    !request.selectedIssueUID &&
+    !request.projectUID &&
+    !request.text &&
+    request.closedLimit === undefined &&
+    !request.statuses.length &&
+    !request.owners.length &&
+    !request.labels.length &&
+    !request.relationships.length
   ) {
     const open = { ...request, view: 'all-open' }
     delete open.localDate
-    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return open
+    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
   }
   return request
 }

@@ -4,6 +4,7 @@ import { parseRoute } from '../router'
 import {
   createUISnapshotRequest,
   projectUISnapshot,
+  reuseOpenSnapshotIntent,
   selectsInSameList,
   SnapshotController,
   snapshotIntentForRoute,
@@ -377,8 +378,10 @@ describe('snapshotRequestIntent', () => {
     }
     const open = request('inbox')
     const target = request(view)
-    expect(snapshotRequestIntent(target)).toEqual(target)
-    expect(snapshotRequestIntent(target, open)).toEqual(open)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target))).toEqual(target)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target), open)).toEqual(open)
+    const scoped = snapshotRequestIntent({ ...target, projectUID: '01J00000000000000000000002' })
+    expect(reuseOpenSnapshotIntent(scoped, open)).toEqual(open)
     for (const overrides of [
       { statuses: ['open'] },
       { statuses: ['closed'] },
@@ -390,7 +393,9 @@ describe('snapshotRequestIntent', () => {
       { selectedIssueUID: '01J00000000000000000000002', includeHistory: true },
     ]) {
       const filtered = { ...target, ...overrides }
-      expect(snapshotRequestIntent(filtered, { ...open, ...overrides })).toEqual(filtered)
+      expect(
+        reuseOpenSnapshotIntent(snapshotRequestIntent(filtered), { ...open, ...overrides }),
+      ).toEqual(filtered)
     }
     for (const changes of [
       { daemonID: 'other' },
@@ -398,8 +403,10 @@ describe('snapshotRequestIntent', () => {
       { statuses: ['closed'] },
       { closedLimit: 30 },
     ]) {
-      expect(snapshotRequestIntent(target, { ...open, ...changes })).toEqual(target)
+      expect(reuseOpenSnapshotIntent(target, { ...open, ...changes })).toEqual(target)
     }
+    const remote = { ...open, daemonID: 'remote' }
+    expect(reuseOpenSnapshotIntent({ ...target, daemonID: 'remote' }, remote)).toEqual(remote)
   })
 
   it('requests every project, since the project list is filtered from it', () => {
