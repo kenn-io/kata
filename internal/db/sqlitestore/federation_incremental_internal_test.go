@@ -141,10 +141,10 @@ func TestFederationStatusIntentFollowsAcceptedCloseEvent(t *testing.T) {
 	d, p, issue := incrementalTestStore(t)
 	ctx := t.Context()
 	bindingResult, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds)
-VALUES(?,'example','example:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
+VALUES(?,'github','github:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
 	require.NoError(t, err)
 	res, err := d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id)
-VALUES('example:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
+VALUES('github:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
 	require.NoError(t, err)
 	mappingID, err := res.LastInsertId()
 	require.NoError(t, err)
@@ -355,9 +355,9 @@ func checkFederationSequence(t *testing.T, data []byte) {
 	}
 	d, p, initial := incrementalTestStore(t)
 	// Exercise status-intent pointers on one mapped issue in every run.
-	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds) VALUES(?,'example','example','example','Example','{"status_sync":"two-way"}',60)`, p.ID)
+	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds) VALUES(?,'github','github:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
 	require.NoError(t, err)
-	_, err = d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id) VALUES('example','mapped','issue',?,?)`, p.ID, initial.ID)
+	_, err = d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id) VALUES('github:remote','mapped','issue',?,?)`, p.ID, initial.ID)
 	require.NoError(t, err)
 	reference := cloneIncrementalStore(t, d)
 	uids := []string{initial.UID, "01HZNQ7VFPK1XGD8R5MABC0001", "01HZNQ7VFPK1XGD8R5MABC0002", "01HZNQ7VFPK1XGD8R5MABC0003"}
