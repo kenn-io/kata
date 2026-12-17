@@ -285,12 +285,12 @@ func TestIssueScopedFindingEventKeepsFindingFields(t *testing.T) {
 	require.NoError(t, err)
 	finding, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: source.ID, Author: "reviewer", Body: "Parser drops the last value.",
-		CommentFinding: db.CommentFinding{FindingSeverity: db.FindingSeverityBlocker, FindingScope: "internal/example.go:L3-L9", FindingKey: "r1-3"},
+		FindingSeverity: db.FindingSeverityBlocker, FindingScope: "internal/example.go:L3-L9", FindingKey: "r1-3",
 	})
 	require.NoError(t, err)
 	accepted, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: source.ID, Author: "owner", Body: "Only the retired importer reaches this parser path; we keep the risk.",
-		ReplyToUID: finding.UID, ReplyKind: "reply", CommentFinding: db.CommentFinding{FindingDisposition: db.FindingDispositionAcceptedRisk},
+		ReplyToUID: finding.UID, ReplyKind: "reply", FindingDisposition: db.FindingDispositionAcceptedRisk,
 	})
 	require.NoError(t, err)
 	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,

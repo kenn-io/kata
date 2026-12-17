@@ -53,12 +53,12 @@ func roundTripReply(t *testing.T, source, target db.Storage) {
 	require.NoError(t, err)
 	c, _, _, err = source.EditComment(ctx, db.EditCommentParams{IssueID: issue.ID, CommentUID: c.UID, Actor: "worker", Body: "Edited reply"})
 	require.NoError(t, err)
-	finding, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding", CommentFinding: db.CommentFinding{
+	finding, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding",
 		FindingSeverity: "blocker", FindingScope: "internal/parser.go:L3-L9", FindingKey: "review-r1-1",
-	}})
+	})
 	require.NoError(t, err)
 	accepted, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Only the offline importer reaches this parser path, and nobody runs it.", ReplyToUID: finding.UID, ReplyKind: "reply",
-		CommentFinding: db.CommentFinding{FindingDisposition: db.FindingDispositionAcceptedRisk}})
+		FindingDisposition: db.FindingDispositionAcceptedRisk})
 	require.NoError(t, err)
 	var out bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, source, &out, jsonl.ExportOptions{}))

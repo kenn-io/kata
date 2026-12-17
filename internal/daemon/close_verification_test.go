@@ -699,7 +699,7 @@ func TestOpenBlockerCloseFence(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Reviewed", Author: "tester"})
 	require.NoError(t, err)
-	race.beforeClose = func(ctx context.Context, p db.CloseIssueParams) error {
+	race.beforeClose = func(ctx context.Context, _ db.CloseIssueParams) error {
 		_, _, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "A new blocker", FindingSeverity: db.FindingSeverityBlocker})
 		return err
 	}
