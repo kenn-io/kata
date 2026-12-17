@@ -66,18 +66,15 @@ func (s *requestScopeLookupStore) ProjectByID(context.Context, int64) (db.Projec
 func TestRequestProjectScopeLookupErrors(t *testing.T) {
 	header := http.Header{}
 	header.Set(projectscope.Header, `["id:7"]`)
-	for _, tc := range []struct {
-		err    error
-		status int
-	}{{db.ErrNotFound, http.StatusNotFound}, {errors.New("database unavailable"), http.StatusInternalServerError}} {
-		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: tc.err}, header)
-		require.Error(t, err)
+	t.Run("missing project", func(t *testing.T) {
+		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: db.ErrNotFound}, header)
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) {
-			require.Equal(t, tc.status, apiErr.Status)
-		} else {
-			require.Equal(t, http.StatusInternalServerError, tc.status)
-			require.ErrorIs(t, err, tc.err)
-		}
-	}
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, http.StatusNotFound, apiErr.Status)
+	})
+	t.Run("storage failure", func(t *testing.T) {
+		failure := errors.New("database unavailable")
+		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: failure}, header)
+		require.ErrorIs(t, err, failure)
+	})
 }

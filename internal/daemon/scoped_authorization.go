@@ -74,10 +74,12 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 		}
 		if err := revalidateIssueScopedPrincipal(r.Context(), store); err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(r, "revalidate scoped principal", err)
+				}
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				logAuthorizationError(r, "revalidate scoped principal", err)
-				api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				writeAuthorizationInternalError(w, r, "revalidate scoped principal", err)
 			}
 			return
 		}
@@ -113,16 +115,17 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 		defer func() { _ = response.close() }()
 		next.ServeHTTP(response, r)
 		if err := response.prepare(); err != nil {
-			logAuthorizationError(r, "prepare scoped response", err)
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			writeAuthorizationInternalError(w, r, "prepare scoped response", err)
 			return
 		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(r, "revalidate scoped response", err)
+				}
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				logAuthorizationError(r, "revalidate scoped response", err)
-				api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				writeAuthorizationInternalError(w, r, "revalidate scoped response", err)
 			}
 			return
 		}

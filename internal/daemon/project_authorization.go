@@ -276,8 +276,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			if apiErr, ok := errors.AsType[*api.APIError](scopeErr); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				logAuthorizationError(r, "project scope", scopeErr)
-				api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				writeAuthorizationInternalError(w, r, "project scope", scopeErr)
 			}
 			return
 		}
@@ -302,15 +301,13 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			// either admitted now or recognized later as new to the stream.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
-				logAuthorizationError(r, "read event cursor", err)
-				api.WriteEnvelope(w, 500, "internal", "internal error")
+				writeAuthorizationInternalError(w, r, "read event cursor", err)
 				return
 			}
 		}
 		revision, err := store.ProjectAccessRevision(r.Context())
 		if err != nil {
-			logAuthorizationError(r, "read project access revision", err)
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeAuthorizationInternalError(w, r, "read project access revision", err)
 			return
 		}
 		decision.PolicyRevision = revision
@@ -330,8 +327,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			decision.ProjectUIDs, err = accessibleProjectUIDs(r.Context(), store, principal.Actor)
 		}
 		if err != nil {
-			logAuthorizationError(r, "admit projects", err)
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeAuthorizationInternalError(w, r, "admit projects", err)
 			return
 		}
 		decision.ProjectUIDs = narrowProjectUIDs(decision.ProjectUIDs, fixedUIDs)
@@ -387,8 +383,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 		defer func() { _ = response.close() }()
 		next.ServeHTTP(response, r)
 		if err := response.prepare(); err != nil {
-			logAuthorizationError(r, "prepare project response", err)
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			writeAuthorizationInternalError(w, r, "prepare project response", err)
 			return
 		}
 		// One rule for every response: the caller must still hold each project
@@ -402,8 +397,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
-			logAuthorizationError(r, "revalidate project response", err)
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			writeAuthorizationInternalError(w, r, "revalidate project response", err)
 			return
 		}
 		response.writeTo(w)

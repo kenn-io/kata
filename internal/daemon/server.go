@@ -49,9 +49,9 @@ import (
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
-	CronExecution             config.CronConfig
-	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
-	AgentsView                *agentsview.Service
+	CronExecution           config.CronConfig
+	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	AgentsView              *agentsview.Service
 	// CronRuntimes owns ephemeral advertisements for this server lifetime.
 	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
@@ -517,7 +517,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 		base := s.withFederationSigning(s.baseHandler, true)
 		base = withProjectAuthorization(s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication,
 			s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
-		return withRequestBudget(s.cfg, base), nil
+		return withAuthorizationLogger(s.cfg.logger(), withRequestBudget(s.cfg, base)), nil
 	}
 	base := s.baseHandler
 	if base == nil {
@@ -546,7 +546,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return withRequestBudget(s.cfg, handler), nil
+	return withAuthorizationLogger(s.cfg.logger(), withRequestBudget(s.cfg, handler)), nil
 }
 
 // API returns the underlying huma.API for handler registration in tests.
