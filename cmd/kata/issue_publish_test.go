@@ -157,16 +157,20 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	}
 }
 func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
-	for _, provider := range []string{"notion", "github"} {
+	for _, provider := range []string{"todoist", "github"} {
 		for _, mode := range []string{"human", "agent"} {
 			t.Run(provider+"/"+mode, func(t *testing.T) {
+				pendingProvider := "github"
+				if provider == "github" {
+					pendingProvider = "todoist"
+				}
 				env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, _ *http.Request) {
 					response := cliNotionResponse()
+					response["status"].(map[string]any)["provider"] = provider
 					if provider == "github" {
 						response["binding"] = map[string]any{"provider": "github", "source_key": "github:github.com:12345", "display_name": "example-owner/example-repo", "enabled": true, "interval_seconds": 300, "config": map[string]any{"host": "github.com", "owner": "example-owner", "repo": "example-repo"}}
-						response["status"].(map[string]any)["provider"] = provider
 					}
-					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": provider, "issue_uid": "issue-example", "phase": "dispatching"}
+					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": pendingProvider, "issue_uid": "issue-example", "phase": "dispatching"}
 					require.NoError(t, json.NewEncoder(w).Encode(response))
 				})
 				args := []string{"sync", provider, "status"}
@@ -177,6 +181,11 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 				require.Contains(t, out, "attempt-example")
 				require.Contains(t, out, "issue-example")
 				require.Contains(t, out, "dispatching")
+				if mode == "agent" {
+					require.Contains(t, out, "publication_provider="+pendingProvider)
+				} else {
+					require.Contains(t, out, "provider "+pendingProvider)
+				}
 			})
 		}
 	}
