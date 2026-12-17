@@ -3781,7 +3781,7 @@ type FederationAuditHistoryClearResponseBody struct {
 type FederationAuditHistoryTransfer struct {
 	AcknowledgedThroughEventID int64 `json:"acknowledged_through_event_id"`
 
-	// Complete The retained range for this issue has been scanned up to the replay horizon.
+	// Complete The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded.
 	Complete       bool   `json:"complete"`
 	HorizonEventID int64  `json:"horizon_event_id"`
 	IssueUID       string `json:"issue_uid" validate:"required"`

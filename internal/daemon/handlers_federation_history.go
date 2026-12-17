@@ -47,7 +47,7 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	if err != nil {
 		return nil, err
 	}
-	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedNo)
+	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedYes)
 	if errors.Is(err, db.ErrNotFound) || err == nil && issue.ProjectID != project.ID {
 		return nil, api.NewError(404, "not_found", "issue not found", "", nil)
 	}
@@ -67,6 +67,13 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 		return nil, internalAPIError(err)
 	}
 	t := page.Transfer
+	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
+	if errors.Is(err, db.ErrNotFound) || err == nil && t.HorizonEventID != binding.ReplayHorizonEventID {
+		return nil, api.NewError(409, "federation_history_changed", "replay horizon changed", "clear this issue's retained history before retrying", nil)
+	}
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
 	out := &api.FederationAuditHistoryResponse{}
 	out.Body.Transfer = api.FederationAuditHistoryTransfer{IssueUID: t.IssueUID, HorizonEventID: t.HorizonEventID, AcknowledgedThroughEventID: t.AcknowledgedThroughEventID, Complete: t.Complete}
 	out.Body.Events = make([]api.EventEnvelope, len(page.Events))
@@ -93,6 +100,9 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 			return internalAPIError(err)
 		}
 		page, err = cfg.DB.FederationHistory(ctx, project.ID, uid, 0, 1)
+	}
+	if errors.Is(err, db.ErrNotFound) {
+		return api.NewError(409, "federation_history_changed", "binding changed while starting history", "retry after checking federation status", nil)
 	}
 	if err != nil {
 		return internalAPIError(err)
@@ -127,6 +137,9 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 	}
 	page.Transfer.Complete = page.Transfer.Complete || len(poll.Events) == 0 || last == t.HorizonEventID-1
 	if err := cfg.DB.PutFederationHistoryPage(ctx, page); err != nil {
+		if errors.Is(err, db.ErrFederationHistoryHashConflict) {
+			return api.NewError(409, "federation_history_hash_conflict", "hub event conflicts with a live event", "inspect the event before retrying", nil)
+		}
 		if errors.Is(err, db.ErrRemoteEventConflict) {
 			return api.NewError(409, "federation_history_conflict", "history changed while fetching a page", "inspect retained history before retrying", nil)
 		}
@@ -153,7 +166,7 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 		Header:     &generated.PollFederationProjectEventsHeaders{XKataEventFeatures: &features},
 		Query:      &generated.PollFederationProjectEventsQuery{IssueUID: &t.IssueUID, AfterID: &t.AcknowledgedThroughEventID, Limit: new(int64(limit))},
 	})
-	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || json.Unmarshal(resp.Body, &poll) != nil || poll.Events == nil && !poll.ResetRequired {
+	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &poll, json.RejectUnknownMembers(true)) != nil || poll.Events == nil && !poll.ResetRequired {
 		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check enrollment, issue ownership and page size", nil)
 	}
 	if poll.ResetRequired {

@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// ErrFederationHistoryHashConflict reports a live event with different content.
+var ErrFederationHistoryHashConflict = errors.New("retained history conflicts with live event hash")
+
 // FederationHistoryTransfer checkpoints an issue audit in hub event ID space.
 // StartedAt distinguishes a new request from an in-flight page after a clear.
 type FederationHistoryTransfer struct {
@@ -48,7 +51,7 @@ func ReadFederationHistory(ctx context.Context, s historyStore, projectID int64,
 	rows, err := s.QueryContext(ctx, `SELECT t.horizon_event_id,t.acknowledged_through_event_id,t.complete,t.started_at,
  COALESCE(e.hub_event_id,0),COALESCE(e.event_uid,''),COALESCE(e.content_hash,''),COALESCE(e.envelope,'')
  FROM federation_history_transfers t
- JOIN issues i ON i.uid=t.issue_uid AND i.project_id=t.project_id AND i.deleted_at IS NULL
+ JOIN issues i ON i.uid=t.issue_uid AND i.project_id=t.project_id
  LEFT JOIN federation_history_events e ON e.project_id=t.project_id AND e.issue_uid=t.issue_uid AND e.hub_event_id>$3
  WHERE t.project_id=$1 AND t.issue_uid=$2 ORDER BY e.hub_event_id LIMIT $4`, projectID, issueUID, after, limit)
 	if err != nil {
@@ -85,7 +88,7 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
 		}
 		_, err := s.ExecContext(ctx, `INSERT INTO federation_history_transfers(project_id,issue_uid,horizon_event_id,complete,started_at)
   SELECT b.project_id,i.uid,b.replay_horizon_event_id,$4,$5 FROM federation_bindings b JOIN issues i ON i.project_id=b.project_id
-  WHERE b.project_id=$1 AND i.uid=$2 AND b.replay_horizon_event_id=$3 AND b.role='spoke' AND b.enabled=1 AND b.relay_config IS NULL AND i.deleted_at IS NULL
+  WHERE b.project_id=$1 AND i.uid=$2 AND b.replay_horizon_event_id=$3 AND b.role='spoke' AND b.enabled=1 AND b.relay_config IS NULL
   ON CONFLICT(project_id,issue_uid) DO NOTHING`, t.ProjectID, t.IssueUID, t.HorizonEventID, boolIntHistory(t.HorizonEventID <= 1), time.Now().UTC().Format(time.RFC3339Nano))
 		return err
 	}
@@ -104,7 +107,7 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
 	result, err := tx.ExecContext(ctx, `UPDATE federation_history_transfers SET acknowledged_through_event_id=$1,complete=$2
  WHERE project_id=$3 AND issue_uid=$4 AND started_at=$5 AND acknowledged_through_event_id=$6 AND complete=0 AND horizon_event_id=$7
  AND EXISTS(SELECT 1 FROM federation_bindings b JOIN issues i ON b.project_id=i.project_id
- WHERE b.project_id=$3 AND i.uid=$4 AND b.replay_horizon_event_id=$7 AND b.enabled=1 AND i.deleted_at IS NULL)`,
+ WHERE b.project_id=$3 AND i.uid=$4 AND b.replay_horizon_event_id=$7 AND b.enabled=1)`,
 		last, boolIntHistory(t.Complete), t.ProjectID, t.IssueUID, t.StartedAt, t.AcknowledgedThroughEventID, t.HorizonEventID)
 	if err != nil {
 		return err
@@ -118,7 +121,7 @@ func WriteFederationHistory(ctx context.Context, s historyStore, page Federation
 		var hash string
 		err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1`, e.EventUID).Scan(&hash)
 		if err == nil && hash != e.ContentHash {
-			return ErrRemoteEventConflict
+			return ErrFederationHistoryHashConflict
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err

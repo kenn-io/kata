@@ -20,14 +20,24 @@ func TestFederationHistoryAudit(t *testing.T) {
 	ctx := t.Context()
 	var uid string
 	var reset atomic.Bool
+	var unknown atomic.Bool
+	var unsupported atomic.Bool
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/projects/42/federation/events", r.URL.Path)
 		assert.Equal(t, uid, r.URL.Query().Get("issue_uid"))
 		assert.Equal(t, db.SupportedEventFeatures, r.Header.Get("X-Kata-Event-Features"))
 		assert.Equal(t, "1", r.URL.Query().Get("limit"))
+		if unsupported.Load() {
+			w.Header().Set(db.RequiredEventFeaturesHeader, "future_feature_v999")
+		}
 		if reset.Load() {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `{"events":[],"reset_required":true,"reset_after_id":12}`)
+			return
+		}
+		if unknown.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"events":[{"event_id":3,"event_uid":"01HZNQ7VFPK1XGD8R5MABCD4H1","issue_uid":%q,"content_hash":"hash","future_field":true}],"next_after_id":3}`, uid)
 			return
 		}
 		id := 3
@@ -71,10 +81,16 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.Len(t, out.Events, 1)
 	require.Equal(t, "alice", out.Events[0].Actor)
 	require.NotNil(t, out.Events[0].Payload)
+	_, err = env.DB.ExecContext(ctx, `UPDATE issues SET deleted_at=$1 WHERE uid=$2`, "2026-01-01T00:00:00Z", uid)
+	require.NoError(t, err)
+	respDeleted, _ := envGetRaw(t, env, path)
+	require.Equal(t, http.StatusOK, respDeleted.StatusCode)
+	respDeleted, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusOK, respDeleted.StatusCode)
 	current, err := env.DB.FederationBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, b, current)
-	got, err := env.DB.IssueByUID(ctx, uid, db.IncludeDeletedNo)
+	got, err := env.DB.IssueByUID(ctx, uid, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, issue.Title, got.Title)
 	resp, _ := envDoRaw(t, env, http.MethodDelete, path, nil, nil)
@@ -83,6 +99,14 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	resp, _ = envGetRaw(t, env, path)
 	require.Equal(t, 404, resp.StatusCode)
+	unsupported.Store(true)
+	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	unsupported.Store(false)
+	unknown.Store(true)
+	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	unknown.Store(false)
 	reset.Store(true)
 	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -90,4 +114,10 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.False(t, out.Transfer.Complete)
 	require.Zero(t, out.Transfer.Ack)
 	require.Empty(t, out.Events)
+	_, err = env.DB.ExecContext(ctx, `UPDATE federation_bindings SET replay_horizon_event_id=$1 WHERE project_id=$2`, 11, p.ID)
+	require.NoError(t, err)
+	resp, _ = envGetRaw(t, env, path)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	resp, _ = envDoRaw(t, env, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
 }

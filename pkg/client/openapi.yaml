@@ -3258,7 +3258,7 @@ components:
           format: int64
           type: integer
         complete:
-          description: The retained range for this issue has been scanned up to the replay horizon.
+          description: The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded.
           type: boolean
         horizon_event_id:
           format: int64

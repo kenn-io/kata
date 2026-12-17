@@ -2815,12 +2815,16 @@ kata federation history show <issue-uid> --project spoke-project --json
 ```
 
 Repeat `fetch` until `complete=true`. Each request resumes after the last
-saved hub event ID. Completion covers the retained range for this issue.
-It cannot recover purged events or certify the whole project's history.
+saved hub event ID. Completion covers the hub’s replay-visible feed for this issue below the horizon.
+Move lineage retired behind a baseline is excluded, even when the hub retains
+those events. Completion cannot recover purged events or certify the whole
+project’s history.
 If the hub refuses a page, check that it still owns the issue and that the
 enrollment allows pull. Use a smaller `--limit` for large events.
 
-Both commands display the first 100 saved events by default. Set
+Both commands display the first 100 saved events by default, including on
+repeated fetches. Fetch output reports the checkpoint and displays that saved
+page; it does not necessarily display the page just fetched. Set
 `--after-hub-event-id` to the last displayed ID to read the next page.
 This display filter leaves the fetch checkpoint alone. Use `--limit` to
 set the page size up to 1,000. JSON includes the event payloads.

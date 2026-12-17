@@ -82,7 +82,11 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 		if !katauid.Valid(args[0]) {
 			return refError(errors.New("provide the full issue UID"))
 		}
-		a, err := dialDaemon(cmd.Context())
+		dial := dialDaemon
+		if method == http.MethodPost {
+			dial = dialDaemonForHub
+		}
+		a, err := dial(cmd.Context())
 		if err != nil {
 			return err
 		}

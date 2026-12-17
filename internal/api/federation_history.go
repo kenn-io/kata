@@ -24,7 +24,7 @@ type FederationAuditHistoryTransfer struct {
 	IssueUID                   string `json:"issue_uid"`
 	HorizonEventID             int64  `json:"horizon_event_id"`
 	AcknowledgedThroughEventID int64  `json:"acknowledged_through_event_id"`
-	Complete                   bool   `json:"complete" doc:"The retained range for this issue has been scanned up to the replay horizon."`
+	Complete                   bool   `json:"complete" doc:"The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded."`
 }
 
 // FederationAuditHistoryClearRequest confirms removal of one local audit copy.
