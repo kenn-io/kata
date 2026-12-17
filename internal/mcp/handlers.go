@@ -367,6 +367,9 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
+	if input.FindingsOffset != nil && (input.Findings == "" || *input.FindingsOffset < 0) {
+		return nil, ShowOutput{}, fmt.Errorf("findings_offset must be nonnegative and requires findings")
+	}
 	commentLimit := input.CommentLimit
 	if commentLimit == 0 {
 		commentLimit = defaultCommentLimit
@@ -429,9 +432,19 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		commentSummaries = append(commentSummaries, summary)
 	}
 	truncated := len(commentSummaries) > commentLimit || (response.CommentsTruncated != nil && *response.CommentsTruncated)
-	if len(commentSummaries) > commentLimit && input.Findings != "" {
-		// Findings arrive most severe first; keep the most severe.
-		commentSummaries = commentSummaries[:commentLimit]
+	if input.Findings != "" {
+		offset := 0
+		if input.FindingsOffset != nil {
+			offset = *input.FindingsOffset
+		}
+		if offset > len(commentSummaries) {
+			offset = len(commentSummaries)
+		}
+		commentSummaries = commentSummaries[offset:]
+		truncated = len(commentSummaries) > commentLimit || (response.CommentsTruncated != nil && *response.CommentsTruncated)
+		if len(commentSummaries) > commentLimit {
+			commentSummaries = commentSummaries[:commentLimit]
+		}
 	} else if len(commentSummaries) > commentLimit {
 		kept := commentSummaries[len(commentSummaries)-commentLimit:]
 		if input.Thread != "" {

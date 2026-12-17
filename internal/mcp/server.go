@@ -505,6 +505,10 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setEnum("findings", "open", "all")
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("comment_limit", 1, maximumResultLimit)
+		if field := property("findings_offset"); field != nil {
+			minimum := float64(0)
+			field.Minimum = &minimum
+		}
 	case "kata.create":
 		setStringBounds("title", 1, 1024)
 		setStringBounds("idempotency_key", 1, 256)
@@ -885,13 +889,14 @@ type LabelsInput struct {
 
 // ShowInput selects one bound-project issue.
 type ShowInput struct {
-	Thread       string `json:"thread,omitempty" jsonschema:"Comment reference whose transitive replies to show; maximum 50 including root"`
-	Inbound      string `json:"inbound,omitempty" jsonschema:"Use a comment author_filter, optionally followed by /teammate, to find replies to that author"`
-	Kind         string `json:"kind,omitempty" jsonschema:"Reply kind filter; requires thread or inbound"`
-	Since        string `json:"since,omitempty" jsonschema:"Comments strictly after this comment reference"`
-	Findings     string `json:"findings,omitempty" jsonschema:"open or all: list this issue's review findings, most severe first, instead of its comments"`
-	Ref          string `json:"ref" jsonschema:"Bare short ID, qualified reference, or full issue UID"`
-	CommentLimit int    `json:"comment_limit,omitempty" jsonschema:"Maximum newest comments from 1 through 100; omit for 20"`
+	Thread         string `json:"thread,omitempty" jsonschema:"Comment reference whose transitive replies to show; maximum 50 including root"`
+	Inbound        string `json:"inbound,omitempty" jsonschema:"Use a comment author_filter, optionally followed by /teammate, to find replies to that author"`
+	Kind           string `json:"kind,omitempty" jsonschema:"Reply kind filter; requires thread or inbound"`
+	Since          string `json:"since,omitempty" jsonschema:"Comments strictly after this comment reference"`
+	Findings       string `json:"findings,omitempty" jsonschema:"open or all: list this issue's review findings, most severe first, instead of its comments"`
+	Ref            string `json:"ref" jsonschema:"Bare short ID, qualified reference, or full issue UID"`
+	CommentLimit   int    `json:"comment_limit,omitempty" jsonschema:"Maximum comments or findings, 1 through 100; default 20"`
+	FindingsOffset *int   `json:"findings_offset,omitempty" jsonschema:"Nonnegative findings offset; requires findings"`
 }
 
 // CreateInput creates one issue and its initial relationships.

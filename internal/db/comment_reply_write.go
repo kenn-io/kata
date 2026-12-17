@@ -14,6 +14,8 @@ var (
 	ErrCommentReplyTarget = errors.New("reply target must be a visible comment in the same project")
 	// ErrCommentReplyInvalid reports malformed reply fields or insufficient evidence.
 	ErrCommentReplyInvalid = errors.New("invalid comment reply")
+	// ErrAmbiguousFindingKey indicates multiple findings share the requested key.
+	ErrAmbiguousFindingKey = errors.New("multiple findings have this key")
 )
 
 // DuplicateCommentReplyError identifies a prior assertion by the same actor

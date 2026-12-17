@@ -298,7 +298,9 @@ accept the `reply_to` finding's risk with at least 40 characters of rationale. A
 returns that finding with `changed: false`. Older daemons produce a tool error
 before the request is sent. `kata_show` accepts `findings: "open"` or
 `findings: "all"` to return the issue's review findings most severe first, with
-`finding_status` on each; `comment_limit` then keeps the most severe ones.
+`finding_status` on each. Use `comment_limit` (up to 100) and the nonnegative
+`findings_offset` to page through this ordered list. `comments_truncated` is true
+when more results remain after the page. `findings_offset` requires `findings`.
 `kata_close` returns `open_blocker_findings` when it closes an issue with
 unresolved blocker findings under the default `warn` policy. See the
 [CLI reference](cli.md#issue-lifecycle) for scope and resolution rules.

@@ -793,7 +793,7 @@ components:
         finding_severity:
           type: string
         finding_status:
-          description: "Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding"
+          description: "Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding"
           enum:
             - open
             - resolved

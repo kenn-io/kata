@@ -27,7 +27,7 @@ type CommentOut struct {
 	ProjectName        string `json:"project_name,omitempty"`
 	ProjectID          int64  `json:"project_id,omitempty"`
 	Handle             string `json:"handle,omitempty"`
-	FindingStatus      string `json:"finding_status,omitempty" enum:"open,resolved" doc:"Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding"`
+	FindingStatus      string `json:"finding_status,omitempty" enum:"open,resolved" doc:"Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding"`
 	Reply              *Link  `json:"reply,omitempty"`
 	Backlinks          []Link `json:"backlinks,omitempty"`
 	BacklinksTruncated bool   `json:"backlinks_truncated,omitempty"`

@@ -3,7 +3,7 @@
  */
 
 /**
- * Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding
+ * Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding
  */
 export type CommentOutFindingStatus =
   (typeof CommentOutFindingStatus)[keyof typeof CommentOutFindingStatus]

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,7 +50,7 @@ work.attention_msg, and add the needs-review label.`,
 	cmd.Flags().StringVar(&acceptRisk, "accept-risk", "", "accept a finding's risk without a fix, with at least 40 characters of rationale")
 	cmd.MarkFlagsMutuallyExclusive("reply", "confirm", "refute", "supersede", "accept-risk")
 	cmd.Flags().StringVar(&finding, "finding", "", "record a review finding with severity blocker, major or nit")
-	cmd.Flags().StringVar(&findingScope, "scope", "", "finding scope, e.g. path, path:LINE, path:START-END or a section")
+	cmd.Flags().StringVar(&findingScope, "scope", "", "free-text finding scope, e.g. path, path:LINE, path:START-END or a section")
 	cmd.Flags().StringVar(&findingKey, "finding-key", "", "stable finding key; a finding with this key on the issue is returned instead of a new one")
 	for _, link := range []string{"reply", "confirm", "refute", "supersede", "accept-risk"} {
 		cmd.MarkFlagsMutuallyExclusive("finding", link)
@@ -176,7 +175,7 @@ work.attention_msg, and add the needs-review label.`,
 		case outputAgent:
 			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, m agentIssueMutation) error {
 				if !m.Changed && findingKey != "" {
-					return writeAgentField(w, "Comment", recordedFindingMessage(bs))
+					return writeAgentField(w, "Comment", recordedFindingMessage(created))
 				}
 				return writeAgentField(w, "Comment", commentMutationDescription(m.Changed))
 			})
@@ -189,7 +188,7 @@ work.attention_msg, and add the needs-review label.`,
 			if created.JSON200.Changed {
 				description = "comment appended"
 			} else if findingKey != "" {
-				description = recordedFindingMessage(bs)
+				description = recordedFindingMessage(created)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), description)
 			return err
@@ -339,14 +338,13 @@ func (f commentRelationshipFlags) err(cmd *cobra.Command, issueRef string) error
 
 // recordedFindingMessage reports a reused finding key with the stored
 // severity, since the request's own severity, scope and body were not kept.
-func recordedFindingMessage(body []byte) string {
-	var result struct {
-		Comment struct {
-			FindingSeverity string `json:"finding_severity"`
-		} `json:"comment"`
+func recordedFindingMessage(response *generated.CreateCommentResp) string {
+	severity := ""
+	if response != nil && response.JSON200 != nil && response.JSON200.Comment.FindingSeverity != nil {
+		severity = *response.JSON200.Comment.FindingSeverity
 	}
-	if json.Unmarshal(body, &result) != nil || result.Comment.FindingSeverity == "" {
+	if severity == "" {
 		return "finding already recorded with this key; unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"
 	}
-	return "finding already recorded with this key as " + result.Comment.FindingSeverity + "; unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"
+	return "finding already recorded with this key as " + severity + "; unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"
 }

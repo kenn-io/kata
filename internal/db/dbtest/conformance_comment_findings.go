@@ -53,6 +53,21 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 	_, _, err = store.CreateComment(ctx, params)
 	require.NoError(t, err)
 
+	// Federated history can contain two distinct roots with the same key.
+	params.IssueID = issue.ID
+	params.ValidateReply = false
+	_, _, err = store.CreateComment(ctx, params)
+	require.NoError(t, err)
+	params.ValidateReply = true
+	_, _, err = store.CreateComment(ctx, params)
+	require.ErrorIs(t, err, db.ErrAmbiguousFindingKey)
+	comments, err = store.CommentsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2, "ambiguous retry must preserve both findings")
+
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "owner", Body: "Replaced.", ValidateReply: true, ReplyToUID: finding.UID, ReplyKind: "supersede"})
+	require.NoError(t, err, "supersede does not require 40 characters")
+
 	short := db.CreateCommentParams{
 		IssueID: issue.ID, Author: "owner", Body: "Accepted.", ValidateReply: true,
 		ReplyToUID: finding.UID, ReplyKind: db.ReplyKindAcceptRisk,

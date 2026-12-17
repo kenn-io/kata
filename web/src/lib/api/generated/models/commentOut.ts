@@ -19,7 +19,7 @@ export interface CommentOut {
   finding_key?: string
   finding_scope?: string
   finding_severity?: string
-  /** Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding */
+  /** Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding */
   finding_status?: CommentOutFindingStatus
   handle?: string
   id: number

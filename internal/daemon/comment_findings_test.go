@@ -58,6 +58,24 @@ func TestCommentFindingWriteAndKeyReuse(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 }
 
+func TestCommentFindingAmbiguousKeyConflict(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	issue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Author: "reviewer", Title: "Review"})
+	require.NoError(t, err)
+	p := db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding", FindingSeverity: "major", FindingKey: "same-key"}
+	_, _, err = h.DB().CreateComment(t.Context(), p)
+	require.NoError(t, err)
+	_, _, err = h.DB().CreateComment(t.Context(), p)
+	require.NoError(t, err)
+	result := postWithHeader(t, ts, issuePathRef(pid, issue.ShortID, "comments"), nil, map[string]any{"actor": "reviewer", "body": "Retry", "finding_severity": "major", "finding_key": "same-key"})
+	require.Equal(t, 409, result.status, string(result.body))
+	require.Contains(t, string(result.body), "ambiguous_finding_key")
+	comments, err := h.DB().CommentsByIssue(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2)
+}
+
 func withOpenBlockers(mode string) serverOption {
 	return func(cfg *daemon.ServerConfig) { cfg.CloseVerification.OpenBlockers = mode }
 }

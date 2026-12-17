@@ -133,6 +133,9 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return existingCommentResponse(ctx, cfg, issue.ID, duplicate.Comment)
 		}
 		if err != nil {
+			if errors.Is(err, db.ErrAmbiguousFindingKey) {
+				return nil, api.NewError(409, "ambiguous_finding_key", err.Error(), "inspect findings and choose a distinct key", nil)
+			}
 			if duplicate, ok := errors.AsType[*db.DuplicateCommentReplyError](err); ok {
 				data := map[string]any{}
 				const duplicateMessage = "a reply of this kind already exists for this author and teammate"

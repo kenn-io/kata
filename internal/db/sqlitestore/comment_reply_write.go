@@ -35,6 +35,13 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 		}
 	}
 	if p.FindingKey != "" {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM comments WHERE issue_id=? AND finding_key=?`, source.ID, p.FindingKey).Scan(&count); err != nil {
+			return err
+		}
+		if count > 1 {
+			return db.ErrAmbiguousFindingKey
+		}
 		comment, err := scanComment(tx.QueryRowContext(ctx, `SELECT `+commentColumns+` FROM comments WHERE issue_id=? AND finding_key=? ORDER BY id LIMIT 1`, source.ID, p.FindingKey))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err

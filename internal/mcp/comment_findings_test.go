@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -128,4 +129,44 @@ func TestMCPAcceptRiskRequiresFindingsAPI(t *testing.T) {
 	_, _, err = h.comment(t.Context(), nil, CommentInput{Ref: "example-project#aaaa", Body: "Only the retired importer reaches this path; we keep the risk.", IdempotencyKey: "accept-key", ReplyTo: "c:aaaaaa", Kind: "accept_risk"})
 	require.ErrorContains(t, err, "review findings requires daemon API 0.145.0")
 	require.False(t, sent, "an older daemon must not receive the request")
+}
+
+func TestMCPShowFindingsPaging(t *testing.T) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.145.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+		case "/api/v1/projects/1/issues/aaaa":
+			comments := make([]any, 105)
+			for i := range comments {
+				comments[i] = map[string]any{"issue_uid": "issue", "uid": fmt.Sprintf("01%024d", i), "author": "reviewer", "body": fmt.Sprint(i), "created_at": "2030-01-01T00:00:00Z", "finding_severity": "major", "finding_status": "open"}
+			}
+			writeJSON(w, map[string]any{"issue": map[string]any{"project_id": 1, "uid": "issue", "short_id": "aaaa"}, "comments": comments})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+	for _, tc := range []struct {
+		offset, count int
+		truncated     bool
+	}{{0, 100, true}, {100, 5, false}, {105, 0, false}, {1000, 0, false}} {
+		_, out, err := h.show(t.Context(), nil, ShowInput{Ref: "example-project#aaaa", Findings: "all", CommentLimit: 100, FindingsOffset: &tc.offset})
+		require.NoError(t, err)
+		require.Len(t, out.Issue.Comments, tc.count)
+		require.Equal(t, tc.truncated, out.CommentsTruncated)
+		if tc.count > 0 {
+			require.Equal(t, fmt.Sprint(tc.offset), out.Issue.Comments[0].Body)
+		}
+	}
+	negative := -1
+	_, _, err = h.show(t.Context(), nil, ShowInput{Ref: "example-project#aaaa", Findings: "all", FindingsOffset: &negative})
+	require.Error(t, err)
+	zero := 0
+	_, _, err = h.show(t.Context(), nil, ShowInput{Ref: "example-project#aaaa", FindingsOffset: &zero})
+	require.Error(t, err)
 }
