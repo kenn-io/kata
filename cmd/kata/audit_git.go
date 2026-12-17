@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,10 +118,7 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 		}
 	}
 	evidence, err := auditCloseEvidence(events, eventID)
-	if err != nil {
-		return []auditGitDrift{{"close event", "history unavailable"}}, nil
-	}
-	if len(evidence) == 0 {
+	if err != nil || len(evidence) == 0 {
 		return []auditGitDrift{{"close event", "history unavailable"}}, nil
 	}
 	var items []auditGitDrift
@@ -149,14 +147,15 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 		case api.EvidenceReviewedPaths:
 			for _, p := range e.Paths {
-				if p == "." || p == "./" {
-					continue
-				}
-				if filepath.IsAbs(p) || strings.Contains(p, "\x00") || slices.Contains(strings.Split(p, "/"), "..") || strings.Contains(p, "//") {
+				if filepath.IsAbs(p) || strings.Contains(p, "\x00") || slices.Contains(strings.Split(p, "/"), "..") {
 					items = append(items, auditGitDrift{p, "missing path"})
 					continue
 				}
-				object, err := auditGitObject(ctx, dir, base+":"+p)
+				clean := path.Clean(p)
+				if clean == "." {
+					clean = "./"
+				}
+				object, err := auditGitObject(ctx, dir, base+":"+clean)
 				if err != nil {
 					return nil, err
 				}

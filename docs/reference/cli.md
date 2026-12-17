@@ -2288,8 +2288,9 @@ pass individual values to `--actor`. Quote values containing spaces in a shell.
 
 ### Check close evidence against Git
 
-Run `kata audit closes --verify-git` in a checkout to check the closes that
-match your filters. Kata uses the local `origin/HEAD`, falling back to `HEAD`.
+Run `kata audit closes --verify-git` in a checkout to check only closes returned
+by the audit, subject to its filters. Already purged issues are not included.
+Kata uses the local `origin/HEAD`, falling back to `HEAD`.
 Pass `--base REF` to choose another commit. Fetch first if you need recent
 history. A shallow checkout can lack commits or their ancestry.
 
@@ -2299,7 +2300,9 @@ the base, ignoring working tree edits. A later revert leaves the original
 commit reachable.
 Squash merges can make a branch commit unreachable even when its changes landed.
 The check makes one history request per matching Git-bearing close (and another
-after a history reset), plus Git commands for its evidence.
+after a history reset), plus Git commands for its evidence. After a reset, a
+move can leave the old project unable to resolve a close; the check then reports
+its history as unavailable.
 
 A clean check prints `No drift detected`. Findings return exit code 1.
 Use `--json` for a `drift` array of issues with an `items` array of evidence

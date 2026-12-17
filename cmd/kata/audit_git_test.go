@@ -128,11 +128,12 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	runGit(t, dir, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "readme"), []byte("fixture"), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "file"), []byte("fixture"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "outside"), []byte("fixture"), 0o600))
-	runGit(t, dir, "add", "readme", "outside")
+	runGit(t, dir, "add", "readme", "outside", "sub/file")
 	runGit(t, dir, "commit", "-qm", "base")
 	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/missing")
-	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "./readme", "--reviewed", ".", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
+	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "./readme", "--reviewed", "sub//file", "--reviewed", "sub/./file", "--reviewed", ".", "--reviewed", "./", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
 	other := createIssue(t, env, pid, "another path")
 	runCLI(t, env, dir, "close", other, "--done", "--reviewed", "gone", "--message", "Reviewed another recorded path for this fixture change.")
 	out, err := runCLICapture(t, env, filepath.Join(dir, "sub"), "audit", "closes", "--verify-git", "--json")
@@ -143,7 +144,10 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	require.Contains(t, out, "gone")
 	require.NotContains(t, out, `"evidence":"readme"`)
 	require.NotContains(t, out, `"evidence":"./readme"`)
+	require.NotContains(t, out, `"evidence":"sub//file"`)
+	require.NotContains(t, out, `"evidence":"sub/./file"`)
 	require.NotContains(t, out, `"evidence":"."`)
+	require.NotContains(t, out, `"evidence":"./"`)
 }
 
 func TestAuditGitEvidenceValidation(t *testing.T) {
