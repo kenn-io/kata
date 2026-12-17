@@ -120,6 +120,8 @@ jobs:
 
       - name: Set up image emulation
         uses: step-security/setup-qemu-action@v4.4.0
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:latest
 
       - name: Set up image builder
         uses: step-security/setup-buildx-action@v4.4.1

@@ -688,6 +688,7 @@ jobs:
       - name: Run PostgreSQL backend and operator tests
         env: &postgres-test-env
           POSTGRES_MATRIX: ${{ matrix.postgres }}
+          TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
