@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,4 +197,80 @@ func TestCronRunCommentRetainedRun(t *testing.T) {
 	m = deliverCron(m, retry)
 	require.Equal(t, []string{commentIssue}, a.reads)
 	require.Contains(t, m.viewBody(), "No comments on this issue")
+}
+
+func TestCronRunCommentIssueEvents(t *testing.T) {
+	for _, kind := range []string{"issue.commented", "issue.comment_edited", "issue.moved", "issue.soft_deleted", "issue.restored"} {
+		t.Run(kind, func(t *testing.T) {
+			m, a := cronCommentFixture(t)
+			a.body.Comments = []CommentEntry{{Body: "Before"}}
+			m, cmd := pressEnter(m)
+			m = deliverCron(m, cmd)
+			a.body.Comments = []CommentEntry{{Body: "After"}}
+			projectID := int64(7)
+			if kind == "issue.moved" {
+				projectID = 8
+			}
+			next, _ := m.handleEventReceived(eventReceivedMsg{eventType: kind, projectID: projectID, issueUID: commentIssue})
+			m = next.(Model)
+			m, cmd = m.cronSync()
+			m = deliverCron(m, cmd)
+			require.Contains(t, m.viewBody(), "After")
+			require.Len(t, a.reads, 2)
+		})
+	}
+}
+
+func TestCronRunCommentEventDuringReadAndChild(t *testing.T) {
+	m, a := cronCommentFixture(t)
+	a.body.Comments = []CommentEntry{{Body: "Old"}}
+	m, cmd := pressEnter(m)
+	old := cmd()
+	next, _ := m.handleEventReceived(eventReceivedMsg{eventType: "issue.commented", projectID: 7, issueUID: commentIssue})
+	m = next.(Model)
+	a.body.Comments = []CommentEntry{{Body: "New"}}
+	m, cmd = m.cronSync()
+	m = deliverCron(m, cmd)
+	m, cmd = updateModel(m, old)
+	m = deliverCron(m, cmd)
+	require.Contains(t, m.viewBody(), "New")
+	m, cmd = pressEnter(cursorOn(t, m, cronRef{cronJobs, historyJob}))
+	m = deliverCron(m, cmd)
+	a.body.Comments = []CommentEntry{{Body: "Child update"}}
+	next, _ = m.handleEventReceived(eventReceivedMsg{eventType: "issue.comment_edited", projectID: 7, issueUID: commentIssue})
+	m = next.(Model)
+	m, cmd = updateModel(m, keyRune('h'))
+	m = deliverCron(m, cmd)
+	require.Contains(t, m.viewBody(), "Child update")
+}
+
+func TestCronRunCommentPlacementAndLink(t *testing.T) {
+	m, a := cronCommentFixture(t)
+	a.body.Comments = []CommentEntry{{Body: "A long comment\nwith multiple lines"}}
+	m, cmd := pressEnter(m)
+	text, _ := historyView(m)
+	require.Less(t, strings.Index(text, "Message"), strings.Index(text, "Latest comment"))
+	require.Less(t, strings.Index(text, "Latest comment"), strings.Index(text, "Recorded with"))
+	m = cursorOn(t, m, cronRef{cronJobs, historyJob})
+	m = deliverCron(m, cmd)
+	m, cmd = pressEnter(m)
+	m = deliverCron(m, cmd)
+	require.Equal(t, cronJobs, m.cron.stack[len(m.cron.stack)-1].ref.kind)
+}
+
+func TestCronRunCommentIgnoresUnrelatedEvents(t *testing.T) {
+	m, a := cronCommentFixture(t)
+	m, cmd := pressEnter(m)
+	m = deliverCron(m, cmd)
+	for _, event := range []eventReceivedMsg{
+		{eventType: "issue.commented", projectID: 7, issueUID: "another-issue"},
+		{eventType: "issue.commented", projectID: 8, issueUID: commentIssue},
+		{eventType: "issue.updated", projectID: 7, issueUID: commentIssue},
+	} {
+		next, _ := m.handleEventReceived(event)
+		m = next.(Model)
+		m, cmd = m.cronSync()
+		m = deliverCron(m, cmd)
+	}
+	require.Len(t, a.reads, 1)
 }

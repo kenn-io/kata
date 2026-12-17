@@ -11,11 +11,11 @@ import (
 )
 
 type cronRunComment struct {
-	issueUID    string
-	seq, events uint64
-	out, loaded bool
-	latest      *CommentEntry
-	err         error
+	issueUID           string
+	seq, events        uint64
+	out, loaded, dirty bool
+	latest             *CommentEntry
+	err                error
 }
 
 type cronRunCommentMsg struct {
@@ -37,13 +37,13 @@ func (m Model) cronSyncRunComment() (Model, tea.Cmd) {
 	}
 	c := cronRunComment{issueUID: uid}
 	if old := frame.comment; old != nil && old.issueUID == uid {
-		if old.out || old.events == m.cron.events {
+		if old.out || (!old.dirty && old.events == m.cron.events) {
 			return m, nil
 		}
 		c = *old
 	}
 	m.cron.historySeq++
-	c.seq, c.events, c.out = m.cron.historySeq, m.cron.events, true
+	c.seq, c.events, c.out, c.dirty = m.cron.historySeq, m.cron.events, true, false
 	m.cron.stack = slices.Clone(m.cron.stack)
 	m.cron.stack[i].comment = &c
 
@@ -76,6 +76,15 @@ func (m Model) cronRunCommentLoaded(msg cronRunCommentMsg) Model {
 	if i < 0 {
 		return m
 	}
+	// Preserve a selected definition link when the comment changes height.
+	view := m
+	view.cron.stack = m.cron.stack[:i+1]
+	_, _, before := cronScreen(view)
+	cursor := m.cron.stack[i].cursor
+	var target cronRef
+	if cursor >= 0 && cursor < len(before) {
+		target = before[cursor].target
+	}
 	c := *m.cron.stack[i].comment
 	c.out, c.loaded, c.err, c.latest = false, true, msg.err, nil
 	if msg.err == nil && len(msg.comments) > 0 {
@@ -85,6 +94,14 @@ func (m Model) cronRunCommentLoaded(msg cronRunCommentMsg) Model {
 	}
 	m.cron.stack = slices.Clone(m.cron.stack)
 	m.cron.stack[i].comment = &c
+	if target.uid != "" {
+		view = m
+		view.cron.stack = m.cron.stack[:i+1]
+		_, _, after := cronScreen(view)
+		if n := slices.IndexFunc(after, func(line cronLine) bool { return line.target == target }); n >= 0 {
+			m.cron.stack[i].cursor = n
+		}
+	}
 	return m
 }
 
@@ -106,4 +123,29 @@ func cronRunCommentSection(d *cronDoc, run generated.CronRun, c *cronRunComment)
 		d.text(commentAttribution(*c.latest)+" · "+humanizeRelative(c.latest.CreatedAt), cronRef{})
 		d.text(c.latest.Body, cronRef{})
 	}
+}
+
+// Invalidate only comments belonging to a matching open run frame. A pending
+// read retains the dirty flag so its reply is followed by another read.
+func (m Model) invalidateCronRunComment(msg eventReceivedMsg) Model {
+	switch msg.eventType {
+	case "issue.commented", "issue.comment_edited", "issue.moved", "issue.soft_deleted", "issue.restored", "issue.snapshot", "issue.restated":
+	default:
+		return m
+	}
+	// Move events belong to the destination project, including when sent to
+	// source-project subscribers. The issue UID identifies the affected frame.
+	if msg.issueUID == "" || (msg.eventType != "issue.moved" && msg.projectID != m.scope.projectID) {
+		return m
+	}
+	for i, frame := range m.cron.stack {
+		if frame.comment == nil || frame.comment.issueUID != msg.issueUID {
+			continue
+		}
+		m.cron.stack = slices.Clone(m.cron.stack)
+		c := *frame.comment
+		c.dirty = true
+		m.cron.stack[i].comment = &c
+	}
+	return m
 }

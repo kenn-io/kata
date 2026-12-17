@@ -1300,8 +1300,9 @@ Unknown triggers stay hidden. The three shared drop reasons show
 `(not launched)` after the selected reason code.
 
 When a run links to an issue, its TUI detail shows the latest comment below
-**Recorded with** or tells you if the issue has no comments, is missing from
-the project, or could not be read. Press `r` to refresh.
+**Message** and before **Recorded with**, or tells you if the issue has no
+comments, is missing from the project, or could not be read. Matching issue changes refresh the comment;
+press `r` to retry.
 
 ### Reason codes
 
