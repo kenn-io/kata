@@ -5,7 +5,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
+	"strings"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
 
@@ -168,8 +170,19 @@ func validateTimezoneIANA(raw jsontext.Value) error {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return fmt.Errorf("%w: timezone must be a JSON string: %v", ErrInvalidValue, err)
 	}
+	if !PortableTimezoneName(s) {
+		return fmt.Errorf("%w: timezone %q must be UTC or an IANA name such as America/New_York", ErrInvalidValue, s)
+	}
 	if _, err := time.LoadLocation(s); err != nil {
 		return fmt.Errorf("%w: timezone %q is not a valid IANA name: %v", ErrInvalidValue, s, err)
 	}
 	return nil
+}
+
+// PortableTimezoneName checks the spelling of a new issue timezone. Callers
+// still load the zone to check that it exists. Stored zones keep their meaning.
+func PortableTimezoneName(name string) bool {
+	area, _, slash := strings.Cut(name, "/")
+	return name == "UTC" || (slash && fs.ValidPath(name) &&
+		!strings.EqualFold(area, "posix") && !strings.EqualFold(area, "right"))
 }

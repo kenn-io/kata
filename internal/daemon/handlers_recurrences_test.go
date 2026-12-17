@@ -387,6 +387,7 @@ func TestCreateRecurrence_InvalidInputsReturn400(t *testing.T) {
 		body string
 	}{
 		{"bad_timezone", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"Not/AZone","template":{"title":"t"}}`},
+		{"abbreviation", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"EST","template":{"title":"t"}}`},
 		{"lowercase_local", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"local","template":{"title":"t"}}`},
 		{"padded_local", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":" Local ","template":{"title":"t"}}`},
 		{"bad_rrule", `{"actor":"tester","rrule":"NOT-A-VALID-RRULE","dtstart":"2026-05-15","timezone":"UTC","template":{"title":"t"}}`},
@@ -416,6 +417,7 @@ func TestPatchRecurrence_InvalidInputsReturn400(t *testing.T) {
 		body string
 	}{
 		{"bad_timezone", `{"actor":"tester","timezone":"Not/AZone"}`},
+		{"abbreviation", `{"actor":"tester","timezone":"EST"}`},
 		{"lowercase_local", `{"actor":"tester","timezone":"local"}`},
 		{"padded_local", `{"actor":"tester","timezone":" Local "}`},
 		{"bad_rrule", `{"actor":"tester","rrule":"NOT-A-VALID-RRULE"}`},

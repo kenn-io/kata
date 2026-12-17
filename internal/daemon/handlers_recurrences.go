@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // registerRecurrencesHandlers installs the five recurrence CRUD routes.
@@ -104,6 +105,11 @@ func activeRecurrenceByUID(
 	return rec, nil
 }
 
+func recurrenceTimezoneError(zone string) error {
+	return api.NewError(400, "validation",
+		fmt.Sprintf("timezone: %q can depend on the daemon host. Use UTC or an IANA time zone such as America/New_York", zone), "", nil)
+}
+
 func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 		actor, err := attributedActor(ctx, in.Body.Actor)
@@ -116,9 +122,8 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		if err := rejectPriorityLabels(in.Body.Template.Labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
 			return nil, err
 		}
-		if in.Body.Timezone == "Local" {
-			return nil, api.NewError(400, "validation",
-				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
+		if zone := in.Body.Timezone; zone != "" && !metadata.PortableTimezoneName(zone) {
+			return nil, recurrenceTimezoneError(zone)
 		}
 		createInput := db.CreateRecurrenceIn{
 			ProjectID: in.ProjectID,
@@ -240,16 +245,15 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		if err != nil {
 			return nil, err
 		}
-		if in.Body.Timezone != nil && *in.Body.Timezone == "Local" {
+		if zone := in.Body.Timezone; zone != nil && *zone != "" && !metadata.PortableTimezoneName(*zone) {
 			// A future revision could become current before storage runs. Check
-			// the read revision before granting the stored-Local exemption.
+			// the read revision before granting the stored timezone exemption.
 			if rev != rec.Revision {
 				return nil, api.NewError(412, "revision_conflict",
 					fmt.Sprintf("recurrence revision is %d", rec.Revision), "", nil)
 			}
-			if rec.Timezone != "Local" {
-				return nil, api.NewError(400, "validation",
-					"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
+			if rec.Timezone != *zone {
+				return nil, recurrenceTimezoneError(*zone)
 			}
 		}
 		update := db.RecurrenceUpdate{

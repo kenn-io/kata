@@ -63,6 +63,15 @@ func TestComposeRecurrenceMetadataPreservesLegacyAttention(t *testing.T) {
 	assert.JSONEq(t, `{"work.attention":"stuck","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(value))
 }
 
-func TestValidateRecurrenceTemplatePatchSkipsOnlySavedLegacyAttention(t *testing.T) {
+func TestRecurrenceKeepsStoredTimezone(t *testing.T) {
+	saved := jsontext.Value(`{"timezone":"EST"}`)
+	require.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, nil))
+	require.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", saved, &saved), ErrInvalidRecurrence)
+	value, err := ComposeRecurrenceIssueMetadata(saved, "2026-05-18", "EST")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":"EST"}`, string(value))
+}
+
+func TestValidateRecurrenceTemplatePatchSkipsSavedLegacyAttention(t *testing.T) {
 	assert.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", jsontext.Value(`{"work.attention":"working","someday":"yes"}`), nil), ErrInvalidRecurrence)
 }

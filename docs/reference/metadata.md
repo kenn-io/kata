@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-15
+last_edited: 2026-12-18
 ---
 
 # Metadata
@@ -55,11 +55,15 @@ values of the wrong shape. Everything else is stored verbatim.
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
 | `checklist` | Issue | Checklist structure |
-| `timezone` | Issue | IANA timezone name |
+| `timezone` | Issue | `UTC` or an IANA timezone name containing `/`, such as `America/New_York` |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
+
+When setting an issue or recurrence timezone, use a name that works across
+hosts. Kata rejects `Local` and abbreviations such as `EST` on new writes.
+Existing issues and recurrences keep their saved timezones.
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
 local date-time (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`) becomes ready at
