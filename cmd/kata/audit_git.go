@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -71,7 +72,31 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 		return err
 	}
 	if count != 0 {
-		return &cliError{Kind: kindChecksFailed, ExitCode: 1, Message: "audit drift detected"}
+		return auditDriftFailure(groups, count)
+	}
+	return nil
+}
+
+type auditAgentDrift struct{ groups []auditGitDriftGroup }
+
+func (*auditAgentDrift) Error() string { return "audit drift detected" }
+
+func auditDriftFailure(groups []auditGitDriftGroup, count int) error {
+	err := &cliError{Kind: kindChecksFailed, ExitCode: 1, Message: "audit drift detected"}
+	if currentOutputMode() == outputAgent {
+		err.Message = fmt.Sprintf("count=%d", count)
+		err.cause = &auditAgentDrift{groups: groups}
+	}
+	return err
+}
+
+func printAuditAgentRows(out io.Writer, groups []auditGitDriftGroup) error {
+	for _, issue := range groups {
+		for _, item := range issue.Items {
+			if err := writeAgentKVRow(out, agentRowField("issue", issue.Issue), agentRowField("evidence", item.Evidence), agentRowField("status", item.Status)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -192,29 +217,21 @@ func printAuditDrift(cmd *cobra.Command, grouped []auditGitDriftGroup, count int
 		}{grouped})
 	}
 	if mode == outputAgent {
-		if _, err := fmt.Fprintf(out, "OK audit_drift count=%d\n", count); err != nil {
+		if count == 0 {
+			_, err := fmt.Fprintln(out, "OK audit_drift count=0")
 			return err
 		}
+		return nil
 	} else if count == 0 {
 		_, err := fmt.Fprintln(out, "No drift detected")
 		return err
 	}
 	for _, issue := range grouped {
-		if mode != outputAgent {
-			if _, err := fmt.Fprintln(out, issue.Issue); err != nil {
-				return err
-			}
+		if _, err := fmt.Fprintln(out, issue.Issue); err != nil {
+			return err
 		}
 		for _, item := range issue.Items {
-			if mode == outputAgent {
-				if err := writeAgentKVRow(out,
-					agentRowField("issue", issue.Issue),
-					agentRowField("evidence", item.Evidence),
-					agentRowField("status", item.Status),
-				); err != nil {
-					return err
-				}
-			} else if _, err := fmt.Fprintf(out, "  evidence %s: %s\n", textsafe.Line(item.Evidence), item.Status); err != nil {
+			if _, err := fmt.Fprintf(out, "  evidence %s: %s\n", textsafe.Line(item.Evidence), item.Status); err != nil {
 				return err
 			}
 		}

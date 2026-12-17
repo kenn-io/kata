@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,61 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
+
+func TestAuditGitAgentOutput(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "agent drift")
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
+	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "one", "--reviewed", "two", "--message", "Reviewed two paths for this synthetic fixture change.")
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"clean", []string{"--reason", "wontfix"}, 0},
+		{"drift", nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetFlags(t)
+			cmd := newRootCmd()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			args := append([]string{"--workspace", dir, "audit", "closes", "--verify-git", "--base", "HEAD", "--agent"}, tc.args...)
+			code := executeRootCmd(contextWithBaseURL(t.Context(), env.URL), cmd, args, &stderr)
+			require.Equal(t, tc.wantCode, code)
+			if code == 0 {
+				require.Equal(t, "OK audit_drift count=0\n", stdout.String())
+				require.Empty(t, stderr.String())
+			} else {
+				require.Empty(t, stdout.String())
+				require.True(t, strings.HasPrefix(stderr.String(), "ERR audit_drift checks_failed: count=2\n"), stderr.String())
+				require.Equal(t, 1, strings.Count(stderr.String(), "ERR "))
+				require.Contains(t, stderr.String(), "issue="+ref+" evidence=one status=\"missing path\"")
+				require.Contains(t, stderr.String(), "issue="+ref+" evidence=two status=\"missing path\"")
+			}
+			resetFlags(t)
+			cmd = newRootCmd()
+			stdout.Reset()
+			stderr.Reset()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			args = append([]string{"--workspace", dir, "audit", "closes", "--verify-git", "--base", "HEAD"}, tc.args...)
+			code = executeRootCmd(contextWithBaseURL(t.Context(), env.URL), cmd, args, &stderr)
+			require.Equal(t, tc.wantCode, code)
+			if code == 0 {
+				require.Equal(t, "No drift detected\n", stdout.String())
+				require.Empty(t, stderr.String())
+			} else {
+				require.Contains(t, stdout.String(), "evidence one: missing path")
+				require.Contains(t, stdout.String(), "evidence two: missing path")
+				require.Contains(t, stderr.String(), "audit drift detected")
+			}
+		})
+	}
+}
 
 func TestAuditClosesVerifyGit(t *testing.T) {
 	env, dir, pid, ref := setupWorkspaceWithIssue(t, "check evidence")
@@ -51,8 +107,14 @@ func TestAuditClosesVerifyGit(t *testing.T) {
 	other := createIssue(t, env, pid, "unknown")
 	runCLI(t, env, dir, "close", other, "--done", "--commit", strings.Repeat("0", 40),
 		"--message", "Checked the older commit in a different repository.")
-	out, err = runCLICapture(t, env, dir, "audit", "closes", "--verify-git", "--agent", "--base", "HEAD")
-	require.Error(t, err)
+	resetFlags(t)
+	cmd := newRootCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	code := executeRootCmd(contextWithBaseURL(t.Context(), env.URL), cmd, []string{"--workspace", dir, "audit", "closes", "--verify-git", "--agent", "--base", "HEAD"}, &stderr)
+	require.Equal(t, 1, code)
+	out = stderr.String()
 	require.Contains(t, out, other)
 	require.Contains(t, out, "unknown commit")
 	require.NotContains(t, out, "issue="+ref)

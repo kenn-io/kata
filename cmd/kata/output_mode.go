@@ -370,16 +370,30 @@ func emitAgentError(w io.Writer, command string, err error) {
 			ExitCode: ExitInternal,
 		}
 	}
-	if command == "" {
-		command = "kata"
-	}
+	command = agentErrorCommand(command, cli)
 	message := firstLine(cli.Message)
 	switch cli.Code {
 	case "idempotency_mismatch", "idempotency_deleted", "duplicate_candidates":
 		message = appendCreateConflictRefs(message, cli)
 	}
 	_, _ = fmt.Fprintf(w, "ERR %s %s: %s\n", command, cli.Kind, message) //nolint:gosec // G705: CLI stderr error text, not HTML.
-	if cli.Hint != "" {
+	emitAgentErrorDetails(w, cli)
+}
+
+func agentErrorCommand(command string, cli *cliError) string {
+	if _, ok := cli.cause.(*auditAgentDrift); ok {
+		return "audit_drift"
+	}
+	if command == "" {
+		return "kata"
+	}
+	return command
+}
+
+func emitAgentErrorDetails(w io.Writer, cli *cliError) {
+	if drift, ok := cli.cause.(*auditAgentDrift); ok {
+		_ = printAuditAgentRows(w, drift.groups)
+	} else if cli.Hint != "" {
 		_, _ = fmt.Fprintln(w, "Hint:", firstLine(cli.Hint))
 	}
 }
