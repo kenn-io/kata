@@ -155,8 +155,11 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 		}
 		t := history.Transfer
 		next := int64(0)
-		if action == "show" && len(history.Events) == limit && limit > 0 {
-			next = history.Events[len(history.Events)-1].EventID
+		if action == "show" && len(history.Events) > 0 {
+			last := history.Events[len(history.Events)-1].EventID
+			if last < t.AcknowledgedThroughEventID {
+				next = last
+			}
 		}
 		if currentOutputMode() == outputAgent {
 			if _, err := fmt.Fprintf(out, "OK federation-history-%s issue_uid=%s horizon=%d through=%d complete=%t count=%d", action, args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete, len(history.Events)); err != nil {

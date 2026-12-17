@@ -3722,9 +3722,44 @@ func TestFederationHistoryCommands(t *testing.T) {
 	require.Contains(t, run("show", issue.UID, "--agent"), "hub_event_id=3")
 	require.Contains(t, run("show", issue.UID, "--limit", "1"), "--after-hub-event-id 3")
 	require.Contains(t, run("show", issue.UID, "--limit", "1", "--agent"), "next_after_hub_event_id=3")
+	require.NotContains(t, run("show", issue.UID, "--limit", "1", "--after-hub-event-id", "3"), "Next page:")
+	require.NotContains(t, run("show", issue.UID, "--limit", "1", "--after-hub-event-id", "3", "--agent"), "next_after_hub_event_id=")
 	var filtered api.FederationAuditHistoryBody
 	require.NoError(t, json.Unmarshal([]byte(run("show", issue.UID, "--json", "--after-hub-event-id", "3")), &filtered))
 	require.Len(t, filtered.Events, 1)
 	require.Equal(t, int64(7), filtered.Transfer.AcknowledgedThroughEventID)
 	require.Contains(t, run("clear", issue.UID, "--confirm", "CLEAR FEDERATION AUDIT HISTORY"), "cleared=true")
+}
+
+func TestFederationHistoryShowClampedPage(t *testing.T) {
+	const issueUID = "01J00000000000000000000001"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"uid":"01J00000000000000000000002","name":"spoke-project"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/7/issues/"+issueUID+"/federation/history":
+			assert.Equal(t, "1500", r.URL.Query().Get("limit"))
+			// Model a server that clamps the requested page to one saved event.
+			_, _ = io.WriteString(w, `{"transfer":{"horizon_event_id":9,"acknowledged_through_event_id":7},"events":[{"event_id":3,"type":"issue.edited","actor":"alice","created_at":"2026-10-05T10:00:00Z","payload":{}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	env := &testenv.Env{URL: server.URL}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "human", want: "Next page: --after-hub-event-id 3"},
+		{name: "agent", args: []string{"--agent"}, want: "next_after_hub_event_id=3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"--project", "spoke-project", "federation", "history", "show", issueUID, "--limit", "1500"}, tc.args...)
+			out := requireCmdOutput(t, env, args...)
+			require.Contains(t, out, tc.want)
+		})
+	}
 }
