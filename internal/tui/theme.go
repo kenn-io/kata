@@ -206,10 +206,11 @@ func applyColorMode(m colorMode, isDark bool) {
 	markdownCodeBlockStyle = lipgloss.NewStyle().Background(lipgloss.Color(markdownCodeBlockBg))
 	panelActiveBorder = pick("125", "205")
 	panelInactiveBorder = pick("242", "246")
-	// M3.5 chrome — adaptive bgs lifted from msgvault. titleBar has no
-	// background, so the navigation row stays on the terminal background.
-	// cursorRow is brighter than altRow so the three-tier striping reads
-	// cleanly even in 256-color terminals.
+	// M3.5 chrome. titleBar has no background, so the navigation row stays
+	// on the terminal background; only the selected tab is tinted. The
+	// stats line, table header, cursor row, and alt row use adaptive bgs
+	// lifted from msgvault. cursorRow is brighter than altRow so the
+	// three-tier striping reads cleanly even in 256-color terminals.
 	titleBarStyle = lipgloss.NewStyle().Padding(0, 1)
 	statsLineStyle = lipgloss.NewStyle().Padding(0, 1).
 		Foreground(pick("242", "246")).
