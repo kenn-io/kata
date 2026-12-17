@@ -221,7 +221,7 @@ The close message has a minimum length that depends on the reason:
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
 			"attachment:<id-or-suffix>, file:<source>:<path>")
 	registerDryRunFlags(cmd, &dryRun,
-		"validate without mutating; reports the would-be close event")
+		"validate without mutating. Reports the would-be close event and may contact configured resolvers")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
 		"send Idempotency-Key header for safe retry")
 	cmd.Flags().StringVar(&ifMatch, "if-match", "",
@@ -238,7 +238,7 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&sugarPR, "pr", nil, "sugar for --evidence pr:<url>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarTest, "test", nil, "sugar for --evidence test:<command>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
-	cmd.Flags().BoolVar(&captureSHA256, "sha256", false, "capture SHA-256 for every file evidence entry")
+	cmd.Flags().BoolVar(&captureSHA256, "sha256", false, "capture SHA-256 for every file evidence entry. Does not guarantee an atomic snapshot")
 	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file from a configured source as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
 	addCommentFlag(cmd)

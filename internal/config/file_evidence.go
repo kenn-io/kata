@@ -33,32 +33,43 @@ type FileEvidenceConfig struct {
 
 // Validate checks source aliases and grants without touching the filesystem.
 func (c FileEvidenceConfig) Validate() error {
+	_, err := c.Canonicalized()
+	return err
+}
+
+// Canonicalized validates all sources and returns a copy with canonical resolver URLs.
+func (c FileEvidenceConfig) Canonicalized() (FileEvidenceConfig, error) {
+	result := FileEvidenceConfig{Sources: make(map[string]FileEvidenceSource, len(c.Sources))}
 	for alias, source := range c.Sources {
 		if !ValidFileEvidenceSourceAlias(alias) {
-			return errors.New("file_evidence requires a valid source alias")
+			return FileEvidenceConfig{}, errors.New("file_evidence requires a valid source alias")
 		}
 		if source.ResolverURL == "" {
 			if !filepath.IsAbs(source.Root) || source.TokenFile != "" || source.ProjectUIDs != nil {
-				return errors.New("local file_evidence requires an absolute root without remote settings")
+				return FileEvidenceConfig{}, errors.New("local file_evidence requires an absolute root without remote settings")
 			}
+			result.Sources[alias] = source
 			continue
 		}
 		if source.Root != "" || len(source.ProjectUIDs) == 0 {
-			return errors.New("remote file_evidence requires project_uids and no root")
+			return FileEvidenceConfig{}, errors.New("remote file_evidence requires project_uids and no root")
 		}
 		for _, project := range source.ProjectUIDs {
 			if !uid.Valid(project) || project != strings.ToUpper(project) {
-				return errors.New("file_evidence project_uids must be full uppercase project UIDs")
+				return FileEvidenceConfig{}, errors.New("file_evidence project_uids must be full uppercase project UIDs")
 			}
 		}
 		if source.TokenFile != "" && !filepath.IsAbs(source.TokenFile) {
-			return errors.New("file_evidence token_file must be absolute")
+			return FileEvidenceConfig{}, errors.New("file_evidence token_file must be absolute")
 		}
-		if _, err := source.ResolverEndpoint(); err != nil {
-			return err
+		endpoint, err := source.ResolverEndpoint()
+		if err != nil {
+			return FileEvidenceConfig{}, err
 		}
+		source.ResolverURL = endpoint
+		result.Sources[alias] = source
 	}
-	return nil
+	return result, nil
 }
 
 // ResolverEndpoint pins validation and requests to the same canonical URL.

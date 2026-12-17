@@ -1232,9 +1232,9 @@ origin daemon can request the current contents with `kata evidence --content`.
 
 To cite a file held by a service, configure a read-only resolver on the
 daemon that closes the issue. Federation requires the
-`file_evidence_resolver_v1` event capability, shipped in Kata 0.148.0. Upgrade
-the closing daemon and all peers that ingest its close events to 0.148.0 or
-newer first. Older peers reject the new remote reference field. Local citations
+`file_evidence_resolver_v1` event capability. Use a closing daemon and peers
+that ingest its close events supporting API schema 0.148.0 or newer. Older
+peers reject the new remote reference field. Local citations
 keep their existing format.
 
 ```toml
@@ -1256,7 +1256,10 @@ Kata canonicalizes the URL, strips trailing slashes and refuses redirects.
 The optional `token_file` must be an absolute path to a private bearer token
 file. Grant it access only to files safe to share with those projects.
 Issue readers can request future contents at cited paths. Keep aliases and
-routes bound to the same dataset, including when rotating credentials.
+routes bound to the same dataset. To preserve old references during a route
+rotation, retain the old alias, endpoint and close-time project grants. After a
+move or merge, retain the current project grant too. Credentials can rotate
+independently while the alias, endpoint and grants remain in place.
 Kata stores the origin daemon, alias, relative path and a versioned fingerprint
 of the canonical route and close-time project UID. It is `v1:` followed by
 lowercase SHA-256 hex of the canonical URL, a NUL byte, and the project UID.

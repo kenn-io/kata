@@ -62,7 +62,8 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID strin
 	if count > 16 {
 		return errors.New("at most 16 file evidence entries per close")
 	}
-	if err := cfg.FileEvidence.Validate(); err != nil {
+	sources, err := cfg.FileEvidence.Canonicalized()
+	if err != nil {
 		return err
 	}
 	origin := cfg.DB.InstanceUID()
@@ -72,7 +73,7 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID strin
 		if e.Type != "file" {
 			continue
 		}
-		ref, err := captureFileReference(ctx, cfg.FileEvidence, *e.File, origin, projectUID, db.MaxFileEvidenceBytes)
+		ref, err := captureFileReference(ctx, sources, *e.File, origin, projectUID, db.MaxFileEvidenceBytes)
 		if err != nil {
 			return err
 		}
@@ -92,11 +93,8 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	if !ok {
 		return db.FileEvidenceRef{}, errors.New("file evidence source is not configured")
 	}
-	endpoint, err := source.ResolverEndpoint()
-	if err != nil {
-		return db.FileEvidenceRef{}, err
-	}
-	raw, status := readEvidenceSource(ctx, source, endpoint, nil, ref, projectUID, false, maxBytes)
+	endpoint := source.ResolverURL
+	raw, status := readEvidenceSource(ctx, source, nil, ref, projectUID, false, maxBytes)
 	if ctx.Err() != nil {
 		return db.FileEvidenceRef{}, errors.New("file evidence unreachable")
 	}
@@ -125,18 +123,15 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 	if ref.Origin != origin {
 		return "foreign-origin", nil
 	}
-	source, ok := cfg.Sources[ref.Source]
-	if !ok {
-		return "unreachable", nil
-	}
-	if cfg.Validate() != nil {
-		return "unreachable", nil
-	}
-	endpoint, err := source.ResolverEndpoint()
+	validated, err := cfg.Canonicalized()
 	if err != nil {
 		return "unreachable", nil
 	}
-	raw, readStatus := readEvidenceSource(ctx, source, endpoint, &ref.ResolverID, ref, projectUID, historical, maxBytes)
+	source, ok := validated.Sources[ref.Source]
+	if !ok {
+		return "unreachable", nil
+	}
+	raw, readStatus := readEvidenceSource(ctx, source, &ref.ResolverID, ref, projectUID, historical, maxBytes)
 	if ctx.Err() != nil {
 		return "unreachable", nil
 	}
