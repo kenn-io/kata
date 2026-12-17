@@ -35,6 +35,20 @@ func expectedHookHandler(mode string) map[string]any {
 	}
 }
 
+func TestApplyClaudeHooksReportsForeignAttention(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	settings := `{"hooks":{"SessionStart":[{"matcher":"startup|resume|clear","hooks":[{"type":"command","command":"kata attention-hook start","_managedBy":"other:hook"}]}]}}`
+	require.NoError(t, os.WriteFile(path, []byte(settings), 0o600))
+	changed, err := applyClaudeHooks(dir)
+	require.ErrorContains(t, err, "other")
+	assert.False(t, changed)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, settings, string(got))
+}
+
 func TestApplyClaudeHooks_MigratesExactLegacyHandlers(t *testing.T) {
 	dir := t.TempDir()
 	claudeDir := filepath.Join(dir, ".claude")

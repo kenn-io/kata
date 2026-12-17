@@ -274,23 +274,24 @@ func printAgentHookScope(cmd *cobra.Command, scope, harness string, status agent
 		return err
 	}
 	for _, entry := range status.Entries {
-		if entry.ManagedBy != "" {
-			if currentOutputMode() == outputAgent {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "managed_by=%s\n", agentValue(entry.ManagedBy)); err != nil {
-					return err
-				}
-			} else {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "    managed by %s, not written by kata\n", textsafe.Line(entry.ManagedBy)); err != nil {
+		if currentOutputMode() == outputAgent {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t", entry.Kind, agentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, agentValue(entry.Matcher), agentValue(entry.Command), agentValue(entry.Executable), entry.ExecutableExists); err != nil {
+				return err
+			}
+			if entry.ManagedBy != "" {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " managed_by=%s", agentValue(entry.ManagedBy)); err != nil {
 					return err
 				}
 			}
-		}
-		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t\n", entry.Kind, agentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, agentValue(entry.Matcher), agentValue(entry.Command), agentValue(entry.Executable), entry.ExecutableExists); err != nil {
+			if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 				return err
 			}
 		} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "    %s on %s (group %d, handler %d)\n      Matcher: %s\n      Command: %s\n      Executable: %s (exists: %t)\n", entry.Kind, textsafe.Line(entry.Event), entry.GroupIndex, entry.HandlerIndex, textsafe.Line(entry.Matcher), textsafe.Line(entry.Command), textsafe.Line(entry.Executable), entry.ExecutableExists); err != nil {
 			return err
+		} else if entry.ManagedBy != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "      managed by %s, not written by kata\n", textsafe.Line(entry.ManagedBy)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
