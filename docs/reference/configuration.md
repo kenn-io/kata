@@ -1243,9 +1243,9 @@ open_blockers = "warn"
 ```
 
 - `warn` (the default) closes the issue and returns the open blockers' handles
-  in the close response's `open_blocker_findings`; the CLI prints them as a
-  hint on a fresh close; dry-runs and idempotent replays do not print hints.
-  Dry-run responses include the current handles, while replays do not reconstruct them.
+  in the close response's `open_blocker_findings`. The CLI prints them as a
+  hint on a fresh close and a dry-run. Idempotent replays do not reconstruct
+  the handles or print hints.
   A typed reply needs an open issue, so answer them after `kata reopen`
   or from another open issue.
 - `block` refuses the close with `409 open_blocker_findings`, naming each open
