@@ -120,3 +120,24 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 	assert.Equal(t, root, response.Project.Federation.Authority)
 	assert.Equal(t, upstream, response.Project.Federation.Upstream.Instance)
 }
+
+func TestProjectsShowWorkspaceTextAndNameFallback(t *testing.T) {
+	env := testenv.New(t)
+	p, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	dir := testfix.InitGitRepo(t)
+	testfix.RunGit(t, dir, "remote", "add", "origin", "not-a-valid-remote")
+	testfix.WriteKataToml(t, dir, p.Name)
+	for _, mode := range []string{"human", "--agent"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"projects", "show", "--workspace", dir}
+			if mode == "--agent" {
+				args = append(args, mode)
+			}
+			out := requireCmdOutput(t, env, args...)
+			assert.Contains(t, out, p.UID)
+			assert.Contains(t, out, "standalone")
+			assert.Contains(t, out, "unknown")
+		})
+	}
+}

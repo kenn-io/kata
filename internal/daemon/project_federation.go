@@ -71,22 +71,27 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 		return nil, err
 	}
 	builder := projectFederationBuilder{owner: projectDiagnosticOwnerAuthority(ctx) && !hostAccessGoverns(ctx), instanceUID: cfg.DB.InstanceUID()}
-	if builder.owner {
-		if reader, ok := cfg.federationCredentialStore().(config.FederationCredentialRecordReader); ok {
-			builder.credentials, err = reader.FederationCredentialRecords(ctx)
-			if err != nil {
-				return nil, err
-			}
-			for key, record := range builder.credentials {
-				if record.ProviderLocalProjectUID == project.UID || (record.ManagedByConfig && record.ProviderStatus == "" && strings.TrimSpace(record.Actor) == "" && strings.TrimSpace(record.SpokeProjectName) == project.Name) {
-					if builder.reservation != "" {
-						return nil, errors.New("ambiguous federation reservation")
-					}
-					builder.reservation = key
+	if builder.owner && (!bound || binding.Role != db.FederationRoleHub) {
+		store := cfg.federationCredentialStore()
+		credential, found, readErr := store.FederationCredential(ctx, project.UID)
+		builder.credentials = make(map[string]config.FederationCredentialMetadata)
+		if readErr != nil {
+			builder.credentialErr = readErr
+		} else if found {
+			builder.credentials[project.UID] = credential.Metadata()
+		}
+		if !bound {
+			if managed, ok := store.(config.FederationManagedCredentialStore); ok {
+				reservation, found, lookupErr := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+				if lookupErr != nil {
+					builder.credentialErr = lookupErr
+				} else if found {
+					builder.reservation = reservation.ProjectUID
+					builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
 				}
+			} else if !found {
+				builder.credentialErr = errors.ErrUnsupported
 			}
-		} else {
-			builder.credentialErr = errors.ErrUnsupported
 		}
 	}
 	if !bound {

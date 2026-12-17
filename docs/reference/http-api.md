@@ -43,7 +43,9 @@ aliases or filesystem paths.
 
 `GET /api/v1/projects/workspace` takes the normalized identity and kind in
 `X-Kata-Project-Alias` and `X-Kata-Project-Alias-Kind`, plus the optional
-`name` query parameter from `.kata.toml`. An unknown alias can match by exact
+`name` query parameter from `.kata.toml`. Both alias headers may be omitted
+when a name is supplied; supplying only one is invalid. Issue-scoped credentials
+cannot use this lookup. An unknown alias can match by exact
 name without registering the alias. Conflicting active matches return
 `409 project_ambiguous`. Restricted callers can receive a generic 404 to
 avoid revealing projects outside their access.

@@ -525,10 +525,7 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	if err != nil {
 		return err
 	}
-	alias, ok := body["alias"].(map[string]any)
-	if !ok {
-		return externalCLIValidation("cannot determine the workspace alias")
-	}
+	alias, _ := body["alias"].(map[string]any)
 	identity, _ := alias["identity"].(string)
 	kind, _ := alias["kind"].(string)
 	name, _ := body["name"].(string)
@@ -536,8 +533,12 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	if err != nil {
 		return err
 	}
+	var headers *generated.ReadWorkspaceProjectHeaders
+	if identity != "" || kind != "" {
+		headers = &generated.ReadWorkspaceProjectHeaders{XKataProjectAlias: &identity, XKataProjectAliasKind: &kind}
+	}
 	response, callErr := apiClient.ReadWorkspaceProjectWithResponse(a.ctx, &generated.ReadWorkspaceProjectRequestOptions{
-		Header: &generated.ReadWorkspaceProjectHeaders{XKataProjectAlias: identity, XKataProjectAliasKind: kind},
+		Header: headers,
 		Query:  &generated.ReadWorkspaceProjectQuery{Name: &name},
 	})
 	if err := externalCLITransportError(response, callErr); err != nil {
@@ -546,10 +547,27 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role == "" {
+	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role.Validate() != nil {
 		return &cliError{Message: "daemon returned incomplete workspace project details", Kind: kindInternal, ExitCode: ExitInternal}
 	}
-	return printProjectDetails(cmd, response.Body)
+	_, emitted, err := emitPassthrough(cmd, response.Body)
+	if err != nil || emitted {
+		return err
+	}
+	project := response.JSON200.Project
+	authority := "unknown"
+	if project.Federation.RootAuthorityUID != nil && *project.Federation.RootAuthorityUID != "" {
+		authority = *project.Federation.RootAuthorityUID
+	}
+	if currentOutputMode() == outputAgent {
+		out := cmd.OutOrStdout()
+		if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
+			return err
+		}
+		return writeAgentKVRow(out, agentRowField("project", project.Name), agentRowField("id", fmt.Sprint(project.ID)), agentRowField("uid", project.UID), agentRowField("role", string(project.Federation.Role)), agentRowField("root_authority_uid", authority))
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s uid=%s role=%s root_authority_uid=%s\n", project.ID, textsafe.Line(project.Name), textsafe.Line(project.UID), project.Federation.Role, textsafe.Line(authority))
+	return err
 }
 
 func printProjectDetails(cmd *cobra.Command, raw []byte) error {

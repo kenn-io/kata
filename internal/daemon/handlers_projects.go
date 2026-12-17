@@ -134,8 +134,26 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/workspace",
 	}, func(ctx context.Context, in *api.ReadWorkspaceProjectRequest) (*api.ReadWorkspaceProjectResponse, error) {
-		alias := &api.AliasInput{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}
-		resolved, err := resolveByAliasInput(ctx, cfg.DB, alias, in.Name, false)
+		if issueScopeFromContext(ctx) != nil {
+			return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden", "operation is not available to an issue-scoped credential", "", nil)
+		}
+		name := strings.TrimSpace(in.Name)
+		if name != "" {
+			if err := config.ValidateProjectName(name); err != nil {
+				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			}
+		}
+		var resolved *api.ProjectResolveBody
+		var err error
+		if in.ProjectAlias == "" && in.ProjectAliasKind == "" {
+			resolved, err = resolveByName(ctx, cfg.DB, name)
+		} else {
+			info := config.AliasInfo{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}
+			if err := config.ValidateAliasInfo(info); err != nil {
+				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			}
+			resolved, err = resolveByAliasInputWithOptions(ctx, cfg.DB, &api.AliasInput{Identity: info.Identity, Kind: info.Kind}, name, false, true)
+		}
 		if err != nil {
 			return nil, hideMissingProject(ctx, err)
 		}
@@ -144,7 +162,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if !hostAllowsFederationStatus(ctx) {
+		if !hostAllowsFederationStatus(ctx, project.ID, project.UID) {
 			return nil, projectAccessDenied()
 		}
 		// A stale name can survive a rename. A different live project with
@@ -866,6 +884,10 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 // Resolve never creates projects: an unknown alias with an unknown (or
 // absent) name returns 404.
 func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen bool) (*api.ProjectResolveBody, error) {
+	return resolveByAliasInputWithOptions(ctx, store, in, name, attachFirstSeen, false)
+}
+
+func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen, noInitName bool) (*api.ProjectResolveBody, error) {
 	info := config.AliasInfo{
 		Identity: in.Identity,
 		Kind:     in.Kind,
@@ -901,6 +923,9 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
+		if noInitName {
+			return nil, api.NewError(http.StatusNotFound, "project_not_initialized", "workspace project not found", "", nil)
+		}
 		initName, err := derivedInitName(ctx, store, info, gitNameCandidates(info))
 		if err != nil {
 			return nil, err

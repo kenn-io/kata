@@ -2311,7 +2311,9 @@ alias, repairing `.kata.toml`, or contacting upstream hubs. A registered alias
 can still resolve a renamed project. If the alias and the file identify two
 different active projects, the lookup fails.
 
-Read `project.uid` and `project.federation` in the JSON result. A
+Text and agent output include the project UID, role, and recorded root authority
+(or `unknown` when it is absent). Read `project.uid` and `project.federation`
+in the JSON result. A
 `standalone` role means there is no federation binding. For a `root`,
 `relay`, or `leaf`, use only `root_authority_uid` to identify the root.
 If the field is absent, the root is unknown or withheld. The immediate

@@ -11307,14 +11307,12 @@ paths:
         - description: Normalized workspace alias identity
           in: header
           name: X-Kata-Project-Alias
-          required: true
           schema:
             description: Normalized workspace alias identity
             type: string
         - description: Workspace alias kind
           in: header
           name: X-Kata-Project-Alias-Kind
-          required: true
           schema:
             description: Workspace alias kind
             type: string

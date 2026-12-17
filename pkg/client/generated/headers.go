@@ -17,14 +17,10 @@ type LeaveFederationReplicaHeaders struct {
 
 type ReadWorkspaceProjectHeaders struct {
 	// XKataProjectAlias Normalized workspace alias identity
-	XKataProjectAlias string `json:"X-Kata-Project-Alias" validate:"required"`
+	XKataProjectAlias *string `json:"X-Kata-Project-Alias,omitempty"`
 
 	// XKataProjectAliasKind Workspace alias kind
-	XKataProjectAliasKind string `json:"X-Kata-Project-Alias-Kind" validate:"required"`
-}
-
-func (r ReadWorkspaceProjectHeaders) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+	XKataProjectAliasKind *string `json:"X-Kata-Project-Alias-Kind,omitempty"`
 }
 
 type PurgeProjectHeaders struct {
