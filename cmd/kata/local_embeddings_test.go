@@ -56,12 +56,13 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 
 func TestSharedModelChoice(t *testing.T) {
 	for _, tc := range []struct {
-		name, model    string
-		dims           int
-		batch, timeout int
+		name, model                 string
+		dims                        int
+		batch, timeout              int
+		queryPrefix, documentPrefix string
 	}{
-		{name: "nomic", model: embedlocal.TextModel, dims: 768},
-		{name: "nemotron", model: embedlocal.Nemotron35Embed8BModel, dims: 4096, batch: 8, timeout: 300},
+		{name: "nomic", model: embedlocal.TextModel, dims: 768, queryPrefix: "search_query: ", documentPrefix: "search_document: "},
+		{name: "nemotron", model: embedlocal.Nemotron35Embed8BModel, dims: 4096, batch: 8, timeout: 300, queryPrefix: "query: ", documentPrefix: "passage: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -70,9 +71,7 @@ func TestSharedModelChoice(t *testing.T) {
 			require.NoError(t, embedlocal.RecordServer(ctx, server))
 			got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
 			require.NoError(t, err)
-			info, ok := embedlocal.TextInfoFor(tc.model)
-			require.True(t, ok)
-			require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: tc.dims, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}, got)
+			require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: tc.dims, QueryPrefix: tc.queryPrefix, DocumentPrefix: tc.documentPrefix, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}, got)
 		})
 	}
 	t.Run("granite", func(t *testing.T) {
