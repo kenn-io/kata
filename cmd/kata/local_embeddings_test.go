@@ -63,6 +63,8 @@ func TestSharedModelChoice(t *testing.T) {
 	}{
 		{name: "nomic", model: embedlocal.TextModel, dims: 768, queryPrefix: "search_query: ", documentPrefix: "search_document: "},
 		{name: "nemotron", model: embedlocal.Nemotron35Embed8BModel, dims: 4096, batch: 8, timeout: 300, queryPrefix: "query: ", documentPrefix: "passage: "},
+		{name: "embeddinggemma", model: embedlocal.EmbeddingGemma300MModel, dims: 768, queryPrefix: "task: search result | query: ", documentPrefix: "title: none | text: "},
+		{name: "nemotron 1b", model: embedlocal.Nemotron35Embed1BModel, dims: 2048, queryPrefix: "query: ", documentPrefix: "passage: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -71,6 +73,10 @@ func TestSharedModelChoice(t *testing.T) {
 			require.NoError(t, embedlocal.RecordServer(ctx, server))
 			got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
 			require.NoError(t, err)
+			info, ok := embedlocal.TextInfoFor(tc.model)
+			require.True(t, ok)
+			require.Equal(t, info.QueryPrefix, got.QueryPrefix)
+			require.Equal(t, info.DocumentPrefix, got.DocumentPrefix)
 			require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: tc.dims, QueryPrefix: tc.queryPrefix, DocumentPrefix: tc.documentPrefix, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}, got)
 		})
 	}
