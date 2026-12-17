@@ -247,7 +247,7 @@ record `open` alongside its URL, including for drafts and PRs in a merge queue.
 After verifying a merge, record `merged`; use `closed` for a PR closed without
 merging. The designated writer can refresh
 `work.pr_state` even after the issue closes. Find PRs to refresh with
-`kata list --status all --meta work.pr_state=open`. Agents otherwise treat
+`kata list --status all --meta work.pr_state=open --limit 0`. Agents otherwise treat
 `work.*` as read-only on closed issues.
 
 Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate

@@ -31,7 +31,7 @@ For work without a PR:
 
     kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 
-Run kata delete or kata purge only when asked for that exact action.
+Run kata delete or kata purge only when the user asks for that exact action.
 
 For subagents, inboxes, attention signals, scheduling, and relationship rules,
 run kata quickstart.
