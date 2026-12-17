@@ -2821,7 +2821,8 @@ Move lineage retired behind a baseline is excluded, even when the hub retains
 those events. Completion cannot recover purged events or certify the whole
 project’s history.
 If the hub refuses a page, check that it still owns the issue and that the
-enrollment allows pull. Use a smaller `--limit` for large events.
+enrollment allows pull. Use a smaller `--limit` for large events. Simultaneous
+fetches for the same issue may require a retry.
 
 Fetch displays the page just fetched; once complete, another fetch
 displays no events. Show displays the first 100 saved events by default. Set
@@ -2831,7 +2832,8 @@ set the page size up to 1,000. JSON includes the event payloads.
 
 The local copy stays separate from `kata show`, the live event log, issue
 state, push and pull cursors, and JSONL exports. A project reset or removal
-of the binding drops the copy. To discard just one issue's copy and
+of the binding drops the copy. A JSONL cutover can also lose it; fetch the
+history again afterward. To discard just one issue's copy and
 checkpoint, run the following command.
 
 ```bash

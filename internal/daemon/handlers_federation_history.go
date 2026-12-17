@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -92,7 +94,7 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	}
 	out := &api.FederationAuditHistoryResponse{}
 	out.Body.Transfer = api.FederationAuditHistoryTransfer{IssueUID: t.IssueUID, HorizonEventID: t.HorizonEventID, AcknowledgedThroughEventID: t.AcknowledgedThroughEventID, Complete: t.Complete}
-	out.Body.Events = make([]api.FederationHistoryEvent, len(page.Events))
+	out.Body.Events = make([]api.EventEnvelope, len(page.Events))
 	for i, e := range page.Events {
 		if err := json.Unmarshal(e.Envelope, &out.Body.Events[i], json.RejectUnknownMembers(true)); err != nil {
 			return nil, internalAPIError(err)
@@ -165,11 +167,11 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 	return nil
 }
 
-func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.FederationPollEventsBody, error) {
-	var poll api.FederationPollEventsBody
+func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.PollEventsBody, error) {
+	var poll api.PollEventsBody
 	var wire struct {
-		Schema                       string `json:"$schema"`
-		api.FederationPollEventsBody `json:",inline"`
+		Schema             string `json:"$schema"`
+		api.PollEventsBody `json:",inline"`
 	}
 	ctx, cancel := context.WithTimeout(ctx, federationRebindRequestTimeout)
 	defer cancel()
@@ -190,18 +192,27 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &wire, json.RejectUnknownMembers(true)) != nil || wire.Events == nil && !wire.ResetRequired {
 		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check enrollment, issue ownership and page size", nil)
 	}
-	poll = wire.FederationPollEventsBody
+	poll = wire.PollEventsBody
 	if poll.ResetRequired {
 		return poll, api.NewError(409, "federation_history_reset", "hub no longer serves this range", "check federation status before retrying", nil)
 	}
-	return poll, nil
+	return validateAuditHistoryPage(poll)
 }
 
-func toFederationHistoryEvents(rows []db.Event) []api.FederationHistoryEvent {
-	out := make([]api.FederationHistoryEvent, 0, len(rows))
-	for _, row := range rows {
-		e := eventToEnvelope(row)
-		out = append(out, api.FederationHistoryEvent{EventEnvelope: e, Payload: e.Payload})
+func validateAuditHistoryPage(poll api.PollEventsBody) (api.PollEventsBody, error) {
+	for i := range poll.Events {
+		event := &poll.Events[i]
+		if len(event.Payload) == 0 {
+			event.Payload = jsontext.Value(`{}`)
+		}
+		remote := db.RemoteEvent{EventUID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID,
+			ProjectUID: event.ProjectUID, ProjectName: event.ProjectName, IssueUID: event.IssueUID,
+			RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Actor: event.Actor,
+			HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
+			ContentHash: event.ContentHash, Payload: event.Payload, CreatedAt: event.CreatedAt}
+		if _, _, err := db.ValidateRemoteEventContentHash(remote); err != nil {
+			return poll, api.NewError(502, "invalid_hub_response", fmt.Sprintf("hub returned invalid content hash for event %s", event.EventUID), "", nil)
+		}
 	}
-	return out
+	return poll, nil
 }

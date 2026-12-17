@@ -3,9 +3,6 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 import (
 	"encoding/json/jsontext"
 	"fmt"
-	"reflect"
-
-	"github.com/danielgtaylor/huma/v2"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -581,21 +578,7 @@ type FederationPollEventsResponse struct {
 	RequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
 	PollWaitMax           int    `header:"X-Kata-Federation-Poll-Wait-Max" doc:"Longest wait, in seconds, this hub accepts on a project event poll."`
 	WatchMax              int    `header:"X-Kata-Federation-Watch-Max" doc:"Most projects, counting the route project, one federation event watch may name. Absent or 0 when this hub does not accept watches."`
-	Body                  FederationPollEventsBody
-}
-
-// FederationPollEventsBody preserves empty payload objects on the hub wire.
-type FederationPollEventsBody struct {
-	ResetRequired          bool                     `json:"reset_required"`
-	ResetAfterID           int64                    `json:"reset_after_id,omitzero"`
-	Events                 []FederationHistoryEvent `json:"events"`
-	NextAfterID            int64                    `json:"next_after_id"`
-	EffectiveCloseEventUID string                   `json:"effective_close_event_uid,omitempty"`
-}
-
-// Schema retains the shared polling contract.
-func (FederationPollEventsBody) Schema(r huma.Registry) *huma.Schema {
-	return r.Schema(reflect.TypeFor[PollEventsBody](), true, "PollEventsBody")
+	Body                  PollEventsBody
 }
 
 // FederationWatchEventsRequest waits on several projects at one hub, so a

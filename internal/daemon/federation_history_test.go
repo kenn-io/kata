@@ -49,7 +49,10 @@ func TestFederationHistoryAudit(t *testing.T) {
 			id = 12
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"events":[{"event_id":%d,"event_uid":"01HZNQ7VFPK1XGD8R5MABCD4H%d","issue_uid":%q,"type":"issue.edited","content_hash":"hash","actor":"alice","payload":{}}],"next_after_id":%d}`, id, id, uid, id)
+		eventUID := fmt.Sprintf("01HZNQ7VFPK1XGD8R5MABCD4H%d", id)
+		hash, err := db.RemoteEventContentHash(db.RemoteEvent{EventUID: eventUID, IssueUID: &uid, Type: "issue.edited", Actor: "alice"})
+		require.NoError(t, err)
+		_, _ = fmt.Fprintf(w, `{"events":[{"event_id":%d,"event_uid":%q,"issue_uid":%q,"type":"issue.edited","content_hash":%q,"actor":"alice"}],"next_after_id":%d}`, id, eventUID, uid, hash, id)
 	}))
 	defer hub.Close()
 	credentials := newReplicaCredentialStore()
@@ -89,7 +92,7 @@ func TestFederationHistoryAudit(t *testing.T) {
 	envGetJSON(t, env, path, &out)
 	require.Len(t, out.Events, 2)
 	require.Equal(t, "alice", out.Events[0].Actor)
-	require.NotNil(t, out.Events[0].Payload)
+	require.Empty(t, out.Events[0].Payload)
 	_, err = env.DB.ExecContext(ctx, `UPDATE federation_history_events SET envelope=$1 WHERE hub_event_id=$2`, `{"future_field":true}`, 3)
 	require.NoError(t, err)
 	respUnknown, _ := envGetRaw(t, env, path)
@@ -186,6 +189,17 @@ func TestFederationHistoryRealHub(t *testing.T) {
 	require.Zero(t, out.Transfer.Ack)
 	credential.Token = grant.Token
 	require.NoError(t, credentials.StoreFederationCredential(ctx, sp.UID, credential))
+	var firstID int64
+	var originalHash string
+	err = hub.DB.QueryRowContext(ctx, `SELECT id, content_hash FROM events WHERE issue_uid=$1 ORDER BY id LIMIT 1`, issue.UID).Scan(&firstID, &originalHash)
+	require.NoError(t, err)
+	_, err = hub.DB.ExecContext(ctx, `UPDATE events SET content_hash=$1 WHERE id=$2`, "0000000000000000000000000000000000000000000000000000000000000000", firstID)
+	require.NoError(t, err)
+	resp, raw := envDoRaw(t, spoke, http.MethodPost, path+"?limit=1", nil, nil)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "invalid_hub_response")
+	_, err = hub.DB.ExecContext(ctx, `UPDATE events SET content_hash=$1 WHERE id=$2`, originalHash, firstID)
+	require.NoError(t, err)
 	var last int64
 	count := 0
 	seenEmpty := false
@@ -197,7 +211,6 @@ func TestFederationHistoryRealHub(t *testing.T) {
 			require.Greater(t, event.EventID, last)
 			last = event.EventID
 			if event.EventID == reopened.ID {
-				require.NotNil(t, event.Payload)
 				require.Empty(t, event.Payload)
 				seenEmpty = true
 			}

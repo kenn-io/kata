@@ -23,7 +23,7 @@ import (
 )
 
 func cronForwardUnavailable(message string) error {
-	return api.NewError(503, "federation_offline", message, "Check federation connectivity and credentials, then retry.", nil)
+	return api.NewError(503, "federation_offline", message, "Retry shortly, or run the command against the owning hub with --daemon <hub-name>.", nil)
 }
 
 // forwardCronJob never applies hub response events locally. Portable event UIDs
@@ -154,10 +154,10 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 func resolveFederationHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
 	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, projectUID)
 	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
-		return nil, cred, "", cronForwardUnavailable("federation credentials are unavailable")
+		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
 	}
 	if cred.ProviderAuthorizationPending() {
-		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before retrying", nil)
+		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before forwarding cron writes", nil)
 	}
 	credentialOrigin, e1 := httpurl.CanonicalHTTPBaseURL(cred.HubURL)
 	bindingOrigin, e2 := httpurl.CanonicalHTTPBaseURL(binding.HubURL)

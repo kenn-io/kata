@@ -1,12 +1,5 @@
 package api
 
-import (
-	"encoding/json/jsontext"
-	"reflect"
-
-	"github.com/danielgtaylor/huma/v2"
-)
-
 // ProjectFederationHistoryRequest selects a page of retained events for one issue.
 type ProjectFederationHistoryRequest struct {
 	ProjectID       int64       `path:"project_id"`
@@ -23,7 +16,7 @@ type FederationAuditHistoryResponse struct {
 // FederationAuditHistoryBody pairs hub envelopes with their transfer progress.
 type FederationAuditHistoryBody struct {
 	Transfer FederationAuditHistoryTransfer `json:"transfer"`
-	Events   []FederationHistoryEvent       `json:"events"`
+	Events   []EventEnvelope                `json:"events"`
 }
 
 // FederationAuditHistoryTransfer describes how far the spoke has read before the horizon.
@@ -48,20 +41,9 @@ type FederationAuditHistoryClearResponse struct {
 	}
 }
 
-// FederationHistoryEvent preserves empty payload objects on federation history wires.
-type FederationHistoryEvent struct {
-	EventEnvelope `json:",inline"`
-	Payload       jsontext.Value `json:"payload,omitzero"`
-}
-
 // FetchFederationHistoryRequest selects the next durable fetch page.
 type FetchFederationHistoryRequest struct {
 	ProjectID int64       `path:"project_id"`
 	IssueUID  string      `path:"issue_uid"`
 	Limit     OptionalInt `query:"limit"`
-}
-
-// Schema retains the shared event contract.
-func (FederationHistoryEvent) Schema(r huma.Registry) *huma.Schema {
-	return r.Schema(reflect.TypeFor[EventEnvelope](), true, "EventEnvelope")
 }
