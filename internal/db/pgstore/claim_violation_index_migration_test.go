@@ -3,7 +3,10 @@ package pgstore_test
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
+
+	"go.kenn.io/kata/internal/uid"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -11,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
+func TestClaimViolationIndexMigrationUpgradeVersion62(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -25,6 +28,27 @@ func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	seedProjectHistory(t, store, project, 3000)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	seedProjectHistory(t, store, other, 3000)
+	for _, p := range []db.Project{project, other} {
+		for i := range 30 {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: fmt.Sprintf("Issue %d", i), Author: "worker"})
+			require.NoError(t, err)
+			types := []string{"claim.acquired", "claim.violated"}
+			if i%2 == 0 {
+				types = append(types, "claim.released", "claim.violated")
+			}
+			for _, eventType := range types {
+				id, err := uid.New()
+				require.NoError(t, err)
+				_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash) VALUES($1,$2,$3,$4,$5,$6,$7,'worker','{}',1,0,$8)`, id, store.InstanceUID(), p.ID, p.Name, issue.ID, issue.UID, eventType, strings.Repeat("c", 64))
+				require.NoError(t, err)
+			}
+		}
+	}
+	_, err = store.ExecContext(ctx, `ANALYZE events`)
+	require.NoError(t, err)
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -49,7 +73,7 @@ func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
 	recorder := pgstore.AttachQueryRecorderForTest(t, store, dsn, pgstore.Config{Schema: schema})
 	_, count, err := store.UnresolvedClaimViolationsForProject(recorder.Context(ctx), project.ID, 5)
 	require.NoError(t, err)
-	require.Zero(t, count)
+	require.EqualValues(t, 30, count)
 	queries := recorder.Queries()
 	require.Len(t, queries, 2)
 	conn, err := store.Conn(ctx)
@@ -59,6 +83,7 @@ func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			plan := explainPreparedPlan(t, conn, fmt.Sprintf("claim_violation_%d_%s", i, mode), mode, capturedQuietPollQuery{query: query.SQL, args: query.Args})
 			require.Contains(t, executedIndexNames(plan), "idx_events_claim_violated", "query %d, %s", i, mode)
+			require.NotContains(t, executedIndexNames(plan), "idx_events_project", "query %d, %s", i, mode)
 			require.False(t, plan.hasExecutedSeqScan("events"), "query %d, %s", i, mode)
 		}
 	}
