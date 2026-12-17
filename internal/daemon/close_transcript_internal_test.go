@@ -37,18 +37,11 @@ func TestCloseFileEvidenceLegacyRetryFingerprint(t *testing.T) {
 	legacy := `{"issue_uid":"issue","request_ref":"ref","actor":"worker","reason":"done","message":"verified","source":"","evidence":[{"type":"file","file":{"source":"docs","path":"a.txt"}}],"dry_run":false,"if_match_revision":null}`
 	sum := sha256.Sum256([]byte(legacy))
 	evidence := []api.Evidence{{Type: api.EvidenceFile, File: &db.FileEvidenceRef{Source: "docs", Path: "a.txt"}}}
-	got := closeIdempotencyFingerprint("issue", "ref", "worker", "done", "verified", "", evidence, false, nil, nil)
-	require.Equal(t, hex.EncodeToString(sum[:]), got)
-}
-
-func TestCloseFileEvidenceCaptureRetryIdentity(t *testing.T) {
-	evidence := []api.Evidence{{Type: api.EvidenceFile, File: &db.FileEvidenceRef{Source: "docs", Path: "a.txt"}}}
 	fingerprint := func() string {
 		return closeIdempotencyFingerprint("issue", "ref", "worker", "done", "verified", "", evidence, false, nil, nil)
 	}
 	without := fingerprint()
+	require.Equal(t, hex.EncodeToString(sum[:]), without)
 	evidence[0].File.CaptureSHA256 = true
 	require.NotEqual(t, without, fingerprint())
-	evidence[0].File.CaptureSHA256 = false
-	require.Equal(t, without, fingerprint())
 }

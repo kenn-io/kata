@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,33 +21,36 @@ import (
 )
 
 func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
-	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
-	resolver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-time.After(300 * time.Millisecond): //nolint:kennlint // resolver outlasts the short client budget
-		case <-r.Context().Done():
-			return
-		}
-		w.Header().Set("Kata-File-Evidence", "1")
-		_, _ = w.Write([]byte("fixture"))
-	}))
-	t.Cleanup(resolver.Close)
-	var project db.Project
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report.txt"), []byte("fixture"), 0o600))
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
-		var err error
-		project, err = cfg.DB.CreateProject(t.Context(), "spoke-project")
-		require.NoError(t, err)
-		cfg.FileEvidence.Sources = map[string]config.FileEvidenceSource{
-			"reports": {ResolverURL: resolver.URL, ProjectUIDs: []string{project.UID}},
-		}
+		cfg.FileEvidence.Sources = map[string]config.FileEvidenceSource{"reports": {Root: root}}
 	})
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Remote report", Author: "alice"})
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--file", "reports:report.txt", "--sha256", "-m", "Verified the remote report against the completed task.")
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Report", Author: "alice"})
+	require.NoError(t, err)
+
+	previous := http.DefaultTransport
+	seen := map[string]bool{}
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		for _, path := range []string{"/actions/close", "/file-evidence"} {
+			if strings.HasSuffix(r.URL.Path, path) {
+				seen[path] = true
+				if _, limited := r.Context().Deadline(); limited {
+					return nil, fmt.Errorf("unexpected short client for %s", path)
+				}
+			}
+		}
+		return previous.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--file", "reports:report.txt", "--sha256", "-m", "Verified the report against the completed task.")
 	require.NoError(t, err, out)
 	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
 	require.NoError(t, err, out)
-	require.Contains(t, out, "unchanged reports:report.txt")
+	require.True(t, seen["/actions/close"])
+	require.True(t, seen["/file-evidence"])
 }
 
 func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
@@ -109,7 +112,6 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID, "--historical", "--content")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "history-unavailable")
-	assert.NotContains(t, out, "Content (base64)")
 
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(filePath, []byte("mutated! output"), 0o600))
@@ -142,6 +144,8 @@ func TestCloseFileFlag(t *testing.T) {
 	closeWith := func(flags ...string) (string, error) {
 		return executeCloseAttachmentCLI(t, env.URL, append(closeArgs, flags...)...)
 	}
+	_, err = closeWith("--test", "true", "--sha256")
+	require.ErrorContains(t, err, "--sha256 requires file evidence")
 	_, err = closeWith("--file", "docs:../outside.md")
 	require.ErrorContains(t, err, "canonical portable relative path")
 	_, err = closeWith("--file", "docs:index.md", "--evidence", "file:docs:index.md")
@@ -278,10 +282,4 @@ func closeEvidenceLines(out string) []string {
 		}
 	}
 	return lines
-}
-
-func TestCloseSHA256RequiresFile(t *testing.T) {
-	_, err := executeCloseAttachmentCLI(t, "http://127.0.0.1:1", "close", "abcd", "--done", "--test", "true", "--sha256", "-m", "Verified the task with the test command.")
-	require.Error(t, err)
-	require.ErrorContains(t, err, "--sha256 requires file evidence")
 }

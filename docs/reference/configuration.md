@@ -1257,10 +1257,6 @@ Issue readers can request future contents at cited paths. Keep aliases and
 routes bound to the same dataset, including when rotating credentials.
 Kata stores the origin daemon, alias, relative path and a versioned fingerprint
 of the canonical route. A different route cannot resolve an old citation.
-The `v1:` fingerprint is the lowercase hexadecimal SHA-256 of the UTF-8
-canonical URL: scheme and host are lowercase, default ports and trailing
-slashes are removed, and the escaped path is preserved. Changing this encoding
-would require a new identity version.
 Paths and digests are visible in history, exports and authorized replicas.
 
 ### File resolver protocol v1

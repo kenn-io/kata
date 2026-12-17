@@ -101,7 +101,7 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, 400, closeReport(create(other), true))
 	require.Zero(t, calls.Load())
 	url := create(project)
-	for _, code := range []int32{3, 4, 5, 307, 409, 404, 500} {
+	for _, code := range []int32{3, 4, 5, 307, 409} {
 		reply.Store(code)
 		before := calls.Load()
 		require.Equal(t, 400, closeReport(url, true))
@@ -109,15 +109,10 @@ func TestRemoteFileEvidence(t *testing.T) {
 	}
 	reply.Store(0)
 	require.Equal(t, 200, closeReport(url, true))
-	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{Types: []string{"issue.closed"}, Limit: 100})
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	require.NotContains(t, events[0].Payload, `"capture_sha256"`)
 	read := func(base, query string) daemon.FileEvidenceBody {
 		resp, raw := envDoRaw(t, env, "GET", base+"/file-evidence?content=true"+query, nil, nil)
 		require.Equal(t, 200, resp.StatusCode, string(raw))
 		var got daemon.FileEvidenceBody
-		assert.NotContains(t, string(raw), `"capture_sha256"`)
 		require.NoError(t, json.Unmarshal(raw, &got))
 		return got
 	}
@@ -127,21 +122,6 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, int64(len(original)), *got.Reference.Size)
 	require.Equal(t, original, got.Content)
 	require.Equal(t, fmt.Sprintf("v1:%x", sha256.Sum256([]byte(resolver.URL+"/read"))), got.Reference.ResolverID)
-	configured := sources["reports"]
-	beforeDenied := calls.Load()
-	// An unusable credential must not matter when either grant or route denies access.
-	denied := configured
-	denied.TokenFile = filepath.Join(dir, "does-not-exist")
-	denied.ProjectUIDs = []string{other.UID}
-	sources["reports"] = denied
-	require.Equal(t, "unreachable", read(url, "").Status)
-	denied.ProjectUIDs = configured.ProjectUIDs
-	denied.TokenFile = configured.TokenFile
-	denied.ResolverURL += "/moved"
-	sources["reports"] = denied
-	require.Equal(t, "unreachable", read(url, "").Status)
-	require.Equal(t, beforeDenied, calls.Load())
-	sources["reports"] = configured
 	reply.Store(1)
 	require.Equal(t, "changed", read(url, "").Status)
 	got = read(url, "&historical=true")

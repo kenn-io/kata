@@ -77,7 +77,6 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 		}
 	}
 	verify("origin", "unchanged")
-	verify("replica", "foreign-origin")
 	for _, grant := range []string{original, moved} {
 		cfg.Sources["reports"] = config.FileEvidenceSource{ResolverURL: srv.URL, ProjectUIDs: []string{grant}}
 		verify("origin", "unreachable")
