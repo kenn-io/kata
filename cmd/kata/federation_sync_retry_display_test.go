@@ -10,6 +10,29 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
+func TestFederationStatusDirectSpokeCreationProof(t *testing.T) {
+	for _, tc := range []struct {
+		name, role   string
+		direct, want bool
+	}{
+		{"direct", "spoke", true, true},
+		{"relay", "spoke", false, false},
+		{"hub", "hub", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			require.NoError(t, printFederationStatus(cmd, api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{Role: tc.role, DirectSpoke: tc.direct}}}))
+			if tc.want {
+				require.Contains(t, out.String(), "creation proof: none (direct spoke; bridge connect gives verified attribution)")
+			} else {
+				require.NotContains(t, out.String(), "creation proof:")
+			}
+		})
+	}
+}
+
 func TestFederationStatusSyncRetryPresentation(t *testing.T) {
 	next := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
 	for _, tc := range []struct {

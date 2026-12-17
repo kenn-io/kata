@@ -1546,6 +1546,7 @@ func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	assert.Equal(t, project.UID, status.ProjectUID)
 	assert.Equal(t, "spoke", status.ProjectName)
 	assert.Equal(t, "spoke", status.Role)
+	assert.True(t, status.DirectSpoke)
 	assert.True(t, status.Enabled)
 	assert.True(t, status.PushEnabled)
 	assert.Equal(t, int64(12), status.PullCursorEventID)
@@ -3515,6 +3516,7 @@ type federationStatusBodyForTest struct {
 		ProjectUID                  string `json:"project_uid"`
 		ProjectName                 string `json:"project_name"`
 		Role                        string `json:"role"`
+		DirectSpoke                 bool   `json:"direct_spoke"`
 		Enabled                     bool   `json:"enabled"`
 		PushEnabled                 bool   `json:"push_enabled"`
 		BoundActor                  string `json:"bound_actor,omitempty"`

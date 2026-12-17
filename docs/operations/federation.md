@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # Federation
@@ -1194,6 +1194,8 @@ asserting a certified account. When the receipt arrives, the creation
 projection changes to `verified`, while historical rows without proof stay
 `legacy`. Complete owner backups keep local pending intent, and project-only
 exports omit it.
+
+A spoke joined directly with `kata federation join` receives no root receipts, so its copies and the rows it pushes to the hub stay `legacy`; `kata federation bridge connect` provides verified attribution.
 
 `kata show` displays this creation status for the issue and each comment, along
 with source actor and teammate labels. A `verified` projection also names the

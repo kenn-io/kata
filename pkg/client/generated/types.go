@@ -4181,9 +4181,12 @@ type FederationProjectStatus struct {
 	Capabilities          *string                       `json:"capabilities,omitempty"`
 	CredentialExpiresAt   *time.Time                    `json:"credential_expires_at,omitempty"`
 	CredentialStatus      *string                       `json:"credential_status,omitempty"`
-	Embedding             *FederationEmbeddingStatus    `json:"embedding,omitempty"`
-	Enabled               bool                          `json:"enabled"`
-	EnrollmentCount       int64                         `json:"enrollment_count"`
+
+	// DirectSpoke True for a spoke binding without negotiated relay configuration.
+	DirectSpoke     *bool                      `json:"direct_spoke,omitempty"`
+	Embedding       *FederationEmbeddingStatus `json:"embedding,omitempty"`
+	Enabled         bool                       `json:"enabled"`
+	EnrollmentCount int64                      `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
 	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
