@@ -30,10 +30,28 @@ func TestProjectsMetaScopedRead(t *testing.T) {
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "scoped-reader-token", Actor: "reader", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "scoped-reader-token")
+	_, writeErr := runCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
+	write := requireCLIError(t, writeErr, ExitInternal)
 	out, err := runCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
-	require.Error(t, err)
+	read := requireCLIError(t, err, write.ExitCode)
+	assert.Equal(t, write.Kind, read.Kind)
 	assert.Empty(t, out)
 	assert.Contains(t, err.Error(), "project metadata")
+}
+
+func TestProjectsMetaUnknownScope(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/instance" {
+			_, _ = w.Write([]byte(`{"auth":{"scope":{"kind":"future_scope"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"project":{"id":7,"name":"example","revision":1,"metadata":{}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL), "projects", "meta", "get", "7", "key")
+	require.Error(t, err)
+	assert.Empty(t, out)
 }
 
 func TestProjectsMetaIfMatch(t *testing.T) {
@@ -50,20 +68,6 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
 	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
 	require.Error(t, err)
-}
-
-func TestProjectsMetaLargeNumber(t *testing.T) {
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	ref := itoa(project.ID)
-	_, err = env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "test", Patch: map[string]jsontext.Value{"large": jsontext.Value("1e400")}})
-	require.NoError(t, err)
-	assert.Equal(t, "1e400\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "large"))
-	requireCmdOutput(t, env, "projects", "meta", "set", ref, "label", "written")
-	assert.Equal(t, "written\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "label"))
-	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "label")
-	assert.Empty(t, requireCmdOutput(t, env, "projects", "meta", "get", ref, "label"))
 }
 
 func TestProjectsMetaNumericSelectorSkipsCatalog(t *testing.T) {

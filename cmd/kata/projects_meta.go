@@ -77,14 +77,9 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 	if err != nil {
 		return err
 	}
-	project := projectRef{}
-	if id, parseErr := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); parseErr == nil {
-		project.ID = id
-	} else {
-		project, err = resolveProjectSelector(a, selector)
-		if err != nil {
-			return err
-		}
+	project, err := resolveProjectSelectorOrID(a, selector)
+	if err != nil {
+		return err
 	}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
@@ -103,8 +98,8 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		if err := getInstanceStatus(a.ctx, a.client, a.baseURL, &instance); err != nil {
 			return err
 		}
-		if instance.Auth.Scope != nil && instance.Auth.Scope.Kind == "issue_subtree" {
-			return &cliError{Message: "project metadata is not visible to an issue-scoped credential", Kind: kindConflict, ExitCode: ExitConflict}
+		if instance.Auth.Scope != nil {
+			return &cliError{Message: "cannot read project metadata with a scoped credential", Kind: kindInternal, ExitCode: ExitInternal}
 		}
 		response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
 			PathParams: &generated.ShowProjectPath{ProjectID: project.ID},
@@ -112,7 +107,7 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, nil); err != nil {
+		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		body = response.Body
@@ -133,7 +128,7 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, nil); err != nil {
+		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		body = response.Body
