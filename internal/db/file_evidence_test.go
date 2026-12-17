@@ -46,6 +46,21 @@ func TestFileEvidenceRef_RetainedValidation(t *testing.T) {
 	assert.Error(t, badOrigin.ValidateRetained())
 }
 
+func TestFileEvidenceCaptureRequestWireCompatibility(t *testing.T) {
+	ref := FileEvidenceRef{Source: "docs", Path: "a.txt"}
+	raw, err := json.Marshal(ref)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"source":"docs","path":"a.txt"}`, string(raw))
+	ref.CaptureSHA256 = true
+	raw, err = json.Marshal(ref)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"source":"docs","path":"a.txt","capture_sha256":true}`, string(raw))
+	frozen := FreezeFileEvidence(ref, "instance", []byte("test"), true)
+	raw, err = json.Marshal(frozen)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "capture_sha256")
+}
+
 func TestValidateFileEvidencePayload_RejectsInvalidAndPreservesLegacy(t *testing.T) {
 	legacy := jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"abcdef1"}]}`)
 	assert.NoError(t, validateFileEvidencePayload(legacy))

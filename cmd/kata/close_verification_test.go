@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,35 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
+	resolver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(5200 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Kata-File-Evidence", "1")
+		_, _ = w.Write([]byte("fixture"))
+	}))
+	t.Cleanup(resolver.Close)
+	var project db.Project
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		var err error
+		project, err = cfg.DB.CreateProject(t.Context(), "spoke-project")
+		require.NoError(t, err)
+		cfg.FileEvidence.Sources = map[string]config.FileEvidenceSource{
+			"reports": {ResolverURL: resolver.URL, ProjectUIDs: []string{project.UID}},
+		}
+	})
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Remote report", Author: "alice"})
+	require.NoError(t, err)
+	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--file", "reports:report.txt", "--sha256", "-m", "Verified the remote report against the completed task.")
+	require.NoError(t, err, out)
+	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
+	require.NoError(t, err, out)
+	require.Contains(t, out, "unchanged reports:report.txt")
+}
 
 func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	root := t.TempDir()
@@ -55,7 +86,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	// Close citing both confirmed claim and file evidence.
 	out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "close", issue.ShortID,
 		"--done", "--confirmed", claimHandle,
-		"--evidence", "file-sha256:docs:artifact.txt",
+		"--evidence", "file:docs:artifact.txt", "--sha256",
 		"-m", "Completed work with independent confirmation and verifiable file artifact.",
 		"--json")
 	require.NoError(t, err, out)
@@ -97,7 +128,7 @@ func TestCloseFileFlag(t *testing.T) {
 	}
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
-			Sources: map[string]config.FileEvidenceSource{"docs": {Root: root, SHA256: true}},
+			Sources: map[string]config.FileEvidenceSource{"docs": {Root: root}},
 		}
 	})
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
@@ -114,12 +145,12 @@ func TestCloseFileFlag(t *testing.T) {
 	require.ErrorContains(t, err, "canonical portable relative path")
 	_, err = closeWith("--file", "docs:index.md", "--evidence", "file:docs:index.md")
 	require.ErrorContains(t, err, "duplicate evidence")
-	out, err := closeWith("--file", "docs:restore, verify.md", "--file", "docs:index.md")
+	out, err := closeWith("--file", "docs:restore, verify.md", "--evidence", "file:docs:index.md", "--sha256")
 	require.NoError(t, err, out)
 	out, err = executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, "--agent")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "file[0] docs:restore, verify.md sha256:")
-	assert.Contains(t, out, "file[1] docs:index.md sha256:")
+	assert.Contains(t, out, "file[1] docs:restore, verify.md sha256:")
+	assert.Contains(t, out, "file[0] docs:index.md sha256:")
 }
 
 func TestCloseAgentEvidenceSummaries(t *testing.T) {

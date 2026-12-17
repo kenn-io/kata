@@ -1257,6 +1257,10 @@ Issue readers can request future contents at cited paths. Keep aliases and
 routes bound to the same dataset, including when rotating credentials.
 Kata stores the origin daemon, alias, relative path and a versioned fingerprint
 of the canonical route. A different route cannot resolve an old citation.
+The `v1:` fingerprint is the lowercase hexadecimal SHA-256 of the UTF-8
+canonical URL: scheme and host are lowercase, default ports and trailing
+slashes are removed, and the escaped path is preserved. Changing this encoding
+would require a new identity version.
 Paths and digests are visible in history, exports and authorized replicas.
 
 ### File resolver protocol v1
@@ -1287,7 +1291,8 @@ Return the header `Kata-File-Evidence: 1` on each response.
 
 Return 409 on any observable change during the read. Buffer the file before
 sending 200 if necessary. Other failures, incomplete bodies and missing
-protocol headers report `unreachable`. Kata allows 15 seconds per request,
+protocol headers report `unreachable`. Kata allows 15 seconds for a read and
+15 seconds total for all file captures in one close,
 computes size and any digest from the same complete read, and refuses to
 close on failure. This check provides no atomic snapshot guarantee. The
 source controls retention. See [file evidence reads](http-api.md#file-evidence-endpoint)

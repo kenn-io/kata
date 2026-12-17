@@ -22,6 +22,7 @@ func newCloseCmd() *cobra.Command {
 		message        string
 		evidence       []string
 		dryRun         bool
+		captureSHA256  bool
 		idempotencyKey string
 		ifMatch        string
 
@@ -159,6 +160,13 @@ The close message has a minimum length that depends on the reason:
 			if err != nil {
 				return err
 			}
+			if captureSHA256 {
+				for i := range parsed {
+					if parsed[i].File != nil {
+						parsed[i].File.CaptureSHA256 = true
+					}
+				}
+			}
 			if dup := findDuplicateEvidence(parsed); dup != "" {
 				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
 					Message: fmt.Sprintf("flag conflict: duplicate evidence item %s (provided more than once via canonical and/or sugar)", dup)}
@@ -206,7 +214,7 @@ The close message has a minimum length that depends on the reason:
 		"typed evidence, repeatable: commit:<sha>, pr:<url>, test:<cmd>, "+
 			"reviewed-paths:<path>, external:<account>, no-change-audit:<text>, "+
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
-			"attachment:<id-or-suffix>, file:<source>:<path>, file-sha256:<source>:<path>")
+			"attachment:<id-or-suffix>, file:<source>:<path>")
 	registerDryRunFlags(cmd, &dryRun,
 		"validate without mutating; reports the would-be close event")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
@@ -225,6 +233,7 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&sugarPR, "pr", nil, "sugar for --evidence pr:<url>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarTest, "test", nil, "sugar for --evidence test:<command>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
+	cmd.Flags().BoolVar(&captureSHA256, "sha256", false, "capture SHA-256 for every file evidence entry")
 	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file from a configured source as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
 	addCommentFlag(cmd)
@@ -246,12 +255,12 @@ func parseEvidenceFlags(raw []string) ([]api.Evidence, error) {
 		}
 		kind, value := api.EvidenceType(before), after
 		switch kind {
-		case api.EvidenceFile, "file-sha256":
+		case api.EvidenceFile:
 			source, path, ok := strings.Cut(value, ":")
 			if !ok {
 				return nil, evidenceValueError("file evidence requires source:path")
 			}
-			ref := db.FileEvidenceRef{Source: source, Path: path, CaptureSHA256: kind == "file-sha256"}
+			ref := db.FileEvidenceRef{Source: source, Path: path}
 			if err := ref.ValidateRequest(); err != nil {
 				return nil, evidenceValueError("%s", err)
 			}
@@ -333,7 +342,18 @@ func runActionWithHeaders(
 	if action == "close" && len(headers) > 0 {
 		body["retry_protocol"] = api.CloseRetryProtocol
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	clientFor := httpClientFor
+	if action == "close" {
+		if evidence, ok := body["evidence"].([]api.Evidence); ok {
+			for _, item := range evidence {
+				if item.File != nil {
+					clientFor = longRunningClientFor
+					break
+				}
+			}
+		}
+	}
+	client, err := clientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}

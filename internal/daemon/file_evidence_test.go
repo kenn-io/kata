@@ -58,7 +58,7 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 	const original = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	const moved = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Kata-File-Evidence", "1")
 		_, _ = w.Write([]byte("file"))
@@ -90,4 +90,16 @@ func TestFileEvidenceRemoteAuthority(t *testing.T) {
 	ref.ResolverID = ""
 	verify("origin", "unreachable")
 	require.EqualValues(t, 1, calls.Load())
+}
+
+func TestFileEvidenceResolverIDV1Vectors(t *testing.T) {
+	for _, tc := range []struct{ raw, id string }{
+		{" HTTPS://Example.COM:443/read/ ", "v1:d63030270405ff2db526ebb6a82bad1541343a00a9d17a5c6c2505744b580394"},
+		{"https://example.com/a%2Fb", "v1:1a5c33d5e6c4f38f2ce14c4ecc172c0487d5b93aae5efd22cc8145dddb054bc1"},
+		{"http://127.0.0.1:8080/read", "v1:e90c129852cf84b58e85f73e4fb40ccda51c5a5d7164c9fe7eec0d0949809e44"},
+	} {
+		endpoint, err := (config.FileEvidenceSource{ResolverURL: tc.raw}).ResolverEndpoint()
+		require.NoError(t, err)
+		assert.Equal(t, tc.id, resolverID(endpoint))
+	}
 }

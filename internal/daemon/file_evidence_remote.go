@@ -24,31 +24,33 @@ func resolverID(endpoint string) string {
 
 // Both the original close and the issue's current project must still have
 // access. Check before loading a credential or sending the path anywhere.
-func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, ref db.FileEvidenceRef, projectUID, eventProjectUID string, historical bool, maxBytes int64) ([]byte, string) {
+func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, ref db.FileEvidenceRef, projectUID, eventProjectUID string, historical bool, maxBytes int64) ([]byte, string, string) {
 	if source.ResolverURL == "" {
 		if ref.ResolverID != "" {
-			return nil, "unreachable"
+			return nil, "unreachable", ""
 		}
 		if historical {
-			return nil, "history-unavailable"
+			return nil, "history-unavailable", ""
 		}
-		return readLocalFile(source.Root, ref.Path, maxBytes)
+		raw, status := readLocalFile(source.Root, ref.Path, maxBytes)
+		return raw, status, ""
 	}
 	if !slices.Contains(source.ProjectUIDs, projectUID) || !slices.Contains(source.ProjectUIDs, eventProjectUID) {
-		return nil, "unreachable"
+		return nil, "unreachable", ""
 	}
 	endpoint, err := source.ResolverEndpoint()
 	if err != nil || (ref.Origin != "" && ref.ResolverID != resolverID(endpoint)) {
-		return nil, "unreachable"
+		return nil, "unreachable", ""
 	}
 	var digest string
 	if historical {
 		if ref.SHA256 == "" {
-			return nil, "history-unavailable"
+			return nil, "history-unavailable", ""
 		}
 		digest = ref.SHA256
 	}
-	return readRemoteFile(ctx, endpoint, source.TokenFile, ref.Source, ref.Path, digest, maxBytes)
+	raw, status := readRemoteFile(ctx, endpoint, source.TokenFile, ref.Source, ref.Path, digest, maxBytes)
+	return raw, status, endpoint
 }
 
 func readRemoteFile(ctx context.Context, endpoint, tokenFile, alias, path, digest string, maxBytes int64) ([]byte, string) {

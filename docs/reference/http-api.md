@@ -1489,9 +1489,9 @@ An unavailable grant or mismatched route returns `unreachable`.
 
 Set `historical=true` to request the version matching the recorded digest.
 Local roots, references without a digest and resolvers that lack that version
-return `history-unavailable`. A digest or byte count mismatch returns
-`changed` without historical content. Current reads can still return
-changed bytes when requested.
+return `history-unavailable`, as does a digest or byte count mismatch.
+Matching historical bytes return `history-verified`; this does not assert that
+the current file matches. Current reads can still return changed bytes when requested.
 
 ## Project Hygiene Endpoints
 

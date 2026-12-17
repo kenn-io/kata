@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestCloseTranscript_AbsentPreservesLegacyRetryFingerprint(t *testing.T) {
@@ -28,5 +29,14 @@ func TestCloseTranscript_AbsentPreservesLegacyRetryFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	sum := sha256.Sum256(encoded)
 	got := closeIdempotencyFingerprint(legacy.IssueUID, legacy.RequestRef, legacy.Actor, legacy.Reason, legacy.Message, legacy.Source, legacy.Evidence, legacy.DryRun, legacy.IfMatchRev, nil)
+	require.Equal(t, hex.EncodeToString(sum[:]), got)
+}
+
+func TestCloseFileEvidenceLegacyRetryFingerprint(t *testing.T) {
+	// The pre-capture fingerprint document did not contain capture_sha256.
+	legacy := `{"issue_uid":"issue","request_ref":"ref","actor":"worker","reason":"done","message":"verified","source":"","evidence":[{"type":"file","file":{"source":"docs","path":"a.txt"}}],"dry_run":false,"if_match_revision":null}`
+	sum := sha256.Sum256([]byte(legacy))
+	evidence := []api.Evidence{{Type: api.EvidenceFile, File: &db.FileEvidenceRef{Source: "docs", Path: "a.txt"}}}
+	got := closeIdempotencyFingerprint("issue", "ref", "worker", "done", "verified", "", evidence, false, nil, nil)
 	require.Equal(t, hex.EncodeToString(sum[:]), got)
 }

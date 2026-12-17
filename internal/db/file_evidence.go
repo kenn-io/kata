@@ -21,7 +21,7 @@ const MaxFileEvidenceBytes = 16 << 20
 // file path. ResolverID, origin, sha256, and size are frozen by the daemon at close time.
 type FileEvidenceRef struct {
 	Source        string `json:"source"`
-	CaptureSHA256 bool   `json:"capture_sha256,omitempty" writeOnly:"true"`
+	CaptureSHA256 bool   `json:"capture_sha256,omitzero" writeOnly:"true"`
 	ResolverID    string `json:"resolver_id,omitempty" readOnly:"true"`
 	Path          string `json:"path"`
 	Origin        string `json:"origin,omitempty"`

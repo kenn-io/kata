@@ -68,7 +68,7 @@ func TestRemoteFileEvidence(t *testing.T) {
 			w.Header().Set("Content-Encoding", "gzip")
 			_, _ = w.Write(original)
 		case 307:
-			http.Redirect(w, r, "/redirect", 307)
+			http.Redirect(w, r, "/redirect", http.StatusTemporaryRedirect)
 		default:
 			w.WriteHeader(int(n))
 		}
@@ -76,15 +76,15 @@ func TestRemoteFileEvidence(t *testing.T) {
 	t.Cleanup(resolver.Close)
 	var project db.Project
 	var other db.Project
+	sources := map[string]config.FileEvidenceSource{}
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		var err error
 		project, err = cfg.DB.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
 		other, err = cfg.DB.CreateProject(t.Context(), "other-project")
 		require.NoError(t, err)
-		cfg.FileEvidence.Sources = map[string]config.FileEvidenceSource{
-			"reports": {ResolverURL: resolver.URL + "/read", TokenFile: tokenFile, ProjectUIDs: []string{project.UID}},
-		}
+		sources["reports"] = config.FileEvidenceSource{ResolverURL: resolver.URL + "/read", TokenFile: tokenFile, ProjectUIDs: []string{project.UID}}
+		cfg.FileEvidence.Sources = sources
 	})
 	create := func(p db.Project) string {
 		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "report", Author: "alice"})
@@ -109,10 +109,15 @@ func TestRemoteFileEvidence(t *testing.T) {
 	}
 	reply.Store(0)
 	require.Equal(t, 200, closeReport(url, true))
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{Types: []string{"issue.closed"}, Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.NotContains(t, events[0].Payload, `"capture_sha256"`)
 	read := func(base, query string) daemon.FileEvidenceBody {
 		resp, raw := envDoRaw(t, env, "GET", base+"/file-evidence?content=true"+query, nil, nil)
 		require.Equal(t, 200, resp.StatusCode, string(raw))
 		var got daemon.FileEvidenceBody
+		assert.NotContains(t, string(raw), `"capture_sha256"`)
 		require.NoError(t, json.Unmarshal(raw, &got))
 		return got
 	}
@@ -122,12 +127,26 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, int64(len(original)), *got.Reference.Size)
 	require.Equal(t, original, got.Content)
 	require.Equal(t, fmt.Sprintf("v1:%x", sha256.Sum256([]byte(resolver.URL+"/read"))), got.Reference.ResolverID)
+	configured := sources["reports"]
+	beforeDenied := calls.Load()
+	// An unusable credential must not matter when either grant or route denies access.
+	denied := configured
+	denied.TokenFile = filepath.Join(dir, "does-not-exist")
+	denied.ProjectUIDs = []string{other.UID}
+	sources["reports"] = denied
+	require.Equal(t, "unreachable", read(url, "").Status)
+	denied.ProjectUIDs = configured.ProjectUIDs
+	denied.ResolverURL += "/moved"
+	sources["reports"] = denied
+	require.Equal(t, "unreachable", read(url, "").Status)
+	require.Equal(t, beforeDenied, calls.Load())
+	sources["reports"] = configured
 	reply.Store(1)
 	require.Equal(t, "changed", read(url, "").Status)
 	got = read(url, "&historical=true")
-	require.Equal(t, "unchanged", got.Status)
+	require.Equal(t, "history-verified", got.Status)
 	require.Equal(t, original, got.Content)
-	for code, want := range map[int32]string{2: "changed", 404: "missing", 410: "history-unavailable", 409: "changed-during-read", 500: "unreachable"} {
+	for code, want := range map[int32]string{2: "history-unavailable", 404: "missing", 410: "history-unavailable", 409: "changed-during-read", 500: "unreachable"} {
 		reply.Store(code)
 		got = read(url, "&historical=true")
 		assert.Equal(t, want, got.Status)

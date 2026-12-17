@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -63,6 +64,8 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID strin
 		return err
 	}
 	origin := cfg.DB.InstanceUID()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	for i, e := range evidence {
 		if e.Type != "file" {
 			continue
@@ -87,16 +90,12 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	if !ok {
 		return db.FileEvidenceRef{}, errors.New("file evidence source is not configured")
 	}
-	raw, status := readEvidenceSource(ctx, source, ref, projectUID, projectUID, false, maxBytes)
+	raw, status, endpoint := readEvidenceSource(ctx, source, ref, projectUID, projectUID, false, maxBytes)
 	if status != "ok" {
 		return db.FileEvidenceRef{}, errors.New("file evidence " + status)
 	}
 	frozen := db.FreezeFileEvidence(ref, origin, raw, source.SHA256 || ref.CaptureSHA256)
-	if source.ResolverURL != "" {
-		endpoint, err := source.ResolverEndpoint()
-		if err != nil {
-			return db.FileEvidenceRef{}, err
-		}
+	if endpoint != "" {
 		frozen.ResolverID = resolverID(endpoint)
 	}
 	if err := frozen.ValidateRetained(); err != nil {
@@ -119,7 +118,7 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 	if !ok || cfg.Validate() != nil {
 		return "unreachable", nil
 	}
-	raw, readStatus := readEvidenceSource(ctx, source, ref, projectUID, eventProjectUID, historical, maxBytes)
+	raw, readStatus, _ := readEvidenceSource(ctx, source, ref, projectUID, eventProjectUID, historical, maxBytes)
 	if readStatus != "ok" {
 		return readStatus, nil
 	}
@@ -129,9 +128,12 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 	got := db.FreezeFileEvidence(ref, origin, raw, true)
 	if got.SHA256 != ref.SHA256 || got.Size == nil || ref.Size == nil || *got.Size != *ref.Size {
 		if historical {
-			return "changed", nil
+			return "history-unavailable", nil
 		}
 		return "changed", raw
+	}
+	if historical {
+		return "history-verified", raw
 	}
 	return "unchanged", raw
 }

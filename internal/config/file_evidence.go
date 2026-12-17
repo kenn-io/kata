@@ -65,6 +65,7 @@ func (c FileEvidenceConfig) Validate() error {
 func (s FileEvidenceSource) ResolverEndpoint() (string, error) {
 	endpoint, err := httpurl.CanonicalHTTPBaseURL(s.ResolverURL)
 	origin, trustErr := (BearerPolicy{}).OriginForBaseURL(endpoint)
+	// BearerPolicy accepts this Unix-socket sentinel, but resolvers use network URLs.
 	if err != nil || trustErr != nil || origin == "http://kata.invalid" {
 		return "", errors.New("file_evidence resolver_url requires HTTPS or loopback HTTP without user info, query or fragment")
 	}

@@ -1406,13 +1406,13 @@ kata evidence abc4
 Kata records the path, origin, size and optional digest at close. Later,
 `kata evidence` compares the current file with that digest. Without a digest,
 a readable file reports `unverified`. On daemon API 0.148.0 or later,
-use `--evidence file-sha256:reports:build/log.bin` to request a digest for
-one file even when hashing is off for that source.
+use `--sha256` with `--file reports:build/log.bin` to request digests for every file in the close even when hashing is off for its source.
 
 By default, `--content` returns current bytes even with `--event`.
 Add `--historical` to ask a [remote source](configuration.md#remote-file-sources)
 for the bytes matching the recorded digest. Local roots and citations
-without a digest report `history-unavailable`. To preserve the original bytes, keep a version in a system
+without a digest report `history-unavailable`; verified historical bytes report
+`history-verified`. To preserve the original bytes, keep a version in a system
 such as Docbank and cite it with `--docbank`.
 
 Use `--event` to select a close event and `--index` to select a file (starting at zero).
