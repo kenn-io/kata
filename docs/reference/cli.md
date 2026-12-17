@@ -1822,8 +1822,8 @@ scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
 result. For a preview, `--quiet` leaves the output unchanged.
 
-Compact output contains either exactly one selected issue or a successful empty
-result. Human mode prints one ready-style row or `No ready issues.`, agent mode
+A compact preview returns one issue or a successful empty result.
+Human mode prints one ready-style row or `No ready issues.`, agent mode
 prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `{"kata_api_version":1,"issue":<selected-issue>}` or
 `{"kata_api_version":1,"issue":null}`. Global compact results use a qualified
@@ -1856,9 +1856,11 @@ ends the original lease for replay purposes.
 If the issue is returned with `held=false`,
 the command prints the result and exits with a conflict.
 
-An empty result exits successfully. For seven days the same key returns
-an empty result even if work arrives. After seven days the daemon makes
-a fresh selection and may claim an issue. Use a new key for each new poll.
+An empty result exits successfully. Without a key, human mode prints
+`No ready issues.` With `--idempotency-key`, it describes the saved result
+for that request. For seven days the same key returns that empty result
+even if work arrives. Use a new key to check again. After seven days the
+daemon makes a fresh selection and may claim an issue.
 
 Purge, deletion, a move out of the project or loss of access leaves the key
 reserved and returns `idempotency_unavailable`. Changing the request under
