@@ -52,6 +52,20 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestProjectsMetaLargeNumber(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	ref := itoa(project.ID)
+	_, err = env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "test", Patch: map[string]jsontext.Value{"large": jsontext.Value("1e400")}})
+	require.NoError(t, err)
+	assert.Equal(t, "1e400\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "large"))
+	requireCmdOutput(t, env, "projects", "meta", "set", ref, "label", "written")
+	assert.Equal(t, "written\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "label"))
+	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "label")
+	assert.Empty(t, requireCmdOutput(t, env, "projects", "meta", "get", ref, "label"))
+}
+
 func TestProjectsMetaNumericSelectorSkipsCatalog(t *testing.T) {
 	var catalogs atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

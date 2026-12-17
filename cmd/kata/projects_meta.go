@@ -112,7 +112,7 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := externalCLIResponseError(response.StatusCode, response.Body, nil); err != nil {
 			return err
 		}
 		body = response.Body
@@ -133,7 +133,7 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := externalCLIResponseError(response.StatusCode, response.Body, nil); err != nil {
 			return err
 		}
 		body = response.Body
