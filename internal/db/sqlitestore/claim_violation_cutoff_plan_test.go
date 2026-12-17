@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 )
 
 type capturedCutoffQuery struct {
@@ -74,17 +76,26 @@ func TestProjectClaimViolationsCountSeeksViolations(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	capture := &capturedCutoffQuery{store: store}
-	_, err = countUnresolvedClaimViolationsForProject(t.Context(), capture, project.ID)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Issue", Author: "worker"})
 	require.NoError(t, err)
-	plan := explainQueryPlan(t, store, capture.query, capture.args...)
-	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
-	require.NotContains(t, plan, "idx_events_project", plan)
-	require.Equal(t, 2, strings.Count(plan, "USING INDEX idx_events_issue_uid"), plan)
-	plan = explainQueryPlan(t, store, projectClaimViolationsQuery, project.ID, 5)
-	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
-	require.NotContains(t, plan, "idx_events_project", plan)
-	require.Equal(t, 2, strings.Count(plan, "USING INDEX idx_events_issue_uid"), plan)
+	for _, eventType := range []string{"claim.acquired", "claim.violated", "claim.released", "claim.violated"} {
+		id, err := uid.New()
+		require.NoError(t, err)
+		_, err = store.ExecContext(t.Context(), `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash) VALUES(?,?,?,?,?,?,?,'worker','{}',1,0,?)`, id, store.InstanceUID(), project.ID, project.Name, issue.ID, issue.UID, eventType, strings.Repeat("c", 64))
+		require.NoError(t, err)
+	}
+	capture := &capturedCutoffQuery{store: store}
+	count, err := countUnresolvedClaimViolationsForProject(t.Context(), capture, project.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	for _, plan := range []string{
+		explainQueryPlan(t, store, capture.query, capture.args...),
+		explainQueryPlan(t, store, projectClaimViolationsQuery, project.ID, 5),
+	} {
+		require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
+		require.NotContains(t, plan, "idx_events_project", plan)
+		require.Equal(t, 2, strings.Count(plan, "USING INDEX idx_events_issue_uid"), plan)
+	}
 }
 
 func explainQueryPlan(t *testing.T, store *Store, query string, args ...any) string {

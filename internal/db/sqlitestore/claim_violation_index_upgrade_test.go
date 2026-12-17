@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestClaimViolationIndexUpgradeVersion62(t *testing.T) {
+func TestClaimViolationIndexUpgradeVersion62InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	store, err := sqlitestore.Open(ctx, path)

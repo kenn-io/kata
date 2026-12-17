@@ -253,7 +253,9 @@ comment verdict lookups, and schema 62.
   while customized recipes stay in place. See
   [Semantic search](guide/semantic-search.md#enabling-it).
 - Index project claim violations in schema 63 (`idx_events_claim_violated`) so
-  federation status avoids scanning a project’s event history. See
+  federation status avoids scanning a project’s event history. On 120k events
+  with 1.6 KB payloads, status fell from 2.0–3.5 s to under 1 ms without
+  violations, and from 19–40 s to 5–8 ms with 20 violations. See
   [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
 - Index keyed close receipts in schema 62 (`idx_events_close_idempotency`) so
   `kata close --idempotency-key` checks keys without scanning a project's event
