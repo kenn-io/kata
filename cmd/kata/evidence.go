@@ -28,11 +28,11 @@ func newEvidenceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			minimum := apiVersionFileEvidence
+			minimum, feature := apiVersionFileEvidence, "file evidence"
 			if historical {
-				minimum = api.FileEvidenceCaptureVersion
+				minimum, feature = api.FileEvidenceCaptureVersion, "historical file evidence"
 			}
-			if err := requireDaemonAPIVersion(ctx, httpClient, base, minimum, "file evidence"); err != nil {
+			if err := requireDaemonAPIVersion(ctx, httpClient, base, minimum, feature); err != nil {
 				return err
 			}
 			client, err := kataclient.NewWithHTTPClient(base, httpClient)

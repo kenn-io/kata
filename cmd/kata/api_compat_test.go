@@ -36,6 +36,27 @@ func TestFilteredReadyAllRejectsOldDaemonBeforeQuery(t *testing.T) {
 	assert.Zero(t, readyCalls.Load(), "the unfiltered old endpoint must not be queried")
 }
 
+func TestHistoricalFileEvidenceRejectsOldDaemon(t *testing.T) {
+	var evidenceCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/resolve":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.147.0"}`))
+		default:
+			evidenceCalls.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+		"--project", "example-project", "evidence", "abc1", "--historical")
+	require.ErrorContains(t, err, "historical file evidence requires daemon API 0.148.0 or newer")
+	assert.Zero(t, evidenceCalls.Load())
+}
+
 func TestMoveDryRunRejectsOldDaemonBeforePreview(t *testing.T) {
 	var moveCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
