@@ -79,8 +79,12 @@ func TestProjectClaimViolationsCountSeeksViolations(t *testing.T) {
 	require.NoError(t, err)
 	plan := explainQueryPlan(t, store, capture.query, capture.args...)
 	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
+	require.NotContains(t, plan, "idx_events_project", plan)
+	require.Equal(t, 2, strings.Count(plan, "USING INDEX idx_events_issue_uid"), plan)
 	plan = explainQueryPlan(t, store, projectClaimViolationsQuery, project.ID, 5)
 	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
+	require.NotContains(t, plan, "idx_events_project", plan)
+	require.Equal(t, 2, strings.Count(plan, "USING INDEX idx_events_issue_uid"), plan)
 }
 
 func explainQueryPlan(t *testing.T, store *Store, query string, args ...any) string {

@@ -278,6 +278,9 @@ comment verdict lookups, and schema 62.
   dropped from 201 s to 24 s. Stock Nomic setups migrate in the background
   while customized recipes stay in place. See
   [Semantic search](guide/semantic-search.md#enabling-it).
+- Index project claim violations in schema 63 (`idx_events_claim_violated`) so
+  federation status avoids scanning a project’s event history. See
+  [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
 - Index keyed close receipts in schema 62 (`idx_events_close_idempotency`) so
   `kata close --idempotency-key` checks keys without scanning a project's event
   history. On a copy of a 2.6 GB SQLite store, end-to-end keyed closes dropped

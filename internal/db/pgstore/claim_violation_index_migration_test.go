@@ -2,6 +2,7 @@ package pgstore_test
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,7 @@ func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
 	require.NoError(t, err)
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
+	seedProjectHistory(t, store, project, 3000)
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -44,7 +46,20 @@ func TestClaimViolationIndexMigrationVersion62(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
 	require.Equal(t, fresh, index(schema))
-	_, count, err := store.UnresolvedClaimViolationsForProject(ctx, project.ID, 5)
+	recorder := pgstore.AttachQueryRecorderForTest(t, store, dsn, pgstore.Config{Schema: schema})
+	_, count, err := store.UnresolvedClaimViolationsForProject(recorder.Context(ctx), project.ID, 5)
 	require.NoError(t, err)
 	require.Zero(t, count)
+	queries := recorder.Queries()
+	require.Len(t, queries, 2)
+	conn, err := store.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	for i, query := range queries {
+		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+			plan := explainPreparedPlan(t, conn, fmt.Sprintf("claim_violation_%d_%s", i, mode), mode, capturedQuietPollQuery{query: query.SQL, args: query.Args})
+			require.Contains(t, executedIndexNames(plan), "idx_events_claim_violated", "query %d, %s", i, mode)
+			require.False(t, plan.hasExecutedSeqScan("events"), "query %d, %s", i, mode)
+		}
+	}
 }
