@@ -702,4 +702,7 @@ func TestBriefPathsRequireMatchingProject(t *testing.T) {
 	require.Equal(t, ".kata.toml", paths[0].Path)
 	require.Nil(t, paths[0].Exists)
 	require.Nil(t, paths[1].Exists)
+	paths = briefPaths([]string{".kata.toml"}, "")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
 }

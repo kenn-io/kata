@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -109,6 +112,37 @@ func TestMoveCLI_OldReference(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
 	runCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
 	oldRef := source.Name + "#" + issue.ShortID
+	sourceDir, targetDir := t.TempDir(), t.TempDir()
+	for _, workspace := range []struct{ dir, project string }{{sourceDir, source.Name}, {targetDir, target.Name}} {
+		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \""+workspace.project+"\"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, "reading.md"), []byte("fixture"), 0o600))
+	}
+	runCLI(t, env, dir, "meta", "set", "--json-value", oldRef, "context.paths", `["reading.md"]`)
+	peer := createIssue(t, env, target.ID, "related target")
+	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", peer)
+	for _, tc := range []struct {
+		dir, path string
+		exists    *bool
+	}{
+		{sourceDir, "reading.md", nil},
+		{targetDir, filepath.Join(targetDir, "reading.md"), new(true)},
+	} {
+		var result struct {
+			Context struct {
+				Paths []struct {
+					Path   string
+					Exists *bool
+				}
+				Issues []struct{ Ref string }
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, tc.dir, "brief", oldRef, "--json")), &result))
+		require.Len(t, result.Context.Paths, 1)
+		assert.Equal(t, tc.path, result.Context.Paths[0].Path)
+		assert.Equal(t, tc.exists, result.Context.Paths[0].Exists)
+		require.Len(t, result.Context.Issues, 1)
+		assert.Equal(t, peer, result.Context.Issues[0].Ref)
+	}
 	assert.Contains(t, runCLI(t, env, dir, "--project", source.Name, "show", issue.UID), "misfiled issue")
 	assert.Contains(t, runCLI(t, env, dir, "show", oldRef), "misfiled issue")
 	runCLI(t, env, dir, "edit", oldRef, "--title", "continued work")

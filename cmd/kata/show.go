@@ -122,8 +122,20 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	}
 	recurrence := showRecurrenceFor(ctx, apiClient, bs)
 	var packet *brief.Context
+	var displayRef string
 	if agentOperation == "brief" {
-		packet, err = buildBrief(ctx, apiClient, bs, ref.ProjectName)
+		var identity struct {
+			Issue issueIdentityForOutput `json:"issue"`
+		}
+		if err := json.Unmarshal(bs, &identity); err != nil {
+			return err
+		}
+		var currentProject string
+		displayRef, currentProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName, identity.Issue)
+		if err != nil {
+			return err
+		}
+		packet, err = buildBrief(ctx, apiClient, bs, currentProject, ref.ProjectName)
 		if err != nil {
 			return err
 		}
@@ -157,10 +169,14 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			return err
 		}
 	}
-	b.Issue.ShortID, err = issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
-		issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
-	if err != nil {
-		return err
+	if agentOperation == "brief" {
+		b.Issue.ShortID = displayRef
+	} else {
+		b.Issue.ShortID, err = issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
+			issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
+		if err != nil {
+			return err
+		}
 	}
 	b.Recurrence = recurrence
 	out := cmd.OutOrStdout()

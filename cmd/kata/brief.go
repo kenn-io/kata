@@ -28,14 +28,18 @@ func newBriefCmd() *cobra.Command {
 	}
 }
 
-func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project string) (*brief.Context, error) {
+func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project, requestedProject string) (*brief.Context, error) {
 	var b showResponseForCLI
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, err
 	}
 	packet := brief.New()
+	linkProject := project
+	if linkProject == "" {
+		linkProject = requestedProject
+	}
 	for _, link := range b.Links {
-		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, project, link.From, link.To)
+		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, linkProject, link.From, link.To)
 		peer := link.To
 		if peer.UID == b.Issue.UID {
 			peer = link.From
@@ -70,16 +74,17 @@ func briefReadingList(packet *brief.Context, metadata map[string]jsontext.Value,
 }
 
 func briefPaths(paths []string, project string) []brief.Path {
-	start, err := resolveStartPath(flags.Workspace)
-	if err == nil {
-		if cfg, root, findErr := config.FindProjectConfig(start); findErr == nil && root != "" && cfg.Project.Name == project {
-			start = root
-		} else {
-			start = ""
+	var workspace *os.Root
+	var start string
+	if project != "" {
+		if candidate, err := resolveStartPath(flags.Workspace); err == nil {
+			if cfg, root, findErr := config.FindProjectConfig(candidate); findErr == nil && root != "" && cfg.Project.Name == project {
+				start = root
+				workspace, _ = os.OpenRoot(root)
+			}
 		}
 	}
-	workspace, err := os.OpenRoot(start)
-	if err == nil {
+	if workspace != nil {
 		defer func() { _ = workspace.Close() }()
 	}
 	entries := make([]brief.Path, 0, len(paths))

@@ -12,18 +12,18 @@ func TestBriefReadingListShapes(t *testing.T) {
 	for _, key := range []string{"context.paths", "context.urls"} {
 		for _, value := range []string{`"text"`, `["ok",3]`, `["ok",null]`, `{}`} {
 			t.Run(key+value, func(t *testing.T) {
-				_, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example")
+				_, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example", "example")
 				require.ErrorContains(t, err, key)
 			})
 		}
 		for _, value := range []string{`null`, `[]`, `["ok"]`} {
 			t.Run(key+value, func(t *testing.T) {
-				_, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example")
+				_, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example", "example")
 				require.NoError(t, err)
 			})
 		}
 	}
-	_, err := buildBrief(t.Context(), nil, []byte(`{"issue":{}}`), "example")
+	_, err := buildBrief(t.Context(), nil, []byte(`{"issue":{}}`), "example", "example")
 	require.NoError(t, err)
 }
 
