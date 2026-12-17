@@ -37,7 +37,7 @@ func inferredHarness() string {
 }
 
 func inferenceAllowed(cmd *cobra.Command) bool {
-	if _, hook := os.LookupEnv(hooks.HookVersionEnv); hook {
+	if os.Getenv(hooks.HookVersionEnv) != "" {
 		return false
 	}
 	for cmd.HasParent() && cmd.Parent().HasParent() {

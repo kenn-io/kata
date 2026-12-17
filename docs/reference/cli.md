@@ -77,6 +77,8 @@ When you write to an issue from Claude Code or Codex, `kata events` and
 comment history can show `alice / claude` or `alice / codex`. The inferred name
 is for display only. It leaves the actor, comment teammate, issue metadata,
 notification sender and reply address unchanged.
+Cron run observations use only an explicitly supplied teammate; session
+attribution does not fill their teammate field.
 
 `--teammate` takes precedence over `KATA_TEAMMATE`. Use `export KATA_TEAMMATE=`
 to opt out for a shell or pass `--teammate=''` for one command. Only when both
@@ -85,7 +87,8 @@ are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
 be UUIDs from one harness. Two different Codex IDs still identify Codex.
 With no markers, mixed harnesses or an invalid ID, the actor appears alone.
 The CLI never reads session files for attribution. Daemon commands, Kata
-hook children, `agent-hook`, MCP and the TUI skip inference.
+hook children, `agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and
+the TUI skip inference.
 
 ## Exit codes
 

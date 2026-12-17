@@ -8,10 +8,10 @@ import (
 
 // Contract is the marker-free agent workflow contract: the short core every
 // coding agent sees. Coordination detail lives in the quickstart fragments.
-const Contract = `Use kata only for requested changes.
-CLI history infers claude or codex for display only. KATA_TEAMMATE= opts out.
+const Contract = `Use kata for requested changes, not questions, explanations, or reviews that
+change nothing.
 
-Search before changes:
+Before a change, search for an issue:
 
     kata search "<one or two distinctive words>" --agent
 

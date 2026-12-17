@@ -196,11 +196,13 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 		t.Setenv("KATA_TEAMMATE", "")
 		edit(t)
 	})
+	t.Setenv(hooks.HookVersionEnv, "")
+	edit(t)
 	t.Setenv(hooks.HookVersionEnv, "1")
 	edit(t)
 	t.Setenv("KATA_TEAMMATE", "worker-1")
 	edit(t)
-	require.Equal(t, [][]string{{"codex"}, nil, nil, nil, {"worker-1"}}, headers)
+	require.Equal(t, [][]string{{"codex"}, nil, nil, {"codex"}, nil, {"worker-1"}}, headers)
 }
 
 func TestTeammateInvalidResolutionFrozen(t *testing.T) {
