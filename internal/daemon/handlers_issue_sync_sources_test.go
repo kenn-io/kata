@@ -139,7 +139,7 @@ func TestIssueSyncSources_EnableSelectorErrors(t *testing.T) {
 	assert.Contains(t, envelope.Error.Message, "already exists")
 
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "disable", url.Values{"source_key": {api.SourceKey}}), map[string]any{})
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), apiConfig)
 	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	assert.Contains(t, envelope.Error.Message, "already exists")
