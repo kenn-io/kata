@@ -152,6 +152,13 @@ func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 			err := runCLIAt(t, base, f.dir, args...)
 			ce := requireCLIError(t, err, ExitValidation)
 			assert.Equal(t, "daemon_api_too_old", ce.Code)
+			if args[len(args)-1] != "--add-source" {
+				assert.Contains(t, ce.Message, "--source-key")
+				assert.NotContains(t, ce.Message, "--add-source")
+			} else {
+				assert.Contains(t, ce.Message, "--add-source")
+				assert.NotContains(t, ce.Message, "--source-key")
+			}
 			assert.Equal(t, 1, log.probes)
 			assert.Empty(t, log.queries, "no sync request reaches an older daemon")
 		})
@@ -188,7 +195,9 @@ func TestIssueSyncSourceFlagsSendQueryOnlyWhenSet(t *testing.T) {
 	} {
 		require.NoError(t, runCLIAt(t, base, f.dir, args...), args)
 	}
-	require.Len(t, flagged.queries, 4)
+	// A missing issue may fail publication, but the request must carry the selector.
+	_ = runCLIAt(t, base, f.dir, "sync", "github", "publish", "abc4", "--source-key", "github:R_exampleNode")
+	require.Len(t, flagged.queries, 5)
 	for _, query := range flagged.queries {
 		assert.Equal(t, url.Values{"source_key": {"github:R_exampleNode"}}, query)
 	}

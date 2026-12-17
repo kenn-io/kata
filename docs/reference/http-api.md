@@ -474,7 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.142.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. |
+| `0.142.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |

@@ -76,7 +76,11 @@ func (s *issueSyncSource) check(cmd *cobra.Command, a daemonAPI) error {
 	if s.key == "" && !s.addSource {
 		return nil
 	}
-	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionIssueSyncSources, "--source-key and --add-source")
+	feature := "--source-key"
+	if s.addSource {
+		feature = "--add-source"
+	}
+	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionIssueSyncSources, feature)
 }
 
 func (s *issueSyncSource) selector() *string {

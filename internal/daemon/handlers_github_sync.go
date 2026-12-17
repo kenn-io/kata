@@ -363,6 +363,9 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 	if !in.AddSource {
 		existing, existingErr = resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
 		if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
+			if missing, ok := errors.AsType[*api.APIError](existingErr); ok && missing.Code == "issue_sync_not_found" {
+				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusNotFound, missing.Code, missing.Message+"; to bind a new source, omit source_key and use add_source (CLI: --add-source)", "", missing.Data)
+			}
 			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
 		}
 	}
@@ -403,7 +406,7 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 		for _, binding := range bindings {
 			if binding.SourceKey == params.SourceKey {
 				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",
-					fmt.Sprintf("source %s is already enabled; omit --add-source to update it, or pass --source-key %s", params.SourceKey, params.SourceKey), "", nil)
+					fmt.Sprintf("source %s already exists; omit add_source and select it with source_key to enable or update it (CLI: --source-key %s)", params.SourceKey, params.SourceKey), "", nil)
 			}
 		}
 		params.AddSource = true

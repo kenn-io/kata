@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -135,7 +136,13 @@ func TestIssueSyncSources_EnableSelectorErrors(t *testing.T) {
 	h.fetcher.repo = githubsync.Repository{NodeID: "R_api", ID: 1, FullName: "example-org/api"}
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), apiConfig)
 	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	assert.Contains(t, envelope.Error.Message, "already enabled")
+	assert.Contains(t, envelope.Error.Message, "already exists")
+
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "disable", url.Values{"source_key": {api.SourceKey}}), map[string]any{})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), apiConfig)
+	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, "already exists")
 
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {web.SourceKey}}), apiConfig)
 	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
@@ -155,7 +162,8 @@ func TestIssueSyncSources_SoleSourceAndFirstEnable(t *testing.T) {
 	h.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-org/web"}
 
 	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {"github:R_web"}}), webConfig)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+	missing := assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
+	assert.Contains(t, missing.Error.Message, "add_source")
 	resp, body = getStatusBody(t, h.server, issueSyncSourceEndpoint(h.project.ID, "status", url.Values{"source_key": {"github:R_web"}}))
 	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_sync_not_found")
 
@@ -214,4 +222,22 @@ func TestIssueSyncSources_InvalidSelectorHasNoSideEffects(t *testing.T) {
 	assert.Nil(t, pending)
 	assert.Equal(t, wakes, h.wakeCount())
 	assert.Zero(t, h.runnerRunCount())
+}
+
+func TestIssueSyncSources_ImportIsolation(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	first, second := enableTwoGitHubSources(t, h)
+	for _, binding := range []issueSyncBindingOut{first, second} {
+		h.fetcher.repo = githubsync.Repository{NodeID: strings.TrimPrefix(binding.SourceKey, "github:"), FullName: binding.DisplayName}
+		h.fetcher.issues = []githubsync.Issue{{ID: 1001, Number: 7, Title: binding.DisplayName, State: "open", HTMLURL: "https://github.com/" + binding.DisplayName + "/issues/7"}}
+		resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "once", url.Values{"source_key": {binding.SourceKey}}), map[string]any{})
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", body)
+	}
+	a, err := h.store.ImportMappingBySource(t.Context(), h.project.ID, first.SourceKey, "issue", "issue-id:1001")
+	require.NoError(t, err)
+	b, err := h.store.ImportMappingBySource(t.Context(), h.project.ID, second.SourceKey, "issue", "issue-id:1001")
+	require.NoError(t, err)
+	require.NotNil(t, a.IssueID)
+	require.NotNil(t, b.IssueID)
+	require.NotEqual(t, *a.IssueID, *b.IssueID)
 }

@@ -1899,8 +1899,8 @@ support publication.
 
 Imported GitHub titles carry only the issue number, so same-numbered issues
 from different repositories look alike in lists; the `Imported from …` URL in
-the body identifies the source. Browser and MCP sync commands do not yet offer
-source selectors; use the CLI or HTTP API when a provider has multiple sources.
+the body identifies the source. Browser import does not offer a source selector;
+use the CLI, MCP sync tools, or HTTP API when a provider has multiple sources.
 
 `--source-key` and `--add-source` require daemon API `0.142.0`. An older daemon
 would ignore them and act on its only source, so the CLI checks the daemon

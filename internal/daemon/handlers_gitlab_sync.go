@@ -124,7 +124,7 @@ func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return empty, gitlabSyncValidation(err.Error())
 	}
 	if previous != nil && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, gitlabSyncValidation("GitLab source identity is immutable; pass --add-source to bind another source")
+		return empty, gitlabSyncValidation("GitLab source identity is immutable")
 	}
 	return db.UpsertIssueSyncBindingParams{
 		ProjectID: in.ProjectID, Provider: issueSyncProviderGitLab, SourceKey: resolved.SourceKey(), RemoteID: resolved.RemoteID(),

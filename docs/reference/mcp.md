@@ -941,7 +941,9 @@ Because enabling issue synchronization selects which external repository the
 daemon's configured GitHub credentials read, `kata_sync_update` with
 `action: "enable"` requires the `--all` daemon-wide scope. Scoped servers can
 still disable an operator-configured binding and run `kata_sync_once` against
-it.
+it. `kata_sync_status`, `kata_sync_update`, and `kata_sync_once` accept an
+optional `source_key` to select a binding; it requires daemon API `0.142.0`
+or newer. Without a selector, multiple sources return an ambiguity error.
 
 Federation leave exposes `preflight`, `prepare`, `abort`, and `commit` phases
 so an operator can keep the normal revoke-before-local-teardown order, and the
