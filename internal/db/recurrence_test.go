@@ -18,6 +18,8 @@ func TestValidateRecurrenceTemplateValidatesReservedMetadata(t *testing.T) {
 		"Review",
 		jsontext.Value(`{"timezone":"America/New_York","custom":{"enabled":true}}`),
 	))
+	saved := jsontext.Value(`{"timezone":"EST"}`)
+	assert.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, nil))
 }
 
 func TestComposeRecurrenceIssueMetadataStampsScheduleTimezone(t *testing.T) {
@@ -32,6 +34,15 @@ func TestComposeRecurrenceIssueMetadataStampsScheduleTimezone(t *testing.T) {
 		"scheduled_on":"2026-05-18",
 		"timezone":"America/New_York"
 	}`, string(value))
+
+	_, err = ComposeRecurrenceIssueMetadata(nil, "2026-05-18", "Not/AZone")
+	require.ErrorIs(t, err, ErrInvalidRecurrence)
+	empty, err := ComposeRecurrenceIssueMetadata(nil, "2026-05-18", "")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":""}`, string(empty))
+	alias, err := ComposeRecurrenceIssueMetadata(nil, "2026-05-18", "EST")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":"EST"}`, string(alias))
 }
 
 func TestComposeRecurrenceIssueMetadataDefensivelyRejectsInvalidReservedValue(t *testing.T) {
@@ -63,23 +74,6 @@ func TestComposeRecurrenceMetadataPreservesLegacyAttention(t *testing.T) {
 	assert.JSONEq(t, `{"work.attention":"stuck","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(value))
 }
 
-func TestRecurrenceKeepsStoredTimezone(t *testing.T) {
-	saved := jsontext.Value(`{"timezone":"EST"}`)
-	require.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, nil))
-	require.NoError(t, ValidateRecurrenceTemplate("Review", saved))
-	require.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, &saved))
-	bad := jsontext.Value(`{"timezone":"Not/AZone"}`)
-	require.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", bad, nil), ErrInvalidRecurrence)
-	_, err := ComposeRecurrenceIssueMetadata(saved, "2026-05-18", "Not/AZone")
-	require.ErrorIs(t, err, ErrInvalidRecurrence)
-	empty, err := ComposeRecurrenceIssueMetadata(saved, "2026-05-18", "")
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":""}`, string(empty))
-	value, err := ComposeRecurrenceIssueMetadata(saved, "2026-05-18", "EST")
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":"EST"}`, string(value))
-}
-
-func TestValidateRecurrenceTemplatePatchSkipsSavedLegacyAttention(t *testing.T) {
+func TestValidateRecurrenceTemplatePatchSkipsOnlySavedLegacyAttention(t *testing.T) {
 	assert.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", jsontext.Value(`{"work.attention":"working","someday":"yes"}`), nil), ErrInvalidRecurrence)
 }

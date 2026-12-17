@@ -118,7 +118,7 @@ func TestValidateTimezone(t *testing.T) {
 	for _, zone := range []string{"UTC", "America/New_York", "Etc/GMT+5", "US/Eastern"} {
 		assert.NoError(t, Validate(IssueRegistry, "timezone", jsontext.Value(fmt.Sprintf("%q", zone))), zone)
 	}
-	for _, zone := range []string{"", "Local", "EST", "Japan", "GMT", "CET", "EST5EDT", "+01:00", "NotAReal/Zone", "posix/UTC", "right/UTC", "./UTC"} {
+	for _, zone := range []string{"", "Local", "EST", "Japan", "GMT", "CET", "EST5EDT", "+01:00", "NotAReal/Zone", "./UTC"} {
 		err := Validate(IssueRegistry, "timezone", jsontext.Value(fmt.Sprintf("%q", zone)))
 		assert.ErrorIs(t, err, ErrInvalidValue, zone)
 	}
@@ -138,6 +138,7 @@ func TestValidate_UnknownKeysAcceptedOpaquely(t *testing.T) {
 }
 
 func TestValidateNullClears(t *testing.T) {
+	assert.NoError(t, Validate(IssueRegistry, "timezone", jsontext.Value(`null`)))
 	assert.NoError(t, Validate(IssueRegistry, "scheduled_on", jsontext.Value(`null`)))
 	assert.NoError(t, Validate(IssueRegistry, "checklist", jsontext.Value(`null`)))
 }

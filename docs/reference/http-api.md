@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # HTTP API schema
@@ -191,6 +191,9 @@ HTTP `412` with code `revision_conflict` and writes nothing, including any
 priority, owner, or link changes in the same payload. Omit
 `expected_content_revision` to skip the content check, or send `0` for an
 unedited issue.
+
+Direct issue creation and metadata patches follow the [issue timezone write
+rule](metadata.md#reserved-keys-vs-opaque-pass-through).
 
 ## Recurrence timezones
 

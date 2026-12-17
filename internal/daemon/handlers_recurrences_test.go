@@ -856,18 +856,15 @@ func TestRecurrenceAcceptsLoadableAliases(t *testing.T) {
 	require.Equal(t, http.StatusCreated, resp.StatusCode, string(raw))
 	var out struct {
 		Recurrence struct {
-			UID string `json:"uid"`
+			UID      string `json:"uid"`
+			Revision int64  `json:"revision"`
 		} `json:"recurrence"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &out))
-	metadataURL := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
-	resp = doPost(t, env, metadataURL, `{"actor":"tester","patch":{"custom":"value"}}`)
-	raw = readClose(t, resp)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	metadata, _ := decodeMetadataEnvelope(t, raw, "issue")
-	assert.Contains(t, metadata, `"timezone":"EST"`)
-	assert.Contains(t, metadata, `"custom":"value"`)
-	resp = doPatch(t, env, base+"/"+out.Recurrence.UID, `{"actor":"tester","timezone":"Japan","template":{"metadata":{"timezone":"EST"}}}`, `"rev-2"`)
+	issue, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-15","timezone":"EST"}`, string(issue.Metadata))
+	resp = doPatch(t, env, base+"/"+out.Recurrence.UID, `{"actor":"tester","timezone":"Japan","template":{"metadata":{"timezone":"EST"}}}`, fmt.Sprintf(`"rev-%d"`, out.Recurrence.Revision))
 	raw = readClose(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
