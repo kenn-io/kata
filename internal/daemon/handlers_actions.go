@@ -166,6 +166,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, parentCloseRefusal(ctx, err, hint)
 		}
+		blockerOnlyFence := false
 		if verificationFenceID == nil && cfg.CloseVerification.OpenBlockers == OpenBlockersBlock &&
 			(in.Body.Reason == "done" || in.Body.Reason == "audit-no-change") {
 			fence, err := db.CloseVerificationFence(ctx, cfg.DB, issue.ProjectID)
@@ -173,6 +174,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			verificationFenceID = &fence
+			blockerOnlyFence = true
 		}
 		openBlockers, err := checkOpenBlockerFindings(ctx, cfg, issue, in.Body.Reason)
 		if err != nil {
@@ -254,6 +256,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IdempotencyKey:            in.IdempotencyKey,
 				IdempotencyFingerprint:    idempotencyFingerprint,
 				VerificationFenceEventID:  verificationFenceID,
+				BlockerOnlyFence:          blockerOnlyFence,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {

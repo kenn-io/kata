@@ -429,7 +429,7 @@ func (s *Store) closeIssueWithEvents(
 		if err := db.ValidateFileEvidence(evidence); err != nil {
 			return err
 		}
-		if err := s.checkCloseVerificationTx(ctx, tx, current, p.Reason, evidence, p.VerificationFenceEventID); err != nil {
+		if err := s.checkCloseVerificationTx(ctx, tx, current, p.Reason, evidence, p.VerificationFenceEventID, p.BlockerOnlyFence); err != nil {
 			if errors.Is(err, db.ErrConfirmationRequired) || errors.Is(err, db.ErrVerificationStale) {
 				return err
 			}
@@ -536,10 +536,11 @@ func (s *Store) checkCloseVerificationTx(
 	reason string,
 	evidence []db.Evidence,
 	fenceEventID *int64,
+	blockerOnly bool,
 ) error {
 	bind := func(n int) string { return fmt.Sprintf("$%d", n) }
 	if fenceEventID == nil {
-		return db.CheckCloseVerificationTx(ctx, tx, current, reason, evidence, nil, `(payload::jsonb->>'from_project_uid')`, bind)
+		return db.CheckCloseVerificationTx(ctx, tx, current, reason, evidence, nil, false, `(payload::jsonb->>'from_project_uid')`, bind)
 	}
 	// Acquire the event sequence lock before checking the fence and keep it
 	// through close commit. Every concurrent event writer and purge holds this
@@ -560,7 +561,7 @@ func (s *Store) checkCloseVerificationTx(
 	if _, err := reader.ExecContext(ctx, `LOCK TABLE events IN ACCESS SHARE MODE NOWAIT`); err != nil {
 		return err
 	}
-	if err := db.CheckCloseVerificationTx(ctx, reader, current, reason, evidence, fenceEventID, `(payload::jsonb->>'from_project_uid')`, bind); err != nil {
+	if err := db.CheckCloseVerificationTx(ctx, reader, current, reason, evidence, fenceEventID, blockerOnly, `(payload::jsonb->>'from_project_uid')`, bind); err != nil {
 		return err
 	}
 	return reader.Commit()

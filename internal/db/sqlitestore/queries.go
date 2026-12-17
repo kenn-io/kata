@@ -1817,7 +1817,7 @@ func (d *Store) closeIssueGuarded(
 		return db.Issue{}, nil, false, err
 	}
 	if err := db.CheckCloseVerificationTx(
-		ctx, tx, issue, p.Reason, evidence, p.VerificationFenceEventID,
+		ctx, tx, issue, p.Reason, evidence, p.VerificationFenceEventID, p.BlockerOnlyFence,
 		`json_extract(payload, '$.from_project_uid')`,
 		func(int) string { return "?" },
 	); err != nil {
@@ -3006,4 +3006,9 @@ func stringPtrValue(s *string) any {
 		return nil
 	}
 	return *s
+}
+
+// HasBlockerFindings reports whether the issue has any blocker finding roots.
+func (d *Store) HasBlockerFindings(ctx context.Context, issueID int64) (bool, error) {
+	return db.HasBlockerFindings(ctx, d.DB, issueID, "?")
 }

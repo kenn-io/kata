@@ -711,3 +711,26 @@ func TestOpenBlockerCloseFence(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "open", got.Status)
 }
+
+func TestOpenBlockerCloseFenceUnrelatedComment(t *testing.T) {
+	var race *closeVerificationRaceStore
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		race = &closeVerificationRaceStore{Storage: cfg.DB}
+		cfg.DB = race
+		cfg.CloseVerification.OpenBlockers = daemon.OpenBlockersBlock
+	})
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "fence-unrelated")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Reviewed", Author: "tester"})
+	require.NoError(t, err)
+	other, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Other", Author: "tester"})
+	require.NoError(t, err)
+	race.beforeClose = func(ctx context.Context, _ db.CloseIssueParams) error {
+		_, _, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "Unrelated"})
+		return err
+	}
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", project.ID, issue.ShortID)
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, doneClose, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+}

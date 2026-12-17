@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -341,11 +340,11 @@ func checkOpenBlockerFindings(ctx context.Context, cfg ServerConfig, issue db.Is
 	if mode == OpenBlockersOff || (reason != "done" && reason != "audit-no-change") {
 		return nil, nil
 	}
-	comments, err := cfg.DB.CommentsByIssue(ctx, issue.ID)
+	hasBlockers, err := cfg.DB.HasBlockerFindings(ctx, issue.ID)
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
-	if !slices.ContainsFunc(comments, func(c db.Comment) bool { return c.FindingSeverity == db.FindingSeverityBlocker }) {
+	if !hasBlockers {
 		return nil, nil
 	}
 	records, err := findingResolutionRecords(ctx, cfg, issue)

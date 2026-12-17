@@ -469,3 +469,8 @@ func execRowsAffected(ctx context.Context, tx *sql.Tx, query string, args ...any
 }
 
 func dollarPlaceholder(n int) string { return fmt.Sprintf("$%d", n) }
+
+// HasBlockerFindings reports whether the issue has any blocker finding roots.
+func (s *Store) HasBlockerFindings(ctx context.Context, issueID int64) (bool, error) {
+	return db.HasBlockerFindings(ctx, s.DB, issueID, "$1")
+}

@@ -18,6 +18,18 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "reviewer", Title: "Other issue"})
 	require.NoError(t, err)
 
+	has, err := store.HasBlockerFindings(ctx, issue.ID)
+	require.NoError(t, err)
+	require.False(t, has)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "blocker", FindingSeverity: db.FindingSeverityBlocker})
+	require.NoError(t, err)
+	has, err = store.HasBlockerFindings(ctx, issue.ID)
+	require.NoError(t, err)
+	require.False(t, has)
+	has, err = store.HasBlockerFindings(ctx, other.ID)
+	require.NoError(t, err)
+	require.True(t, has)
+
 	params := db.CreateCommentParams{
 		IssueID: issue.ID, Author: "reviewer", Body: "The parser drops this value.", ValidateReply: true,
 		FindingSeverity: "major", FindingScope: "internal/parser.go:10-20", FindingKey: "review-r1-1",
@@ -111,5 +123,48 @@ func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Reply finding", ReplyToUID: plain.UID, ReplyKind: "reply", FindingSeverity: "nit"})
 	require.ErrorIs(t, err, db.ErrCommentReplyInvalid, "the store applies the finding validator")
+	return nil
+}
+
+func checkBlockerOnlyCloseFence(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "blocker-fence")
+	require.NoError(t, err)
+	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "tester", Title: "Other"})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		wantStale bool
+	}{
+		{"unrelated", false}, {"blocker added", true}, {"existing blocker", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "tester", Title: tc.name})
+			require.NoError(t, err)
+			addBlocker := func() {
+				_, _, e := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "blocker", FindingSeverity: db.FindingSeverityBlocker})
+				require.NoError(t, e)
+			}
+			if tc.name == "existing blocker" {
+				addBlocker()
+			}
+			fence, err := db.CloseVerificationFence(ctx, store, project.ID)
+			require.NoError(t, err)
+			if tc.name == "blocker added" {
+				addBlocker()
+			} else {
+				_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "unrelated"})
+				require.NoError(t, err)
+			}
+			_, _, changed, err := store.CloseIssueGuarded(ctx, db.CloseIssueParams{IssueID: issue.ID, Reason: "done", Actor: "tester", Message: "Close after checking the blocker fence.", VerificationFenceEventID: &fence, BlockerOnlyFence: true})
+			if tc.wantStale {
+				require.ErrorIs(t, err, db.ErrVerificationStale)
+				require.False(t, changed)
+			} else {
+				require.NoError(t, err)
+				require.True(t, changed)
+			}
+		})
+	}
 	return nil
 }
