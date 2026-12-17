@@ -98,10 +98,6 @@ func (a *Adapter) prepareTaskVersions(ctx context.Context, binding db.IssueSyncB
 }
 
 func (a *Adapter) observeLinkedTasks(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time, batch *db.ImportBatchParams, tasks []Task) error {
-	reader, ok := a.store.(db.IssueStatusReader)
-	if !ok {
-		return fmt.Errorf("todoist status observation requires status reader")
-	}
 	guard := db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: startedAt, BindingUpdatedAt: &binding.UpdatedAt}
 	for i, task := range tasks {
 		item := &batch.Items[i]
@@ -118,6 +114,10 @@ func (a *Adapter) observeLinkedTasks(ctx context.Context, binding db.IssueSyncBi
 		if staleLinkedTask(task, mapping) {
 			item.UpdatedAt = task.UpdatedAt.Truncate(time.Millisecond)
 			continue
+		}
+		reader, ok := a.store.(db.IssueStatusReader)
+		if !ok {
+			return fmt.Errorf("todoist status observation requires status reader")
 		}
 		state, err := reader.IssueStatusMappingByID(ctx, guard, mapping.ID)
 		if err != nil {
