@@ -27,7 +27,7 @@ type CommentOut struct {
 	ProjectName        string `json:"project_name,omitempty"`
 	ProjectID          int64  `json:"project_id,omitempty"`
 	Handle             string `json:"handle,omitempty"`
-	FindingStatus      string `json:"finding_status,omitempty" enum:"open,resolved" doc:"Set on review findings: resolved once a confirm, refute, supersede, or accepted-risk reply targets it"`
+	FindingStatus      string `json:"finding_status,omitempty" enum:"open,resolved" doc:"Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding"`
 	Reply              *Link  `json:"reply,omitempty"`
 	Backlinks          []Link `json:"backlinks,omitempty"`
 	BacklinksTruncated bool   `json:"backlinks_truncated,omitempty"`
@@ -230,10 +230,10 @@ func Select(records []Record, issueUID string, opts Options) (Selection, error) 
 // caller who sees part of the project gets the status the close guard uses
 // without seeing the replies behind it. A nil resolved reads them from records.
 func SelectResolved(records []Record, issueUID string, opts Options, resolved map[string]bool) (Selection, error) {
-	if resolved == nil {
-		resolved = ResolvedFindings(records)
-	}
 	if opts.Findings != "" {
+		if resolved == nil {
+			resolved = ResolvedFindings(records)
+		}
 		return selectFindings(records, issueUID, opts, resolved)
 	}
 	if opts.Thread != "" && opts.Inbound != "" {
@@ -320,7 +320,7 @@ func SelectResolved(records []Record, issueUID string, opts Options, resolved ma
 		if since != nil && compareRecords(r, *since) <= 0 {
 			continue
 		}
-		r.FindingStatus = findingStatus(r, resolved)
+		r.FindingStatus = ""
 		result.Comments = append(result.Comments, localHandles(r, issueUID))
 	}
 	slices.SortFunc(result.Comments, compareRecords)

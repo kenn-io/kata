@@ -1169,7 +1169,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	// A scoped caller may not see every resolving reply, so its finding
 	// status comes from the same unscoped read the close guard uses.
 	var resolved map[string]bool
-	if issueScopeFromContext(ctx) != nil && slices.ContainsFunc(records, func(r commentref.Record) bool {
+	if opts.Findings != "" && issueScopeFromContext(ctx) != nil && slices.ContainsFunc(records, func(r commentref.Record) bool {
 		return r.IssueUID == issue.UID && r.FindingSeverity != ""
 	}) {
 		unscoped, err := findingResolutionRecords(ctx, cfg, issue)

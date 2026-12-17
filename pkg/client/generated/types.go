@@ -1017,7 +1017,7 @@ type CommentOut struct {
 	FindingScope       *string       `json:"finding_scope,omitempty"`
 	FindingSeverity    *string       `json:"finding_severity,omitempty"`
 
-	// FindingStatus Set on review findings: resolved once a confirm, refute, supersede, or accepted-risk reply targets it
+	// FindingStatus Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding
 	FindingStatus *CommentOutFindingStatus `json:"finding_status,omitempty"`
 	Handle        *string                  `json:"handle,omitempty"`
 	ID            int64                    `json:"id"`

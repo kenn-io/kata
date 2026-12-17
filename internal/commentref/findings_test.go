@@ -7,8 +7,16 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func findingGraphRecord(n int, issue, parent, kind string) Record {
+	r := graphRecord(n, issue, parent, kind)
+	if kind == "confirm" || kind == "refute" {
+		r.Body = "The parser regression test verifies the reported behavior in the active importer."
+	}
+	return r
+}
+
 func findingRecord(n int, issue, severity string) Record {
-	r := graphRecord(n, issue, "", "")
+	r := findingGraphRecord(n, issue, "", "")
 	r.FindingSeverity = severity
 	return r
 }
@@ -22,15 +30,15 @@ func TestSelectFindingsOrdersAndResolves(t *testing.T) {
 	majorRefuted := findingRecord(6, "ab12", db.FindingSeverityMajor)
 	nitSuperseded := findingRecord(7, "ab12", db.FindingSeverityNit)
 	otherIssue := findingRecord(8, "cd34", db.FindingSeverityBlocker)
-	plain := graphRecord(9, "ab12", "", "")
-	accepted := graphRecord(14, "ab12", majorAccepted.UID, "reply")
+	plain := findingGraphRecord(9, "ab12", "", "")
+	accepted := findingGraphRecord(14, "ab12", majorAccepted.UID, "reply")
 	accepted.FindingDisposition = db.FindingDispositionAcceptedRisk
 	records := []Record{
 		nitOpen, blockerConfirmed, majorOpen, blockerOpen, majorAccepted, majorRefuted, nitSuperseded, otherIssue, plain,
-		graphRecord(10, "cd34", blockerConfirmed.UID, "confirm"), // resolution from another issue in the project
-		graphRecord(11, "ab12", blockerOpen.UID, "reply"),        // a plain reply leaves the finding open
-		graphRecord(12, "ab12", majorRefuted.UID, "refute"),
-		graphRecord(13, "ab12", nitSuperseded.UID, "supersede"),
+		findingGraphRecord(10, "cd34", blockerConfirmed.UID, "confirm"), // resolution from another issue in the project
+		findingGraphRecord(11, "ab12", blockerOpen.UID, "reply"),        // a plain reply leaves the finding open
+		findingGraphRecord(12, "ab12", majorRefuted.UID, "refute"),
+		findingGraphRecord(13, "ab12", nitSuperseded.UID, "supersede"),
 		accepted,
 	}
 
@@ -64,7 +72,7 @@ func TestSelectFindingsOrdersAndResolves(t *testing.T) {
 	}
 	require.Contains(t, plainStatus, blockerConfirmed.UID)
 	require.Contains(t, plainStatus, plain.UID)
-	require.Equal(t, FindingStatusResolved, plainStatus[blockerConfirmed.UID], "the default view annotates findings too")
+	require.Empty(t, plainStatus[blockerConfirmed.UID], "the default view has no status from a potentially partial graph")
 	require.Empty(t, plainStatus[plain.UID])
 
 	for _, bad := range []Options{
@@ -88,24 +96,51 @@ func uids(records []Record) []string {
 
 func TestRefutedResolutionReopensFinding(t *testing.T) {
 	finding := findingRecord(1, "ab12", db.FindingSeverityBlocker)
-	confirm := graphRecord(2, "ab12", finding.UID, "confirm")
+	confirm := findingGraphRecord(2, "ab12", finding.UID, "confirm")
 	records := []Record{finding, confirm}
 	require.Empty(t, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "a confirm resolves")
 
-	records = append(records, graphRecord(3, "ab12", confirm.UID, "refute"))
+	records = append(records, findingGraphRecord(3, "ab12", confirm.UID, "refute"))
 	require.Equal(t, []string{finding.UID}, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "a refuted confirm no longer resolves")
 
 	withdrawal := records[2]
-	refutedWithdrawal := append(records[:3:3], graphRecord(8, "ab12", withdrawal.UID, "refute"))
+	refutedWithdrawal := append(records[:3:3], findingGraphRecord(8, "ab12", withdrawal.UID, "refute"))
 	require.Empty(t, OpenFindings(refutedWithdrawal, "ab12", db.FindingSeverityBlocker), "a refuted withdrawal restores the confirm")
 
-	records = append(records, graphRecord(4, "ab12", finding.UID, "confirm"))
+	records = append(records, findingGraphRecord(4, "ab12", finding.UID, "confirm"))
 	require.Empty(t, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "a new confirm resolves again")
 
 	contested := findingRecord(5, "ab12", db.FindingSeverityMajor)
-	contest := graphRecord(6, "ab12", contested.UID, "refute")
-	reopened := []Record{contested, contest, graphRecord(7, "ab12", contest.UID, "refute")}
+	contest := findingGraphRecord(6, "ab12", contested.UID, "refute")
+	reopened := []Record{contested, contest, findingGraphRecord(7, "ab12", contest.UID, "refute")}
 	all, err := Select(reopened, "ab12", Options{Findings: FindingsAll})
 	require.NoError(t, err)
 	require.Equal(t, FindingStatusOpen, all.Comments[0].FindingStatus, "a refuted contest leaves the finding open")
+}
+
+func TestFindingResolutionRequiresCurrentVerdictEvidence(t *testing.T) {
+	finding := findingRecord(1, "ab12", db.FindingSeverityBlocker)
+	confirm := findingGraphRecord(2, "ab12", finding.UID, "confirm")
+	refute := findingGraphRecord(3, "ab12", confirm.UID, "refute")
+	records := []Record{finding, confirm, refute}
+	require.Equal(t, []string{finding.UID}, OpenFindings(records, "ab12", db.FindingSeverityBlocker))
+	records[2].Body = "  no  \n  evidence "
+	require.Empty(t, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "short refutation cannot withdraw a valid confirmation")
+	records[1].Body = "  ok \n "
+	require.Equal(t, []string{finding.UID}, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "short confirmation cannot resolve")
+	records[1].ReplyKind = "refute"
+	require.Equal(t, []string{finding.UID}, OpenFindings(records, "ab12", db.FindingSeverityBlocker), "short refutation cannot resolve")
+}
+
+func TestPartialGraphOmitsFindingStatus(t *testing.T) {
+	finding := findingRecord(1, "ab12", db.FindingSeverityBlocker)
+	confirm := findingGraphRecord(2, "cd34", finding.UID, "confirm")
+	refute := findingGraphRecord(3, "ef56", confirm.UID, "refute")
+	partial := []Record{finding, confirm}
+	view, err := Select(partial, "ab12", Options{})
+	require.NoError(t, err)
+	require.Empty(t, view.Comments[0].FindingStatus)
+	full, err := Select(append(partial, refute), "ab12", Options{Findings: FindingsAll})
+	require.NoError(t, err)
+	require.Equal(t, FindingStatusOpen, full.Comments[0].FindingStatus)
 }

@@ -28,7 +28,7 @@ const (
 func ResolvedFindings(records []Record) map[string]bool {
 	refutes := map[string][]string{}
 	for _, r := range records {
-		if r.ReplyToUID != "" && r.ReplyKind == "refute" {
+		if r.ReplyToUID != "" && r.ReplyKind == "refute" && db.HasVerdictEvidence(r.Body) {
 			refutes[r.ReplyToUID] = append(refutes[r.ReplyToUID], r.UID)
 		}
 	}
@@ -50,7 +50,7 @@ func ResolvedFindings(records []Record) map[string]bool {
 	}
 	resolved := map[string]bool{}
 	for _, r := range records {
-		if r.ReplyToUID != "" && db.ResolvesFinding(r.ReplyKind, r.FindingDisposition) && !isWithdrawn(r.UID) {
+		if r.ReplyToUID != "" && db.ResolvesFinding(r.ReplyKind, r.FindingDisposition) && ((r.ReplyKind != "confirm" && r.ReplyKind != "refute") || db.HasVerdictEvidence(r.Body)) && !isWithdrawn(r.UID) {
 			resolved[r.ReplyToUID] = true
 		}
 	}

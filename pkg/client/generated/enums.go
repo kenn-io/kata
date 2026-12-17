@@ -154,7 +154,7 @@ func (c CommentVerification) Validate() error {
 	}
 }
 
-// CommentOutFindingStatus Set on review findings: resolved once a confirm, refute, supersede, or accepted-risk reply targets it
+// CommentOutFindingStatus Set only in findings views: resolved when a standing confirm, refute, supersede, or accepted-risk reply targets the finding
 type CommentOutFindingStatus string
 
 const (

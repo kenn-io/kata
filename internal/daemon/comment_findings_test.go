@@ -190,7 +190,10 @@ func TestOpenBlockerGuardCountsResolutionsOutsideTokenScope(t *testing.T) {
 	require.NoError(t, err)
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + inside.ShortID
 	worker := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, base+"?findings=all", nil, worker)
+	resp, body := envDoRaw(t, env, http.MethodGet, base, nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.NotContains(t, string(body), "finding_status")
+	resp, body = envDoRaw(t, env, http.MethodGet, base+"?findings=all", nil, worker)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"finding_status":"resolved"`, "show agrees with the close guard")
 	require.NotContains(t, string(body), "abc1234", "the outside resolution stays hidden")
@@ -200,4 +203,22 @@ func TestOpenBlockerGuardCountsResolutionsOutsideTokenScope(t *testing.T) {
 	resp, body = envDoRaw(t, env, http.MethodPost, base+"/actions/close", doneClose, worker)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "a blocker resolved outside the token scope is resolved: %s", body)
 	require.NotContains(t, string(body), "open_blocker_findings")
+}
+
+func TestEditedShortVerdictReopensBlocker(t *testing.T) {
+	h, pid := bootstrapProject(t, blockOpenBlockers)
+	ts := h.ts.(*httptest.Server)
+	ctx := t.Context()
+	issue, _, err := h.DB().CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Author: "x", Title: "Reviewed"})
+	require.NoError(t, err)
+	finding, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "The parser drops trailing values.", FindingSeverity: db.FindingSeverityBlocker})
+	require.NoError(t, err)
+	verdict, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Fixed the parser and verified the trailing values regression test.", ReplyToUID: finding.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	path := issuePathRef(pid, issue.ShortID, "comments/") + verdict.UID
+	resp, body := patchJSON(t, ts, path, map[string]any{"actor": "worker", "body": "  ok  \n "})
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	closed := postWithHeader(t, ts, issuePathRef(pid, issue.ShortID, "actions/close"), nil, doneClose)
+	require.Equal(t, 409, closed.status, string(closed.body))
+	require.Contains(t, string(closed.body), "open_blocker_findings")
 }

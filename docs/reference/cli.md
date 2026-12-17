@@ -917,9 +917,9 @@ On daemon API `0.145.0` or newer, pass `--findings open` to list only the
 issue's unresolved review findings, or `--findings all` to include resolved
 ones. Findings sort blocker, major, then nit, and oldest first within a
 severity; plain comments and findings on other issues stay out. Each finding
-shows its severity, status (`open` or `resolved`), scope, and key, and every
-view of a comment carries the same `finding_*` fields in `--agent` and `--json`
-output. A reply on another issue in the project can resolve a finding.
+shows its severity, status (`open` or `resolved`), scope, and key. Other
+comment views retain finding fields and reply dispositions, but omit
+`finding_status` in `--agent` and `--json` output. A reply on another issue in the project can resolve a finding.
 The status counts replies outside your token scope without showing their contents. `--findings` cannot be combined with `--thread`,
 `--inbound`, `--kind`, or `--since`. See [Comment](#issue-lifecycle) for what
 resolves a finding.
