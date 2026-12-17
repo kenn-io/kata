@@ -89,3 +89,50 @@ func TestStatusCheckpointExportAndRestore(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusOnlyMappingExportAndRestore(t *testing.T) {
+	ctx := t.Context()
+	source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Linked task", Author: "worker"})
+	require.NoError(t, err)
+	binding, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	mapping, _, err := source.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: binding, Issue: issue, Actor: "worker", Remote: &db.IssuePublicationRemote{ExternalID: "remote", Status: "open"}})
+	require.NoError(t, err)
+	require.True(t, mapping.StatusOnly)
+
+	for _, tc := range []struct {
+		name   string
+		export func() (bytes.Buffer, error)
+	}{
+		{"storage", func() (bytes.Buffer, error) {
+			var out bytes.Buffer
+			err := Export(ctx, source, &out, ExportOptions{})
+			return out, err
+		}},
+		{"cutover", func() (bytes.Buffer, error) {
+			var out bytes.Buffer
+			err := exportForCutover(ctx, source, &out, ExportOptions{})
+			return out, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := tc.export()
+			require.NoError(t, err)
+			require.Contains(t, out.String(), `"status_only":true`)
+			target, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "target.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = target.Close() })
+			require.NoError(t, Import(ctx, &out, target))
+			restored, err := target.ImportMappingBySource(ctx, project.ID, binding.SourceKey, "issue", "remote")
+			require.NoError(t, err)
+			require.True(t, restored.StatusOnly)
+			require.NotNil(t, restored.IssueID)
+			require.Equal(t, issue.ID, *restored.IssueID)
+		})
+	}
+}
