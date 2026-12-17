@@ -44,6 +44,7 @@ type cronData struct {
 	conn, scope, events, parentEvents uint64
 	runEvents                         uint64 // the run events its runs were read at
 	jobs                              []generated.CronJob
+	lastRuns                          map[string]generated.CronRun
 	passovers                         map[string]*db.CronPassoverState
 	workflows                         []generated.CronWorkflow
 	runs                              []generated.CronRun
@@ -80,6 +81,7 @@ type cronState struct {
 	action               *cronPending
 	tab                  int
 	lists                [4]cronList
+	jobStatus            string
 	filtering, help      bool
 	stack                []cronFrame
 	data                 *cronData
@@ -221,6 +223,7 @@ func (m Model) fetchCron() tea.Cmd {
 			return reader.ListCronJobs(ctx, id, archived)
 		}, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
+		data.lastRuns = jobs.LastRuns
 		data.workflows, data.workflowsErr = cronRead(reader, func(ctx context.Context, id int64) ([]generated.CronWorkflow, error) {
 			return reader.ListCronWorkflows(ctx, id, archived)
 		}, id)
@@ -294,6 +297,7 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 		}
 		if data.jobsErr != nil {
 			data.jobs, data.passovers = previous.jobs, previous.passovers
+			data.lastRuns = previous.lastRuns
 		}
 		if data.workflowsErr != nil {
 			data.workflows = previous.workflows
@@ -382,6 +386,15 @@ func (m Model) cronFilter(text string) Model {
 	m.cron.lists[m.cron.tab].query = sanitizeForLine(text)
 	m.cron.lists[m.cron.tab].cursor = 0
 	return m
+}
+
+func (m Model) cronJobStatusAvailable() bool {
+	return m.cronJobsScope() && len(m.cron.stack) == 0 && m.cron.data != nil && m.cron.data.lastRuns != nil
+}
+
+func nextCronJobStatus(status string) string {
+	statuses := []string{"", "failed", "running", "succeeded", "cancelled", "unknown", "skipped", "never_ran"}
+	return statuses[(slices.Index(statuses, status)+1)%len(statuses)]
 }
 
 func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
@@ -486,6 +499,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "/" && len(m.cron.stack) == 0:
 		m.cron.filtering = true
+	case m.keymap.FilterStatus.matches(msg) && m.cronJobStatusAvailable():
+		m.cron.jobStatus = nextCronJobStatus(m.cron.jobStatus)
+		*cursor = 0
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()

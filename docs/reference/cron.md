@@ -8,7 +8,7 @@ Kata creates recurring child issues and inbox requests from enabled native notif
 
 For native notification jobs, the owning hub daemon handles delivery, and consumers read the ordinary inbox and decide what to do. For other jobs, external adapters schedule the work, resolve checkout and provider configuration, create or update ordinary issues, deliver notifications, and launch processes. Run observations record evidence only; an observation's status does not control whether anything runs.
 
-You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
+You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. On **Jobs**, press `s` to [filter by latest run status](#latest-run-per-job). From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#terminal-ui).
 
 ### Actor and runtime visibility
 
@@ -1172,6 +1172,17 @@ accept a repeatable `status` filter matched against each job's latest run:
 Invalid or empty values return `400 validation`. `last_run`, `last_runs`, and
 job `status` filtering require daemon API `0.117.0` or newer; older daemons
 omit the fields and ignore the filter.
+
+In `kata tui`, the **Jobs** tab shows the latest run in **Last run** even when
+it falls outside the newest 100 runs loaded on **Runs**. Press `s` to cycle
+through `failed`, `running`, `succeeded`, `cancelled`, `unknown`, `skipped`,
+`never_ran`, then back to all jobs. Use `/` to narrow the list by text too.
+
+When the latest run was skipped, the row shows `skipped`. If **Runs** has an
+earlier run that was not skipped, the row adds its most recent outcome, for
+example `skipped · failed`. That job matches the `skipped` status filter only.
+On daemons before API `0.117.0`, **Last loaded run** shows the newest loaded
+run that was not skipped, or `—` if none is loaded. The `s` filter is unavailable.
 
 ### Filter runs by reason
 

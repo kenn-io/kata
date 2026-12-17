@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/pkg/client/generated"
 	"hegel.dev/go/hegel"
 )
 
@@ -19,8 +20,8 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		headers []string
 		cells   []string
 	}{
-		{'2', 80, []string{"State", "Trigger", "Action", "Last loaded run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}},
-		{'2', 160, []string{"State", "Trigger", "Action", "Last loaded run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}},
+		{'2', 80, []string{"State", "Trigger", "Action", "Last run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}},
+		{'2', 160, []string{"State", "Trigger", "Action", "Last run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}},
 		{'3', 80, []string{"Status", "Job", "Actor", "Executor", "Summary"}, []string{"succeeded", "Daily summary", "runner", "executor-a", "Report ready"}},
 		{'3', 160, []string{"Occurrence", "Started", "Ended", "Actor", "Executor", "Summary"}, []string{"2026-05-01", "05-01 10:00", "05-01 11:00", "runner", "executor-a", "Report ready"}},
 		{'4', 80, []string{"Steps", "Used by", "Last loaded run", "Updated", "Author"}, []string{"1 job", "succeeded", "05-01 12:00", "flow-creator"}},
@@ -31,6 +32,7 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		m.cron.data.workflows[0].Author = "flow-creator"
 		m.cron.data.runs[0].Actor = "runner"
 		m.cron.data.runs[0].OccurrenceKey = new("2026-05-01")
+		m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: m.cron.data.runs[0]}
 		_, header, lines := cronScreen(m)
 		require.Len(t, lines, 1)
 		for _, h := range tc.headers {

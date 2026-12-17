@@ -2762,8 +2762,9 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | --- | --- |
 | `j` / `k` | Move through records or every line of a detail. |
 | Enter / `l` | Open a record or follow a detail link. |
-| `h` / Esc | Return from a detail. Esc clears a list filter; h or Esc on an unfiltered list returns to Kata. |
-| `/` | Filter a list; Enter applies the filter and Esc clears it. |
+| `h` / Esc | Return from a detail. Esc clears a text filter. With no text filter, Esc returns to Kata. On a list, `h` always returns to Kata. |
+| `/` | Filter a list by text. Enter applies the filter and Esc clears it. |
+| `s` | On the Jobs list, cycle the [latest run status](cron.md#latest-run-per-job) filter. It combines with `/` and requires daemon API `0.117.0` or newer. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
 | `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |
