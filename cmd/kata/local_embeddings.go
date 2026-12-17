@@ -440,14 +440,15 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
 		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
-		// Keep other named models on their existing unprefixed generations.
+		if info, ok := embedlocal.TextInfoFor(server.Model); server.Model != "" && ok && (info.QueryPrefix != "" || info.DocumentPrefix != "") {
+			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
+			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
+		}
 		if server.Model == embedlocal.Nemotron35Embed8BModel {
 			info, _ := embedlocal.TextInfoFor(server.Model)
 			if server.Dimensions != info.Dimensions {
 				return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
 			}
-			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
-			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
 			next.FingerprintSalt = current.FingerprintSalt
 			next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
 			next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))

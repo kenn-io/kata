@@ -54,31 +54,56 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, got)
 }
 
-func TestSharedNemotronChoice(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	ctx := t.Context()
-	server := embedlocal.Server{
-		URL: "http://127.0.0.1:12345/v1", Model: embedlocal.Nemotron35Embed8BModel,
-		Dimensions: 4096, Apps: []string{"kata"},
+func TestSharedModelChoice(t *testing.T) {
+	for _, tc := range []struct {
+		name, model    string
+		dims           int
+		batch, timeout int
+	}{
+		{name: "nomic", model: embedlocal.TextModel, dims: 768},
+		{name: "nemotron", model: embedlocal.Nemotron35Embed8BModel, dims: 4096, batch: 8, timeout: 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			ctx := t.Context()
+			server := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: tc.model, Dimensions: tc.dims, Apps: []string{"kata"}}
+			require.NoError(t, embedlocal.RecordServer(ctx, server))
+			got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
+			require.NoError(t, err)
+			info, ok := embedlocal.TextInfoFor(tc.model)
+			require.True(t, ok)
+			require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: tc.dims, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}, got)
+		})
 	}
-	require.NoError(t, embedlocal.RecordServer(ctx, server))
-	got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{
-		API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: 4096,
-		QueryPrefix: "query: ", DocumentPrefix: "passage: ", BatchSize: 8, TimeoutSeconds: 300,
-	}, got)
+	t.Run("granite", func(t *testing.T) {
+		clearLocalEmbeddingsEnv(t)
+		ctx := t.Context()
+		granite := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: embedlocal.Granite30MModel, Dimensions: 384, Apps: []string{"kata"}}
+		require.NoError(t, embedlocal.RecordServer(ctx, granite))
+		got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{QueryPrefix: "old"}, "kata.db")
+		require.NoError(t, err)
+		require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: granite.URL, Model: granite.Model, Dims: granite.Dimensions}, got)
+	})
 
-	overrides := config.EmbeddingsConfig{QueryPrefix: "find: ", DocumentSuffix: " old", QuerySuffix: " old", FingerprintSalt: "revision", BatchSize: 3, TimeoutSeconds: 90}
-	got, err = applySharedEmbeddingChoice(ctx, overrides, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, "find: ", got.QueryPrefix)
-	require.Equal(t, "passage: ", got.DocumentPrefix)
-	require.Empty(t, got.DocumentSuffix)
-	require.Empty(t, got.QuerySuffix)
-	require.Equal(t, "revision", got.FingerprintSalt)
-	require.Equal(t, 3, got.BatchSize)
-	require.Equal(t, 90, got.TimeoutSeconds)
+	t.Run("overrides", func(t *testing.T) {
+		clearLocalEmbeddingsEnv(t)
+		ctx := t.Context()
+		server := embedlocal.Server{
+			URL: "http://127.0.0.1:12345/v1", Model: embedlocal.Nemotron35Embed8BModel,
+			Dimensions: 4096, Apps: []string{"kata"},
+		}
+		require.NoError(t, embedlocal.RecordServer(ctx, server))
+		overrides := config.EmbeddingsConfig{QueryPrefix: "find: ", DocumentSuffix: " old", QuerySuffix: " old", FingerprintSalt: "revision", BatchSize: 3, TimeoutSeconds: 90}
+		got, err := applySharedEmbeddingChoice(ctx, overrides, "kata.db")
+		require.NoError(t, err)
+		require.Equal(t, "find: ", got.QueryPrefix)
+		require.Equal(t, "passage: ", got.DocumentPrefix)
+		require.Empty(t, got.DocumentSuffix)
+		require.Empty(t, got.QuerySuffix)
+		require.Equal(t, "revision", got.FingerprintSalt)
+		require.Equal(t, 3, got.BatchSize)
+		require.Equal(t, 90, got.TimeoutSeconds)
+	})
 }
 
 func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
