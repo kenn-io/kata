@@ -152,6 +152,55 @@ func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *t
 	}
 }
 
+func TestStatusRunnerInboundFanOutDeliversSiblingsIndependently(t *testing.T) {
+	s, first, mappings, at := statusFixture(t, 1)
+	issue, err := s.IssueByID(t.Context(), *mappings[0].Mapping.IssueID)
+	require.NoError(t, err)
+	second, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: first.ProjectID, Provider: "notion", SourceKey: "notion:second", RemoteID: "second", DisplayName: "Second", AddSource: true, Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	secondMapping, err := s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: first.ProjectID, Source: second.SourceKey, ExternalID: "second-page", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	origin, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: first.ProjectID, Provider: "github", SourceKey: "github:origin", RemoteID: "origin", DisplayName: "Origin", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	originMapping, err := s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: first.ProjectID, Source: origin.SourceKey, ExternalID: "origin-issue", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	closedAt := issue.UpdatedAt.Add(time.Minute)
+	_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: first.ProjectID, Source: origin.SourceKey, Actor: "github-sync", Items: []db.ImportItem{{ExternalID: originMapping.ExternalID, Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, "issue.updated", events[0].Type)
+	require.Nil(t, privateMapping(t, s, db.IssueStatusMapping{Mapping: originMapping}).PendingEventUID)
+	secondStatus := db.IssueStatusMapping{Mapping: secondMapping}
+	for _, m := range []db.IssueStatusMapping{mappings[0], secondStatus} {
+		require.Equal(t, events[0].UID, *privateMapping(t, s, m).PendingEventUID)
+	}
+	writes := 0
+	run := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+		return observed("closed", at), nil
+	}, write: func(_ context.Context, m db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+		require.Equal(t, events[0].UID, m.State.PendingEventUID)
+		require.Equal(t, "closed", desired)
+		require.NoError(t, admit())
+		writes++
+		if m.Mapping.ID == mappings[0].Mapping.ID {
+			return StatusObservation{}, &StatusError{Message: "first target unavailable", HTTPStatus: 503}
+		}
+		require.Equal(t, secondMapping.ID, m.Mapping.ID)
+		return observed("closed", at), nil
+	}}
+	config := RunnerConfig{Store: s, Adapter: statusAdapter(first, run), Clock: func() time.Time { return at }}
+	_, err = NewRunner(config).RunOnce(t.Context(), first.ID)
+	require.ErrorContains(t, err, "first target unavailable")
+	require.Equal(t, events[0].UID, *privateMapping(t, s, mappings[0]).PendingEventUID)
+	require.Equal(t, events[0].UID, *privateMapping(t, s, secondStatus).PendingEventUID)
+	_, err = NewRunner(config).RunOnce(t.Context(), second.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, writes)
+	require.Equal(t, events[0].UID, *privateMapping(t, s, mappings[0]).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, secondStatus).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, db.IssueStatusMapping{Mapping: originMapping}).PendingEventUID)
+}
+
 func TestStatusRunnerReadSweepEmitsCommittedEventWithoutContent(t *testing.T) {
 	s, b, ms, at := statusFixture(t, 1)
 	sink := []db.Event{}

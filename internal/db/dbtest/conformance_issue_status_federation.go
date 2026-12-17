@@ -55,6 +55,22 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 		require.Equal(t, "remote-17", *locator, "federation only updates the pending event")
 		return m
 	}
+	// An actual inbound tracker change queues an issue.updated on its sibling.
+	// A later, winning federated opposite update cancels it without echoing.
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, other.ID, other.Provider, now, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	otherGuard := db.IssueSyncImportGuard{BindingID: other.ID, Provider: other.Provider, StartedAt: now}
+	raw := "closed"
+	changed, inbound, err := store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: otherGuard, MappingID: otherMapping.ID, ExternalID: otherMapping.ExternalID, IssueUID: fixture.Issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: now}, Status: "closed"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Len(t, inbound, 1)
+	require.Equal(t, "issue.updated", inbound[0].Type)
+	require.Equal(t, inbound[0].UID, read().State.PendingEventUID)
+	originState, err := reader.IssueStatusMappingByID(ctx, otherGuard, otherMapping.ID)
+	require.NoError(t, err)
+	require.Empty(t, originState.State.PendingEventUID)
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: fixture.Project.ID, Limit: 100})
 	require.NoError(t, err)
 	var base int64
@@ -89,6 +105,16 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		return result
 	}
+	opposite := event("issue.updated", "open", 10)
+	require.Equal(t, 1, ingest(opposite).Accepted)
+	require.Empty(t, read().State.PendingEventUID, "winning opposite federation update cancels inbound intent")
+	originState, err = reader.IssueStatusMappingByID(ctx, otherGuard, otherMapping.ID)
+	require.NoError(t, err)
+	require.Empty(t, originState.State.PendingEventUID, "federated updates do not echo to the origin")
+	current, err := store.IssueByID(ctx, fixture.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", current.Status)
+	base += 10
 	closed := event("issue.closed", "closed", 10)
 	ingest(closed)
 	require.Equal(t, closed.EventUID, read().State.PendingEventUID)
