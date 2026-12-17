@@ -100,6 +100,9 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   active and completed work. Logbook starts with the 100 most recently closed
   tasks. Choose **Show more** to load another 100 at a time. After 1,000,
   choose **Load all** to reach the rest of the matching history.
+  Open an older child directly from its parent's **Child** links in the detail
+  panel. To expand it inline, use **Show more** or **Load all** until both rows
+  are loaded in the same group.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
