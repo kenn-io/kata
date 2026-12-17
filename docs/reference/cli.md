@@ -2311,6 +2311,12 @@ alias, repairing `.kata.toml`, or contacting upstream hubs. A registered alias
 can still resolve a renamed project. If the alias and the file identify two
 different active projects, the lookup fails.
 
+For a restricted caller, a stale project name in `.kata.toml` can return a
+generic 404 even after a rename. The same response protects potentially hidden
+projects. Ask a caller with access to confirm the intended project's alias with
+`kata projects show <project> --json`. Once confirmed, update `name` under
+`[project]` in `.kata.toml` to the current project name and retry the lookup.
+
 Text and agent output include the project UID, role, and recorded root authority
 (or `unknown` when it is absent). Read `project.uid` and `project.federation`
 in the JSON result. A
