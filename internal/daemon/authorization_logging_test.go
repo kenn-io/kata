@@ -75,7 +75,7 @@ func TestAuthorizationFailuresAreLogged(t *testing.T) {
 			if tc.transport {
 				matcher = newSelfAuthenticatedRouteMatcher([]routeTemplate{{Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/events:ingest", URLProjectAuthority: true}})
 			}
-			handler := withProjectAuthorization(store, true, false, matcher, noProjectDataRouteMatcher{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+			handler := withProjectAuthorization(slog.Default(), store, true, false, matcher, noProjectDataRouteMatcher{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path+"?secret=hidden", nil)
 			if tc.header {
 				req.Header.Set(projectscope.Header, `["id:7"]`)
@@ -100,7 +100,7 @@ func TestProjectAuthorizationBufferFailureIsLogged(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	store := &authorizationFailureStore{}
-	handler := withProjectAuthorization(store, true, false, selfAuthenticatedRouteMatcher{}, noProjectDataRouteMatcher{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := withProjectAuthorization(slog.Default(), store, true, false, selfAuthenticatedRouteMatcher{}, noProjectDataRouteMatcher{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.(*bufferedScopedResponse).writeErr = authorizationFailure
 	}))
 	response := httptest.NewRecorder()
@@ -150,7 +150,7 @@ func TestScopedAuthorizationFailuresAreLogged(t *testing.T) {
 	for _, mode := range []string{"buffer", "release", "token", "project"} {
 		t.Run(mode, func(t *testing.T) {
 			logs.Reset()
-			handler := withScopedPrincipalRevalidation(&scopedLoggingStore{Storage: store, fail: mode}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := withScopedPrincipalRevalidation(slog.Default(), &scopedLoggingStore{Storage: store, fail: mode}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if mode == "buffer" {
 					w.(*bufferedScopedResponse).writeErr = authorizationFailure
 				} else if mode == "release" {
@@ -176,15 +176,18 @@ func TestScopedAuthorizationFailuresAreLogged(t *testing.T) {
 func TestAuthorizationLoggerConfiguredAndCancellation(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := withAuthorizationLogger(logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeAuthorizationInternalError(w, r, "test", authorizationFailure)
-	}))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeAuthorizationInternalError(logger, w, r, "test", authorizationFailure)
+	})
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
 	require.Contains(t, logs.String(), authorizationFailure.Error())
 	logs.Reset()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil))
+	require.Contains(t, logs.String(), authorizationFailure.Error())
+	logs.Reset()
+	logAuthorizationError(logger, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil), "test", context.Canceled)
+	logAuthorizationError(logger, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil), "test", context.DeadlineExceeded)
 	require.Empty(t, logs.String())
-	logAuthorizationError(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil), "test", context.Canceled)
 }

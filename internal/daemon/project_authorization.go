@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -256,7 +257,7 @@ func (d *ProjectAccessDecision) refreshProjects(ctx context.Context, rejectLoss 
 	return gained, true, true, nil
 }
 
-func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, transportRoutes selfAuthenticatedRouteMatcher, noProjectRoutes noProjectDataRouteMatcher, next http.Handler) http.Handler {
+func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, trustedCaller bool, transportRoutes selfAuthenticatedRouteMatcher, noProjectRoutes noProjectDataRouteMatcher, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), projectHostedContextKey{}, hosted))
 		r = r.WithContext(context.WithValue(r.Context(), projectTrustedCallerContextKey{}, trustedCaller && !hosted))
@@ -276,7 +277,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			if apiErr, ok := errors.AsType[*api.APIError](scopeErr); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				writeAuthorizationInternalError(w, r, "project scope", scopeErr)
+				writeAuthorizationInternalError(logger, w, r, "project scope", scopeErr)
 			}
 			return
 		}
@@ -301,13 +302,13 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			// either admitted now or recognized later as new to the stream.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
-				writeAuthorizationInternalError(w, r, "read event cursor", err)
+				writeAuthorizationInternalError(logger, w, r, "read event cursor", err)
 				return
 			}
 		}
 		revision, err := store.ProjectAccessRevision(r.Context())
 		if err != nil {
-			writeAuthorizationInternalError(w, r, "read project access revision", err)
+			writeAuthorizationInternalError(logger, w, r, "read project access revision", err)
 			return
 		}
 		decision.PolicyRevision = revision
@@ -327,7 +328,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			decision.ProjectUIDs, err = accessibleProjectUIDs(r.Context(), store, principal.Actor)
 		}
 		if err != nil {
-			writeAuthorizationInternalError(w, r, "admit projects", err)
+			writeAuthorizationInternalError(logger, w, r, "admit projects", err)
 			return
 		}
 		decision.ProjectUIDs = narrowProjectUIDs(decision.ProjectUIDs, fixedUIDs)
@@ -383,7 +384,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 		defer func() { _ = response.close() }()
 		next.ServeHTTP(response, r)
 		if err := response.prepare(); err != nil {
-			writeAuthorizationInternalError(w, r, "prepare project response", err)
+			writeAuthorizationInternalError(logger, w, r, "prepare project response", err)
 			return
 		}
 		// One rule for every response: the caller must still hold each project
@@ -397,7 +398,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
-			writeAuthorizationInternalError(w, r, "revalidate project response", err)
+			writeAuthorizationInternalError(logger, w, r, "revalidate project response", err)
 			return
 		}
 		response.writeTo(w)

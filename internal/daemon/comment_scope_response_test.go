@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -98,7 +99,7 @@ func TestCommentGraphResponseRejectsReparentedBacklink(t *testing.T) {
 			reply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: child.ID, Author: "worker", Body: "Answer", ReplyToUID: finding.UID, ReplyKind: "reply"})
 			require.NoError(t, err)
 			ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
-			handler := withScopedPrincipalRevalidation(store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, root))
 				var comments []commentref.Record
 				if read == "snapshot" {
@@ -162,7 +163,7 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 		Storage: store, parentLinkID: parent.ID, reparentAfter: 2,
 	}
 	server := NewServer(ServerConfig{DB: storeWithReparent, StartedAt: time.Now()})
-	handler := withScopedPrincipalRevalidation(storeWithReparent, server.baseHandler)
+	handler := withScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.baseHandler)
 	body, err := json.Marshal(map[string]any{
 		"actor": "worker-a", "body": "Retry evidence",
 		"reply_to": finding.UID, "kind": "reply",

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -47,7 +48,7 @@ func TestTypedReplyTargetMembershipFence(t *testing.T) {
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
 	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
-	handler := withScopedPrincipalRevalidation(store, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, source))
 		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, target))
 		parent, err := store.ParentOf(t.Context(), target.ID)
