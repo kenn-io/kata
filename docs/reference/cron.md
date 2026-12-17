@@ -1302,7 +1302,7 @@ Unknown triggers stay hidden. The three shared drop reasons show
 When a run links to an issue, its TUI detail shows the latest comment below
 **Message** and before **Recorded with**, or tells you if the issue has no
 comments, is no longer in this project (deleted or moved), or could not be
-read. Matching issue changes refresh the comment; press `r` to retry.
+read. Matching issue changes refresh the comment. Press `r` to retry.
 
 ### Reason codes
 

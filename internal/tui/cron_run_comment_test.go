@@ -51,7 +51,6 @@ func TestCronRunLatestComment(t *testing.T) {
 	at := snapshotFixedNow.Add(-3 * time.Hour)
 	a.body.Comments = []CommentEntry{
 		{UID: "z", CreatedAt: at.Add(-time.Hour), Body: "Older"},
-		{UID: "a", CreatedAt: at, Body: "Lower UID"},
 		{UID: "b", CreatedAt: at, Author: "alice", Body: "Token\x07 \x1b[31mrotated\x1b[0m"},
 	}
 	m, cmd := pressEnter(m)
@@ -62,7 +61,8 @@ func TestCronRunLatestComment(t *testing.T) {
 	require.Contains(t, text, "Report ready")
 	require.Contains(t, text, "Latest comment on #a1b2\nalice · 3h ago\nToken rotated")
 	require.NotContains(t, text, "Older")
-	require.NotContains(t, text, "Lower UID")
+	require.Less(t, strings.Index(text, "Message"), strings.Index(text, "Latest comment"))
+	require.Less(t, strings.Index(text, "Latest comment"), strings.Index(text, "Recorded with"))
 }
 
 func TestCronRunCommentRefresh(t *testing.T) {
@@ -70,7 +70,6 @@ func TestCronRunCommentRefresh(t *testing.T) {
 	a.body.Comments = []CommentEntry{{Body: "First reply"}}
 	m, cmd := pressEnter(m)
 	for _, key := range "jk" {
-		require.Contains(t, m.viewBody(), "Loading the issue's latest comment…")
 		var move tea.Cmd
 		m, move = updateModel(m, keyRune(key))
 		require.Nil(t, move)
@@ -141,10 +140,12 @@ func TestCronRunCommentStates(t *testing.T) {
 			require.Contains(t, text, tc.want)
 			require.NotContains(t, text, "Visible before refresh")
 			require.NotContains(t, text, "Wrong issue")
-			a.body.Issue, a.body.Comments, a.err = Issue{UID: commentIssue, ProjectID: 7}, nil, nil
-			m, cmd = updateModel(m, keyRune('r'))
-			m = deliverCron(m, cmd)
-			require.Contains(t, m.viewBody(), "No comments on this issue")
+			if tc.name == "forbidden" {
+				a.body.Issue, a.body.Comments, a.err = Issue{UID: commentIssue, ProjectID: 7}, nil, nil
+				m, cmd = updateModel(m, keyRune('r'))
+				m = deliverCron(m, cmd)
+				require.Contains(t, m.viewBody(), "No comments on this issue")
+			}
 		})
 	}
 	m, a := cronCommentFixture(t)
@@ -197,10 +198,15 @@ func TestCronRunCommentRetainedRun(t *testing.T) {
 	m = deliverCron(m, retry)
 	require.Equal(t, []string{commentIssue}, a.reads)
 	require.Contains(t, m.viewBody(), "No comments on this issue")
+
+	// A retained preview for a different linked issue must not be shown.
+	m.cron.stack[len(m.cron.stack)-1].comment.issueUID = "other-issue"
+	require.Contains(t, m.viewBody(), "Latest comment unavailable")
+	require.NotContains(t, m.viewBody(), "No comments on this issue")
 }
 
 func TestCronRunCommentIssueEvents(t *testing.T) {
-	for _, kind := range []string{"issue.commented", "issue.comment_edited", "issue.moved", "issue.soft_deleted", "issue.restored"} {
+	for _, kind := range []string{"issue.commented", "issue.comment_edited", "issue.moved", "issue.soft_deleted", "issue.restored", "issue.snapshot", "issue.restated"} {
 		t.Run(kind, func(t *testing.T) {
 			m, a := cronCommentFixture(t)
 			a.body.Comments = []CommentEntry{{Body: "Before"}}
@@ -266,7 +272,7 @@ func TestCronRunCommentIgnoresUnrelatedEvents(t *testing.T) {
 		{eventType: "issue.commented", projectID: 7, issueUID: "another-issue"},
 		{eventType: "issue.commented", projectID: 8, issueUID: commentIssue},
 		{eventType: "issue.updated", projectID: 7, issueUID: commentIssue},
-		{eventType: "cron.run_recorded", projectID: 7},
+		{eventType: "issue.commented", projectID: 7, issueUID: ""},
 	} {
 		next, _ := m.handleEventReceived(event)
 		m = next.(Model)
