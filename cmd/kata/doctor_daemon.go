@@ -229,7 +229,7 @@ func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *gener
 			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Docbank is not configured on the selected daemon"}
 		}
 	}
-	if h == nil && health.DBPath == nil {
+	if h == nil && (health.DocbankConfig != nil || health.DBPath == nil) {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide Docbank health details; its attachment key state is unknown"}
 	}
 	if h == nil {
