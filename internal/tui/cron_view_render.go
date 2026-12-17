@@ -535,7 +535,11 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 func cronUsageField(d *cronDoc, u cronUsage) {
 	switch {
 	case u.err != nil:
-		d.field("Live cost", "unavailable: "+sanitizeForLine(u.err.Error())+" · r: refresh")
+		message := "unavailable: " + sanitizeForLine(u.err.Error())
+		if !errors.Is(u.err, errCronPinnedSessionsChanged) {
+			message += " · r: refresh"
+		}
+		d.field("Live cost", message)
 		return
 	case u.result == nil:
 		d.field("Live cost", "loading…")

@@ -1477,8 +1477,10 @@ indexed yet, it reads “not in AgentsView yet”; run the command again.
 In `kata tui`, open a run from the Runs tab or a job's history to see
 **Live cost** below its sessions. The separate **Cost** in the Usage section
 comes from the adapter. Press `r` to read the live price again. The previous
-amount stays visible while the request is pending. If the run changes,
-press `r` to price the new revision. Leaving the detail discards its price.
+amount stays visible while the request is pending. When an open Runs tab detail
+changes revision, the TUI fetches its new price. A run opened from job history
+keeps its loaded observation; if its sessions no longer match, return to the job,
+press `r` to refresh history, and reopen the run. Leaving the detail discards its price.
 With AgentsView off, the TUI omits Live cost and makes no usage request.
 
 ## Runtime observations

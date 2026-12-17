@@ -322,27 +322,18 @@ func TestCronRunUsageStates(t *testing.T) {
 				if name == "revised after answer" {
 					m, _ = updateModel(m, first[0])
 					require.Contains(t, body(), "Live cost:  $2.41")
+					m, cmd = updateModel(m, keyRune('r'))
+					refreshed := cronUsageRead(cmd)
+					require.Len(t, refreshed, 1)
+					m, _ = updateModel(m, refreshed[0])
 				}
 				reload := cronUsageRead(revise())
-				if name == "revised while pending" {
-					require.Len(t, reload, 1)
-					m, _ = updateModel(m, first[0])
-					require.NotContains(t, body(), "$2.41")
-					m, _ = updateModel(m, reload[0])
-					require.Contains(t, body(), "Live cost:  $3.62")
-					return
-				}
-				require.Empty(t, reload, "an idle revised run is not read again until r")
-				require.Contains(t, body(), "Live cost:  unavailable: run changed · r: refresh")
+				require.Len(t, reload, 1)
 				m, _ = updateModel(m, first[0])
 				require.NotContains(t, body(), "$2.41")
-				require.Contains(t, body(), "Live cost:  unavailable: run changed · r: refresh")
-				m, cmd = updateModel(m, keyRune('r'))
-				revised := cronUsageRead(cmd)
-				require.Len(t, revised, 1)
-				m, _ = updateModel(m, revised[0])
+				m, _ = updateModel(m, reload[0])
 				require.Contains(t, body(), "Live cost:  $3.62")
-				require.Equal(t, []string{"01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAY"}, a.usageReads)
+				require.Len(t, a.usageReads, map[bool]int{true: 3, false: 2}[name == "revised after answer"])
 			case "leave and reopen":
 				// Switch to run B while A's read is pending; A's late answer
 				// must not land on B.
@@ -447,7 +438,7 @@ func TestCronRunUsageSessionMismatch(t *testing.T) {
 			m, _, cmd := cronUsageModel(t, u)
 			m = cronUsageSettle(t, m, cmd)
 			body := stripANSI(m.viewBody())
-			require.Contains(t, body, "unavailable: sessions changed · reopen for a pinned history run")
+			require.Contains(t, body, "unavailable: sessions changed · r: refresh")
 			require.NotContains(t, body, "$2.41")
 		})
 	}
@@ -459,6 +450,7 @@ func TestCronRunUsagePinnedHistoryMismatch(t *testing.T) {
 	shown.Summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001"}}
 	m, a := historyFixture(t, map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{shown}}})
 	m.cron.data.project.usage = &generated.CronUsageSource{Source: generated.CronUsageSourceAgentsView}
+	a.data.project.usage = m.cron.data.project.usage
 	a.usage = generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
 	m, cmd := pressEnter(m)
 	m = deliverCron(m, cmd)
@@ -475,9 +467,19 @@ func TestCronRunUsagePinnedHistoryMismatch(t *testing.T) {
 	m = deliverCron(m, cmd)
 	body := stripANSI(m.viewBody())
 	require.Contains(t, body, "loaded observation, kept on refresh")
-	require.Contains(t, body, "unavailable: sessions changed · reopen for a pinned history run")
+	require.Contains(t, body, "unavailable: sessions changed · return to job, refresh history, reopen run")
+	require.NotContains(t, body, "r: refresh")
 	require.NotContains(t, body, "$2.41")
 	require.Equal(t, []string{uid}, a.usageReads)
+	// Follow the guidance: refresh the job's history, then reopen the run.
+	a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{newer}}
+	m = sendRune(m, 'h')
+	m, cmd = updateModel(m, keyRune('r'))
+	m = deliverCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronRuns, uid})
+	m, cmd = pressEnter(m)
+	m = deliverCron(m, cmd)
+	require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41")
 }
 
 func TestSnapshot_CronRunCost(t *testing.T) {

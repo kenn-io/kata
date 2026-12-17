@@ -26,6 +26,8 @@ type cronUsageMsg struct {
 	err              error
 }
 
+var errCronPinnedSessionsChanged = errors.New("sessions changed · return to job, refresh history, reopen run")
+
 func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 	var usageCmd tea.Cmd
 	uid, revision := m.cronUsageRun()
@@ -38,14 +40,10 @@ func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 		}
 	case uid != "" && revision != m.cron.usage.revision:
 		// A later observation of the same run may record other sessions, so
-		// its earlier cost no longer applies. Restart a pending read; otherwise
-		// wait for an explicit refresh.
-		loading := m.cron.usage.loading
+		// its earlier cost no longer applies, even if its read already finished.
 		m.cron.usageSeq++
-		m.cron.usage = cronUsage{uid: uid, revision: revision, err: errors.New("run changed")}
-		if loading {
-			m, usageCmd = m.fetchCronUsage()
-		}
+		m.cron.usage = cronUsage{uid: uid, revision: revision}
+		m, usageCmd = m.fetchCronUsage()
 	}
 	return m, usageCmd
 }
@@ -96,7 +94,10 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 	if msg.err == nil {
 		run, ok := m.cronShownRun(msg.uid)
 		if !ok || !cronUsageMatchesSessions(run.Summary, msg.usage) {
-			msg.err = errors.New("sessions changed · reopen for a pinned history run")
+			msg.err = errors.New("sessions changed")
+			if m.cron.stack[len(m.cron.stack)-1].run != nil {
+				msg.err = errCronPinnedSessionsChanged
+			}
 		}
 	}
 	m.cron.usage.loading, m.cron.usage.result, m.cron.usage.err = false, &msg.usage, msg.err
