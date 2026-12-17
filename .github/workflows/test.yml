@@ -617,27 +617,9 @@ jobs:
         postgres: [pg17, pg18]
         include:
           - postgres: pg17
-            image: mirror.gcr.io/pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+            image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
           - postgres: pg18
-            image: mirror.gcr.io/pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
-
-    services:
-      postgres:
-        image: ${{ matrix.image }}
-        env:
-          POSTGRES_DB: kata_test
-          POSTGRES_USER: kata
-          POSTGRES_PASSWORD: kata
-          # Test databases are disposable, so keep the data directory in memory.
-          PGDATA: /pgdata/data
-        ports:
-          - 5432:5432
-        options: >-
-          --tmpfs /pgdata
-          --health-cmd "pg_isready -U kata -d kata_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+            image: pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
 
     steps:
       - name: Check out repository
@@ -672,23 +654,38 @@ jobs:
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
 
-      # Service containers cannot take server flags, so turn off durability
-      # with ALTER SYSTEM; all three settings apply on reload. TCP skips the
-      # socket-only server the image runs during initialization.
-      - name: Turn off PostgreSQL durability
+      - name: Configure Docker Hub mirror
+        run: |
+          config=$(mktemp)
+          if sudo test -f /etc/docker/daemon.json; then
+            sudo cat /etc/docker/daemon.json > "$config"
+          else
+            echo '{}' > "$config"
+          fi
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
+          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
+          sudo systemctl restart docker
+
+      - name: Start PostgreSQL
         env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: >-
-          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U kata -d kata_test
-          -c "ALTER SYSTEM SET fsync = off"
-          -c "ALTER SYSTEM SET synchronous_commit = off"
-          -c "ALTER SYSTEM SET full_page_writes = off"
-          -c "SELECT pg_reload_conf()"
+          POSTGRES_IMAGE: ${{ matrix.image }}
+        run: |
+          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+            -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
+            -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          for attempt in {1..60}; do
+            if docker exec kata-postgres pg_isready -h 127.0.0.1 -U kata -d kata_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs kata-postgres
+          exit 1
 
       - name: Run PostgreSQL backend and operator tests
         env: &postgres-test-env
           POSTGRES_MATRIX: ${{ matrix.postgres }}
-          TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
@@ -747,6 +744,13 @@ jobs:
           path: gotestsum/postgres-${{ matrix.postgres }}-e2e.json
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Stop PostgreSQL
+        if: always()
+        run: |
+          if docker inspect kata-postgres > /dev/null 2>&1; then
+            docker rm --force kata-postgres
+          fi
 
   windows:
     needs: changes
@@ -1111,6 +1115,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Configure Docker Hub mirror
+        run: |
+          config=$(mktemp)
+          if sudo test -f /etc/docker/daemon.json; then
+            sudo cat /etc/docker/daemon.json > "$config"
+          else
+            echo '{}' > "$config"
+          fi
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
+          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
+          sudo systemctl restart docker
 
       - name: Run federation Docker tests
         run: env -u KATA_AUTH_TOKEN make test-federation-docker

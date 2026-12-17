@@ -118,15 +118,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Configure Docker Hub mirror
+        run: |
+          config=$(mktemp)
+          if sudo test -f /etc/docker/daemon.json; then
+            sudo cat /etc/docker/daemon.json > "$config"
+          else
+            echo '{}' > "$config"
+          fi
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
+          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       - name: Set up image emulation
         uses: step-security/setup-qemu-action@v4.4.0
-        with:
-          image: mirror.gcr.io/tonistiigi/binfmt:latest
 
       - name: Set up image builder
         uses: step-security/setup-buildx-action@v4.4.1
         with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
+          driver-opts: image=moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
