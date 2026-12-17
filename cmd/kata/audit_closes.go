@@ -24,6 +24,8 @@ func newAuditClosesCmd() *cobra.Command {
 		parent     string
 		reason     string
 		noEvidence bool
+		verifyGit  bool
+		gitBase    string
 	)
 	cmd := &cobra.Command{
 		Use:   "closes",
@@ -66,6 +68,9 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 				return err
 			}
 			bs := response.Body
+			if verifyGit {
+				return verifyAuditGit(cmd.Context(), cmd, apiClient, pid, start, gitBase, bs)
+			}
 			mode := currentOutputMode()
 			if mode == outputJSON {
 				var buf bytes.Buffer
@@ -92,6 +97,16 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 		"filter by close reason (done|wontfix|duplicate|superseded|audit-no-change)")
 	cmd.Flags().BoolVar(&noEvidence, "no-evidence", false,
 		"only closes flagged no-evidence (zero evidence items, non-wontfix)")
+	cmd.Flags().BoolVar(&verifyGit, "verify-git", false,
+		"report commit and reviewed-path evidence missing from the Git base")
+	cmd.Flags().StringVar(&gitBase, "base", "",
+		"Git base ref for --verify-git (default: origin/HEAD or HEAD)")
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("base") && (!verifyGit || gitBase == "") {
+			return externalCLIValidation("--base requires --verify-git and a Git ref")
+		}
+		return nil
+	}
 	return cmd
 }
 

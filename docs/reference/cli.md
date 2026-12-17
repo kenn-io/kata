@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-17
 ---
 
 # CLI reference
@@ -2285,6 +2285,22 @@ close discipline and find lazy or duplicate closes.
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;
 pass individual values to `--actor`. Quote values containing spaces in a shell.
+
+### Check close evidence against Git
+
+Run `kata audit closes --verify-git` in a checkout to check the closes that
+match your filters. Kata uses the local `origin/HEAD`, falling back to `HEAD`.
+Pass `--base REF` to choose another commit. Fetch first if you need recent
+history. A shallow checkout can lack commits or their ancestry.
+
+Kata groups unknown or unreachable commits, missing repository-relative
+reviewed paths and unavailable close history by issue. It checks the tree at
+the base, ignoring working tree edits. A later revert leaves the original
+commit reachable.
+
+A clean check prints `No drift detected`. Findings return exit code 1.
+Use `--json` for a `drift` array of issues with an `items` array of evidence
+and status pairs.
 
 ## Projects
 
