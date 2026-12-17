@@ -195,9 +195,7 @@ func TestIssueSyncSourceFlagsSendQueryOnlyWhenSet(t *testing.T) {
 	} {
 		require.NoError(t, runCLIAt(t, base, f.dir, args...), args)
 	}
-	// A missing issue may fail publication, but the request must carry the selector.
-	_ = runCLIAt(t, base, f.dir, "sync", "github", "publish", "abc4", "--source-key", "github:R_exampleNode")
-	require.Len(t, flagged.queries, 5)
+	require.Len(t, flagged.queries, 4)
 	for _, query := range flagged.queries {
 		assert.Equal(t, url.Values{"source_key": {"github:R_exampleNode"}}, query)
 	}

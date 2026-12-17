@@ -12,9 +12,9 @@ import (
 
 // SyncStatusInput selects an issue synchronization binding.
 type SyncStatusInput struct {
-	Project   string `json:"project,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	SourceKey string `json:"source_key,omitempty"`
+	Project   string  `json:"project,omitempty"`
+	Provider  string  `json:"provider,omitempty"`
+	SourceKey *string `json:"source_key,omitempty"`
 }
 
 // SyncBindingSummary is a credential-free synchronization binding.
@@ -40,7 +40,7 @@ type SyncStatusOutput struct {
 type SyncUpdateInput struct {
 	Project         string         `json:"project,omitempty"`
 	Provider        string         `json:"provider,omitempty"`
-	SourceKey       string         `json:"source_key,omitempty"`
+	SourceKey       *string        `json:"source_key,omitempty"`
 	Action          string         `json:"action"`
 	Config          map[string]any `json:"config,omitempty"`
 	Interval        string         `json:"interval,omitempty"`
@@ -49,9 +49,9 @@ type SyncUpdateInput struct {
 
 // SyncOnceInput selects a synchronization pass.
 type SyncOnceInput struct {
-	Project   string `json:"project,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	SourceKey string `json:"source_key,omitempty"`
+	Project   string  `json:"project,omitempty"`
+	Provider  string  `json:"provider,omitempty"`
+	SourceKey *string `json:"source_key,omitempty"`
 }
 
 // SyncOnceOutput reports one completed synchronization pass.
@@ -77,8 +77,8 @@ func (h toolHandlers) syncStatus(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		return nil, SyncStatusOutput{}, err
 	}
 	var query *generated.GetIssueSyncStatusQuery
-	if input.SourceKey != "" {
-		query = &generated.GetIssueSyncStatusQuery{SourceKey: &input.SourceKey}
+	if input.SourceKey != nil {
+		query = &generated.GetIssueSyncStatusQuery{SourceKey: input.SourceKey}
 	}
 	response, err := h.options.Client.GetIssueSyncStatus(ctx, &generated.GetIssueSyncStatusRequestOptions{Query: query, PathParams: &generated.GetIssueSyncStatusPath{ProjectID: project.ID, Provider: provider}})
 	if err != nil {
@@ -88,6 +88,10 @@ func (h toolHandlers) syncStatus(ctx context.Context, _ *sdkmcp.CallToolRequest,
 }
 
 func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest, input SyncUpdateInput) (*sdkmcp.CallToolResult, SyncStatusOutput, error) {
+	// Enabling selects which external repository globally configured credentials read.
+	if input.Action == "enable" && h.options.Scope.Mode() != ScopeAll {
+		return nil, SyncStatusOutput{}, errors.New("enabling issue synchronization requires the --all daemon-wide scope; scoped MCP can only disable or run the operator-configured binding")
+	}
 	project, provider, err := h.syncTarget(ctx, input.Project, input.Provider)
 	if err != nil {
 		return nil, SyncStatusOutput{}, err
@@ -97,20 +101,13 @@ func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest,
 	}
 	var enableQuery *generated.EnableIssueSyncQuery
 	var disableQuery *generated.DisableIssueSyncQuery
-	if input.SourceKey != "" {
-		enableQuery = &generated.EnableIssueSyncQuery{SourceKey: &input.SourceKey}
-		disableQuery = &generated.DisableIssueSyncQuery{SourceKey: &input.SourceKey}
+	if input.SourceKey != nil {
+		enableQuery = &generated.EnableIssueSyncQuery{SourceKey: input.SourceKey}
+		disableQuery = &generated.DisableIssueSyncQuery{SourceKey: input.SourceKey}
 	}
 	var response *generated.IssueSyncBody
 	switch input.Action {
 	case "enable":
-		// Enabling sync selects which external repository the daemon's
-		// globally configured credentials read, so it stays a daemon-wide
-		// operator action. Scoped sessions may only disable or run the
-		// operator-configured binding.
-		if h.options.Scope.Mode() != ScopeAll {
-			return nil, SyncStatusOutput{}, errors.New("enabling issue synchronization requires the --all daemon-wide scope; scoped MCP can only disable or run the operator-configured binding")
-		}
 		response, err = h.options.Client.EnableIssueSync(ctx, &generated.EnableIssueSyncRequestOptions{Query: enableQuery, PathParams: &generated.EnableIssueSyncPath{ProjectID: project.ID, Provider: provider}, Body: &generated.EnableIssueSyncBody{Config: input.Config, Interval: optionalString(input.Interval), IntervalSeconds: input.IntervalSeconds}})
 	case "disable":
 		empty := generated.DisableIssueSyncBody{}
@@ -133,8 +130,8 @@ func (h toolHandlers) syncOnce(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		return nil, SyncOnceOutput{}, err
 	}
 	var query *generated.RunIssueSyncOnceQuery
-	if input.SourceKey != "" {
-		query = &generated.RunIssueSyncOnceQuery{SourceKey: &input.SourceKey}
+	if input.SourceKey != nil {
+		query = &generated.RunIssueSyncOnceQuery{SourceKey: input.SourceKey}
 	}
 	empty := generated.RunIssueSyncOnceBody{}
 	longRunning := h.withLongRunningClient()
@@ -170,11 +167,11 @@ func syncBinding(binding generated.IssueSyncBindingOut) SyncBindingSummary {
 	return SyncBindingSummary{ID: binding.ID, ProjectID: binding.ProjectID, Provider: binding.Provider, SourceKey: binding.SourceKey, RemoteID: binding.RemoteID, DisplayName: binding.DisplayName, Enabled: binding.Enabled, IntervalSeconds: binding.IntervalSeconds}
 }
 
-func (h toolHandlers) checkSyncSource(ctx context.Context, sourceKey string) error {
-	if sourceKey == "" {
+func (h toolHandlers) checkSyncSource(ctx context.Context, sourceKey *string) error {
+	if sourceKey == nil {
 		return nil
 	}
-	if strings.TrimSpace(sourceKey) == "" {
+	if strings.TrimSpace(*sourceKey) == "" {
 		return errors.New("source_key must not be empty")
 	}
 	return h.requireDaemonAPI(ctx, "0.142.0", "source_key")
