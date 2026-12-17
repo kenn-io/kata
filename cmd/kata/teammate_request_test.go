@@ -12,17 +12,137 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
+func TestTeammateSessionSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, claude, thread, session string
+		env, flag                     *string
+		request, explicit             string
+	}{
+		{name: "plain terminal"},
+		{name: "claude", claude: transcriptSessionOne, request: "claude"},
+		{name: "thread", thread: transcriptSessionOne, request: "codex"},
+		{name: "session", session: transcriptSessionOne, request: "codex"},
+		{name: "two codex IDs", thread: transcriptSessionOne, session: transcriptSessionTwo, request: "codex"},
+		{name: "mixed", claude: transcriptSessionOne, thread: transcriptSessionTwo},
+		{name: "invalid", claude: "not-a-uuid"},
+		{name: "invalid alias", thread: transcriptSessionOne, session: "bad"},
+		{name: "environment", thread: transcriptSessionOne, env: new("worker"), request: "worker", explicit: "worker"},
+		{name: "empty environment", thread: transcriptSessionOne, env: new("")},
+		{name: "flag", thread: transcriptSessionOne, env: new("worker"), flag: new("reviewer"), request: "reviewer", explicit: "reviewer"},
+		{name: "empty flag", thread: transcriptSessionOne, env: new("worker"), flag: new("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_SESSION_ID", tc.claude)
+			t.Setenv("CODEX_THREAD_ID", tc.thread)
+			t.Setenv("CODEX_SESSION_ID", tc.session)
+			if tc.env != nil {
+				t.Setenv("KATA_TEAMMATE", *tc.env)
+			}
+			cmd := &cobra.Command{Use: "edit"}
+			cmd.Flags().String("teammate", "", "")
+			if tc.flag != nil {
+				require.NoError(t, cmd.Flags().Set("teammate", *tc.flag))
+			}
+			cmd.SetContext(t.Context())
+			handle, err := resolveTeammate(cmd)
+			require.NoError(t, err)
+			require.Equal(t, tc.explicit, handle)
+			request, ok := selection.FromRequest(cmd.Context())
+			require.True(t, ok)
+			require.Equal(t, tc.request, request)
+		})
+	}
+}
+
+func TestTeammateInferenceScope(t *testing.T) {
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
+	for _, tc := range []struct {
+		command, want string
+	}{
+		{"daemon start", ""}, {"mcp serve", ""}, {"tui", ""},
+		{"agent-hook contract", ""}, {"agent-contract-hook", ""},
+		{"attention-hook", ""}, {"comment edit", "codex"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			cmd, rest, err := newRootCmd().Find(strings.Fields(tc.command))
+			require.NoError(t, err)
+			require.Empty(t, rest)
+			cmd.SetContext(t.Context())
+			_, err = resolveTeammate(cmd)
+			require.NoError(t, err)
+			request, ok := selection.FromRequest(cmd.Context())
+			require.True(t, ok)
+			require.Equal(t, tc.want, request)
+		})
+	}
+}
+
+func TestTeammateInferredContribution(t *testing.T) {
+	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Session attribution")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", transcriptSessionOne)
+	runCLIAs(t, env, dir, "alice", "edit", ref, "--title", "Edited title")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionTwo)
+	runCLIAs(t, env, dir, "alice", "comment", ref, "--body", "Reviewed the change")
+
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, event := range events {
+		if event.Type != "issue.updated" && event.Type != "issue.commented" {
+			continue
+		}
+		var payload struct {
+			AttributedTeammate string `json:"attributed_teammate"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+		got[event.Type] = payload.AttributedTeammate
+	}
+	require.Equal(t, map[string]string{"issue.updated": "claude", "issue.commented": "codex"}, got)
+	issue := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	require.Len(t, issue.Comments, 1)
+	require.Empty(t, issue.Comments[0].Teammate)
+	t.Setenv("CODEX_THREAD_ID", "")
+	require.Contains(t, runCLI(t, env, dir, "show", ref), "alice / codex: Reviewed the change")
+
+	// A request from the inferred session still routes the answer to alice.
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionTwo)
+	target := issue.Comments[0].UID
+	runCLIAs(t, env, dir, "alice", "notify", ref, "--to", "bob", "--re", target, "--message", "Please check")
+	runCLIAs(t, env, dir, "bob", "comment", ref, "--reply", target, "--body", "Checked the change")
+	current, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	var slots map[string]notificationValue
+	require.NoError(t, json.Unmarshal([]byte(current.Metadata), &slots))
+	reply := slots[notificationMetadataKey("alice")]
+	require.Equal(t, "bob", reply.From)
+	require.Empty(t, reply.Teammate)
+	require.NotContains(t, slots, notificationMetadataKey("alice/codex"))
+}
+
 func TestTeammateInterruptedCloseContribution(t *testing.T) {
-	for _, original := range []string{"reviewer-1", ""} {
-		t.Run("original="+original, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		env        *string
+	}{
+		{"explicit", "reviewer-1", new("reviewer-1")},
+		{"suppressed", "", new("")},
+		{"inferred", "claude", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Retained close")
-			t.Setenv("KATA_TEAMMATE", original)
+			t.Setenv("CLAUDE_CODE_SESSION_ID", transcriptSessionOne)
+			if tc.env != nil {
+				t.Setenv("KATA_TEAMMATE", *tc.env)
+			}
 			args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "retained-close"}
 			// Recreate the committed-close / missing-followup state of an interrupted command.
 			runCLI(t, env, dir, args...)
@@ -38,7 +158,7 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 				found = true
 				var payload map[string]any
 				require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-				require.Equal(t, original, payload["attributed_teammate"])
+				require.Equal(t, tc.want, payload["attributed_teammate"])
 				require.Equal(t, "new-worker", payload["teammate"], "explicit comment addressing remains main's")
 			}
 			require.True(t, found)
@@ -47,8 +167,8 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 }
 
 func TestTeammateOldDaemonMutation(t *testing.T) {
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	var headers []string
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
+	var headers [][]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.17.0"}`))
@@ -58,15 +178,29 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
 			return
 		}
-		if r.Method != http.MethodGet {
-			headers = append(headers, r.Header.Get("X-Kata-Teammate"))
+		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "/issues/") {
+			headers = append(headers, r.Header.Values(selection.Header))
 		}
 		_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true}`))
 	}))
 	defer server.Close()
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "edit", "abc1", "--title", "Updated")
-	require.NoError(t, err)
-	require.Equal(t, []string{"worker-1"}, headers)
+	edit := func(t *testing.T, extra ...string) {
+		t.Helper()
+		args := append([]string{"--project", "example-project", "edit", "abc1", "--title", "Updated"}, extra...)
+		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+		require.NoError(t, err)
+	}
+	edit(t)
+	edit(t, "--teammate", "")
+	t.Run("empty environment", func(t *testing.T) {
+		t.Setenv("KATA_TEAMMATE", "")
+		edit(t)
+	})
+	t.Setenv(hooks.HookVersionEnv, "1")
+	edit(t)
+	t.Setenv("KATA_TEAMMATE", "worker-1")
+	edit(t)
+	require.Equal(t, [][]string{{"codex"}, nil, nil, nil, {"worker-1"}}, headers)
 }
 
 func TestTeammateInvalidResolutionFrozen(t *testing.T) {

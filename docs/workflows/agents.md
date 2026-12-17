@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Agent workflows
@@ -450,8 +450,10 @@ export KATA_TEAMMATE=teammate-1
 export KATA_INBOX_USER=coordinator/teammate-1
 ```
 
-`KATA_TEAMMATE` selects request contribution for CLI issue mutations; see
-[request contribution](../reference/http-api.md#request-contribution).
+Without an explicit teammate, CLI issue history can show `coordinator / claude`
+or `coordinator / codex` automatically. This [session attribution](../reference/cli.md#session-attribution)
+never moves replies to a different inbox. Set `KATA_TEAMMATE=` to opt out.
+`--teammate` overrides the environment for one command.
 `KATA_INBOX_USER` only selects the exact inbox to read. It does not change the
 actor or set attribution.
 

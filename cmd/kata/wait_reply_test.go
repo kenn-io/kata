@@ -140,7 +140,8 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("KATA_INBOX_USER", "")
-	t.Setenv("KATA_TEAMMATE", "")
+	// An inferred contributor must still watch the actor's own reply slot.
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
 	t.Setenv("KATA_AUTHOR", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	resetFlags(t)

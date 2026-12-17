@@ -57,16 +57,18 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 	return ref, selection, unconfigured
 }
 
+var nativeSessionVariables = [...]struct{ agent, name string }{
+	{"claude", "CLAUDE_CODE_SESSION_ID"},
+	{"codex", "CODEX_THREAD_ID"},
+	{"codex", "CODEX_SESSION_ID"},
+}
+
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	agent, id := os.Getenv("KATA_TRANSCRIPT_AGENT"), os.Getenv("KATA_TRANSCRIPT_SESSION_ID")
 	var source string
 	if agent == "" && id == "" {
-		variables := []struct{ agent, name string }{
-			{"claude", "CLAUDE_CODE_SESSION_ID"},
-			{"codex", "CODEX_THREAD_ID"},
-			{"codex", "CODEX_SESSION_ID"},
-		}
+		variables := nativeSessionVariables[:]
 		for configuredAgent, name := range cfg.SessionIDEnv {
 			variables = append(variables, struct{ agent, name string }{configuredAgent, name})
 		}

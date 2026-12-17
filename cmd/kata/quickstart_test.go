@@ -114,6 +114,9 @@ func TestQuickstartExplainsTeammateFlow(t *testing.T) {
 	out := string(executeRoot(t, newRootCmd(), "quickstart"))
 	for _, text := range []string{
 		"KATA_TEAMMATE=teammate-1",
+		"alice / claude",
+		"alice / codex",
+		"KATA_TEAMMATE= to opt out",
 		"KATA_INBOX_USER=coordinator/teammate-1",
 		"metadata.teammate",
 		"kata comment abc4 --body-stdin <<-'EOF'\n\tThe retry path reuses the original export ID.\n\tEOF\n",
@@ -204,6 +207,7 @@ func TestQuickstart_ContractPrintsManagedWorkflowWithoutMarkers(t *testing.T) {
 	out := string(executeRoot(t, newRootCmd(), "quickstart", "--format", "contract"))
 
 	assert.Equal(t, agentContractText, out, "contract format prints the injected contract without markers or framing")
+	assert.Contains(t, out, "KATA_TEAMMATE=")
 	// Hooks inject this text into every session in a kata workspace. Keep it
 	// to the single-agent core; coordination detail belongs in kata quickstart.
 	assert.LessOrEqual(t, len(out), 2000, "keep the per-session contract compact")

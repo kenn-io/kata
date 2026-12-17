@@ -6,8 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 type teammateResolutionKey struct{}
@@ -16,7 +18,40 @@ type teammateResolution struct {
 	err    error
 }
 
-// resolveTeammate keeps an explicitly empty flag distinct from inheritance.
+// Multiple session IDs can identify the same harness. Only transcript
+// attachment needs to select a particular session.
+func inferredHarness() string {
+	var harness string
+	for _, variable := range nativeSessionVariables {
+		id := os.Getenv(variable.name)
+		if id == "" {
+			continue
+		}
+		session := transcript.Transcript{Agent: variable.agent, SessionID: id}
+		if session.Validate() != nil || (harness != "" && harness != variable.agent) {
+			return ""
+		}
+		harness = variable.agent
+	}
+	return harness
+}
+
+func inferenceAllowed(cmd *cobra.Command) bool {
+	if _, hook := os.LookupEnv(hooks.HookVersionEnv); hook {
+		return false
+	}
+	for cmd.HasParent() && cmd.Parent().HasParent() {
+		cmd = cmd.Parent()
+	}
+	switch cmd.Name() {
+	case "daemon", "mcp", "tui", "agent-hook", "agent-contract-hook", "attention-hook":
+		return false
+	}
+	return true
+}
+
+// resolveTeammate returns only the explicit handle for addressing and body
+// fields. An inferred harness belongs solely to the request's display history.
 func resolveTeammate(cmd *cobra.Command) (string, error) {
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -30,13 +65,18 @@ func resolveTeammate(cmd *cobra.Command) (string, error) {
 		value, _ := cmd.Flags().GetString("teammate")
 		override = &value
 	}
-	value, err := teammate.Resolve(override, os.Getenv("KATA_TEAMMATE"))
+	fallback, present := os.LookupEnv("KATA_TEAMMATE")
+	value, err := teammate.Resolve(override, fallback)
 	if err != nil {
 		err = &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 	}
 	ctx = context.WithValue(ctx, teammateResolutionKey{}, teammateResolution{value, err})
 	// Keep invalid defaults in the request so mutation transport rejects them.
-	ctx = selection.WithRequest(ctx, value)
+	contribution := value
+	if override == nil && !present && inferenceAllowed(cmd) {
+		contribution = inferredHarness()
+	}
+	ctx = selection.WithRequest(ctx, contribution)
 	cmd.SetContext(ctx)
 	return value, err
 }

@@ -8,10 +8,10 @@ import (
 
 // Contract is the marker-free agent workflow contract: the short core every
 // coding agent sees. Coordination detail lives in the quickstart fragments.
-const Contract = `Use kata for requested changes, not questions, explanations, or reviews that
-change nothing.
+const Contract = `Use kata only for requested changes.
+CLI history infers claude or codex for display only. KATA_TEAMMATE= opts out.
 
-Before a change, search for an issue:
+Search before changes:
 
     kata search "<one or two distinctive words>" --agent
 
@@ -323,11 +323,13 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    kata inbox --for coordinator/teammate-1
    kata notify abc4 --to coordinator/teammate-1 --clear
 
-   Comment creation stores the teammate in its dedicated field. New issue
-   creation stores metadata.teammate. The author remains the accountable
-   actor. --teammate overrides KATA_TEAMMATE, including an explicit empty
-   value that suppresses the inherited default. KATA_INBOX_USER only selects
-   an inbox; it does not set comment or create attribution.
+   In Claude Code or Codex sessions, CLI issue history can show alice / claude
+   or alice / codex automatically. Set KATA_TEAMMATE= to opt out. Inference
+   never changes the accountable actor, reply routing or inbox address.
+
+   --teammate overrides KATA_TEAMMATE. An empty flag disables both the
+   default and inference. Only an explicit teammate sets the comment teammate
+   or metadata.teammate on a new issue. KATA_INBOX_USER only selects an inbox.
 
    Inbox reads cover open issues in the selected project by default.
    For cross-project work, use kata inbox --for coordinator/teammate-1 --all

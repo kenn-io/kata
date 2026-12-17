@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # CLI reference
@@ -52,7 +52,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
-| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
+| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
@@ -70,6 +70,22 @@ To select projects across the chosen daemon in `list`, `ready`, `next`, `inbox`,
 project-scoped by default, and you cannot combine `--all` with an explicit
 `--project` or `--workspace`. Update scripts and MCP launch configurations that
 still use `--all-projects` to `--all`; Kata no longer accepts the old spelling.
+
+### Session attribution
+
+When you write to an issue from Claude Code or Codex, `kata events` and
+comment history can show `alice / claude` or `alice / codex`. The inferred name
+is for display only. It leaves the actor, comment teammate, issue metadata,
+notification sender and reply address unchanged.
+
+`--teammate` takes precedence over `KATA_TEAMMATE`. Use `export KATA_TEAMMATE=`
+to opt out for a shell or pass `--teammate=''` for one command. Only when both
+are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
+`CODEX_THREAD_ID` and `CODEX_SESSION_ID` for Codex. All nonempty values must
+be UUIDs from one harness. Two different Codex IDs still identify Codex.
+With no markers, mixed harnesses or an invalid ID, the actor appears alone.
+The CLI never reads session files for attribution. Daemon commands, Kata
+hook children, `agent-hook`, MCP and the TUI skip inference.
 
 ## Exit codes
 
@@ -1223,17 +1239,16 @@ identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
-`KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
-An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
-overrides it, and `--teammate=''` suppresses it for one command. A nonempty
+An explicit `--teammate` or `KATA_TEAMMATE` sets the teammate on a new comment.
+An invalid nonempty `KATA_TEAMMATE` causes CLI issue mutations to fail
+validation unless overridden. Reads remain available. A nonempty explicit
 comment teammate requires daemon API 0.18.0 or newer and is stored separately
 from the accountable author. On `kata create`, the same default writes the string
 to the new issue's initial `metadata.teammate`. Commenting on an existing issue
 never changes that issue metadata.
 
-Native issue actions also carry this selection as optional request
-contribution in raw event history. It does not change the accountable actor
-or comment addressing. Older daemons may ignore this header without refusing
+Native issue actions carry the explicit or inferred name as an optional
+request contribution. Older daemons may ignore this header without refusing
 the write. See [Request contribution](http-api.md#request-contribution).
 
 `kata comment edit` replaces the current comment body while keeping the comment
@@ -1242,9 +1257,9 @@ views show when a comment was edited and when its target changed after the reply
 was posted. Use `kata comment edit` for pre-federation content redaction; it
 does not rewrite historical events that have already been shared.
 
-Human views display attributed comments as `author / teammate`, while JSON and
-agent output keep the two fields separate. Comments without a teammate keep the
-existing author-only shape.
+Human views display attributed comments as `author / teammate`. JSON and
+agent output distinguish the display contributor (`attributed_teammate`)
+from the explicit reply identity (`teammate`).
 
 Close:
 
