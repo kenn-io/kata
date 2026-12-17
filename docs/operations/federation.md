@@ -2836,9 +2836,10 @@ set the page size up to 1,000. JSON includes the event payloads.
 
 The local copy stays separate from `kata show`, the live event log, issue
 state, push and pull cursors, and JSONL exports. A project reset or removal
-of the binding drops the copy. A JSONL cutover can also lose it; fetch the
-history again afterward. To discard just one issue's copy and
-checkpoint, run the following command.
+of the binding drops the copy. Automatic local SQLite cutover preserves it
+privately, but restoring a JSONL backup does not; fetch the history again after
+a restore. To discard just one issue's copy and checkpoint, run the following
+command.
 
 ```bash
 kata federation history clear <issue-uid> --project spoke-project --confirm "CLEAR FEDERATION AUDIT HISTORY"
