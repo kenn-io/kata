@@ -67,6 +67,22 @@ func TestIssueClaimViolationsListSeeksIssueEvents(t *testing.T) {
 	require.Contains(t, joined, "SEARCH e USING INDEX idx_events_issue_uid", "violation list must seek the issue's events: %s", joined)
 }
 
+// Federation status must seek only claim violations, even without statistics.
+func TestProjectClaimViolationsCountSeeksViolations(t *testing.T) {
+	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	capture := &capturedCutoffQuery{store: store}
+	_, err = countUnresolvedClaimViolationsForProject(t.Context(), capture, project.ID)
+	require.NoError(t, err)
+	plan := explainQueryPlan(t, store, capture.query, capture.args...)
+	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
+	plan = explainQueryPlan(t, store, projectClaimViolationsQuery, project.ID, 5)
+	require.Contains(t, plan, "SEARCH e USING INDEX idx_events_claim_violated", plan)
+}
+
 func explainQueryPlan(t *testing.T, store *Store, query string, args ...any) string {
 	t.Helper()
 	rows, err := store.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)

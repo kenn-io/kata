@@ -1633,7 +1633,19 @@ func (d *Store) UnresolvedClaimViolationsForProject(
 	if limit == 0 {
 		return []db.ClaimViolationSummary{}, count, nil
 	}
-	rows, err := d.QueryContext(ctx, claimViolationSelect+`
+	rows, err := d.QueryContext(ctx, projectClaimViolationsQuery, projectID, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list unresolved claim violations for project: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	violations, err := scanClaimViolationSummaries(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return violations, count, nil
+}
+
+const projectClaimViolationsQuery = claimViolationSelect + `
 		 WHERE e.project_id = ?
 		   AND e.type = 'claim.violated'
 		   AND e.id > COALESCE(
@@ -1649,17 +1661,7 @@ func (d *Store) UnresolvedClaimViolationsForProject(
 				    AND a.type = 'claim.acquired'),
 				9223372036854775807)
 		 ORDER BY e.id DESC
-		 LIMIT ?`, projectID, limit)
-	if err != nil {
-		return nil, 0, fmt.Errorf("list unresolved claim violations for project: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	violations, err := scanClaimViolationSummaries(rows)
-	if err != nil {
-		return nil, 0, err
-	}
-	return violations, count, nil
-}
+		 LIMIT ?`
 
 const claimViolationSelect = `
 	SELECT e.id, e.uid, COALESCE(e.issue_uid, ''),
