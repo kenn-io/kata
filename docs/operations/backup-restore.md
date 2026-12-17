@@ -382,6 +382,19 @@ copy_home=/absolute/path/to/copy
   KATA_DB="$copy_home/kata.db" kata unassign sample#abc4 --expect-owner alice)
 ```
 
+For a Postgres copy, use the same command with `KATA_DSN` set to the copy's
+runtime DSN instead of `KATA_DB`, and pass the copy's schema settings explicitly
+inside `env -i` as in [PostgreSQL operations](postgres.md#configure-the-runtime).
+The unassign command can start the copy's daemon. To stop it after rehearsal,
+use the same isolated home and database settings:
+
+```sh
+(cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
+  KATA_DB="$copy_home/kata.db" kata daemon stop)
+```
+
+For Postgres, again use the copy's runtime `KATA_DSN` and schema settings.
+
 Keep the new home separate. Do not copy the source's daemon configuration,
 credential files, or environment into it, because those live outside the JSONL
 operation and could reconnect the copy to the source. The source hub and its

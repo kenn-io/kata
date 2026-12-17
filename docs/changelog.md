@@ -2404,7 +2404,7 @@ procedure. This release also requires these changes:
   priority. See [exhaustive issue discovery](reference/mcp.md#exhaustive-issue-discovery).
 - Copy a hub backup without its access using `kata import --as-standalone`. The
   copy keeps content and historical authors but drops token authority,
-  federation credentials, connections, and active claims. See
+  federation credentials, connections, and federation leases. See
   [Make an independent copy](operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub).
 - Set separate document and query prefixes for embedding models, with optional
   dimension requests. Changing a prefix rebuilds embeddings while search falls
