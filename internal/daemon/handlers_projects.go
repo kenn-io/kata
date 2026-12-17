@@ -138,11 +138,6 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden", "operation is not available to an issue-scoped credential", "", nil)
 		}
 		name := strings.TrimSpace(in.Name)
-		if name != "" {
-			if err := config.ValidateProjectName(name); err != nil {
-				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
-			}
-		}
 		var resolved *api.ProjectResolveBody
 		var err error
 		if in.ProjectAlias == "" && in.ProjectAliasKind == "" {
@@ -163,12 +158,12 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		// A stale name can survive a rename. A different live project with
 		// that name is ambiguous, even though ordinary resolve prefers the alias.
-		if name := strings.TrimSpace(in.Name); name != "" && name != project.Name {
+		if name != "" && name != project.Name {
+			if restrictedProjectLookup(ctx) {
+				return nil, projectAccessDenied()
+			}
 			other, err := cfg.DB.ProjectByName(ctx, name)
 			if err == nil && other.ID != project.ID {
-				if restrictedProjectLookup(ctx) {
-					return nil, projectAccessDenied()
-				}
 				return nil, api.NewError(http.StatusConflict, "project_ambiguous", "workspace alias and .kata.toml select different projects", "", nil)
 			}
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
@@ -884,6 +879,12 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 }
 
 func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen, noInitName bool) (*api.ProjectResolveBody, error) {
+	name = strings.TrimSpace(name)
+	if noInitName && name != "" {
+		if err := config.ValidateProjectName(name); err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+	}
 	info := config.AliasInfo{
 		Identity: in.Identity,
 		Kind:     in.Kind,
@@ -928,8 +929,10 @@ func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *a
 		}
 		return nil, projectNotInitialized(ctx, store, "alias "+info.Identity+" is not registered", initName, `run "kata init"`, map[string]any{"alias": info.Identity})
 	}
-	if err := config.ValidateProjectName(name); err != nil {
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+	if !noInitName {
+		if err := config.ValidateProjectName(name); err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
 	}
 	project, err := store.ProjectByName(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {

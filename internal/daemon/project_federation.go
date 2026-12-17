@@ -73,25 +73,34 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 	builder := projectFederationBuilder{owner: projectDiagnosticOwnerAuthority(ctx) && !hostAccessGoverns(ctx), instanceUID: cfg.DB.InstanceUID()}
 	if builder.owner && (!bound || binding.Role != db.FederationRoleHub) {
 		store := cfg.federationCredentialStore()
-		credential, found, readErr := store.FederationCredential(ctx, project.UID)
 		builder.credentials = make(map[string]config.FederationCredentialMetadata)
-		if readErr != nil {
-			builder.credentialErr = readErr
-		} else if found {
-			builder.credentials[project.UID] = credential.Metadata()
-		}
-		if !bound {
-			if managed, ok := store.(config.FederationManagedCredentialStore); ok {
-				reservation, found, lookupErr := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
-				if lookupErr != nil {
-					builder.credentialErr = lookupErr
-				} else if found {
-					builder.reservation = reservation.ProjectUID
-					builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
-				}
-			} else if !found {
-				builder.credentialErr = errors.ErrUnsupported
+		if reader, ok := store.(config.FederationCredentialRecordReader); ok {
+			builder.credentials, err = reader.FederationCredentialRecords(ctx)
+			if err == nil && !bound {
+				builder.reservation, err = workspaceReservation(builder.credentials, project)
 			}
+		} else {
+			var credential config.FederationCredential
+			var found bool
+			credential, found, err = store.FederationCredential(ctx, project.UID)
+			if err == nil && found {
+				builder.credentials[project.UID] = credential.Metadata()
+			}
+			if err == nil && !bound {
+				if managed, ok := store.(config.FederationManagedCredentialStore); ok {
+					var reservation config.FederationManagedCredentialReservation
+					reservation, found, err = config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+					if err == nil && found {
+						builder.reservation = reservation.ProjectUID
+						builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
+					}
+				} else if !found {
+					err = errors.ErrUnsupported
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	if !bound {
@@ -110,13 +119,43 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 	return new(builder.bound(project, binding)), nil
 }
 
+// workspaceReservation mirrors managed reservation selection using one redacted snapshot.
+func workspaceReservation(records map[string]config.FederationCredentialMetadata, project db.Project) (string, error) {
+	var identity, named string
+	for uid, record := range records {
+		if !record.ManagedByConfig {
+			continue
+		}
+		if record.ProviderStatus != "" && (uid == project.UID || record.ProviderLocalProjectUID == project.UID) {
+			if identity != "" {
+				return "", config.ErrFederationCredentialConflict
+			}
+			identity = uid
+		}
+	}
+	if identity != "" {
+		return identity, nil
+	}
+	for uid, record := range records {
+		if record.ManagedByConfig && strings.TrimSpace(record.SpokeProjectName) == project.Name {
+			if named != "" {
+				return "", config.ErrFederationCredentialConflict
+			}
+			named = uid
+		}
+	}
+	if named != "" && records[named].ProviderStatus != "" {
+		return "", nil
+	}
+	return named, nil
+}
+
 type projectFederationBuilder struct {
-	owner         bool
-	instanceUID   string
-	credentials   map[string]config.FederationCredentialMetadata
-	reservation   string
-	credentialErr error
-	syncStatus    db.FederationSyncStatus
+	owner       bool
+	instanceUID string
+	credentials map[string]config.FederationCredentialMetadata
+	reservation string
+	syncStatus  db.FederationSyncStatus
 }
 
 // unbound summarizes a project with no federation binding. Only a diagnostic
@@ -126,8 +165,6 @@ func (b projectFederationBuilder) unbound(project db.Project) api.ProjectFederat
 	key, reserved := b.reservation, b.reservation != ""
 	credential := b.credentials[cmp.Or(key, project.UID)]
 	switch {
-	case b.credentialErr != nil:
-		summary.ConnectionState = api.ProjectFederationStateUnknown
 	case credential.LeavePending:
 		summary.ConnectionState = api.ProjectFederationStateOffline
 	case credential.ProviderEnrollment || (reserved && credential.ProviderStatus == "") || pendingRelayEnrollment(project, credential):
@@ -169,15 +206,13 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	var credential *config.FederationCredentialMetadata
 	if b.owner {
 		upstream.Catalog.Status = api.ProjectFederationCatalogUnknown
-		if b.credentialErr == nil {
-			record, found := b.credentials[project.UID]
-			if found && matchesBinding(record, binding) {
-				credential = &record
-				upstream = recordedUpstream(record)
-			} else {
-				// A verified absence is different from a failed or withheld read.
-				credential = &config.FederationCredentialMetadata{}
-			}
+		record, found := b.credentials[project.UID]
+		if found && matchesBinding(record, binding) {
+			credential = &record
+			upstream = recordedUpstream(record)
+		} else {
+			// A verified absence is different from a withheld read.
+			credential = &config.FederationCredentialMetadata{}
 		}
 	}
 	// The per-project federation status route exposes this UID for active projects.
@@ -200,7 +235,7 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	if binding.RelayConfig != nil {
 		summary.ConnectionState = bridgeConnectionState(bridgeStateFacts{
 			Credential:      credential,
-			Succeeded:       lastSuccess != nil && (!b.owner || errors.Is(b.credentialErr, errors.ErrUnsupported)),
+			Succeeded:       lastSuccess != nil && !b.owner,
 			Revoked:         binding.RelayConfig.UpstreamRevoked,
 			Paused:          !binding.Enabled,
 			Failing:         failing || blocked,

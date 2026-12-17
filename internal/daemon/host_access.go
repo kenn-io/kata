@@ -215,6 +215,7 @@ func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID
 	request := state.request
 	request.Operation = HostOperation{
 		ID: "getProjectFederationStatus", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/status",
+		PathParams: map[string]string{"project_id": strconv.FormatInt(projectID, 10)},
 		ProjectIDs: []int64{projectID}, ProjectUIDs: []string{projectUID}, Policy: policy,
 	}
 	_, err := state.controller.Authorize(ctx, request)

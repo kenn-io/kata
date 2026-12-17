@@ -2013,6 +2013,15 @@ func TestReadWorkspaceProjectAccess(t *testing.T) {
 		require.NoError(t, err)
 		headers := map[string]string{"X-Kata-Project-Alias": identity, "X-Kata-Project-Alias-Kind": "git"}
 		const path = "/api/v1/projects/workspace"
+		status, _, missingName := f.request(t, http.MethodGet, path+"?name=unused-project", "member", nil, headers)
+		require.Equal(t, http.StatusNotFound, status, string(missingName))
+		status, _, conflictingName := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "member", nil, headers)
+		require.Equal(t, http.StatusNotFound, status, string(conflictingName))
+		assert.Equal(t, string(missingName), string(conflictingName))
+		status, _, ownerStale := f.request(t, http.MethodGet, path+"?name=unused-project", "admin", nil, headers)
+		require.Equal(t, http.StatusOK, status, string(ownerStale))
+		status, _, ownerConflict := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "admin", nil, headers)
+		require.Equal(t, http.StatusConflict, status, string(ownerConflict))
 		status, _, body := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "nonmember", nil, headers)
 		require.Equal(t, http.StatusNotFound, status, string(body))
 		assert.NotContains(t, string(body), f.private.UID)

@@ -16,7 +16,7 @@ type workspaceFederationHost struct {
 func (h workspaceFederationHost) Authorize(_ context.Context, req HostAccessRequest) (HostAccessDecision, error) {
 	op := req.Operation
 	policy, _ := hostOperationPolicy("getProjectFederationStatus")
-	if h.allowed && op.ID == "getProjectFederationStatus" && op.Method == "GET" && op.Path == "/api/v1/projects/{project_id}/federation/status" && op.Policy == policy && !op.AllProjects && len(op.ProjectIDs) == 1 && op.ProjectIDs[0] == h.projectID && len(op.ProjectUIDs) == 1 && op.ProjectUIDs[0] == h.projectUID {
+	if h.allowed && op.ID == "getProjectFederationStatus" && op.Method == "GET" && op.Path == "/api/v1/projects/{project_id}/federation/status" && op.Policy == policy && op.PathParams["project_id"] == "42" && !op.AllProjects && len(op.ProjectIDs) == 1 && op.ProjectIDs[0] == h.projectID && len(op.ProjectUIDs) == 1 && op.ProjectUIDs[0] == h.projectUID {
 		return HostAccessDecision{}, nil
 	}
 	return HostAccessDecision{}, ErrHostAccessDenied
