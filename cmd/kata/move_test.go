@@ -157,6 +157,23 @@ func TestMoveCLI_OldReference(t *testing.T) {
 		require.Len(t, result.Context.Issues, 1)
 		assert.Equal(t, peer, result.Context.Issues[0].Ref)
 	}
+	sourcePeer := createIssue(t, env, source.ID, "related source")
+	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", source.Name+"#"+sourcePeer)
+	for _, command := range []string{"show", "brief"} {
+		for _, tc := range []struct {
+			name, prefix string
+			args         []string
+		}{
+			{"human", "related: ", nil},
+			{"agent", "type=related issue=", []string{"--agent"}},
+		} {
+			t.Run(command+"/"+tc.name+"/peer projects", func(t *testing.T) {
+				out := runCLI(t, env, sourceDir, append([]string{command, oldRef}, tc.args...)...) + "\n"
+				assert.Contains(t, out, tc.prefix+peer+"\n")
+				assert.Contains(t, out, tc.prefix+source.Name+"#"+sourcePeer+"\n")
+			})
+		}
+	}
 	assert.Contains(t, runCLI(t, env, dir, "--project", source.Name, "show", issue.UID), "misfiled issue")
 	assert.Contains(t, runCLI(t, env, dir, "show", oldRef), "misfiled issue")
 	runCLI(t, env, dir, "edit", oldRef, "--title", "continued work")

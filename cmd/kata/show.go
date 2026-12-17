@@ -176,10 +176,14 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	if agentOperation == "brief" {
 		b.Issue.ShortID = displayRef
 	} else {
-		b.Issue.ShortID, err = issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
+		var currentProject string
+		b.Issue.ShortID, currentProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
 			issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
 		if err != nil {
 			return err
+		}
+		if currentProject != "" {
+			subjectProject = currentProject
 		}
 	}
 	b.Recurrence = recurrence
