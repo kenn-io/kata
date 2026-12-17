@@ -45,8 +45,8 @@ func ValidateRecurrenceTemplate(title string, metadata jsontext.Value) error {
 	return err
 }
 
-// ValidateRecurrenceTemplatePatch permits legacy work and timezone values only
-// when the patch leaves the saved metadata untouched.
+// ValidateRecurrenceTemplatePatch permits legacy work values only when the
+// patch leaves the saved metadata untouched.
 func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplied *jsontext.Value) error {
 	if supplied != nil {
 		return ValidateRecurrenceTemplate(title, *supplied)
@@ -58,12 +58,11 @@ func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplie
 	if err != nil {
 		return err
 	}
-	delete(object, "timezone")
 	return validateRecurrenceTemplateMetadataObject(object, retainedMetadata)
 }
 
 // ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and
-// authoritative timezone, replacing any values supplied by the template.
+// authoritative IANA timezone before validating the resulting issue metadata.
 // The order preserves compatibility with templates written by older versions:
 // obsolete values in these two generated fields cannot block materialization.
 func ComposeRecurrenceIssueMetadata(
@@ -103,9 +102,7 @@ func composeRecurrenceIssueMetadata(
 		return nil, fmt.Errorf("marshal recurrence timezone: %w", err)
 	}
 	object["scheduled_on"] = scheduledOn
-	// The recurrence already resolved its zone when walking the rule.
-	// Keep copying legacy names without applying today's write policy.
-	delete(object, "timezone")
+	object["timezone"] = timezoneValue
 	if template {
 		err = validateRecurrenceTemplateMetadataObject(object, inheritedTemplate)
 	} else {
@@ -114,7 +111,6 @@ func composeRecurrenceIssueMetadata(
 	if err != nil {
 		return nil, err
 	}
-	object["timezone"] = timezoneValue
 	value, err := json.Marshal(object)
 	if err != nil {
 		return nil, fmt.Errorf("marshal recurrence issue metadata: %w", err)
@@ -187,7 +183,13 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, sou
 		if work && source == retainedMetadata {
 			continue
 		}
-		if err := metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key]); err != nil {
+		var err error
+		if key == "timezone" {
+			err = metadata.ValidateLoadableTimezone(object[key])
+		} else {
+			err = metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key])
+		}
+		if err != nil {
 			if work && source == inheritedTemplate {
 				delete(object, key)
 				continue

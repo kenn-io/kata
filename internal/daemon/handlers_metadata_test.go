@@ -594,3 +594,15 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
 }
+
+func TestIssueTimezoneWriteValidation(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, issue := seedProjectAndIssue(t, env)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"timezone":"Japan"}}`, `"rev-1"`)
+	raw := readClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+	resp = doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues", env.URL, p.ID), `{"actor":"tester","title":"test","metadata":{"timezone":"EST"}}`)
+	raw = readClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+}

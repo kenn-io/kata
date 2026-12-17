@@ -387,7 +387,6 @@ func TestCreateRecurrence_InvalidInputsReturn400(t *testing.T) {
 		body string
 	}{
 		{"bad_timezone", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"Not/AZone","template":{"title":"t"}}`},
-		{"abbreviation", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"EST","template":{"title":"t"}}`},
 		{"lowercase_local", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"local","template":{"title":"t"}}`},
 		{"padded_local", `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":" Local ","template":{"title":"t"}}`},
 		{"bad_rrule", `{"actor":"tester","rrule":"NOT-A-VALID-RRULE","dtstart":"2026-05-15","timezone":"UTC","template":{"title":"t"}}`},
@@ -417,7 +416,6 @@ func TestPatchRecurrence_InvalidInputsReturn400(t *testing.T) {
 		body string
 	}{
 		{"bad_timezone", `{"actor":"tester","timezone":"Not/AZone"}`},
-		{"abbreviation", `{"actor":"tester","timezone":"EST"}`},
 		{"lowercase_local", `{"actor":"tester","timezone":"local"}`},
 		{"padded_local", `{"actor":"tester","timezone":" Local "}`},
 		{"bad_rrule", `{"actor":"tester","rrule":"NOT-A-VALID-RRULE"}`},
@@ -844,4 +842,32 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 			assert.Equal(t, want.cursor, recurrenceWriteCursor(t, env))
 		})
 	}
+}
+
+func TestRecurrenceAcceptsLoadableAliases(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "src")
+	base := fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "t", Author: "tester"})
+	require.NoError(t, err)
+	body := fmt.Sprintf(`{"actor":"tester","initial_issue_ref":%q,"rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"EST","template":{"title":"t","metadata":{"timezone":"Japan"}}}`, issue.ShortID)
+	resp := doPost(t, env, base, body)
+	raw := readClose(t, resp)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, string(raw))
+	var out struct {
+		Recurrence struct {
+			UID string `json:"uid"`
+		} `json:"recurrence"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &out))
+	metadataURL := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp = doPost(t, env, metadataURL, `{"actor":"tester","patch":{"custom":"value"}}`)
+	raw = readClose(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	metadata, _ := decodeMetadataEnvelope(t, raw, "issue")
+	assert.Contains(t, metadata, `"timezone":"EST"`)
+	assert.Contains(t, metadata, `"custom":"value"`)
+	resp = doPatch(t, env, base+"/"+out.Recurrence.UID, `{"actor":"tester","timezone":"Japan","template":{"metadata":{"timezone":"EST"}}}`, `"rev-2"`)
+	raw = readClose(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }

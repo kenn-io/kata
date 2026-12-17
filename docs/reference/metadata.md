@@ -61,9 +61,11 @@ values of the wrong shape. Everything else is stored verbatim.
 | `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
 
-When setting an issue or recurrence timezone, use a name that works across
-hosts. Kata rejects `Local` and abbreviations such as `EST` on new writes.
-Existing issues and recurrences keep their saved timezones.
+New direct issue timezone metadata must be `UTC` or a clean, loadable IANA
+name containing `/`. Use exact IANA spelling and case: installed timezone rules
+can vary by host. Slashless aliases such as `Japan`, abbreviations such as
+`EST`, and `Local` are rejected on direct writes. Existing issue values remain
+readable; recurrence timezones follow the [recurrence API](http-api.md#recurrence-timezones) contract.
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
 local date-time (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`) becomes ready at
