@@ -31,6 +31,7 @@ type cronFrame struct {
 	hist        *cronJobHistory
 	run         *generated.CronRun
 	transcript  *cronTranscript
+	comment     *cronRunComment
 }
 type cronList struct {
 	cursor int
@@ -119,7 +120,8 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 	m, history := m.cronSyncHistory()
 	m, runtimes := m.cronSyncRuntimes()
 	m, transcript := m.cronSyncTranscript()
-	reads := combineCmds(combineCmds(history, runtimes), transcript)
+	m, comment := m.cronSyncRunComment()
+	reads := combineCmds(combineCmds(history, runtimes), combineCmds(transcript, comment))
 	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
 		return m, reads
 	}

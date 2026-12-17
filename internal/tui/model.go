@@ -926,6 +926,8 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m.cronHistoryLoaded(msg), nil, true
 	case cronStatsMsg:
 		return m.cronStatsLoaded(msg), nil, true
+	case cronRunCommentMsg:
+		return m.cronRunCommentLoaded(msg), nil, true
 	case cronRuntimesMsg:
 		return m.cronRuntimesLoaded(msg), nil, true
 	case cronTranscriptMsg:
