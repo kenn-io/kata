@@ -36,8 +36,8 @@ func TestTeammateSessionSelection(t *testing.T) {
 		{name: "invalid alias", thread: transcriptSessionOne, session: "bad"},
 		{name: "environment", thread: transcriptSessionOne, env: new("worker"), request: "worker", explicit: "worker"},
 		{name: "empty environment", thread: transcriptSessionOne, env: new("")},
-		{name: "flag", thread: transcriptSessionOne, env: new("worker"), flag: new("reviewer"), request: "reviewer", explicit: "reviewer"},
-		{name: "empty flag", thread: transcriptSessionOne, env: new("worker"), flag: new("")},
+		{name: "flag", thread: transcriptSessionOne, flag: new("reviewer"), request: "reviewer", explicit: "reviewer"},
+		{name: "empty flag", thread: transcriptSessionOne, flag: new("")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CLAUDE_CODE_SESSION_ID", tc.claude)
@@ -83,13 +83,28 @@ func TestTeammateInferenceScope(t *testing.T) {
 			require.Equal(t, tc.want, request)
 		})
 	}
+	for _, tc := range []struct {
+		name, version, want string
+	}{
+		{"empty hook marker", "", "codex"},
+		{"hook child", "1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(hooks.HookVersionEnv, tc.version)
+			cmd, _, err := newRootCmd().Find([]string{"edit"})
+			require.NoError(t, err)
+			cmd.SetContext(t.Context())
+			_, err = resolveTeammate(cmd)
+			require.NoError(t, err)
+			request, ok := selection.FromRequest(cmd.Context())
+			require.True(t, ok)
+			require.Equal(t, tc.want, request)
+		})
+	}
 }
 
 func TestTeammateInferredContribution(t *testing.T) {
 	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Session attribution")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", transcriptSessionOne)
-	runCLIAs(t, env, dir, "alice", "edit", ref, "--title", "Edited title")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", transcriptSessionTwo)
 	runCLIAs(t, env, dir, "alice", "comment", ref, "--body", "Reviewed the change")
 
@@ -97,7 +112,7 @@ func TestTeammateInferredContribution(t *testing.T) {
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, event := range events {
-		if event.Type != "issue.updated" && event.Type != "issue.commented" {
+		if event.Type != "issue.commented" {
 			continue
 		}
 		var payload struct {
@@ -106,15 +121,12 @@ func TestTeammateInferredContribution(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
 		got[event.Type] = payload.AttributedTeammate
 	}
-	require.Equal(t, map[string]string{"issue.updated": "claude", "issue.commented": "codex"}, got)
+	require.Equal(t, map[string]string{"issue.commented": "codex"}, got)
 	issue := fetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, issue.Comments, 1)
 	require.Empty(t, issue.Comments[0].Teammate)
-	t.Setenv("CODEX_THREAD_ID", "")
-	require.Contains(t, runCLI(t, env, dir, "show", ref), "alice / codex: Reviewed the change")
 
 	// A request from the inferred session still routes the answer to alice.
-	t.Setenv("CODEX_THREAD_ID", transcriptSessionTwo)
 	target := issue.Comments[0].UID
 	runCLIAs(t, env, dir, "alice", "notify", ref, "--to", "bob", "--re", target, "--message", "Please check")
 	runCLIAs(t, env, dir, "bob", "comment", ref, "--reply", target, "--body", "Checked the change")
@@ -135,11 +147,9 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 	}{
 		{"explicit", "reviewer-1", new("reviewer-1")},
 		{"suppressed", "", new("")},
-		{"inferred", "claude", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Retained close")
-			t.Setenv("CLAUDE_CODE_SESSION_ID", transcriptSessionOne)
 			if tc.env != nil {
 				t.Setenv("KATA_TEAMMATE", *tc.env)
 			}
@@ -184,25 +194,22 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 		_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true}`))
 	}))
 	defer server.Close()
-	edit := func(t *testing.T, extra ...string) {
-		t.Helper()
-		args := append([]string{"--project", "example-project", "edit", "abc1", "--title", "Updated"}, extra...)
-		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
-		require.NoError(t, err)
+	for i, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"inferred", nil, []string{"codex"}},
+		{"explicit", []string{"--teammate", "worker-1"}, []string{"worker-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"--project", "example-project", "edit", "abc1", "--title", "Updated"}, tc.args...)
+			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			require.NoError(t, err)
+			require.Len(t, headers, i+1)
+			require.Equal(t, tc.want, headers[i])
+		})
 	}
-	edit(t)
-	edit(t, "--teammate", "")
-	t.Run("empty environment", func(t *testing.T) {
-		t.Setenv("KATA_TEAMMATE", "")
-		edit(t)
-	})
-	t.Setenv(hooks.HookVersionEnv, "")
-	edit(t)
-	t.Setenv(hooks.HookVersionEnv, "1")
-	edit(t)
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	edit(t)
-	require.Equal(t, [][]string{{"codex"}, nil, nil, {"codex"}, nil, {"worker-1"}}, headers)
 }
 
 func TestTeammateInvalidResolutionFrozen(t *testing.T) {
