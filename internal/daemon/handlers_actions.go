@@ -166,6 +166,14 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, parentCloseRefusal(ctx, err, hint)
 		}
+		if verificationFenceID == nil && cfg.CloseVerification.OpenBlockers == OpenBlockersBlock &&
+			(in.Body.Reason == "done" || in.Body.Reason == "audit-no-change") {
+			fence, err := db.CloseVerificationFence(ctx, cfg.DB, issue.ProjectID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			verificationFenceID = &fence
+		}
 		openBlockers, err := checkOpenBlockerFindings(ctx, cfg, issue, in.Body.Reason)
 		if err != nil {
 			return nil, err
@@ -223,6 +231,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.DryRun {
 			out := &api.MutationResponse{}
 			out.Body.Issue = issue
+			out.Body.OpenBlockerFindings = openBlockers
 			return out, nil
 		}
 		recordedTranscript := in.Body.Transcript

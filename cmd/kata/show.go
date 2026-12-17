@@ -63,6 +63,9 @@ type showRunOptions struct {
 }
 
 func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
+	if opts.PlanningDates && cmd.Flags().Changed("findings") {
+		return &cliError{Message: "--planning-dates cannot be combined with --findings", Kind: kindUsage, ExitCode: ExitUsage}
+	}
 	if opts.PlanningDates && (currentOutputMode() != outputJSON || opts.Render) {
 		return &cliError{Message: "--planning-dates requires --json and cannot be combined with --render", Kind: kindUsage, ExitCode: ExitUsage}
 	}

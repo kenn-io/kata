@@ -21,6 +21,7 @@ func TestCommentFindingFlagsCLI(t *testing.T) {
 	require.Contains(t, first, "comment appended")
 	again := runCLI(t, env, dir, "comment", ref, "--finding", "blocker", "--finding-key", "review-r1-1", "-m", "Same finding, later round.")
 	require.Contains(t, again, "finding already recorded with this key as major", "a reused key names the stored severity")
+	require.Contains(t, again, "unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen")
 	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, db.CommentFinding{FindingSeverity: "major", FindingScope: "internal/parser.go:L10-L20", FindingKey: "review-r1-1"}, comments[0].CommentFinding)
@@ -40,6 +41,9 @@ func TestCommentFindingFlagsUsage(t *testing.T) {
 		args []string
 		want []string
 	}{
+		{[]string{"comment", "abc4", "--finding", "", "-m", "body"}, []string{"blocker", "major", "nit"}},
+		{[]string{"comment", "abc4", "--finding", "   ", "-m", "body"}, []string{"blocker", "major", "nit"}},
+		{[]string{"show", "abc4", "--json", "--planning-dates", "--findings", "all"}, []string{"--planning-dates", "--findings"}},
 		{[]string{"comment", "abc4", "--scope", "a.go", "-m", "body"}, []string{"--scope and --finding-key require --finding"}},
 		{[]string{"comment", "abc4", "--finding", "nit", "--reply", "c:abc123", "-m", "body"}, []string{"finding", "reply"}},
 		{[]string{"comment", "abc4", "--accept-risk", "c:abc123", "--confirm", "c:abc123", "-m", "body"}, []string{"accept-risk", "confirm"}},

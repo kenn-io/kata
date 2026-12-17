@@ -73,7 +73,7 @@ func TestShowFindingsAndOpenBlockerCloseGuard(t *testing.T) {
 			other, _, err := h.DB().CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Author: "x", Title: "Other"})
 			require.NoError(t, err)
 			finding := func(issueID int64, severity string) db.Comment {
-				c, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issueID, Author: "reviewer", Body: severity + " finding", CommentFinding: db.CommentFinding{FindingSeverity: severity}})
+				c, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issueID, Author: "reviewer", Body: severity + " finding", FindingSeverity: severity})
 				require.NoError(t, err)
 				return c
 			}
@@ -85,6 +85,13 @@ func TestShowFindingsAndOpenBlockerCloseGuard(t *testing.T) {
 
 			path := issuePathRef(pid, issue.ShortID, "actions/close")
 			body := map[string]any{"actor": "worker", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}}
+			if mode == daemon.OpenBlockersWarn {
+				body["dry_run"] = true
+				preview := postWithHeader(t, ts, path, nil, body)
+				requireOK(t, preview)
+				require.Contains(t, string(preview.body), blockerHandle)
+				delete(body, "dry_run")
+			}
 			closed := postWithHeader(t, ts, path, nil, body)
 			switch mode {
 			case daemon.OpenBlockersBlock:
@@ -131,7 +138,7 @@ var doneClose = map[string]any{"actor": "worker", "reason": "done", "message": "
 func TestRefutedResolutionReopensBlocker(t *testing.T) {
 	for _, resolution := range []db.CreateCommentParams{
 		{ReplyKind: "confirm", Body: "Fixed in abc1234 and verified with the parser regression test."},
-		{ReplyKind: "reply", CommentFinding: db.CommentFinding{FindingDisposition: db.FindingDispositionAcceptedRisk}, Body: "We accept this risk because the importer has been retired."},
+		{ReplyKind: "reply", FindingDisposition: db.FindingDispositionAcceptedRisk, Body: "We accept this risk because the importer has been retired."},
 	} {
 		t.Run(resolution.ReplyKind, func(t *testing.T) {
 			h, pid := bootstrapProject(t, blockOpenBlockers)
@@ -141,7 +148,7 @@ func TestRefutedResolutionReopensBlocker(t *testing.T) {
 			require.NoError(t, err)
 			fixer, _, err := h.DB().CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Author: "x", Title: "Fix"})
 			require.NoError(t, err)
-			blocker, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Parser drops the last value.", CommentFinding: db.CommentFinding{FindingSeverity: db.FindingSeverityBlocker}})
+			blocker, _, err := h.DB().CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Parser drops the last value.", FindingSeverity: db.FindingSeverityBlocker})
 			require.NoError(t, err)
 			resolution.IssueID, resolution.Author, resolution.ReplyToUID = fixer.ID, "worker", blocker.UID
 			answer, _, err := h.DB().CreateComment(ctx, resolution)
@@ -171,7 +178,7 @@ func TestOpenBlockerGuardCountsResolutionsOutsideTokenScope(t *testing.T) {
 	root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
 	inside := createScopedHTTPTestIssue(t, env, project.ID, "Reviewed work", &root)
 	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside fix", nil)
-	blocker, _, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: inside.ID, Author: "reviewer", Body: "Parser drops the last value.", CommentFinding: db.CommentFinding{FindingSeverity: db.FindingSeverityBlocker}})
+	blocker, _, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: inside.ID, Author: "reviewer", Body: "Parser drops the last value.", FindingSeverity: db.FindingSeverityBlocker})
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: outside.ID, Author: "coordinator", Body: "Fixed in abc1234 and verified with the parser regression test.", ReplyToUID: blocker.UID, ReplyKind: "confirm"})
 	require.NoError(t, err)

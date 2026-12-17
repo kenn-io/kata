@@ -946,7 +946,7 @@ type CommentInput struct {
 	// Finding fields record a review finding or accept one's risk.
 	FindingSeverity    string  `json:"finding_severity,omitempty" jsonschema:"Record a root review finding: blocker, major, or nit"`
 	FindingScope       string  `json:"finding_scope,omitempty" jsonschema:"Finding scope: path, path:LINE, path:START-END, or a section"`
-	FindingKey         string  `json:"finding_key,omitempty" jsonschema:"Stable finding key; an existing finding with this key on the issue is returned instead"`
+	FindingKey         string  `json:"finding_key,omitempty" jsonschema:"Stable finding key; an existing finding is returned unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"`
 	FindingDisposition string  `json:"finding_disposition,omitempty" jsonschema:"accepted_risk with kind reply accepts the reply_to finding's risk without a fix; needs 40 rationale characters"`
 	Teammate           *string `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
 	Ref                string  `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`

@@ -376,6 +376,9 @@ func validateImportRecord(record ImportRecord) error {
 		if err := ValidateCommentFinding(rec.ReplyToUID, rec.ReplyKind, rec.CommentFinding); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
+		if err := ValidateFindingRationale(rec.FindingDisposition, rec.Body); err != nil {
+			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
+		}
 		if rec.EditedAt != "" {
 			if _, err := time.Parse(time.RFC3339Nano, rec.EditedAt); err != nil {
 				return fmt.Errorf("kind %q edited_at: %w", ImportKindComment, err)

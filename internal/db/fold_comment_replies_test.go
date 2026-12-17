@@ -115,3 +115,29 @@ func TestFoldReplyNotificationIsExplicitMetadataOnly(t *testing.T) {
 	require.Equal(t, old.IssueMetadata["issue-1"], linked.IssueMetadata["issue-1"])
 	require.NotEmpty(t, linked.IssueMetadata["issue-1"])
 }
+
+func TestFederationFindingRationaleValidation(t *testing.T) {
+	for _, typ := range []string{"issue.commented", "issue.snapshot"} {
+		for _, body := range []string{"short", "This accepted risk has a sufficiently detailed rationale."} {
+			entry := fmt.Sprintf(`{"comment_uid":%q,"reply_to_uid":%q,"reply_kind":"reply","finding_disposition":"accepted_risk","body":%q}`, replyTestUID, targetTestUID, body)
+			if typ == "issue.snapshot" {
+				entry = `{"comments":[` + entry + `]}`
+			}
+			err := ValidateFederationEntries(typ, "event", jsontext.Value(entry))
+			if body == "short" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		}
+	}
+	require.NoError(t, ValidateFederationEntries("issue.comment_edited", "event", jsontext.Value(`{"comment_uid":"`+replyTestUID+`","body":"short"}`)))
+	require.Error(t, ValidateFederationEntries("issue.comment_edited", "event", jsontext.Value(`{"comment_uid":"`+replyTestUID+`","reply_to_uid":"`+targetTestUID+`","reply_kind":"reply","finding_disposition":"accepted_risk","body":"short"}`)))
+}
+
+func TestFoldAcceptedRiskRejectsShortEdits(t *testing.T) {
+	creation := testEvent("issue.commented", 2, fmt.Sprintf(`{"comment_uid":%q,"body":"This accepted risk has a sufficiently detailed rationale.","reply_to_uid":%q,"reply_kind":"reply","finding_disposition":"accepted_risk"}`, replyTestUID, targetTestUID))
+	edit := testEvent("issue.comment_edited", 3, fmt.Sprintf(`{"comment_uid":%q,"body":"short"}`, replyTestUID))
+	got := FoldEvents([]FoldEvent{creation, edit}).Comments[replyTestUID]
+	require.Equal(t, "This accepted risk has a sufficiently detailed rationale.", got.Body)
+}

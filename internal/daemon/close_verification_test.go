@@ -655,3 +655,28 @@ func exerciseFileEvidenceRoundTrip(t *testing.T, env *testenv.Env, root string, 
 	resp, _ = envDoRaw(t, env, http.MethodGet, evURL+"?index=5", nil, nil)
 	assert.Equal(t, 404, resp.StatusCode)
 }
+
+func TestOpenBlockerCloseFence(t *testing.T) {
+	var race *closeVerificationRaceStore
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		race = &closeVerificationRaceStore{Storage: cfg.DB}
+		cfg.DB = race
+		cfg.CloseVerification.OpenBlockers = daemon.OpenBlockersBlock
+	})
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "fence-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Reviewed", Author: "tester"})
+	require.NoError(t, err)
+	race.beforeClose = func(ctx context.Context, p db.CloseIssueParams) error {
+		_, _, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "A new blocker", FindingSeverity: db.FindingSeverityBlocker})
+		return err
+	}
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", project.ID, issue.ShortID)
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, doneClose, nil)
+	require.Nil(t, race.beforeClose)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	got, err := env.DB.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", got.Status)
+}

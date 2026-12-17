@@ -135,7 +135,7 @@ func ValidCommentReplyKind(kind string) bool {
 func validateCommentEntry(entry map[string]jsontext.Value) error {
 	values := map[string]string{}
 	present := map[string]bool{}
-	for _, field := range []string{"comment_uid", "reply_to_uid", "reply_kind", "edited_at", "finding_severity", "finding_scope", "finding_key", "finding_disposition"} {
+	for _, field := range []string{"comment_uid", "reply_to_uid", "reply_kind", "edited_at", "finding_severity", "finding_scope", "finding_key", "finding_disposition", "body"} {
 		raw := entry[field]
 		if len(raw) == 0 {
 			continue
@@ -162,6 +162,9 @@ func validateCommentEntry(entry map[string]jsontext.Value) error {
 		FindingSeverity: values["finding_severity"], FindingScope: values["finding_scope"],
 		FindingKey: values["finding_key"], FindingDisposition: values["finding_disposition"],
 	}); err != nil {
+		return err
+	}
+	if err := ValidateFindingRationale(values["finding_disposition"], values["body"]); err != nil {
 		return err
 	}
 	if present["edited_at"] {

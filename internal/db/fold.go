@@ -561,7 +561,11 @@ func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attr
 	comment.CommentFinding = finding
 	if existing, exists := p.Comments[commentUID]; exists {
 		if existing.CreatedAt == "" {
-			comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock
+			if ValidateFindingRationale(comment.FindingDisposition, existing.Body) == nil {
+				comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock
+			} else {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
+			}
 			p.Comments[commentUID] = comment
 			return
 		}
@@ -581,6 +585,10 @@ func (p *FoldProjection) editCommentBody(commentUID, issueUID, body, editedAt st
 	comment, exists := p.Comments[commentUID]
 	if !exists {
 		comment = FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}
+	}
+	if err := ValidateFindingRationale(comment.FindingDisposition, body); err != nil {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
+		return
 	}
 	if comment.IssueUID == "" {
 		comment.IssueUID = issueUID

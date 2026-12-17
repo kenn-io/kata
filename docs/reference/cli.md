@@ -1247,7 +1247,9 @@ it as text of at most 512 characters. `--finding-key` is a stable key without
 whitespace, such as `reviewer-r1-3`; when the issue already holds a finding with
 that key, Kata returns the existing finding instead of adding a second one, and
 prints `finding already recorded with this key as <severity>`, naming the stored
-severity; the new request's severity, scope, and body are not kept. `--scope` and `--finding-key`
+severity and leaving the finding unchanged. Check its status with
+`kata show <ref> --findings all`; refute the resolution to reopen it. The new
+request's severity, scope, and body are not kept. `--scope` and `--finding-key`
 require `--finding`.
 
 A finding stays open until a `--confirm`, `--refute`, or `--supersede` reply
@@ -1382,7 +1384,8 @@ Closing an issue as `done` or `audit-no-change` while it still has unresolved
 `blocker` review findings follows the daemon's [`[close.verification]`](configuration.md#close-verification) policy.
 By default the close succeeds and prints a hint on stderr naming each open
 blocker's handle; JSON output adds an `open_blocker_findings` entry to `hints`,
-and `--quiet` hides the stderr hint. In `block` mode the close fails with
+and `--quiet` hides the stderr hint. Hints appear only on a fresh close, not a
+dry-run or an idempotent replay. In `block` mode the close fails with
 `open_blocker_findings` until each blocker has a confirm, refute, or supersede
 reply, or an `--accept-risk` reply.
 

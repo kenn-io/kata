@@ -85,6 +85,9 @@ work.attention_msg, and add the needs-review label.`,
 				replyTo, kind = link.ref, link.kind
 			}
 		}
+		if cmd.Flags().Changed("finding") && strings.TrimSpace(finding) == "" {
+			return &cliError{Message: "--finding requires a severity: blocker, major or nit", Kind: kindUsage, ExitCode: ExitUsage}
+		}
 		if (findingScope != "" || findingKey != "") && finding == "" {
 			return &cliError{Message: "--scope and --finding-key require --finding", Kind: kindUsage, ExitCode: ExitUsage}
 		}
@@ -347,7 +350,7 @@ func recordedFindingMessage(body []byte) string {
 		} `json:"comment"`
 	}
 	if json.Unmarshal(body, &result) != nil || result.Comment.FindingSeverity == "" {
-		return "finding already recorded with this key"
+		return "finding already recorded with this key; unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"
 	}
-	return "finding already recorded with this key as " + result.Comment.FindingSeverity
+	return "finding already recorded with this key as " + result.Comment.FindingSeverity + "; unchanged; check status with kata show <ref> --findings all and refute the resolution to reopen"
 }
