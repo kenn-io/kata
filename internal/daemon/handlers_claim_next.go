@@ -94,9 +94,9 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 		}
 		if principal.Enrollment || (binding.Enabled && binding.Role == db.FederationRoleSpoke) {
 			var transport *claimTransport
-			ctx, transport, err = beginClaimTransport(ctx, cfg, project.ID)
+			ctx, transport = newClaimTransport(ctx)
 			defer transport.close()
-			if err != nil {
+			if err := transport.acquire(ctx, cfg, project.ID); err != nil {
 				return nil, nextOffline("cannot coordinate claim with federation sync")
 			}
 			if !principal.Enrollment {

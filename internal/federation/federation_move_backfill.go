@@ -104,17 +104,12 @@ func backfillNextClaim(ctx context.Context, store db.Storage, b db.FederationBin
 	if anchor < 0 {
 		return nil
 	}
-	// Keep the original clocks. The shared assignment fold decides which
-	// renewals applied, including those delivered out of order.
-	events := []db.RemoteEvent{remoteEventFromEnvelope(history[anchor])}
+	// A release and replacement can restore both owner and expiry. Keep all
+	// issue events from the assignment's clock millisecond so the hub and
+	// spoke use the same fold to resolve clock ties and interruptions.
+	var events []db.RemoteEvent
 	for _, event := range history {
-		if event.ProjectUID != b.HubProjectUID || event.HLCPhysicalMS < history[anchor].HLCPhysicalMS {
-			continue
-		}
-		// A return move interrupts the assignment even when the departure
-		// belongs to another project and the snapshot has the original owner.
-		switch event.Type {
-		case "issue.assignment_renewed", "issue.moved":
+		if event.ProjectUID == b.HubProjectUID && event.HLCPhysicalMS >= history[anchor].HLCPhysicalMS {
 			events = append(events, remoteEventFromEnvelope(event))
 		}
 	}

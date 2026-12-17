@@ -448,10 +448,10 @@ func forwardTimedAssignmentClaim(
 	actor string,
 	principal claimPrincipal,
 ) (*api.ClaimResponse, bool, error) {
-	claimCtx, transport, err := beginClaimTransport(ctx, cfg, issue.ProjectID)
+	claimCtx, transport := newClaimTransport(ctx)
 	defer transport.close()
 	startedAt, budget := transport.started, transport.budget
-	if err != nil {
+	if err := transport.acquire(claimCtx, cfg, issue.ProjectID); err != nil {
 		if ctx.Err() != nil {
 			return nil, true, ctx.Err()
 		}

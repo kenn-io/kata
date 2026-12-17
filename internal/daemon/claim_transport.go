@@ -21,12 +21,21 @@ type claimTransport struct {
 	finish  func()
 }
 
-func beginClaimTransport(ctx context.Context, cfg ServerConfig, projectID int64) (context.Context, *claimTransport, error) {
+// Establish the deadline before admission. Even a failed admission needs
+// the live budget context to distinguish a timeout from caller cancellation.
+func newClaimTransport(ctx context.Context) (context.Context, *claimTransport) {
 	t := &claimTransport{started: time.Now(), budget: forwardClaimBudget(ctx)}
 	ctx, t.cancel = context.WithTimeout(ctx, t.budget)
-	var err error
-	t.finish, err = beginClaimFederationTransport(ctx, cfg, projectID)
-	return ctx, t, err
+	return ctx, t
+}
+
+func (t *claimTransport) acquire(ctx context.Context, cfg ServerConfig, projectID int64) error {
+	finish, err := beginClaimFederationTransport(ctx, cfg, projectID)
+	if err != nil {
+		return err
+	}
+	t.finish = finish
+	return nil
 }
 
 func (t *claimTransport) close() {
@@ -58,8 +67,7 @@ func (t *claimTransport) syncTurn(ctx context.Context, cfg ServerConfig, b db.Fe
 		if syncErr != nil {
 			return current, syncErr, nil
 		}
-		t.finish, routeErr = beginClaimFederationTransport(ctx, cfg, b.ProjectID)
-		if routeErr != nil {
+		if routeErr = t.acquire(ctx, cfg, b.ProjectID); routeErr != nil {
 			return current, nil, routeErr
 		}
 	}

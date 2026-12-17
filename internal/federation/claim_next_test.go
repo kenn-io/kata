@@ -265,32 +265,66 @@ func replaceNextClaim(ctx context.Context, root *relayMatrixNode, issueID int64)
 	return err
 }
 
+func newDirectNextHub(t *testing.T) (*relayMatrixNode, db.Issue) {
+	t.Helper()
+	root := newRelayMatrixNode(t, "sqlite", "member")
+	ctx := t.Context()
+	project, err := root.store.CreateProject(ctx, "source")
+	require.NoError(t, err)
+	root.project = project
+	_, err = root.store.EnableProjectFederation(ctx, project.ID, root.account)
+	require.NoError(t, err)
+	issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "first", Author: root.account})
+	require.NoError(t, err)
+	return root, issue
+}
+
 func TestForwardNextReclaimedDuringPull(t *testing.T) {
-	for _, turn := range []int{1, 2} {
-		t.Run(fmt.Sprintf("pull-%d", turn), func(t *testing.T) {
-			root, _, _, issue := newRelayClaimChain(t)
+	for _, tc := range []struct {
+		name  string
+		turn  int
+		reset bool
+	}{
+		{"pull-1", 1, false},
+		{"pull-2", 2, false},
+		{"pull-2-reset", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, issue := newDirectNextHub(t)
+			hubCtx := t.Context()
 			n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
 				pull := cfg.FederationPullOnce
 				calls := 0
 				cfg.FederationPullOnce = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
 					calls++
-					if calls == turn {
+					if calls == tc.turn {
 						if err := replaceNextClaim(ctx, root, issue.ID); err != nil {
 							return err
+						}
+						if tc.reset {
+							other, _, err := root.store.CreateIssue(hubCtx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "unrelated", Author: root.account})
+							if err != nil {
+								return err
+							}
+							if _, err := root.store.PurgeIssue(hubCtx, other.ID, root.account, nil); err != nil {
+								return err
+							}
 						}
 					}
 					return pull(ctx, b, c)
 				}
 			})
-			if turn == 2 {
+			if tc.turn == 2 {
 				require.Equal(t, issue.UID, nextHit(t, n, true))
 			}
 			var out api.ClaimNextReadyIssueResponseBody
 			require.NoError(t, json.Unmarshal(requestNext(t, n, "shared", 200), &out))
-			require.Equal(t, turn == 1, out.Changed)
-			require.False(t, out.Held)
+			require.Equal(t, tc.turn == 1, out.Changed)
 			require.NotNil(t, out.Issue)
 			require.Equal(t, issue.UID, out.Issue.UID)
+			require.Equal(t, &root.account, out.Issue.Owner)
+			require.NotNil(t, out.Issue.AssignmentExpiresOn)
+			require.False(t, out.Held)
 		})
 	}
 }
@@ -882,19 +916,11 @@ func TestForwardNextReceiptOnlyPull(t *testing.T) {
 }
 
 func TestForwardNextMoveBeforeResetPull(t *testing.T) {
-	root := newRelayMatrixNode(t, "sqlite", "member")
+	root, issue := newDirectNextHub(t)
 	ctx := t.Context()
-	hubProject := func(name string) db.Project {
-		t.Helper()
-		project, err := root.store.CreateProject(ctx, name)
-		require.NoError(t, err)
-		_, err = root.store.EnableProjectFederation(ctx, project.ID, root.account)
-		require.NoError(t, err)
-		return project
-	}
-	root.project = hubProject("source")
-	dest := hubProject("destination")
-	issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "first", Author: root.account})
+	dest, err := root.store.CreateProject(ctx, "destination")
+	require.NoError(t, err)
+	_, err = root.store.EnableProjectFederation(ctx, dest.ID, root.account)
 	require.NoError(t, err)
 	var purgeID atomic.Int64
 	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
