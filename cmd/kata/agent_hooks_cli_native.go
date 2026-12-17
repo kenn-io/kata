@@ -264,6 +264,9 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				results = append(results, result)
 				continue
 			}
+			if replace && !agentHookUsesKit(target.capability.Name) {
+				result.Warnings = append(result.Warnings, "--replace has no effect for this agent")
+			}
 			opts := target.options
 			opts.Replace = replace
 			opts.Executable = executable

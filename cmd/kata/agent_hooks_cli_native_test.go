@@ -686,6 +686,7 @@ func TestAgentHookForeignManagerVariants(t *testing.T) {
 		{"bare", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager"}]}]}}`, "fixture-manager"},
 		{"comment", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start # fixture-manager:x"}]}]}}`, "fixture-manager"},
 		{"windows-comment", agenthook.AgentCodex, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","commandWindows":"kata agent-hook attention-native codex start # fixture-manager:x"}]}]}}`, "fixture-manager"},
+		{"copilot-comment", agenthook.AgentCopilot, `{"hooks":{"SessionStart":[{"type":"command","bash":"\"/tmp/kata#fixture/kata\" agent-hook attention-native copilot start # fixture-manager:x","powershell":"& '/tmp/kata#fixture/kata' agent-hook attention-native copilot start # fixture-manager:x"}]}}`, "fixture-manager"},
 		{"legacy-comment", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"  kata attention-hook start # fixture-manager:x  "}]}]}}`, "fixture-manager"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -758,12 +759,49 @@ func TestAgentHookReplaceRetainsOwnedEntries(t *testing.T) {
 	require.True(t, plan.CurrentOwnedAttention)
 }
 
-func TestAgentHookWithoutTrailingCommentWhitespace(t *testing.T) {
-	for _, tc := range []struct{ command, want string }{
-		{`  kata agent-hook attention-native claude start # fixture-manager:x  `, `kata agent-hook attention-native claude start`},
-		{`  "/tmp/kata#fixture/kata" agent-hook attention-native claude start # fixture-manager:x  `, `"/tmp/kata#fixture/kata" agent-hook attention-native claude start`},
-		{`  & "/tmp/kata#fixture/kata" agent-hook attention-native claude start # fixture-manager:x  `, `& "/tmp/kata#fixture/kata" agent-hook attention-native claude start`},
-	} {
-		require.Equal(t, tc.want, agentHookWithoutTrailingComment(tc.command))
+func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	dir := filepath.Join(t.TempDir(), "c#tools")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	exe := filepath.Join(dir, "kata")
+	require.NoError(t, os.WriteFile(exe, []byte("fixture"), 0700))
+	for range 2 {
+		resetFlags(t)
+		_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "copilot", "--executable", exe)
+		require.NoError(t, err)
 	}
+	targets, err := selectNativeAgentHookTargets([]string{"copilot"}, false, "user", "", home)
+	require.NoError(t, err)
+	path := targets[0].path
+	data, err := os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
+	require.NoError(t, err)
+	var config map[string]any
+	require.NoError(t, json.Unmarshal(data, &config))
+	hooks := config["hooks"].(map[string]any)
+	entry := hooks["SessionStart"].([]any)[0].(map[string]any)
+	entry["_managedBy"] = "fixture-manager:contract"
+	writeAgentHookConfig(t, path, config)
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "copilot", "--json")
+	require.NoError(t, err)
+	require.Contains(t, out, "fixture-manager")
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "copilot", "--replace", "--executable", exe)
+	require.NoError(t, err)
+	entries, err := inspectAgentHookEntries(agenthook.AgentCopilot, path)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		require.Empty(t, entry.ManagedBy)
+	}
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "copilot")
+	require.NoError(t, err)
+}
+
+func TestAgentHookReplaceWarnsForNonKitAgent(t *testing.T) {
+	isolateAgentHookHomes(t)
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "droid", "--replace", "--executable", os.Args[0])
+	require.NoError(t, err)
+	require.Contains(t, out, "--replace has no effect")
 }

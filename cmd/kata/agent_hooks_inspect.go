@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/agenthook"
-	"mvdan.cc/sh/v3/syntax"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
@@ -94,7 +93,7 @@ func parseAgentHookEntries(agent agenthook.Agent, data []byte) ([]agentHookEntry
 			}
 		}
 	}
-	if err := markForeignAgentHookEntries(agent, data, entries); err != nil {
+	if err := markForeignAgentHookEntries(agent, entries); err != nil {
 		return nil, err
 	}
 	return entries, nil
@@ -151,100 +150,55 @@ func claimForeignAgentHooks(entries []agentHookEntry) {
 	}
 }
 
-// Ask Kit to resolve manager metadata. The shared marker covers all supported
-// Kata command names, and matching each occurrence in order preserves siblings.
-func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []agentHookEntry) error {
-	needsProbe := false
+// Kit interprets manager metadata; classification still requires an exact Kata command.
+func markForeignAgentHookEntries(agent agenthook.Agent, entries []agentHookEntry) error {
 	for i := range entries {
 		e := &entries[i]
-		if e.Kind == "" && (strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")) {
-			fields := maps.Clone(e.Fields)
-			for _, field := range agentHookCommandFields {
-				if v, ok := fields[field].(string); ok {
-					fields[field] = agentHookWithoutTrailingComment(v)
-				}
-			}
-			e.ForeignKind = classifyAgentHookHandler(agent, fields)
-		}
-		if e.Kind != "" || e.ForeignKind != "" {
-			_, handlerTag := e.Fields["_managedBy"]
-			_, groupTag := e.GroupFields["_managedBy"]
-			needsProbe = needsProbe || handlerTag || groupTag || strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")
-		}
-	}
-	if !needsProbe {
-		return nil
-	}
-	stage, err := os.MkdirTemp("", "kata-hook-ownership-")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(stage) }()
-	if agent == agenthook.AgentHermes {
-		data, err = cloneYAMLAgentHooksAlias(data)
+		manager, err := agenthook.ManagedBy(agent, e.Fields, e.GroupFields)
 		if err != nil {
 			return err
 		}
-	}
-	path := filepath.Join(stage, "config")
-	if err = os.WriteFile(path, data, 0600); err != nil { //nolint:gosec // G703: OS-created temporary directory and fixed basename.
-		return err
-	}
-	result, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: "hook"})
-	if err != nil && !errors.Is(err, agenthook.ErrForeignHook) {
-		return err
-	}
-	// Kit reports matches in native order within each event. Match occurrences,
-	// including untagged ones, so identical tagged and untagged hooks stay distinct.
-	used := make([]bool, len(result.Foreign))
-	for i := range entries {
-		e := &entries[i]
-		candidate := e.Kind != "" || e.ForeignKind != ""
-		matched := false
-		for j, f := range result.Foreign {
-			if used[j] || f.Event != e.Event || f.Matcher != e.Matcher || (f.Command != e.Command && f.Command != agentHookKitMarkerText(e.Fields)) {
-				continue
-			}
-			used[j] = true
-			matched = true
-			if f.ManagedBy != "" {
-				e.ManagedBy = f.ManagedBy
-				if e.Kind != "" {
-					e.ForeignKind = e.Kind
+		if manager == "" {
+			continue
+		}
+		kind := e.Kind
+		if kind == "" {
+			fields := maps.Clone(e.Fields)
+			for _, field := range agentHookCommandFields {
+				command, ok := fields[field].(string)
+				if !ok {
+					continue
 				}
-				e.setKind("")
-			} else {
-				e.ForeignKind = ""
+				// Only remove a comment Kit recognizes on this command. Try each
+				// hash so quoted hashes in paths and comment text stay intact.
+				owner, err := agenthook.ManagedBy(agent, map[string]any{field: command}, nil)
+				if err != nil {
+					return err
+				}
+				if owner == "" {
+					continue
+				}
+				for pos := 0; pos < len(command); pos++ {
+					if command[pos] != '#' {
+						continue
+					}
+					candidate := maps.Clone(fields)
+					candidate[field] = strings.TrimSpace(command[:pos])
+					if classifyAgentHookHandler(agent, map[string]any{field: candidate[field]}) != "" {
+						fields = candidate
+						break
+					}
+				}
 			}
-			break
+			kind = classifyAgentHookHandler(agent, fields)
 		}
-		if e.ManagedBy == "" {
-			e.ForeignKind = ""
-		}
-		_, handlerTag := e.Fields["_managedBy"]
-		_, groupTag := e.GroupFields["_managedBy"]
-		if candidate && (handlerTag || groupTag || strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")) && !matched {
-			return fmt.Errorf("cannot determine hook ownership for %s", e.Event)
+		if kind != "" {
+			e.ManagedBy = manager
+			e.ForeignKind = kind
+			e.setKind("")
 		}
 	}
 	return nil
-}
-
-// Strip only a shell comment, leaving quoted hashes in executable paths intact.
-func agentHookWithoutTrailingComment(command string) string {
-	command = strings.TrimSpace(command)
-	prefix := strings.TrimPrefix(command, "& ")
-	parsed, err := syntax.NewParser(syntax.KeepComments(true)).Parse(strings.NewReader(prefix), "")
-	if err != nil {
-		return command
-	}
-	syntax.Walk(parsed, func(node syntax.Node) bool {
-		if comment, ok := node.(*syntax.Comment); ok && int(comment.End().Offset()) == len(prefix) {
-			command = strings.TrimSpace(command[:len(command)-len(prefix)+int(comment.Pos().Offset())])
-		}
-		return true
-	})
-	return command
 }
 
 func ownedContractMatches(current, planned []agentHookEntry) bool {
