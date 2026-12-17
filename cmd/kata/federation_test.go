@@ -2402,7 +2402,7 @@ func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			resetFlags(t)
 			env := testenv.New(t)
-			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"error":{"code":"error","message":"hub error"}}`))
 			}))
