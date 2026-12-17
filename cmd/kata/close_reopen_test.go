@@ -185,6 +185,7 @@ func TestCloseDryRunReportsOpenBlockers(t *testing.T) {
 				assert.Contains(t, stdout, `"open_blocker_findings":["c:abcdef"]`)
 			} else {
 				assert.Contains(t, stderr, "open blocker finding(s): c:abcdef")
+				assert.NotContains(t, stderr, "reopen")
 				assert.NotContains(t, stderr, "closed with")
 				assert.NotContains(t, stdout, "Status: closed")
 			}

@@ -51,7 +51,7 @@ work.attention_msg, and add the needs-review label.`,
 	cmd.Flags().StringVar(&acceptRisk, "accept-risk", "", "accept a finding's risk without a fix, with at least 40 characters of rationale")
 	cmd.MarkFlagsMutuallyExclusive("reply", "confirm", "refute", "supersede", "accept-risk")
 	cmd.Flags().StringVar(&finding, "finding", "", "record a review finding with severity blocker, major or nit")
-	cmd.Flags().StringVar(&findingScope, "scope", "", "finding scope: path, path:LINE, path:START-END or a section")
+	cmd.Flags().StringVar(&findingScope, "scope", "", "finding scope, e.g. path, path:LINE, path:START-END or a section")
 	cmd.Flags().StringVar(&findingKey, "finding-key", "", "stable finding key; a finding with this key on the issue is returned instead of a new one")
 	for _, link := range []string{"reply", "confirm", "refute", "supersede", "accept-risk"} {
 		cmd.MarkFlagsMutuallyExclusive("finding", link)
