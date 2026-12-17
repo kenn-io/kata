@@ -32,17 +32,26 @@ func (s *Service) CloseHistoryURL(payload string) string {
 	if err != nil {
 		return ""
 	}
+	link, err := t.Link(cfg.BrowserURL)
+	if err != nil {
+		return ""
+	}
+	// Reuse Link's validated routing suffix for every exact former-base match.
+	currentBase, err := historyURLKey(cfg.BrowserURL)
+	if err != nil {
+		return ""
+	}
+	currentLink, err := historyURLKey(link)
+	if err != nil {
+		return ""
+	}
+	suffix, ok := strings.CutPrefix(currentLink, currentBase+"/")
+	if !ok {
+		return ""
+	}
 	for _, base := range cfg.FormerURLs {
-		old, err := t.Link(base)
-		if err != nil {
-			continue
-		}
-		key, err := historyURLKey(old)
-		if err != nil || key != recorded {
-			continue
-		}
-		link, err := t.Link(cfg.BrowserURL)
-		if err == nil {
+		key, err := historyURLKey(base)
+		if err == nil && key+"/"+suffix == recorded {
 			return link
 		}
 	}

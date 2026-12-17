@@ -53,3 +53,13 @@ func TestCloseHistoryEquivalentEscapes(t *testing.T) {
 	input := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/%7E/sessions/pi/session-1"}}`
 	require.Equal(t, "https://new.example/sessions/pi/session-1", svc.CloseHistoryURL(input))
 }
+
+func TestCloseHistoryClaudeWithSeveralFormerBases(t *testing.T) {
+	svc, err := NewService(config.ResolvedAgentsView{
+		BrowserURL: "https://new.example/sessions/%2F",
+		FormerURLs: []string{"https://old.example", "https://old.example/base", "https://old.example/base/team"},
+	}, false)
+	require.NoError(t, err)
+	input := `{"transcript":{"agent":"claude","session_id":"01234567-89ab-cdef-0123-456789abcdef","url":"https://old.example/base/team/sessions/01234567-89ab-cdef-0123-456789abcdef"}}`
+	require.Equal(t, "https://new.example/sessions/%2F/sessions/01234567-89ab-cdef-0123-456789abcdef", svc.CloseHistoryURL(input))
+}
