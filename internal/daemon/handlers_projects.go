@@ -153,8 +153,8 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if !hostAllowsFederationStatus(ctx, project.ID, project.UID) {
-			return nil, projectAccessDenied()
+		if err := hostAllowsFederationStatus(ctx, project.ID, project.UID); err != nil {
+			return nil, err
 		}
 		// A stale name can survive a rename. A different live project with
 		// that name is ambiguous, even though ordinary resolve prefers the alias.

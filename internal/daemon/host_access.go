@@ -203,14 +203,14 @@ func hostAccessGoverns(ctx context.Context) bool {
 
 // hostAllowsFederationStatus checks the project-scoped federation read grant
 // before returning workspace federation data.
-func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID string) bool {
+func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID string) error {
 	if !hostAccessGoverns(ctx) {
-		return true
+		return nil
 	}
 	state := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
 	policy, ok := hostOperationPolicy("getProjectFederationStatus")
 	if !ok || !state.authorized {
-		return false
+		return projectAccessDenied()
 	}
 	request := state.request
 	request.Operation = HostOperation{
@@ -219,7 +219,18 @@ func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID
 		ProjectIDs: []int64{projectID}, ProjectUIDs: []string{projectUID}, Policy: policy,
 	}
 	_, err := state.controller.Authorize(ctx, request)
-	return err == nil
+	return hostProjectAccessError(err)
+}
+
+func hostProjectAccessError(err error) error {
+	if errors.Is(err, ErrHostAccessDenied) {
+		return projectAccessDenied()
+	}
+	if err != nil {
+		return api.NewError(http.StatusServiceUnavailable,
+			"access_unavailable", "access decision unavailable", "", nil)
+	}
+	return nil
 }
 
 func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (context.Context, error) {
@@ -346,12 +357,8 @@ func authorizeHostProjectScope(
 		return ctx, nil
 	}
 	decision, err := state.controller.Authorize(ctx, state.request)
-	if errors.Is(err, ErrHostAccessDenied) {
-		return ctx, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
-	}
-	if err != nil {
-		return ctx, api.NewError(http.StatusServiceUnavailable,
-			"access_unavailable", "access decision unavailable", "", nil)
+	if err := hostProjectAccessError(err); err != nil {
+		return ctx, err
 	}
 	state.decision = decision
 	state.authorized = true
