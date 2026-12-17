@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -1791,7 +1791,7 @@ the equivalent seconds-qualified spelling in the error.
 ## Ready work
 
 ```sh
-kata ready [--limit N] [--unowned] [--owner NAME]
+kata ready [--limit N] [--unowned] [--owner NAME] [--sort priority]
 kata ready [--label LABEL] [--no-label LABEL]
 kata ready --all
 kata next [--unowned] [--owner NAME]
@@ -1812,6 +1812,12 @@ non-archived project and composes with the scoped filters (`--unowned`,
 `--owner`, `--label`, `--no-label`), so a cross-project queue view such as
 "every unowned ready issue labeled `handoff-to:example-host`" is a single query.
 You cannot combine `--all` with `--project` or `--workspace`.
+
+`kata ready` defaults to most recently updated first. With `--sort priority`,
+the daemon puts P0 first and unset priorities last before applying `--limit`,
+for both a selected project and `--all`. Equal priorities keep the default
+order (last updated first, then descending issue ID). This option requires
+daemon API 0.41.0 or newer; older daemons report that the sort is unsupported.
 
 `kata next` picks one issue from the same ready candidates deterministically:
 any explicitly prioritized candidate beats every unprioritized candidate, and
