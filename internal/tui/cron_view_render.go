@@ -463,6 +463,8 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			switch {
 			case p.projectErr != nil:
 				cronUsageField(&d, cronUsage{err: p.projectErr})
+			case p.project.usage != nil && p.project.usage.Source != generated.CronUsageSourceAgentsView && p.project.usage.Source != generated.CronUsageSourceNone:
+				cronUsageField(&d, cronUsage{err: errors.New("unsupported cron usage source")})
 			case m.cron.usage.uid == r.UID:
 				cronUsageField(&d, m.cron.usage)
 			case p.project.usage != nil && p.project.usage.Source == generated.CronUsageSourceAgentsView && p.runsErr != nil:

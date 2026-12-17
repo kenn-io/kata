@@ -38,9 +38,14 @@ func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 		}
 	case uid != "" && revision != m.cron.usage.revision:
 		// A later observation of the same run may record other sessions, so
-		// its earlier cost no longer applies. It is read again only on r.
+		// its earlier cost no longer applies. Restart a pending read; otherwise
+		// wait for an explicit refresh.
+		loading := m.cron.usage.loading
 		m.cron.usageSeq++
 		m.cron.usage = cronUsage{uid: uid, revision: revision, err: errors.New("run changed")}
+		if loading {
+			m, usageCmd = m.fetchCronUsage()
+		}
 	}
 	return m, usageCmd
 }
@@ -88,9 +93,28 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 	if msg.err == nil {
 		msg.err = cronusage.Validate(msg.usage)
 	}
+	if msg.err == nil {
+		run, ok := m.cronShownRun(msg.uid)
+		if !ok || !cronUsageMatchesSessions(run.Summary, msg.usage) {
+			msg.err = errors.New("sessions changed · reopen for a pinned history run")
+		}
+	}
 	m.cron.usage.loading, m.cron.usage.result, m.cron.usage.err = false, &msg.usage, msg.err
 	if msg.err != nil {
 		m.cron.usage.result = nil
 	}
 	return m
+}
+
+// cronUsageMatchesSessions ensures the priced sessions describe the observation on screen.
+func cronUsageMatchesSessions(summary generated.SummaryResponse, usage generated.RunUsage) bool {
+	if (summary.SessionsIncomplete != nil && *summary.SessionsIncomplete) != usage.SessionsIncomplete || len(summary.Sessions) != len(usage.Sessions) {
+		return false
+	}
+	for i, session := range summary.Sessions {
+		if session.Agent != usage.Sessions[i].Agent || session.SessionID != usage.Sessions[i].SessionID {
+			return false
+		}
+	}
+	return true
 }
