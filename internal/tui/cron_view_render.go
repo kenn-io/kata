@@ -15,6 +15,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/cronusage"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/termtext"
@@ -459,6 +460,14 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				sessions = append(sessions, "incomplete")
 			}
 			d.fields("Sessions", sessions)
+			switch {
+			case p.projectErr != nil:
+				cronUsageField(&d, cronUsage{err: p.projectErr})
+			case m.cron.usage.uid == r.UID:
+				cronUsageField(&d, m.cron.usage)
+			case p.project.usage != nil && p.project.usage.Source == generated.CronUsageSourceAgentsView && p.runsErr != nil:
+				cronUsageField(&d, cronUsage{err: p.runsErr})
+			}
 			d.field("Log ref", deref(r.Summary.LogRef))
 			cronSummaryDetails(&d, r.Summary)
 			d.section("Message")
@@ -521,6 +530,32 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	}
 	return cronTabNames[ref.kind] + " / " + sanitizeForLine(name), "", d.lines
 }
+func cronUsageField(d *cronDoc, u cronUsage) {
+	switch {
+	case u.err != nil:
+		d.field("Live cost", "unavailable: "+sanitizeForLine(u.err.Error())+" · r: refresh")
+		return
+	case u.result == nil:
+		d.field("Live cost", "loading…")
+		return
+	}
+	usage := *u.result
+	total := cronusage.Total(usage)
+	if usage.SessionsIncomplete {
+		total += " (session list incomplete)"
+	}
+	if u.loading {
+		total += " · refreshing…"
+	}
+	lines := []string{total}
+	for _, s := range usage.Sessions {
+		if s.State != generated.RunSessionStatePriced {
+			lines = append(lines, s.Agent+" "+s.SessionID[:min(8, len(s.SessionID))]+": "+cronusage.Session(s, usage.State == "partial"))
+		}
+	}
+	d.fields("Live cost", lines)
+}
+
 func cronSummaryReason(s generated.SummaryResponse) (string, bool) {
 	return cron.RunReason(cron.Summary{Reason: deref(s.Reason), Message: deref(s.Message)})
 }

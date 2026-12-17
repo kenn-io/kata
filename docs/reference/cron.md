@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-09
+last_edited: 2026-12-17
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -1473,6 +1473,13 @@ are counted once.
 
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
+
+In `kata tui`, open a run from the Runs tab or a job's history to see
+**Live cost** below its sessions. The separate **Cost** in the Usage section
+comes from the adapter. Press `r` to read the live price again. The previous
+amount stays visible while the request is pending. If the run changes,
+press `r` to price the new revision. Leaving the detail discards its price.
+With AgentsView off, the TUI omits Live cost and makes no usage request.
 
 ## Runtime observations
 

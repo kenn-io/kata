@@ -75,6 +75,8 @@ func (p cronData) readError(kind int) error {
 }
 
 type cronState struct {
+	usage                cronUsage
+	usageSeq             uint64
 	actionSeq            uint64
 	action               *cronPending
 	tab                  int
@@ -109,10 +111,12 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 	}
 	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		m.cron.runtimesViewing = false
-		return m, nil
+		return m.cronSyncUsage()
 	}
+	m, usage := m.cronSyncUsage()
 	m, history := m.cronSyncHistory()
 	m, runtimes := m.cronSyncRuntimes()
+	runtimes = combineCmds(runtimes, usage)
 	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
 		return m, combineCmds(history, runtimes)
 	}
@@ -480,6 +484,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.invalidateCronParentCache()
 		if m.cronOpenJob() != "" {
 			m, cmd = m.cronReadHistory("")
+		} else if m.cron.usage.uid != "" {
+			m.cron.usageSeq++
+			m, cmd = m.fetchCronUsage()
 		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))

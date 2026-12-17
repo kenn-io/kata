@@ -142,7 +142,7 @@ func deliverCronReads(m Model, msgs []tea.Msg) (Model, tea.Cmd) {
 	var next tea.Cmd
 	for _, msg := range msgs {
 		switch msg.(type) {
-		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg:
+		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg, cronUsageMsg:
 			var cmd tea.Cmd
 			m, cmd = updateModel(m, msg)
 			next = combineCmds(next, cmd)
@@ -422,6 +422,9 @@ func TestCronPageDownMatchesVisibleRunRowsWithConnectionNotice(t *testing.T) {
 
 // Only the read boundary is doubled; assertions exercise Update and rendering.
 type cronReadTestAPI struct {
+	usage      generated.RunUsage
+	usageErr   error
+	usageReads []string
 	KataAPI
 	data  cronData
 	calls int
@@ -434,6 +437,11 @@ type cronReadTestAPI struct {
 	statsErr  error
 	statsUIDs []string
 	statsGate chan struct{}
+}
+
+func (a *cronReadTestAPI) CronRunUsage(_ context.Context, _ int64, uid string) (generated.RunUsage, error) {
+	a.usageReads = append(a.usageReads, uid)
+	return a.usage, a.usageErr
 }
 
 // listed mimics the daemon: archived definitions come back only when asked.

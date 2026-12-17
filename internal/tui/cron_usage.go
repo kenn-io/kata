@@ -1,0 +1,96 @@
+package tui
+
+import (
+	"context"
+	"errors"
+
+	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/cronusage"
+	"go.kenn.io/kata/pkg/client/generated"
+)
+
+// cronUsage is the live cost of one revision of the open run detail. Each read
+// carries the sequence it started under; leaving the run, a new revision of
+// it, and each refresh advance the sequence, so only the latest read lands.
+type cronUsage struct {
+	uid      string
+	revision int64
+	loading  bool
+	result   *generated.RunUsage
+	err      error
+}
+type cronUsageMsg struct {
+	conn, scope, seq uint64
+	uid              string
+	usage            generated.RunUsage
+	err              error
+}
+
+func (m Model) cronSyncUsage() (Model, tea.Cmd) {
+	var usageCmd tea.Cmd
+	uid, revision := m.cronUsageRun()
+	switch {
+	case uid != m.cron.usage.uid:
+		m.cron.usageSeq++
+		m.cron.usage = cronUsage{uid: uid, revision: revision}
+		if uid != "" {
+			m, usageCmd = m.fetchCronUsage()
+		}
+	case uid != "" && revision != m.cron.usage.revision:
+		// A later observation of the same run may record other sessions, so
+		// its earlier cost no longer applies. It is read again only on r.
+		m.cron.usageSeq++
+		m.cron.usage = cronUsage{uid: uid, revision: revision, err: errors.New("run changed")}
+	}
+	return m, usageCmd
+}
+
+// cronUsageRun names the run whose cost to show, with its loaded revision: the
+// open run detail, when the daemon prices runs with AgentsView and the run is
+// in the loaded data.
+func (m Model) cronUsageRun() (string, int64) {
+	n := len(m.cron.stack)
+	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || n == 0 || m.cron.data == nil || m.cron.data.projectErr != nil {
+		return "", 0
+	}
+	ref := m.cron.stack[n-1].ref
+	source := m.cron.data.project.usage
+	if ref.kind != cronRuns || source == nil || source.Source != generated.CronUsageSourceAgentsView {
+		return "", 0
+	}
+	run, ok := m.cronShownRun(ref.uid)
+	if !ok {
+		return "", 0
+	}
+	return run.UID, run.Revision
+}
+
+// fetchCronUsage starts one bounded read for the open run, keeping an
+// accepted amount on screen while a refresh is pending.
+func (m Model) fetchCronUsage() (Model, tea.Cmd) {
+	m.cron.usage.loading, m.cron.usage.err = true, nil
+	reader, id := m.api, m.scope.projectID
+	msg := cronUsageMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.usageSeq, uid: m.cron.usage.uid}
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), max(cronUsageTimeout, requestTimeoutFor(reader)))
+		defer cancel()
+		msg.usage, msg.err = reader.CronRunUsage(ctx, id, msg.uid)
+		return msg
+	}
+}
+
+// cronUsageLoaded applies a read only while its daemon, project, run and
+// sequence are still current, so a late answer cannot replace a newer one.
+func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
+	if uid, _ := m.cronUsageRun(); msg.conn != m.connGen || msg.scope != m.scopeGen || msg.seq != m.cron.usageSeq || msg.uid != m.cron.usage.uid || msg.uid != uid {
+		return m
+	}
+	if msg.err == nil {
+		msg.err = cronusage.Validate(msg.usage)
+	}
+	m.cron.usage.loading, m.cron.usage.result, m.cron.usage.err = false, &msg.usage, msg.err
+	if msg.err != nil {
+		m.cron.usage.result = nil
+	}
+	return m
+}
