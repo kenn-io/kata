@@ -121,6 +121,20 @@ func TestMoveCLI_OldReference(t *testing.T) {
 	peer := createIssue(t, env, target.ID, "related target")
 	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", peer)
 	for _, tc := range []struct {
+		name string
+		args []string
+		link string
+	}{
+		{"human", nil, "related: " + peer + "\n"},
+		{"agent", []string{"--agent"}, "type=related issue=" + peer + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := runCLI(t, env, sourceDir, append([]string{"brief", oldRef}, tc.args...)...)
+			assert.Contains(t, out, tc.link)
+			assert.Contains(t, out, "kind=related ref="+peer+" ")
+		})
+	}
+	for _, tc := range []struct {
 		dir, path string
 		exists    *bool
 	}{

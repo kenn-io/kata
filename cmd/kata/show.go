@@ -123,6 +123,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	recurrence := showRecurrenceFor(ctx, apiClient, bs)
 	var packet *brief.Context
 	var displayRef string
+	subjectProject := ref.ProjectName
 	if agentOperation == "brief" {
 		var identity struct {
 			Issue issueIdentityForOutput `json:"issue"`
@@ -134,6 +135,9 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		displayRef, currentProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName, identity.Issue)
 		if err != nil {
 			return err
+		}
+		if currentProject != "" {
+			subjectProject = currentProject
 		}
 		packet, err = buildBrief(ctx, apiClient, bs, currentProject, ref.ProjectName)
 		if err != nil {
@@ -181,14 +185,14 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	b.Recurrence = recurrence
 	out := cmd.OutOrStdout()
 	if mode == outputAgent {
-		if err := printShowAgent(out, b, ref.ProjectName, agentOperation); err != nil {
+		if err := printShowAgent(out, b, subjectProject, agentOperation); err != nil {
 			return err
 		}
 		return printBrief(out, packet)
 	}
 	terminal, shouldRender := outputTerminal(out)
 	if !opts.Render || !shouldRender {
-		if err := printShowHuman(out, b, ref.ProjectName, nil); err != nil {
+		if err := printShowHuman(out, b, subjectProject, nil); err != nil {
 			return err
 		}
 		return printBrief(out, packet)
@@ -202,7 +206,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := terminalWidth(terminal)
 	renderer := configuredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width,
+		cmd.Context(), rows.downsample(out), b, subjectProject, renderer, width,
 	)
 }
 
