@@ -155,7 +155,8 @@ func uninterruptedAssignment(r NextClaimReceipt, issue Issue, assignment FoldEve
 		}
 		renewed := p.apply(e)
 		current := p.Issues[r.IssueUID]
-		if current.ProjectUID != original.ProjectUID || !stringPointersEqual(current.Owner, original.Owner) {
+		if current.ProjectUID != original.ProjectUID || current.lastMoveUID != original.lastMoveUID ||
+			!stringPointersEqual(current.Owner, original.Owner) {
 			return false
 		}
 		if !renewed && !sameLeaseExpiry(expiry, current.AssignmentExpiresOn) {

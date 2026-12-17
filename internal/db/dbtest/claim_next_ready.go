@@ -505,7 +505,7 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 }
 
 func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
-	for _, change := range []string{"move", "rewrite"} {
+	for _, change := range []string{"move", "move-purge", "rewrite"} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
 			f, err := createIssueFixture(ctx, store, change+"-project", "work", "author", nil)
@@ -514,6 +514,8 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 			p.TTL, p.IdempotencyKey = time.Hour, "original"
 			first, err := store.ClaimNextReady(ctx, f.Project.ID, p)
 			require.NoError(t, err)
+			require.NotNil(t, first.Event)
+			require.NotNil(t, first.Issue.AssignmentExpiresOn)
 			rewrite := func(from, to string) {
 				t.Helper()
 				_, err := store.RewriteAuthorIdentity(ctx, db.RewriteAuthorIdentityParams{
@@ -526,8 +528,8 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 			replay, err := store.ClaimNextReady(ctx, f.Project.ID, p)
 			require.NoError(t, err)
 			require.True(t, replay.AssignmentCurrent)
-			if change == "move" {
-				other, err := store.CreateProject(ctx, "other-project")
+			if change == "move" || change == "move-purge" {
+				other, err := store.CreateProject(ctx, change+"-other")
 				require.NoError(t, err)
 				for _, dest := range []int64{other.ID, f.Project.ID} {
 					current, err := store.IssueByID(ctx, f.Issue.ID)
@@ -537,14 +539,25 @@ func checkClaimNextContinuity(t *testing.T, store db.Storage) error {
 					})
 					require.NoError(t, err)
 				}
+				if change == "move-purge" {
+					// The departure belongs to the other project. Only the
+					// return to the original project survives its purge.
+					_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: other.ID, Actor: "operator"})
+					require.NoError(t, err)
+					_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: other.ID, Actor: "operator"})
+					require.NoError(t, err)
+				}
 			} else {
 				rewrite("alice", "bob")
 				rewrite("bob", "alice")
 			}
 			replay, err = store.ClaimNextReady(ctx, f.Project.ID, p)
 			require.NoError(t, err)
+			require.NotNil(t, replay.Receipt)
+			require.Equal(t, first.Event.UID, replay.Receipt.AssignmentEventUID)
 			require.Equal(t, first.Issue.Owner, replay.Issue.Owner)
 			require.Equal(t, first.Issue.AssignmentExpiresOn, replay.Issue.AssignmentExpiresOn)
+			require.True(t, replay.Issue.AssignmentExpiresOn.After(p.Now))
 			require.False(t, replay.AssignmentCurrent)
 		})
 	}

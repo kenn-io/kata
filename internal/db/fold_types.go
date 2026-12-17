@@ -74,6 +74,9 @@ type FoldIssue struct {
 	CreatedAt           string
 	UpdatedAt           string
 
+	// lastMoveUID distinguishes separate stays in the same project during replay.
+	lastMoveUID string
+
 	// StatusIntentUID is in-memory provenance, not exported snapshot state.
 	// Callers may enqueue only newly accepted explicit events or retain their
 	// existing pending UID; folding history alone never grants write authority.

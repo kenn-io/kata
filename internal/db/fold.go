@@ -662,6 +662,12 @@ func (p *FoldProjection) applyMoved(e FoldEvent, payload map[string]jsontext.Val
 	}
 	issue := p.ensureIssue(uid)
 	if v, ok := stringValue(payload["to_project_uid"]); ok {
+		// A purge can remove the departure while the return still records
+		// its source. The projected project alone can then appear unchanged.
+		from, _ := stringValue(payload["from_project_uid"])
+		if issue.ProjectUID != v || (from != "" && from != v) {
+			issue.lastMoveUID = e.UID
+		}
 		issue.ProjectUID = v
 	}
 	if v, ok := stringValue(payload["to_short_id"]); ok {
