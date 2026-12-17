@@ -308,7 +308,15 @@ The command exits with code 1 when a selected agent needs attention.
 Add `--mcp` to register `kata mcp serve` as the user-level `kata` server for
 Claude Code and Codex. Use `--mcp --check` to include the server in the
 readiness report. If another manager owns a conflicting `kata` entry, setup
-reports `foreign` and leaves the entry in place.
+reports `foreign` and leaves the entry in place. Explicitly naming another
+agent with `--mcp` is an error; automatic selection still checks other hook
+agents. Setup records the resolved Kata executable path, which must remain
+available. The user-level server binds to the session's Kata workspace and
+fails to start outside a workspace. Edit its entry to add `--all`, `--project`,
+or `--workspace` for broader or explicit scope. MCP checks use the current
+directory even if `--workspace` selects another path for hook checks, so run
+setup from the desired workspace. Avoid editing the same configuration with
+other managers while setup is writing it.
 
 ## Agent hook
 

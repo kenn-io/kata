@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
@@ -104,8 +105,70 @@ func TestAgentSetupMCPClaude(t *testing.T) {
 	require.Equal(t, "unknown", report.Rows[1].State)
 	servers := readAgentHookConfig(t, path)["mcpServers"].(map[string]any)
 	server := servers["kata"].(map[string]any)
-	require.Equal(t, "kata", server["command"])
+	opts, err := agentSetupOptionsInWorkspace("claude", "")
+	require.NoError(t, err)
+	require.Equal(t, opts.Executable, server["command"])
 	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+}
+
+func TestAgentSetupMCPRepairsAndUnsupported(t *testing.T) {
+	isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	report, err := runAgentSetup(t, "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Equal(t, "kata agent setup --mcp claude", report.Rows[0].NextStep)
+	require.Equal(t, report.Rows[0].NextStep, report.Rows[1].NextStep)
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--mcp", "--check", "opencode")
+	require.Error(t, err)
+	require.Contains(t, stderr+err.Error(), "MCP")
+}
+
+func TestAgentSetupMCPLock(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	path := filepath.Join(home, "claude", ".claude.json")
+	lockPath, err := nativeAgentHookLockPath(path)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(lockPath), 0700))
+	lock := flock.New(lockPath)
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
+	items, err := agentSetupItemsWithWarnings("claude", "", true, nil)
+	require.NoError(t, err)
+	_, err = items[1].Check(t.Context())
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
+	require.Error(t, items[1].Install(t.Context()))
+	require.NoFileExists(t, path)
+}
+
+func TestAgentSetupMCPSymlink(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	path := filepath.Join(home, "claude", ".claude.json")
+	target := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(target, []byte("{}"), 0600))
+	require.NoError(t, os.Symlink(target, path))
+	items, err := agentSetupItemsWithWarnings("claude", "", true, nil)
+	require.NoError(t, err)
+	require.NoError(t, items[1].Install(t.Context()))
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+	require.Contains(t, readAgentHookConfig(t, target), "mcpServers")
+}
+
+func TestAgentSetupMCPCodexForeign(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	path := filepath.Join(home, "codex", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	data := []byte("[mcp_servers.kata]\ncommand = 'other'\n")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	report, err := runAgentSetup(t, "--mcp", "codex")
+	require.Error(t, err)
+	require.Equal(t, "foreign", report.Rows[1].State)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, data, after)
 }
 
 func TestAgentSetupMCPForeign(t *testing.T) {
@@ -141,7 +204,9 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	}
 	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
 	require.NoError(t, err)
-	require.Equal(t, "kata", cfg.Servers["kata"].Command)
+	opts, err := agentSetupOptionsInWorkspace("codex", "")
+	require.NoError(t, err)
+	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
 	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
 }
 

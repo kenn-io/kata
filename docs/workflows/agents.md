@@ -961,8 +961,16 @@ kata agent setup --mcp --check
 ```
 
 To select one client, add its name, as in `kata agent setup --mcp claude` or
-`kata agent setup --mcp codex`. Make sure the client can find `kata` on its
-`PATH`.
+`kata agent setup --mcp codex`. Explicitly named clients other than Claude and
+Codex do not support this option. Setup records the resolved Kata executable
+path, so keep that binary available at the same location.
+
+The user-level server binds to the session's Kata workspace and fails to start
+outside a workspace. Edit the server entry to add `--all`, `--project`, or
+`--workspace` for broader or explicit scope. MCP readiness checks use the
+current directory even when `--workspace` selects another path for hook checks;
+run setup from the desired workspace. Avoid editing the same configuration
+with other managers while setup is writing it.
 
 Other MCP clients can launch the same stdio server for the current workspace's
 project with this command.

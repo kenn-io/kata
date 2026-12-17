@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -214,7 +215,21 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	}
 	items := []agentsetup.Item{item}
 	if mcp {
-		items = append(items, agentsetup.MCP(name, "kata", agentmcp.Server{Command: "kata", Args: []string{"mcp", "serve"}}))
+		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		install := mcpItem.Install
+		mcpItem.Install = func(ctx context.Context) (err error) {
+			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))
+			if err != nil {
+				return err
+			}
+			lock, err := lockNativeAgentFile(path)
+			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, lock.Unlock()) }()
+			return install(ctx)
+		}
+		items = append(items, mcpItem)
 	}
 	return items, nil
 }
@@ -637,6 +652,13 @@ func agentSetupHomePath(path string) string {
 func newAgentSetupCmd() *cobra.Command {
 	var check, mcp bool
 	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
+		if mcp {
+			for _, name := range args {
+				if name != "claude" && name != "codex" {
+					return fmt.Errorf("MCP setup is only supported for claude and codex; %s is unsupported", name)
+				}
+			}
+		}
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err
@@ -673,8 +695,15 @@ func newAgentSetupCmd() *cobra.Command {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
-			if prefix, names, ok := strings.Cut(row.NextStep, setup+" --agent "); ok {
+			if mcp && row.NextStep == "kata agent setup" {
+				report.Rows[i].NextStep = setup
+				if len(args) > 0 {
+					report.Rows[i].NextStep += " " + strings.Join(args, " ")
+				}
+			}
+			if prefix, names, ok := strings.Cut(report.Rows[i].NextStep, setup+" --agent "); ok {
 				report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
+				report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
 			}
 		}
 		if currentOutputMode() == outputJSON {
@@ -695,7 +724,7 @@ func newAgentSetupCmd() *cobra.Command {
 		return nil
 	}}
 	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing anything")
-	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex; explicitly named agents must be supported")
 	return cmd
 }
 
