@@ -360,6 +360,20 @@ func TestNextClaimEmpty(t *testing.T) {
 	assert.JSONEq(t, `{"kata_api_version":1,"issue":null,"changed":false,"held":false}`, runCLI(t, env, dir, "next", "--claim", "--ttl", "1m", "--json"))
 }
 
+func TestNextClaimSavedEmptyResult(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	args := []string{"next", "--claim", "--ttl", "1m", "--idempotency-key", "poll-1"}
+	const saved = "The saved result for this request is empty. Use a new --idempotency-key for a fresh selection."
+	assert.Equal(t, saved, runCLI(t, env, dir, args...))
+
+	ref := createNextTestIssue(t, env, pid, "new work", nil)
+	assert.Equal(t, saved, runCLI(t, env, dir, args...))
+	assert.Empty(t, runCLI(t, env, dir, append(args, "--quiet")...))
+	assert.Equal(t, "OK next found=false changed=false held=false", runCLI(t, env, dir, append(args, "--agent")...))
+	assert.JSONEq(t, `{"kata_api_version":1,"issue":null,"changed":false,"held":false}`, runCLI(t, env, dir, append(args, "--json")...))
+	assert.Contains(t, runCLI(t, env, dir, "next", "--claim", "--ttl", "1m", "--idempotency-key", "poll-2"), ref)
+}
+
 func TestNextClaimTTLValidation(t *testing.T) {
 	for _, args := range [][]string{{"next", "--claim"}, {"next", "--claim", "--ttl", "30s"}, {"claim", "abc4", "--ttl", "30s"}} {
 		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), "http://127.0.0.1:1"), args...)
