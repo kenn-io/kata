@@ -44,12 +44,7 @@ func nextCredential(ctx context.Context, cfg ServerConfig, p db.Project, b db.Fe
 	return c, nil
 }
 
-func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding, principal db.ClaimPrincipal, in *api.ClaimNextReadyIssueRequest, finish func()) (*api.ClaimNextReadyIssueResponse, error) {
-	defer func() {
-		if finish != nil {
-			finish()
-		}
-	}()
+func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.FederationBinding, principal db.ClaimPrincipal, in *api.ClaimNextReadyIssueRequest, transport *claimTransport) (*api.ClaimNextReadyIssueResponse, error) {
 	if !b.PushEnabled {
 		return nil, federationReadOnlyError(db.ErrFederatedReadOnly)
 	}
@@ -60,11 +55,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	if err := validateForwardedNext(in); err != nil {
 		return nil, err
 	}
-	push, pull := cfg.FederationPushPending, cfg.FederationPullOnce
-	if relay != nil {
-		push, pull = cfg.FederationSyncOnce, cfg.FederationSyncOnce
-	}
-	if push == nil || pull == nil {
+	if (relay == nil && (cfg.FederationPushPending == nil || cfg.FederationPullOnce == nil)) || (relay != nil && cfg.FederationSyncOnce == nil) {
 		return nil, nextOffline("federation synchronization is unavailable")
 	}
 	stored, err := nextCredential(ctx, cfg, p, b)
@@ -84,35 +75,18 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 			return nil, api.NewError(403, "auth_invalid", "claim-next requires claim, pull and push capabilities", "", nil)
 		}
 	}
-	if err := verifyNextHub(ctx, client, b); err != nil {
+	if err := cfg.forwardedClaims.verifyNextHub(ctx, client, b, cred.Token); err != nil {
 		return nil, err
 	}
-	// Direct push expects caller-held admission. Pull and relay sync acquire
-	// their own and drain bounded turns. Never nest same-project admissions.
-	syncTurn := func(ctx context.Context, before bool) error {
-		hook := pull
-		if before {
-			hook = push
-		}
-		if !before || relay != nil {
-			finish()
-			finish = nil
-		}
-		if err := hook(ctx, b, cred); err != nil {
-			if busy := syncHubBusy(err, b.HubURL); busy != nil {
+	syncTurn := func(ctx context.Context, pull bool) error {
+		current, syncErr, routeErr := transport.syncTurn(ctx, cfg, b, cred, pull)
+		if syncErr != nil {
+			if busy := syncHubBusy(syncErr, b.HubURL); busy != nil {
 				return busy
 			}
 			return nextOffline("pending federation changes could not be synchronized")
 		}
-		if finish == nil {
-			var err error
-			finish, err = beginClaimFederationTransport(ctx, cfg, p.ID)
-			if err != nil {
-				return nextOffline("cannot resume federation transport")
-			}
-		}
-		current, err := cfg.DB.FederationBindingByProject(ctx, p.ID)
-		if err != nil || !sameDocbankForwardRoute(b, current) || current.Actor != b.Actor || !reflect.DeepEqual(current.RelayConfig, relay) {
+		if routeErr != nil || current.Actor != b.Actor || !reflect.DeepEqual(current.RelayConfig, relay) {
 			return nextOffline("federation route changed during sync")
 		}
 		fresh, err := nextCredential(ctx, cfg, p, current)
@@ -123,7 +97,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 		return nil
 	}
 	progress("push_pending")
-	if err := syncTurn(ctx, true); err != nil {
+	if err := syncTurn(ctx, false); err != nil {
 		return nil, err
 	}
 	if err := checkNextPush(ctx, cfg.DB, b); err != nil {
@@ -142,10 +116,12 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 	body.ForwardedClientKind = identity.ClientKind
 	body.ForwardedActorDigest = identity.ActorDigest
 	body.IdempotencyKeyDigest = nextSigningDigest(p.UID, in.IdempotencyKey)
-	trace, sent := traceClaimSend(ctx)
-	reply, err := client.ClaimNextReadyIssue(trace, b.HubProjectID, body, in.IdempotencyKey)
-	if err != nil {
-		return nil, nextHubError(err, sent.Load())
+	reply, delivery := sendForwardedClaim(ctx, func(ctx context.Context) (api.ClaimNextReadyIssueResponseBody, error) {
+		return client.ClaimNextReadyIssue(ctx, b.HubProjectID, body, in.IdempotencyKey)
+	})
+	if delivery.err != nil {
+		cfg.forwardedClaims.forgetNextHub(b.ProjectID)
+		return nil, delivery.nextError()
 	}
 	a := reply.Assignment
 	if a == nil {
@@ -167,7 +143,7 @@ func forwardNextClaim(ctx context.Context, cfg ServerConfig, p db.Project, b db.
 		if requestedHistory {
 			pullCtx = db.WithNextClaimPull(ctx, a.IssueUID, cmp.Or(a.OriginalEventUID, a.EventUID))
 		}
-		if err := syncTurn(pullCtx, false); err != nil {
+		if err := syncTurn(pullCtx, true); err != nil {
 			return nil, nextPending()
 		}
 		events, err := cfg.DB.EventsByUIDs(ctx, p.ID, positions)
@@ -250,8 +226,9 @@ func checkNextPush(ctx context.Context, store db.Storage, b db.FederationBinding
 	return nil
 }
 
-func nextHubError(err error, sent bool) error {
-	if sent && isAmbiguousClaimError(err) {
+func (d claimDelivery) nextError() error {
+	err := d.err
+	if d.ambiguous() {
 		return nextPending()
 	}
 	if isTransportClaimError(err) {
@@ -265,12 +242,34 @@ func nextHubError(err error, sent bool) error {
 	return err
 }
 
-func verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationBinding) error {
+// Only successful capability probes are reusable. Enrollment authority is
+// checked on every request. Do not retain the bearer token in the cache.
+type verifiedNextHub struct {
+	binding   db.FederationBinding
+	tokenHash [sha256.Size]byte
+}
+
+func (t *forwardedClaimTracker) forgetNextHub(projectID int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.nextHubs, projectID)
+}
+
+func (t *forwardedClaimTracker) verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationBinding, token string) error {
+	hash := sha256.Sum256([]byte(token))
+	t.mu.Lock()
+	previous, ok := t.nextHubs[b.ProjectID]
+	t.mu.Unlock()
+	if ok && previous.tokenHash == hash && previous.binding.CreatedAt.Equal(b.CreatedAt) && sameDocbankForwardRoute(previous.binding, b) && reflect.DeepEqual(previous.binding.RelayConfig, b.RelayConfig) {
+		return nil
+	}
+	t.forgetNextHub(b.ProjectID)
+
 	relay := b.RelayConfig
 	var meta api.ProjectFederationBody
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/federation/metadata", client.baseURL, b.HubProjectID)
 	if err := client.assignmentRequest(ctx, endpoint, nil, "", "", &meta); err != nil {
-		return nextHubError(err, false)
+		return (claimDelivery{err: err}).nextError()
 	}
 	if !meta.ClaimNextReady || semver.Compare("v"+meta.APISchemaVersion, "v"+api.NextClaimForwardAPIVersion) < 0 {
 		return db.ErrFederatedSpokeUnsupported
@@ -282,5 +281,11 @@ func verifyNextHub(ctx context.Context, client *claimHubClient, b db.FederationB
 		return nextOffline("unexpected hub project or relay route")
 	}
 
+	t.mu.Lock()
+	if len(t.nextHubs) >= t.entryLimit() {
+		clear(t.nextHubs)
+	}
+	t.nextHubs[b.ProjectID] = verifiedNextHub{binding: b, tokenHash: hash}
+	t.mu.Unlock()
 	return nil
 }

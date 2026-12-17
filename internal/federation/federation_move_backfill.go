@@ -108,7 +108,13 @@ func backfillNextClaim(ctx context.Context, store db.Storage, b db.FederationBin
 	// renewals applied, including those delivered out of order.
 	events := []db.RemoteEvent{remoteEventFromEnvelope(history[anchor])}
 	for _, event := range history {
-		if event.ProjectUID == b.HubProjectUID && event.Type == "issue.assignment_renewed" && event.HLCPhysicalMS >= history[anchor].HLCPhysicalMS {
+		if event.ProjectUID != b.HubProjectUID || event.HLCPhysicalMS < history[anchor].HLCPhysicalMS {
+			continue
+		}
+		// A return move interrupts the assignment even when the departure
+		// belongs to another project and the snapshot has the original owner.
+		switch event.Type {
+		case "issue.assignment_renewed", "issue.moved":
 			events = append(events, remoteEventFromEnvelope(event))
 		}
 	}

@@ -120,7 +120,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if err != nil {
 		return err
 	}
-	actor, _ := resolveActor(a.ctx, flags.As, nil)
+	actor, _ := resolveActor(a.ctx, flags.As, nil) // The second result names the source for whoami.
 	req := &generated.ClaimNextReadyIssueRequestOptions{
 		PathParams: &generated.ClaimNextReadyIssuePath{ProjectID: project.id},
 		Body: &generated.ClaimNextReadyIssueBody{

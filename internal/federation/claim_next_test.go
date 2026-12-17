@@ -727,15 +727,32 @@ func TestForwardNextRejoin(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
-	binding, err := n.store.FederationBindingByProject(t.Context(), n.project.ID)
+	original := n.credential
+	const admin = "bootstrap-test-token"
+	status, raw := relayMatrixRequest(t, n, http.MethodPost, fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", n.project.ID), n.userToken, map[string]any{"disposition": "detach", "actor": n.account})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	status, raw = relayMatrixRequest(t, root, http.MethodPost, "/api/v1/federation/enrollments", admin, map[string]any{
+		"project_id": root.project.ID, "spoke_instance_uid": n.store.InstanceUID(), "capabilities": original.Capabilities, "actor": original.Actor,
+	})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var grant api.FederationEnrollmentOut
+	require.NoError(t, json.Unmarshal(raw, &grant))
+	require.NotEmpty(t, grant.Token)
+	require.NotEqual(t, original.Token, grant.Token)
+	rejoined, err := daemon.EnsureFederationReplica(t.Context(), n.store, n.credentials, nil, daemon.EnsureFederationReplicaParams{
+		HubURL: root.http.URL, HubProjectID: root.project.ID, HubProjectUID: root.project.UID,
+		ProjectName: n.project.Name, PushEnabled: true, ReplayHorizonEventID: 1,
+		Credential: config.FederationCredential{HubURL: root.http.URL, HubProjectID: root.project.ID, Token: grant.Token, Actor: grant.Actor, Capabilities: grant.Capabilities},
+	})
 	require.NoError(t, err)
-	_, err = n.store.LeaveFederationReplica(t.Context(), n.project.ID)
+	require.Equal(t, n.project.ID, rejoined.Project.ID)
+	credential, found, err := n.credentials.FederationCredential(t.Context(), n.project.UID)
 	require.NoError(t, err)
-	_, err = n.store.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, grant.Token, credential.Token)
 	require.Equal(t, issue.UID, nextHit(t, n, false))
 	replacement := directNextSpoke(t, root, nil)
-	raw := requestNext(t, replacement, "shared", 409)
+	raw = requestNext(t, replacement, "shared", 409)
 	require.Contains(t, string(raw), "idempotency_mismatch")
 }
 
@@ -862,4 +879,124 @@ func TestForwardNextReceiptOnlyPull(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, token, afterToken, "receipt must not trigger an MCP rematch")
 	require.False(t, store.materialized, "a receipt-only page must not rebuild the project")
+}
+
+func TestForwardNextMoveBeforeResetPull(t *testing.T) {
+	root := newRelayMatrixNode(t, "sqlite", "member")
+	ctx := t.Context()
+	hubProject := func(name string) db.Project {
+		t.Helper()
+		project, err := root.store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		_, err = root.store.EnableProjectFederation(ctx, project.ID, root.account)
+		require.NoError(t, err)
+		return project
+	}
+	root.project = hubProject("source")
+	dest := hubProject("destination")
+	issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "first", Author: root.account})
+	require.NoError(t, err)
+	var purgeID atomic.Int64
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		pull := cfg.FederationPullOnce
+		cfg.FederationPullOnce = func(pullCtx context.Context, b db.FederationBinding, c config.FederationCredential) error {
+			// The hub has confirmed the lease. Move it away and back before
+			// the spoke sees a snapshot with that same owner and expiry.
+			if other := purgeID.Swap(0); other != 0 {
+				for _, to := range []int64{dest.ID, root.project.ID} {
+					current, err := root.store.IssueByID(ctx, issue.ID)
+					if err != nil {
+						return err
+					}
+					if _, err := root.store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: current.ProjectID, ToProjectID: to, IfMatchRev: current.Revision, Actor: root.account}); err != nil {
+						return err
+					}
+				}
+				if _, err := root.store.PurgeIssue(ctx, other, root.account, nil); err != nil {
+					return err
+				}
+			}
+			return pull(pullCtx, b, c)
+		}
+	})
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	other, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "unrelated", Author: root.account})
+	require.NoError(t, err)
+	purgeID.Store(other.ID)
+	out := replayUnheld(t, n, issue.UID)
+	require.Equal(t, &root.account, out.Owner)
+	require.NotNil(t, out.AssignmentExpiresOn)
+}
+
+func TestForwardNextHubCapability(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	original := root.handler.Load()
+	var probes atomic.Int32
+	var refuse atomic.Bool
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/metadata") {
+			probes.Add(1)
+		}
+		if refuse.Load() && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":{"code":"federated_claim_next_unsupported"}}`)
+			return
+		}
+		(*original).ServeHTTP(w, r)
+	}))
+	root.handler.Store(&h)
+	require.Equal(t, issue.UID, nextHit(t, n, true))
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	require.Equal(t, int32(1), probes.Load())
+	refuse.Store(true)
+	require.Contains(t, string(requestNext(t, n, "shared", 409)), "federated_claim_next_unsupported")
+	refuse.Store(false)
+	require.Equal(t, issue.UID, nextHit(t, n, false))
+	require.Equal(t, int32(2), probes.Load())
+
+	// A rebind must probe the new endpoint before sending any mutation.
+	var requests atomic.Int32
+	replacement := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if !strings.HasSuffix(r.URL.Path, "/federation/metadata") {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"claim_next_ready":true,"api_schema_version":"0.135.0"}`)
+	}))
+	t.Cleanup(replacement.Close)
+	_, err := n.store.RebindFederationBinding(t.Context(), db.RebindFederationBindingParams{
+		ProjectID: n.project.ID, ExpectedHubURL: root.http.URL, HubProjectID: root.project.ID, HubProjectUID: root.project.UID, TargetHubURL: replacement.URL,
+	})
+	require.NoError(t, err)
+	n.credential.HubURL = replacement.URL
+	require.NoError(t, n.credentials.StoreFederationCredential(t.Context(), n.project.UID, n.credential))
+	require.Contains(t, string(requestNext(t, n, "shared", 409)), "federated_claim_next_unsupported")
+	require.Equal(t, int32(1), requests.Load())
+}
+
+func TestForwardNextDetachedBeforePull(t *testing.T) {
+	ctx := t.Context()
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, func(cfg *daemon.ServerConfig) {
+		cfg.FederationPullOnce = func(context.Context, db.FederationBinding, config.FederationCredential) error {
+			return errors.New("offline")
+		}
+	})
+	syncRelayMatrixNode(t, n)
+	before, err := n.store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Contains(t, string(requestNext(t, n, "shared", 504)), "claim_pending")
+	current, err := root.store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, &root.account, current.Owner)
+	// No local event distinguishes this request from a key never sent.
+	after, err := n.store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	_, err = n.store.LeaveFederationReplica(ctx, n.project.ID)
+	require.NoError(t, err)
+	receipts, err := n.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: n.project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, receipts)
 }

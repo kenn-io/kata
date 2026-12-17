@@ -93,10 +93,9 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 			return nil, internalAPIError(err)
 		}
 		if principal.Enrollment || (binding.Enabled && binding.Role == db.FederationRoleSpoke) {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, forwardClaimBudget(ctx))
-			defer cancel()
-			finish, err := beginClaimFederationTransport(ctx, cfg, project.ID)
+			var transport *claimTransport
+			ctx, transport, err = beginClaimTransport(ctx, cfg, project.ID)
+			defer transport.close()
 			if err != nil {
 				return nil, nextOffline("cannot coordinate claim with federation sync")
 			}
@@ -104,16 +103,14 @@ func claimNextReadyIssueHandler(cfg ServerConfig) func(context.Context, *api.Cla
 				// The route may have changed while waiting for admission.
 				binding, err = cfg.DB.FederationBindingByProject(ctx, project.ID)
 				if err != nil || !binding.Enabled || binding.Role != db.FederationRoleSpoke {
-					finish()
 					return nil, nextOffline("federation route changed before forwarding")
 				}
-				out, err := forwardNextClaim(ctx, cfg, project, binding, principal.ClaimPrincipal, in, finish)
+				out, err := forwardNextClaim(ctx, cfg, project, binding, principal.ClaimPrincipal, in, transport)
 				if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 					return nil, claimNextUnsupported(project.Name, params.Filter)
 				}
 				return out, err
 			}
-			defer finish()
 			signed := ctx.Value(federationSigningAdmissionContextKey{}) != nil
 			digest := in.Body.IdempotencyKeyDigest
 			if (signed || digest != "") && digest != nextSigningDigest(project.UID, in.IdempotencyKey) {
@@ -186,6 +183,9 @@ func claimNextReady(ctx context.Context, cfg ServerConfig, project db.Project, p
 		}
 		p.IdempotencyFingerprint = fingerprint
 	}
+	// Only the receipt links a key to a hub selection. Relays omit it,
+	// and a direct pull may not have reached it before detach. Without
+	// that event a retry is indistinguishable from a fresh local key.
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 		return db.ClaimResult{}, claimNextUnsupported(project.Name, p.Filter)
