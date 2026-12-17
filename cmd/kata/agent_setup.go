@@ -652,16 +652,18 @@ func agentSetupHomePath(path string) string {
 func newAgentSetupCmd() *cobra.Command {
 	var check, mcp bool
 	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
-		if mcp {
-			for _, name := range args {
-				if name != "claude" && name != "codex" {
-					return fmt.Errorf("MCP setup is only supported for claude and codex; %s is unsupported", name)
-				}
-			}
-		}
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err
+		}
+		if mcp && flags.Workspace != "" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if !sameAgentHookFile(workspace, cwd) {
+				return fmt.Errorf("MCP setup requires the current directory to match --workspace; run setup from the selected directory")
+			}
 		}
 		setup := "kata agent setup"
 		repair := setup
@@ -673,6 +675,9 @@ func newAgentSetupCmd() *cobra.Command {
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
 			Agents: args, CheckOnly: check, SetupCommand: setup, RepairCommand: repair,
 			Items: func(name string) ([]agentsetup.Item, error) {
+				if mcp && len(args) > 0 && name != "claude" && name != "codex" {
+					return nil, fmt.Errorf("MCP setup is only supported for claude and codex; %s is unsupported", name)
+				}
 				items, err := agentSetupItemsWithWarnings(name, workspace, mcp, func(warning string) {
 					warnings = append(warnings, warning)
 				})
@@ -724,7 +729,7 @@ func newAgentSetupCmd() *cobra.Command {
 		return nil
 	}}
 	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing anything")
-	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex; explicitly named agents must be supported")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex")
 	return cmd
 }
 

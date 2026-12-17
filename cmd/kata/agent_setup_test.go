@@ -123,6 +123,27 @@ func TestAgentSetupMCPRepairsAndUnsupported(t *testing.T) {
 	require.Contains(t, stderr+err.Error(), "MCP")
 }
 
+func TestAgentSetupMCPWorkspaceAndAgentNames(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	other := t.TempDir()
+	for _, extra := range [][]string{{}, {"--check"}} {
+		args := append([]string{"agent", "setup", "--mcp", "--workspace", other, "claude"}, extra...)
+		_, stderr, err := executeAgentHook(t, unreadableHookInput{}, args...)
+		require.Error(t, err)
+		require.Contains(t, stderr+err.Error(), "run")
+		require.Contains(t, stderr+err.Error(), "directory")
+		require.NoFileExists(t, filepath.Join(home, "claude", "settings.json"))
+		require.NoFileExists(t, filepath.Join(home, "claude", ".claude.json"))
+	}
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	report, err := runAgentSetup(t, "--mcp", "--check", "--workspace", cwd, " Claude ")
+	require.Error(t, err) // Missing configuration, not invalid arguments.
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "claude", report.Rows[0].Agent)
+}
+
 func TestAgentSetupMCPLock(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	path := filepath.Join(home, "claude", ".claude.json")
@@ -159,6 +180,7 @@ func TestAgentSetupMCPSymlink(t *testing.T) {
 
 func TestAgentSetupMCPCodexForeign(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
 	path := filepath.Join(home, "codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 	data := []byte("[mcp_servers.kata]\ncommand = 'other'\n")
@@ -166,7 +188,7 @@ func TestAgentSetupMCPCodexForeign(t *testing.T) {
 	report, err := runAgentSetup(t, "--mcp", "codex")
 	require.Error(t, err)
 	require.Equal(t, "foreign", report.Rows[1].State)
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
 	require.NoError(t, err)
 	require.Equal(t, data, after)
 }
