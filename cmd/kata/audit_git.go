@@ -147,15 +147,15 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 		case api.EvidenceReviewedPaths:
 			for _, p := range e.Paths {
-				if filepath.IsAbs(p) || strings.Contains(p, "\x00") || slices.Contains(strings.Split(p, "/"), "..") {
+				s := filepath.ToSlash(p)
+				if filepath.IsAbs(s) || strings.Contains(s, "\x00") || slices.Contains(strings.Split(s, "/"), "..") {
 					items = append(items, auditGitDrift{p, "missing path"})
 					continue
 				}
-				clean := path.Clean(p)
-				if clean == "." {
-					clean = "./"
+				if s = path.Clean(s); s == "." {
+					s = "./"
 				}
-				object, err := auditGitObject(ctx, dir, base+":"+clean)
+				object, err := auditGitObject(ctx, dir, base+":"+s)
 				if err != nil {
 					return nil, err
 				}

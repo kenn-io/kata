@@ -131,9 +131,17 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "file"), []byte("fixture"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "outside"), []byte("fixture"), 0o600))
 	runGit(t, dir, "add", "readme", "outside", "sub/file")
+	if filepath.Separator == '/' {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, `sub\literal`), []byte("fixture"), 0o600))
+		runGit(t, dir, "add", `sub\literal`)
+	}
 	runGit(t, dir, "commit", "-qm", "base")
 	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/missing")
-	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "./readme", "--reviewed", "sub//file", "--reviewed", "sub/./file", "--reviewed", ".", "--reviewed", "./", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
+	args := []string{"close", ref, "--done", "--reviewed", "readme", "--reviewed", "./readme", "--reviewed", filepath.Join("sub", "file"), "--reviewed", "sub//file", "--reviewed", "sub/./file", "--reviewed", ".", "--reviewed", "./", "--reviewed", "missing/../readme", "--reviewed", "../outside"}
+	if filepath.Separator == '/' {
+		args = append(args, "--reviewed", `sub\literal`)
+	}
+	runCLI(t, env, dir, append(args, "--message", "Reviewed the recorded paths for this fixture change.")...)
 	other := createIssue(t, env, pid, "another path")
 	runCLI(t, env, dir, "close", other, "--done", "--reviewed", "gone", "--message", "Reviewed another recorded path for this fixture change.")
 	out, err := runCLICapture(t, env, filepath.Join(dir, "sub"), "audit", "closes", "--verify-git", "--json")
@@ -144,6 +152,10 @@ func TestAuditGitPathsAndDanglingBase(t *testing.T) {
 	require.Contains(t, out, "gone")
 	require.NotContains(t, out, `"evidence":"readme"`)
 	require.NotContains(t, out, `"evidence":"./readme"`)
+	nativePath, err := json.Marshal(filepath.Join("sub", "file"))
+	require.NoError(t, err)
+	require.NotContains(t, out, `"evidence":`+string(nativePath))
+	require.NotContains(t, out, `sub\\literal`)
 	require.NotContains(t, out, `"evidence":"sub//file"`)
 	require.NotContains(t, out, `"evidence":"sub/./file"`)
 	require.NotContains(t, out, `"evidence":"."`)
