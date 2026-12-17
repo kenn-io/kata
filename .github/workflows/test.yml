@@ -35,6 +35,7 @@ jobs:
               - '!{*.md,docs/**,web/**,packages/**}'
               - '**/*.go'
               - 'docs/screenshots/**'
+              - '.github/actions/**'
             embedded-docs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
@@ -655,21 +656,13 @@ jobs:
         run: kit-retry 3 5 make web-install
 
       - name: Configure Docker Hub mirror
-        run: |
-          config=$(mktemp)
-          if sudo test -f /etc/docker/daemon.json; then
-            sudo cat /etc/docker/daemon.json > "$config"
-          else
-            echo '{}' > "$config"
-          fi
-          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
-          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
-          sudo systemctl restart docker
+        uses: ./.github/actions/configure-docker-mirror
 
       - name: Start PostgreSQL
         env:
           POSTGRES_IMAGE: ${{ matrix.image }}
         run: |
+          kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
           docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
@@ -1117,16 +1110,7 @@ jobs:
           cache: true
 
       - name: Configure Docker Hub mirror
-        run: |
-          config=$(mktemp)
-          if sudo test -f /etc/docker/daemon.json; then
-            sudo cat /etc/docker/daemon.json > "$config"
-          else
-            echo '{}' > "$config"
-          fi
-          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
-          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
-          sudo systemctl restart docker
+        uses: ./.github/actions/configure-docker-mirror
 
       - name: Run federation Docker tests
         run: env -u KATA_AUTH_TOKEN make test-federation-docker

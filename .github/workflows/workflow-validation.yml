@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/actions/**"
       - ".dockerignore"
       - ".goreleaser.yaml"
       - "docker-bake.hcl"
@@ -119,16 +120,7 @@ jobs:
           persist-credentials: false
 
       - name: Configure Docker Hub mirror
-        run: |
-          config=$(mktemp)
-          if sudo test -f /etc/docker/daemon.json; then
-            sudo cat /etc/docker/daemon.json > "$config"
-          else
-            echo '{}' > "$config"
-          fi
-          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
-          sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
-          sudo systemctl restart docker
+        uses: ./.github/actions/configure-docker-mirror
 
       - name: Set up image emulation
         uses: step-security/setup-qemu-action@v4.4.0
