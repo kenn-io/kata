@@ -610,13 +610,15 @@ reject them on strict request objects.
 ## Health diagnostics
 
 An unauthenticated `GET /api/v1/health` returns liveness and version fields.
-`db_path`, `embeddings`, `docbank_config`, `docbank`, `federation_config`, and `root_signing` are
-optional diagnostics that the daemon includes when configured, only for
-daemon-owner credentials and genuine owner-local transport. Public remote
-probes and scoped credentials do not receive them. An explicit scoped bearer
-stays scoped even over loopback, and an invalid bearer returns an
-authentication error. Your client must handle the public response without those
-fields. `idle_shutdown` keeps its availability rules from above.
+`db_path`, `embeddings`, `docbank`, `federation_config`, and `root_signing` are
+optional diagnostics that the daemon includes when configured. From API
+0.146.0, `docbank_config` is always included, even when Docbank is unconfigured.
+These diagnostics are only available to daemon-owner credentials and genuine
+owner-local transport. Public remote probes and scoped credentials do not
+receive them. An explicit scoped bearer stays scoped even over loopback, and an
+invalid bearer returns an authentication error. Your client must handle the
+public response without those fields. `idle_shutdown` keeps its availability
+rules from above.
 
 `root_signing` appears only when the daemon cannot sign root receipts for a hub
 project it roots:
