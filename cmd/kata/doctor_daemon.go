@@ -221,6 +221,14 @@ func reportedAPIVersion(health *generated.HealthResponse) string {
 
 func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) diagnostics.Check {
 	h := health.Docbank
+	if cfg := health.DocbankConfig; h == nil && cfg != nil {
+		switch cfg.State {
+		case generated.Local:
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon uses the local Docbank. Its key comes from the runtime record"}
+		case generated.Unconfigured:
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Docbank is not configured on the selected daemon"}
+		}
+	}
 	if h == nil && health.DBPath == nil {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide Docbank health details; its attachment key state is unknown"}
 	}
