@@ -607,6 +607,29 @@ func TestWaitBadRefFailsFast(t *testing.T) {
 	_ = requireCLIError(t, err, ExitNotFound)
 }
 
+func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	first := createIssue(t, env, pid, "Pack crates")
+	last := createIssue(t, env, pid, "Print labels")
+	run := func(missing string, extra ...string) string {
+		t.Helper()
+		args := []string{"--workspace", dir, "wait", first, missing, last, "--all", "--timeout", "1s"}
+		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
+		_ = requireCLIError(t, err, ExitNotFound)
+		return stderr
+	}
+
+	assert.Contains(t, run("zzzz"), "kata: zzzz: issue not found")
+	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: zzzz: issue not found")
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
+	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
+	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"kata\r#zzzz: issue not found","exit_code":4}}`,
+		run("kata\r#zzzz", "--json"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+		run("kata\r#zzzz", "zzzy", "--json"))
+}
+
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "already closed, bad ref last")

@@ -359,7 +359,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				if firstFetchErr == nil {
 					firstFetchErr = ferr
 				}
-				badRefs = append(badRefs, t.arg)
+				ref := t.arg
+				if reporter.mode != outputJSON {
+					ref = agentValue(ref)
+				}
+				badRefs = append(badRefs, ref)
 			} else {
 				t.fails = 1
 			}
@@ -384,7 +388,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// yet satisfied.
 	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
 		if len(badRefs) == 1 {
-			return firstFetchErr // preserve the daemon-derived exit code (e.g. 404)
+			if cli, ok := errors.AsType[*cliError](firstFetchErr); ok && len(targets) > 1 {
+				// All output modes read the daemon error's Message directly.
+				cli.Message = badRefs[0] + ": " + cli.Message
+			}
+			return firstFetchErr
 		}
 		return &cliError{
 			Message:  "cannot resolve refs: " + strings.Join(badRefs, ", "),
