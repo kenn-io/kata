@@ -362,7 +362,8 @@ unverified, Kata rejects `--scope project` for them.
 
 The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
 turns plan items into Kata child issues and links them to the agents doing
-the work. Supported hosts include oh-my-pi, pi, OpenCode and Claude Code.
+the work. The plugin supports oh-my-pi, pi, OpenCode, Claude Code, Codex,
+dsh (the DeepSeek Harness), Antigravity, and Hermes Agent.
 On OpenCode, the plugin builds on `kata agent-hook install opencode`.
 See the plugin README for each host’s setup requirements.
 Kata does not ship or support the plugin.
