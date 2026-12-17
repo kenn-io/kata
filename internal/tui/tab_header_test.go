@@ -99,7 +99,7 @@ func TestSharedTabHeaderEveryView(t *testing.T) {
 				}
 				body := stripANSI(m.viewContent())
 				first, _, _ := strings.Cut(body, "\n")
-				selected := "[kata] カタ jobs runs workflows"
+				selected := "[kata カタ] jobs runs workflows"
 				if view == viewCron {
 					selected = "kata カタ [jobs] runs workflows"
 				}
@@ -115,6 +115,24 @@ func TestSharedTabHeaderEveryView(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Only the selected label is tinted: the row keeps the terminal background
+// from its first cell through the last, and the active tab is the sole pink.
+func TestTabHeaderKeepsNormalBackground(t *testing.T) {
+	t.Cleanup(applyDefaultColorMode)
+	for _, mode := range []colorMode{colorDark, colorLight} {
+		applyColorMode(mode, mode == colorDark)
+		for tab := range cronTabNames {
+			row := renderTabHeader(80, tab, scope{projectName: "example-project"}, "v0.1.0", "")
+			require.NotContains(t, row, "\x1b[48", "mode %d tab %d", mode, tab)
+			label := cronTabNames[tab]
+			if tab == cronKata {
+				label += " カタ"
+			}
+			require.Contains(t, row, tabActive.Render("["+label+"]"), "mode %d tab %d", mode, tab)
+		}
 	}
 }
 
@@ -155,7 +173,7 @@ func TestSharedTabHeaderShortAndNarrow(t *testing.T) {
 		m.sseStatus = sseReconnecting
 		body := stripANSI(m.viewContent())
 		first, _, _ := strings.Cut(body, "\n")
-		require.Contains(t, first, "[kata]")
+		require.Contains(t, first, "[kata カタ]")
 		require.LessOrEqual(t, len(strings.Split(body, "\n")), m.height)
 	}
 }
@@ -167,7 +185,7 @@ func TestSharedTabHeaderKeepsShortDetailContent(t *testing.T) {
 	iss.Title = "Keep this issue visible"
 	m.detail.issue = &iss
 	body := stripANSI(m.viewContent())
-	require.Contains(t, body, "[kata]")
+	require.Contains(t, body, "[kata カタ]")
 	require.Contains(t, body, iss.Title)
 	require.LessOrEqual(t, len(strings.Split(body, "\n")), m.height)
 }
@@ -247,7 +265,7 @@ func TestFederationDetailKeepsReadableRowUnderTabHeader(t *testing.T) {
 		m.federation.detailScroll = scroll
 		lines := strings.Split(stripANSI(m.viewBody()), "\n")
 		require.Len(t, lines, 3)
-		require.Contains(t, lines[0], "[kata]")
+		require.Contains(t, lines[0], "[kata カタ]")
 		require.NotEqual(t, "...", strings.TrimSpace(lines[1]), "scroll %d", scroll)
 		shown = append(shown, lines[1])
 	}

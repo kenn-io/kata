@@ -41,8 +41,8 @@ type cronLine struct {
 
 func cronTabs(tab int) string {
 	names := slices.Clone(cronTabNames[:])
-	names[tab] = tabActive.Render("[" + names[tab] + "]")
 	names[cronKata] += " カタ"
+	names[tab] = tabActive.Render("[" + names[tab] + "]")
 	return strings.Join(names, " ")
 }
 func cronSchedule(t generated.TriggerResponse) string {

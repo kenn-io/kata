@@ -81,9 +81,9 @@ var markdownCodeBlockBg string
 // rendered cell visibly differs from the surrounding void (msgvault's
 // pattern; helps the chrome read as window furniture, not stray text).
 //
-// titleBarStyle: the top brand strip. Bold + adaptive bg + horizontal
+// titleBarStyle: the top navigation row. Horizontal padding only, so the
 //
-//	padding so the bar looks like a window-chrome strip.
+//	row keeps the terminal background and just the selected tab is pink.
 //
 // statsStyle: second header line + info line. Faint foreground.
 // tableHeaderStyle: column headers above the table body, with a
@@ -149,7 +149,7 @@ func applyColorMode(m colorMode, isDark bool) {
 		// M3.5 chrome under colorNone: no backgrounds (snapshots stay
 		// plain text), Bold/Faint preserved so structure reads even
 		// when colors are stripped.
-		titleBarStyle = base.Bold(true).Padding(0, 1)
+		titleBarStyle = base.Padding(0, 1)
 		statsLineStyle = base.Padding(0, 1)
 		tableHeaderStyle = base.Bold(true)
 		separatorRuleStyle = base.Faint(true)
@@ -208,13 +208,11 @@ func applyColorMode(m colorMode, isDark bool) {
 	markdownCodeBlockStyle = lipgloss.NewStyle().Background(lipgloss.Color(markdownCodeBlockBg))
 	panelActiveBorder = pick("125", "205")
 	panelInactiveBorder = pick("242", "246")
-	// M3.5 chrome — adaptive bgs lifted from msgvault. titleBar uses a
-	// brighter bg than statsLine so the brand strip stands out from
-	// the breadcrumb row. cursorRow is brighter than altRow so the
-	// three-tier striping reads cleanly even in 256-color terminals.
-	titleBarStyle = lipgloss.NewStyle().Bold(true).Padding(0, 1).
-		Foreground(pick("232", "255")).
-		Background(pick("248", "238"))
+	// M3.5 chrome — adaptive bgs lifted from msgvault. titleBar has no bg
+	// so the navigation row stays on the terminal background. cursorRow
+	// is brighter than altRow so the three-tier striping reads cleanly
+	// even in 256-color terminals.
+	titleBarStyle = lipgloss.NewStyle().Padding(0, 1)
 	statsLineStyle = lipgloss.NewStyle().Padding(0, 1).
 		Foreground(pick("242", "246")).
 		Background(pick("253", "234"))
