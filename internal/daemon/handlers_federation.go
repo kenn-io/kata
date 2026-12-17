@@ -1801,7 +1801,7 @@ func federationProjectStatus(
 		ProjectUID:    project.UID,
 		ProjectName:   project.Name,
 		Role:          string(binding.Role),
-		DirectSpoke:   binding.Role == db.FederationRoleSpoke && binding.RelayConfig == nil,
+		DirectSpoke:   binding.IsDirectSpoke(),
 		Enabled:       binding.Enabled,
 		PushEnabled:   binding.PushEnabled,
 		BoundActor:    binding.Actor,

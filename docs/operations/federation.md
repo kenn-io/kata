@@ -1195,7 +1195,11 @@ projection changes to `verified`, while historical rows without proof stay
 `legacy`. Complete owner backups keep local pending intent, and project-only
 exports omit it.
 
-A spoke joined directly with `kata federation join` receives no root receipts, so its copies and the rows it pushes to the hub stay `legacy`; `kata federation bridge connect` provides verified attribution.
+A spoke joined directly with `kata federation join` receives no root receipts,
+so its copies and the rows it pushes to the hub stay `legacy`. A replica
+connected with `kata federation bridge connect` (which needs an ordinary account
+token on the hub) receives root receipts. Work the root verified and new work
+created through the replica show `verified`; rows without a receipt stay `legacy`.
 
 `kata show` displays this creation status for the issue and each comment, along
 with source actor and teammate labels. A `verified` projection also names the

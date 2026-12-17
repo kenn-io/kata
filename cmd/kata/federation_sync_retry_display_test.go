@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,12 +26,28 @@ func TestFederationStatusDirectSpokeCreationProof(t *testing.T) {
 			cmd.SetOut(&out)
 			require.NoError(t, printFederationStatus(cmd, api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{Role: tc.role, DirectSpoke: tc.direct}}}))
 			if tc.want {
-				require.Contains(t, out.String(), "creation proof: none (direct spoke; bridge connect gives verified attribution)")
+				require.Contains(t, out.String(), "creation proof: none (direct spoke; a bridge connection receives root receipts)")
 			} else {
 				require.NotContains(t, out.String(), "creation proof:")
 			}
 		})
 	}
+}
+
+func TestFederationStatusAgentDirectSpoke(t *testing.T) {
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	require.NoError(t, printFederationStatusAgent(cmd, api.FederationStatusBody{Statuses: []api.FederationProjectStatus{
+		{ProjectName: "direct", Role: "spoke", DirectSpoke: true},
+		{ProjectName: "relay", Role: "spoke"},
+		{ProjectName: "hub", Role: "hub"},
+	}}))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 4)
+	require.Contains(t, lines[1], "direct_spoke=true")
+	require.NotContains(t, lines[2], "direct_spoke=")
+	require.NotContains(t, lines[3], "direct_spoke=")
 }
 
 func TestFederationStatusSyncRetryPresentation(t *testing.T) {

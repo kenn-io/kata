@@ -17,6 +17,8 @@ export interface FederationProjectStatus {
   capabilities?: string
   credential_expires_at?: string
   credential_status?: string
+  /** True for a spoke binding without negotiated relay configuration. */
+  direct_spoke?: boolean
   embedding?: FederationEmbeddingStatus
   enabled: boolean
   enrollment_count: number

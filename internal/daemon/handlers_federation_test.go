@@ -1480,6 +1480,31 @@ func TestFederationStatusNoBindingsIsEmpty(t *testing.T) {
 	assert.Empty(t, scoped.Statuses)
 }
 
+func TestFederationStatusNonDirectBindings(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	hub, err := env.DB.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectUID: hub.UID, Enabled: true})
+	require.NoError(t, err)
+	project, binding := newSpokeProject(t, env)
+	binding.PushEnabled = true
+	_, err = env.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	rootUID := "00000000000000000000000002"
+	publicKey, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, env.DB.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(publicKey), PublicKey: publicKey}))
+	_, err = env.DB.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000007", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, env.DB.InstanceUID()}, LocalActor: binding.Actor, ResetEpoch: 1})
+	require.NoError(t, err)
+	var got federationStatusBodyForTest
+	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	require.Len(t, got.Statuses, 2)
+	for _, status := range got.Statuses {
+		assert.False(t, status.DirectSpoke, "project %s", status.ProjectName)
+	}
+}
+
 func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()

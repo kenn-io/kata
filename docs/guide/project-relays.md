@@ -202,9 +202,13 @@ Issue and comment creation show one of three states:
 | --- | --- |
 | `pending` | Created locally; still waiting for root proof. |
 | `verified` | The root receipt certifies the accountable actor. |
-| `legacy` | Historical content without creation proof. |
+| `legacy` | Content without creation proof: historical rows, and all rows on a spoke joined with `kata federation join`. |
 
-A spoke joined directly with `kata federation join` receives no root receipts, so its copies and the rows it pushes to the hub stay `legacy`; `kata federation bridge connect` provides verified attribution.
+A spoke joined directly with `kata federation join` receives no root receipts,
+so its copies and the rows it pushes to the hub stay `legacy`. A replica
+connected with `kata federation bridge connect` (which needs an ordinary account
+token on the hub) receives root receipts. Work the root verified and new work
+created through the replica show `verified`; rows without a receipt stay `legacy`.
 
 These states describe attribution, not review or approval of the work. Source
 actor and teammate labels stay visible while proof is pending. For work
