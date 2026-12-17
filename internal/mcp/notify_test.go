@@ -140,7 +140,7 @@ func TestMCPNotifyGuardsAgainstDaemon(t *testing.T) {
 	require.Equal(t, true, cleared["changed"])
 }
 
-func TestMCPNotifyClearMatchesSenderAddress(t *testing.T) {
+func TestMCPNotifyClearMatchesStoredSender(t *testing.T) {
 	session, _ := newCoordinationSession(t)
 	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Teammate requests", "idempotency_key": "notify-teammate-guards"})
 	ref := created["issue"].(map[string]any)["ref"].(string)
@@ -149,13 +149,13 @@ func TestMCPNotifyClearMatchesSenderAddress(t *testing.T) {
 	address := inbox["requests"].([]any)[0].(map[string]any)["from_address"]
 	require.Equal(t, "example-agent/tester", address)
 	callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "message": "replacement", "teammate": "reviewer"})
-	for _, from := range []any{address, "example-agent"} {
+	for _, from := range []any{address, "example-agent/reviewer"} {
 		cleared := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "clear": true, "if_from": from})
 		require.Equal(t, false, cleared["changed"])
 	}
 	inbox = callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "worker"})
 	require.Equal(t, "replacement", inbox["requests"].([]any)[0].(map[string]any)["message"])
-	cleared := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "clear": true, "if_from": "example-agent/reviewer"})
+	cleared := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": ref, "to": "worker", "clear": true, "if_from": "example-agent"})
 	require.Equal(t, true, cleared["changed"])
 }
 

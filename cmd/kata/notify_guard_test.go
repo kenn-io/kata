@@ -80,10 +80,6 @@ func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
 	var writes atomic.Int32
 	var patchBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/metadata") {
-			http.NotFound(w, r)
-			return
-		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/metadata") {
 			writes.Add(1)
 			patchBody, _ = io.ReadAll(r.Body)
@@ -126,7 +122,7 @@ func TestNotifyClearIfFromMatchesTeammate(t *testing.T) {
 	slot := jsontext.Value(`{"from":"lead","teammate":"reviewer","message":"replacement"}`)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "lead", Patch: map[string]jsontext.Value{key: slot}})
 	require.NoError(t, err)
-	for _, from := range []string{"lead/tester", "lead"} {
+	for _, from := range []string{"lead/tester", "lead/reviewer"} {
 		out, err := runCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", from)
 		require.NoError(t, err)
 		require.Contains(t, out, "left unchanged")
@@ -134,7 +130,7 @@ func TestNotifyClearIfFromMatchesTeammate(t *testing.T) {
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.JSONEq(t, string(slot), notificationMetadata(t, jsontext.Value(stored.Metadata))[key])
-	out, err := runCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", "lead/reviewer")
+	out, err := runCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", "lead")
 	require.NoError(t, err)
 	require.Contains(t, out, "cleared")
 }

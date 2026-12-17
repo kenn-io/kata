@@ -19,7 +19,7 @@ type NotifyInput struct {
 	Ref       string  `json:"ref"`
 	To        string  `json:"to,omitempty" jsonschema:"Exact recipient actor or actor/teammate; required except for broadcast"`
 	Message   *string `json:"message,omitempty" jsonschema:"Nonblank request text, at most 1024 UTF-8 bytes; omit when clearing"`
-	IfFrom    *string `json:"if_from,omitempty" jsonschema:"With clear, remove only if the stored sender address matches"`
+	IfFrom    *string `json:"if_from,omitempty" jsonschema:"With clear, remove only if the stored from actor matches"`
 	NoReplace bool    `json:"no_replace,omitzero" jsonschema:"On a direct send, fail if a request is already held"`
 	Clear     bool    `json:"clear,omitzero" jsonschema:"Remove the exact recipient's request after handling it"`
 	Re        string  `json:"re,omitempty" jsonschema:"Comment handle or UID to answer; resolved by the daemon"`
@@ -41,7 +41,7 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		return nil, NotifyOutput{}, errors.New("clear cannot be combined with broadcast or teammates")
 	}
 	if input.IfFrom != nil && (!input.Clear || strings.TrimSpace(*input.IfFrom) == "") {
-		return nil, NotifyOutput{}, errors.New("if_from requires clear and a nonblank address")
+		return nil, NotifyOutput{}, errors.New("if_from requires clear and a nonblank actor")
 	}
 	if input.NoReplace && (input.Clear || input.Broadcast) {
 		return nil, NotifyOutput{}, errors.New("no_replace cannot be combined with clear or broadcast")

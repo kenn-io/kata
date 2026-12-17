@@ -35,7 +35,7 @@ func ClearIfFrom(ctx context.Context, client generated.ClientInterface, projectI
 		return nil, nil, nil
 	}
 	held, _, err := DecodeValue(raw)
-	if err != nil || Address(held.From, held.Teammate) != from {
+	if err != nil || held.From != from {
 		return nil, nil, nil
 	}
 	union := generated.MetadataPatchGuard_OneOf{Either: runtime.NewEitherFromA[generated.MetadataPatchGuard_OneOf_0, generated.MetadataPatchGuard_OneOf_1](generated.MetadataPatchGuard_OneOf_0{Key: key, IfValue: string(raw)})}

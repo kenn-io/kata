@@ -1567,7 +1567,7 @@ the job. Put the repeating work under the issue with
 ```sh
 kata notify <ref> --to <recipient> [--re <comment>] --message TEXT [--follow-up <date-or-time>]
 kata notify <ref> --broadcast [--re <comment>] [--teammates] --message TEXT
-kata notify <ref> --to <recipient> [--if-from <address>] --clear
+kata notify <ref> --to <recipient> [--if-from <actor>] --clear
 kata notify <ref> --to <recipient> --no-replace --message TEXT
 kata notify abc4 --to coordinator --message "Please decide"
 kata notify abc4 --to coordinator --message "Second ask" --no-replace
@@ -1632,16 +1632,17 @@ command exits with the conflict code and the error names the held request's
 held request through ordinary reads; otherwise the error carries no details and
 the CLI prints the refusal without them. Without a held request it sends
 normally. It cannot be combined with `--broadcast` or `--clear`.
-`--clear --if-from <address>` clears the request only when you can see it and
-its stored sender address exactly matches `<address>`; otherwise it changes nothing
+`--clear --if-from <actor>` clears the request only when you can see it and
+its stored `from` field exactly matches `<actor>`; otherwise it changes nothing
 and reports `left unchanged`. If another write replaces or clears the request
 after the command reads it, the command does not clear the new value.
-If the same sender replaced the request before the command reads it, the
-sender address still matches and the replacement is cleared.
-The address includes the teammate when present. This compares the stored fields
-and does not verify who wrote them: any actor allowed to write issue metadata can store a
-request with another sender's name. Use `from_address` from the inbox unchanged,
-including any federation suffix. Broadcasts and replies sent
+The request's separate teammate attribution is not
+compared, so a request from any teammate of `<actor>` matches, and an
+`actor/teammate` address never matches. This compares the stored field and does
+not verify who wrote it: any actor allowed to write issue metadata can store a
+request with another actor's name in `from`. Use the full stored value from
+the conflict or the issue's metadata, including any federation suffix. The inbox
+shows the display name without that suffix. Broadcasts and replies sent
 through a push-enabled spoke use its bound actor; ordinary targeted sends,
 including `--no-replace` sends without `--re`, store the resolved sender.
 Retries with `--no-replace` also refuse an identical request already in the slot.
