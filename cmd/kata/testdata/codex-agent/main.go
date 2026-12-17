@@ -57,6 +57,8 @@ func run(mode string) int {
 		case "initialize":
 		case "config/read":
 			result = map[string]any{"config": map[string]any{"features": map[string]bool{"hooks": true}}}
+		case "mcpServerStatus/list":
+			result = map[string]any{"data": []map[string]any{{"name": "kata", "tools": map[string]any{}}}}
 		case "hooks/list":
 			path := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
 			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.

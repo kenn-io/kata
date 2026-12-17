@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 )
 
@@ -139,10 +140,10 @@ func healthyAgentSetupDuplicates(opts nativeAgentHookOptions, entries []agentHoo
 }
 
 func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
-	return agentSetupItemsWithWarnings(name, workspace, nil)
+	return agentSetupItemsWithWarnings(name, workspace, false, nil)
 }
 
-func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]agentsetup.Item, error) {
+func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(string)) ([]agentsetup.Item, error) {
 	item := agentsetup.Item{Name: "hooks"}
 	if name != "claude" && name != "codex" {
 		capability, err := lookupAgentHookCapability(name)
@@ -211,7 +212,11 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 	item.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		return checkAgentSetupWithOptions(ctx, name, workspace, opts, kinds)
 	}
-	return []agentsetup.Item{item}, nil
+	items := []agentsetup.Item{item}
+	if mcp {
+		items = append(items, agentsetup.MCP(name, "kata", agentmcp.Server{Command: "kata", Args: []string{"mcp", "serve"}}))
+	}
+	return items, nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
@@ -630,17 +635,23 @@ func agentSetupHomePath(path string) string {
 }
 
 func newAgentSetupCmd() *cobra.Command {
-	var check bool
-	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks", RunE: func(cmd *cobra.Command, args []string) error {
+	var check, mcp bool
+	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err
 		}
+		setup := "kata agent setup"
+		repair := setup
+		if mcp {
+			setup += " --mcp"
+			repair = "" // Let Kit include the selected agents in the MCP repair command.
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: args, CheckOnly: check, SetupCommand: setup, RepairCommand: repair,
 			Items: func(name string) ([]agentsetup.Item, error) {
-				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
+				items, err := agentSetupItemsWithWarnings(name, workspace, mcp, func(warning string) {
 					warnings = append(warnings, warning)
 				})
 				if err != nil || !check {
@@ -662,14 +673,18 @@ func newAgentSetupCmd() *cobra.Command {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
-			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
-				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
+			if prefix, names, ok := strings.Cut(row.NextStep, setup+" --agent "); ok {
+				report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
 			}
 		}
 		if currentOutputMode() == outputJSON {
 			err = emitJSON(cmd.OutOrStdout(), report)
 		} else {
-			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, "kata agent setup --check")
+			checkCommand := setup + " --check"
+			if mcp && len(args) > 0 {
+				checkCommand += " " + strings.Join(args, " ")
+			}
+			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, checkCommand)
 		}
 		if err != nil {
 			return err
@@ -679,7 +694,8 @@ func newAgentSetupCmd() *cobra.Command {
 		}
 		return nil
 	}}
-	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing hooks")
+	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing anything")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex")
 	return cmd
 }
 

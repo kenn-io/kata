@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-18
 ---
 
 # CLI reference
@@ -304,6 +304,11 @@ and reports `ok` with `contract supplied elsewhere` when they are current. Under
 the default selection, absent hooks are named individually (for example, a
 missing contract hook recommends `kata agent-hook install <agent> --contract-only`).
 The command exits with code 1 when a selected agent needs attention.
+
+Add `--mcp` to register `kata mcp serve` as the user-level `kata` server for
+Claude Code and Codex. Use `--mcp --check` to include the server in the
+readiness report. If another manager owns a conflicting `kata` entry, setup
+reports `foreign` and leaves the entry in place.
 
 ## Agent hook
 
