@@ -21,9 +21,10 @@ import (
 )
 
 func TestRemoteFileEvidenceCLIBudget(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	resolver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
-		case <-time.After(5200 * time.Millisecond):
+		case <-time.After(300 * time.Millisecond): //nolint:kennlint // resolver outlasts the short client budget
 		case <-r.Context().Done():
 			return
 		}
@@ -277,4 +278,10 @@ func closeEvidenceLines(out string) []string {
 		}
 	}
 	return lines
+}
+
+func TestCloseSHA256RequiresFile(t *testing.T) {
+	_, err := executeCloseAttachmentCLI(t, "http://127.0.0.1:1", "close", "abcd", "--done", "--test", "true", "--sha256", "-m", "Verified the task with the test command.")
+	require.Error(t, err)
+	require.ErrorContains(t, err, "--sha256 requires file evidence")
 }

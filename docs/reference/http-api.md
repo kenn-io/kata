@@ -1476,12 +1476,13 @@ Query parameters select `event_uid` (defaults to the issue's effective close
 event), `index` (zero-based index among file evidence items), and `content`
 (`true` includes complete base64-encoded bytes). Responses report `status`
 (`unchanged`, `changed`, `unverified`, `missing`, `invalid-file`, `too-large`,
-`changed-during-read`, `unreachable`, `foreign-origin`, or `invalid`) alongside
+`changed-during-read`, `unreachable`, `foreign-origin`, `invalid`,
+`history-verified` (recorded bytes matched), or `history-unavailable` (recorded bytes unavailable)) alongside
 the frozen `reference`.
 
 From API 0.148.0, a close can request SHA-256 with
 `{"type":"file","file":{"source":"reports","path":"log.bin","capture_sha256":true}}`.
-Omitting the flag or setting it to false uses the source default.
+Omitting the flag or setting it to false uses the source default. The `capture_sha256` value is part of close retry identity.
 Remote references include a daemon-generated `resolver_id` containing
 `v1:` and the SHA-256 of the canonical resolver URL. Only the original
 daemon resolves the file, subject to [source grants](configuration.md#remote-file-sources).

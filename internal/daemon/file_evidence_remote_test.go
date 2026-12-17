@@ -136,6 +136,7 @@ func TestRemoteFileEvidence(t *testing.T) {
 	sources["reports"] = denied
 	require.Equal(t, "unreachable", read(url, "").Status)
 	denied.ProjectUIDs = configured.ProjectUIDs
+	denied.TokenFile = configured.TokenFile
 	denied.ResolverURL += "/moved"
 	sources["reports"] = denied
 	require.Equal(t, "unreachable", read(url, "").Status)

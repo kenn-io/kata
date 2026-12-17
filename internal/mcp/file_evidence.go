@@ -18,6 +18,7 @@ type FileEvidenceInput struct {
 }
 
 func (h toolHandlers) fileEvidence(ctx context.Context, _ *sdkmcp.CallToolRequest, in FileEvidenceInput) (*sdkmcp.CallToolResult, generated.FileEvidenceBody, error) {
+	h = h.withLongRunningClient()
 	var historical *bool
 	if in.Historical {
 		if err := h.requireDaemonAPI(ctx, api.FileEvidenceCaptureVersion, "historical file evidence"); err != nil {

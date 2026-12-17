@@ -60,9 +60,6 @@ func captureFileEvidence(ctx context.Context, cfg ServerConfig, projectUID strin
 	if count > 16 {
 		return errors.New("at most 16 file evidence entries per close")
 	}
-	if err := cfg.FileEvidence.Validate(); err != nil {
-		return err
-	}
 	origin := cfg.DB.InstanceUID()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -90,7 +87,11 @@ func captureFileReference(ctx context.Context, cfg config.FileEvidenceConfig, re
 	if !ok {
 		return db.FileEvidenceRef{}, errors.New("file evidence source is not configured")
 	}
-	raw, status, endpoint := readEvidenceSource(ctx, source, ref, projectUID, projectUID, false, maxBytes)
+	endpoint, err := cfg.ValidateForSource(ref.Source)
+	if err != nil {
+		return db.FileEvidenceRef{}, err
+	}
+	raw, status := readEvidenceSource(ctx, source, endpoint, nil, ref, projectUID, projectUID, false, maxBytes)
 	if status != "ok" {
 		return db.FileEvidenceRef{}, errors.New("file evidence " + status)
 	}
@@ -115,10 +116,14 @@ func verifyFileReference(ctx context.Context, cfg config.FileEvidenceConfig, ref
 		return "foreign-origin", nil
 	}
 	source, ok := cfg.Sources[ref.Source]
-	if !ok || cfg.Validate() != nil {
+	if !ok {
 		return "unreachable", nil
 	}
-	raw, readStatus, _ := readEvidenceSource(ctx, source, ref, projectUID, eventProjectUID, historical, maxBytes)
+	endpoint, err := cfg.ValidateForSource(ref.Source)
+	if err != nil {
+		return "unreachable", nil
+	}
+	raw, readStatus := readEvidenceSource(ctx, source, endpoint, &ref.ResolverID, ref, projectUID, eventProjectUID, historical, maxBytes)
 	if readStatus != "ok" {
 		return readStatus, nil
 	}

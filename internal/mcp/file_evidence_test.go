@@ -2,9 +2,12 @@ package mcpserver
 
 import (
 	"encoding/base64"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,12 +57,14 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	client, err := kataclient.New(ts.URL)
+	client, err := kataclient.NewWithHTTPClient(ts.URL, &http.Client{Transport: fileEvidenceShortTransport{}})
+	require.NoError(t, err)
+	longClient, err := kataclient.New(ts.URL)
 	require.NoError(t, err)
 	scope, err := NewBoundScope(ProjectIdentity{ID: project.ID, UID: project.UID, Name: project.Name})
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{
-		Client: client, Scope: scope, Actor: "alice",
+		Client: client, LongRunningClient: longClient, Scope: scope, Actor: "alice",
 	}}
 
 	_, closed, err := handlers.close(t.Context(), nil, CloseInput{
@@ -100,4 +105,13 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "changed", evAfter.Status)
 	assert.Nil(t, evAfter.Content)
+}
+
+type fileEvidenceShortTransport struct{}
+
+func (fileEvidenceShortTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/actions/close") || strings.HasSuffix(r.URL.Path, "/file-evidence") {
+		return nil, errors.New("short client cannot complete file operation")
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

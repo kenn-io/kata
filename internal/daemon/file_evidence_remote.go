@@ -24,33 +24,32 @@ func resolverID(endpoint string) string {
 
 // Both the original close and the issue's current project must still have
 // access. Check before loading a credential or sending the path anywhere.
-func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, ref db.FileEvidenceRef, projectUID, eventProjectUID string, historical bool, maxBytes int64) ([]byte, string, string) {
+func readEvidenceSource(ctx context.Context, source config.FileEvidenceSource, endpoint string, expectedResolverID *string, ref db.FileEvidenceRef, projectUID, eventProjectUID string, historical bool, maxBytes int64) ([]byte, string) {
 	if source.ResolverURL == "" {
-		if ref.ResolverID != "" {
-			return nil, "unreachable", ""
+		if expectedResolverID != nil && *expectedResolverID != "" {
+			return nil, "unreachable"
 		}
 		if historical {
-			return nil, "history-unavailable", ""
+			return nil, "history-unavailable"
 		}
 		raw, status := readLocalFile(source.Root, ref.Path, maxBytes)
-		return raw, status, ""
+		return raw, status
 	}
 	if !slices.Contains(source.ProjectUIDs, projectUID) || !slices.Contains(source.ProjectUIDs, eventProjectUID) {
-		return nil, "unreachable", ""
+		return nil, "unreachable"
 	}
-	endpoint, err := source.ResolverEndpoint()
-	if err != nil || (ref.Origin != "" && ref.ResolverID != resolverID(endpoint)) {
-		return nil, "unreachable", ""
+	if expectedResolverID != nil && *expectedResolverID != resolverID(endpoint) {
+		return nil, "unreachable"
 	}
 	var digest string
 	if historical {
 		if ref.SHA256 == "" {
-			return nil, "history-unavailable", ""
+			return nil, "history-unavailable"
 		}
 		digest = ref.SHA256
 	}
 	raw, status := readRemoteFile(ctx, endpoint, source.TokenFile, ref.Source, ref.Path, digest, maxBytes)
-	return raw, status, endpoint
+	return raw, status
 }
 
 func readRemoteFile(ctx context.Context, endpoint, tokenFile, alias, path, digest string, maxBytes int64) ([]byte, string) {
@@ -68,9 +67,11 @@ func readRemoteFile(ctx context.Context, endpoint, tokenFile, alias, path, diges
 		return nil, "unreachable"
 	}
 	client := &http.Client{Timeout: 15 * time.Second, Transport: httpurl.TransportFor(endpoint), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if err := (config.BearerPolicy{}).ConfigureClient(client, endpoint, token); err != nil {
+	origin, err := httpurl.CanonicalHTTPOrigin(endpoint)
+	if err != nil {
 		return nil, "unreachable"
 	}
+	client.Transport = (config.BearerPolicy{}).Transport(client.Transport, token, origin)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, "unreachable"

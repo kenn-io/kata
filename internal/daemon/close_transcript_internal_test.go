@@ -40,3 +40,15 @@ func TestCloseFileEvidenceLegacyRetryFingerprint(t *testing.T) {
 	got := closeIdempotencyFingerprint("issue", "ref", "worker", "done", "verified", "", evidence, false, nil, nil)
 	require.Equal(t, hex.EncodeToString(sum[:]), got)
 }
+
+func TestCloseFileEvidenceCaptureRetryIdentity(t *testing.T) {
+	evidence := []api.Evidence{{Type: api.EvidenceFile, File: &db.FileEvidenceRef{Source: "docs", Path: "a.txt"}}}
+	fingerprint := func() string {
+		return closeIdempotencyFingerprint("issue", "ref", "worker", "done", "verified", "", evidence, false, nil, nil)
+	}
+	without := fingerprint()
+	evidence[0].File.CaptureSHA256 = true
+	require.NotEqual(t, without, fingerprint())
+	evidence[0].File.CaptureSHA256 = false
+	require.Equal(t, without, fingerprint())
+}

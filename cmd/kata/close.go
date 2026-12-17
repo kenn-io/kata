@@ -161,10 +161,15 @@ The close message has a minimum length that depends on the reason:
 				return err
 			}
 			if captureSHA256 {
+				hasFile := false
 				for i := range parsed {
 					if parsed[i].File != nil {
+						hasFile = true
 						parsed[i].File.CaptureSHA256 = true
 					}
+				}
+				if !hasFile {
+					return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--sha256 requires file evidence"}
 				}
 			}
 			if dup := findDuplicateEvidence(parsed); dup != "" {
