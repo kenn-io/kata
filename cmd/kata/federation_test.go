@@ -2370,15 +2370,30 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
-	_, err := runCmdOutput(t, env, "federation", "leave", "--project", "spoke-project", "--yes")
-	var cli *cliError
-	require.ErrorAs(t, err, &cli)
-	assert.Equal(t, kindNotFound, cli.Kind)
-	assert.Contains(t, cli.Message, "enrollment list")
-	assert.Contains(t, cli.Message, "administrator token")
-	assert.Contains(t, cli.Message, "--hub-token-env")
-	assert.Contains(t, cli.Message, "--local-only")
-	_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
+	for _, explicit := range []bool{false, true} {
+		resetFlags(t)
+		args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
+		if explicit {
+			t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "token")
+			args = append(args, "--hub-token-env", "TEST_LEAVE_ADMIN_TOKEN")
+		}
+		_, err := runCmdOutput(t, env, args...)
+		require.Error(t, err)
+		var buf bytes.Buffer
+		emitErrorForMode(&buf, err, outputJSON, true)
+		got := parseErrorEnvelope(t, buf.Bytes())
+		assert.Equal(t, "not_found", got.Error.Kind)
+		assert.Equal(t, "resource not found", got.Error.Message)
+		assert.Contains(t, got.Error.Hint, "enrollment list")
+		assert.Contains(t, got.Error.Hint, "administrator token")
+		assert.Contains(t, got.Error.Hint, "--local-only")
+		if explicit {
+			assert.NotContains(t, got.Error.Hint, "pass --hub-token-env")
+		} else {
+			assert.Contains(t, got.Error.Hint, "pass --hub-token-env")
+		}
+	}
+	_, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 }
 

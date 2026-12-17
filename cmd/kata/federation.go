@@ -1230,12 +1230,16 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 	}
 	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		if callResp.StatusCode == http.StatusNotFound {
-			var cli *cliError
-			if errors.As(err, &cli) {
-				result := *cli
-				result.Message = "hub refused the enrollment list (404): leave needs the hub's administrator token; pass --hub-token-env, or use --local-only and revoke on the hub later"
-				return nil, &result
+			cli := err.(*cliError) // HTTP error responses are classified by externalCLIResponseError.
+			hint := "hub enrollment list returned 404; the hub may require its administrator token"
+			if in.hubTokenEnv == "" {
+				hint += "; pass --hub-token-env with that token"
 			}
+			hint += ", or use --local-only and revoke on the hub later"
+			if cli.Hint != "" {
+				cli.Hint += "; "
+			}
+			cli.Hint += hint
 		}
 		return nil, federationLeaveHubError(err)
 	}
