@@ -744,11 +744,12 @@ type ClaimStatusResponse struct {
 
 // ClaimStatusBody is the read-only claim status payload.
 type ClaimStatusBody struct {
-	Held   bool              `json:"held"`
-	Holder ClaimPrincipalOut `json:"holder"`
-	Lease  *IssueClaimOut    `json:"lease,omitempty"`
-	Claim  *IssueClaimOut    `json:"claim,omitempty"`
-	HubNow time.Time         `json:"hub_now"`
+	TimedClaimActor string            `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim."`
+	Held            bool              `json:"held"`
+	Holder          ClaimPrincipalOut `json:"holder"`
+	Lease           *IssueClaimOut    `json:"lease,omitempty"`
+	Claim           *IssueClaimOut    `json:"claim,omitempty"`
+	HubNow          time.Time         `json:"hub_now"`
 }
 
 // MirrorDeprecatedClaimFields copies the canonical Lease field onto its

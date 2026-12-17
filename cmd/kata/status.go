@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 type issueStatusProjection struct {
@@ -49,11 +48,9 @@ func newStatusCmd() *cobra.Command {
 		Short: "show owner, your actor, and claim hold for one issue",
 		Long: `Print the issue's identity, current owner, your local actor, and its
 ownership hold: closed, active, expired, pending, assigned, or unassigned.
-On a push-enabled spoke, timed_claim_actor shows the locally recorded bound
-actor when it differs from your local actor. It predicts the owner for claim
---ttl on a direct enrollment with the root hub. Through a relay, the root
-assigns the relay's upstream account. Status checks neither the hub enrollment
-nor claim permission and omits the field if federation status is unavailable.
+On a push-enabled spoke, timed_claim_actor shows the actor the hub assigns to
+claim --ttl when the hub reports it. When absent, status is not reporting one.
+The claim response gives the final owner.
 Use it before claim or unassign; kata show's "by <name>" line is the author,
 not the owner. Schedules, someday, and blockers appear in kata show.`,
 		Example: `  kata status abc4 --agent`,
@@ -125,9 +122,7 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 			show.Lease, show.PendingLeases, now),
 		PendingLeaseCount: len(show.PendingLeases),
 	}
-	if bound := forwardedTimedClaimActor(ctx, client, baseURL, show.Issue.ProjectID); bound != actor {
-		projection.TimedClaimActor = bound
-	}
+	projection.TimedClaimActor = show.TimedClaimActor
 	if show.Lease != nil {
 		projection.Holder = show.Lease.Holder
 		projection.HolderInstance = show.Lease.HolderInstanceUID
@@ -135,28 +130,6 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 		projection.ExpiresAt = show.Lease.ExpiresAt
 	}
 	return printIssueStatus(cmd, projection)
-}
-
-// Federation status is optional: a scoped caller may be able to read the
-// issue without access to its project's federation settings.
-func forwardedTimedClaimActor(ctx context.Context, client *http.Client, baseURL string, projectID int64) string {
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return ""
-	}
-	body, err := apiClient.GetProjectFederationStatus(ctx, &generated.GetProjectFederationStatusRequestOptions{
-		PathParams: &generated.GetProjectFederationStatusPath{ProjectID: projectID},
-		Query:      &generated.GetProjectFederationStatusQuery{Compact: new(true), OmitErrors: new(true)},
-	})
-	if err != nil || body == nil {
-		return ""
-	}
-	for _, status := range body.Statuses {
-		if status.ProjectID == projectID && status.Role == "spoke" && status.Enabled && status.PushEnabled && status.BoundActor != nil {
-			return *status.BoundActor
-		}
-	}
-	return ""
 }
 
 func getInstanceStatus(ctx context.Context, client *http.Client, baseURL string, out any) error {

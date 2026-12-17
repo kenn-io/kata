@@ -281,6 +281,27 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 	}
 }
 
+func TestShowClaimActorThroughRelay(t *testing.T) {
+	leaf := openClaimGateHelperDB(t)
+	leafProject, issue := createClaimGateHelperIssue(t, leaf)
+	relay := openClaimGateHelperDB(t)
+	relayProject, err := relay.CreateProject(t.Context(), "claim-helper")
+	require.NoError(t, err)
+	_, _, err = relay.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relayProject.ID, Title: "claim helper", Author: "tester", UID: issue.UID})
+	require.NoError(t, err)
+	root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{TimedClaimActor: "alice", HubNow: time.Now().UTC()}))
+	}))
+	t.Cleanup(root.Close)
+	enableClaimGateHelperSpoke(t, relay, relayProject, root.URL, 99)
+	relayServer := newClaimGateHelperStatusServer(t, relay, relayProject.ID)
+	t.Cleanup(relayServer.Close)
+	enableClaimGateHelperSpoke(t, leaf, leafProject, relayServer.URL, relayProject.ID)
+	_, actor, err := refreshShowClaimStatus(t.Context(), ServerConfig{DB: leaf}, issue)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", actor)
+}
+
 func newClaimGateHelperStatusServer(t *testing.T, store *sqlitestore.Store, projectID int64) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +312,7 @@ func newClaimGateHelperStatusServer(t *testing.T, store *sqlitestore.Store, proj
 			return
 		}
 		ref := strings.TrimSuffix(r.URL.Path[start+len(issueMarker):], "/lease")
-		body, err := handleClaimStatus(r.Context(), ServerConfig{DB: store}, projectID, ref)
+		body, err := handleClaimStatus(r.Context(), ServerConfig{DB: store}, projectID, ref, "")
 		if err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)

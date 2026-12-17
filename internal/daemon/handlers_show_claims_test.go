@@ -27,6 +27,7 @@ import (
 )
 
 type showIssueClaimBody struct {
+	TimedClaimActor     string                  `json:"timed_claim_actor,omitempty"`
 	Claim               *api.IssueClaimOut      `json:"claim,omitempty"`
 	PendingClaims       []api.PendingClaimOut   `json:"pending_claims,omitempty"`
 	ClaimHubNow         *time.Time              `json:"claim_hub_now,omitempty"`
@@ -492,6 +493,36 @@ func TestShowIssueClaimRefreshCallsHubAndReturnsFreshClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cached.Held)
 	assert.Equal(t, "hub-holder", cached.Holder.Holder)
+}
+
+func TestShowIssueTimedClaimActor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		enabled, push bool
+		actor, want   string
+	}{
+		{"push enabled", true, true, "alice", "alice"},
+		{"pull only", true, false, "alice", ""},
+		{"disabled", false, true, "alice", ""},
+		{"older hub", true, true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spoke := testenv.New(t)
+			project, issue := createShowClaimSpokeProject(t, spoke)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{TimedClaimActor: tc.actor, HubNow: time.Now().UTC()}))
+			}))
+			t.Cleanup(hub.Close)
+			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+			binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			binding.Enabled, binding.PushEnabled, binding.Actor = tc.enabled, tc.push, "charlie"
+			_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
+			require.NoError(t, err)
+			body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+			assert.Equal(t, tc.want, body.TimedClaimActor)
+		})
+	}
 }
 
 func TestShowIssueClaimRefreshHubUnreachableFallsBackToCachedClaimAndPending(t *testing.T) {
