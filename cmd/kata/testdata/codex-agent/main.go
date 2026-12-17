@@ -12,7 +12,20 @@ import (
 	"time"
 )
 
-func main() { os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT"))) }
+func main() {
+	if mode := os.Getenv("KATA_TEST_CLAUDE_MCP"); mode != "" {
+		if strings.Join(os.Args[1:], " ") != "mcp get -- kata" {
+			os.Exit(1)
+		}
+		status := map[string]string{"connected": "Connected", "failed": "Failed to connect"}[mode]
+		if status == "" {
+			os.Exit(1)
+		}
+		fmt.Printf("Scope: User config\nStatus: %s\n", status)
+		return
+	}
+	os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT")))
+}
 
 // run answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.

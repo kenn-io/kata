@@ -81,6 +81,10 @@ func TestAgentSetupInstallsClaudeHooks(t *testing.T) {
 
 func TestAgentSetupMCPClaude(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	fixtureDir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(fixtureDir, executableName("claude")), "./testdata/codex-agent") //nolint:gosec // Test-controlled fixture.
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
 	t.Setenv("PATH", t.TempDir())
 	path := filepath.Join(home, "claude", ".claude.json")
 	report, err := runAgentSetup(t, "claude")
@@ -109,6 +113,17 @@ func TestAgentSetupMCPClaude(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, server["command"])
 	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+
+	t.Setenv("PATH", fixtureDir)
+	t.Setenv("KATA_TEST_CLAUDE_MCP", "connected")
+	report, err = runAgentSetup(t, "--mcp", "--check", "claude")
+	require.NoError(t, err, "%+v", report.Rows)
+	require.Equal(t, "ok", report.Rows[1].State)
+	t.Setenv("KATA_TEST_CLAUDE_MCP", "failed")
+	report, err = runAgentSetup(t, "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[1].State)
+	require.Contains(t, report.Rows[1].Reason, "Failed to connect")
 }
 
 func TestAgentSetupMCPRepairsAndUnsupported(t *testing.T) {
@@ -163,7 +178,7 @@ func TestAgentSetupMCPEquivalentWorkspace(t *testing.T) {
 func TestAgentSetupMCPAutomaticUnsupported(t *testing.T) {
 	isolateAgentHookHomes(t)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("agy")), []byte("fixture"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("agy")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
 	t.Setenv("PATH", dir)
 	_, err := runHookSetup(t, "install", "antigravity", "--executable", os.Args[0])
 	require.NoError(t, err)
