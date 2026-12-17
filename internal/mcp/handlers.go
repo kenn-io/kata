@@ -370,19 +370,19 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if err := h.requireCommentLinksAPI(ctx); err != nil {
 		return nil, BriefOutput{}, err
 	}
-	packet := brief.Context{Guidance: agentguide.MCPCommentRules + "\n" + agentguide.MCPCloseRules}
-	var nextOffset *int
-	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &packet, input.CommentOffset, &nextOffset)
+	output := BriefOutput{Context: brief.Context{Guidance: agentguide.MCPCommentRules + "\n" + agentguide.MCPCloseRules}}
+	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &output, input.CommentOffset)
 	if err != nil {
 		return nil, BriefOutput{}, err
 	}
 	if shown.CommentsTruncated {
-		packet.Guidance += "\nComments are truncated; findings may be incomplete."
+		output.Context.Guidance += "\nComments are truncated; findings may be incomplete."
 	}
-	if err := briefReadingList(&packet, shown.Issue.Metadata); err != nil {
+	if err := briefReadingList(&output.Context, shown.Issue.Metadata); err != nil {
 		return nil, BriefOutput{}, err
 	}
-	return result, BriefOutput{ShowOutput: shown, Context: packet, NextCommentOffset: nextOffset}, nil
+	output.ShowOutput = shown
+	return result, output, nil
 }
 
 func briefReadingList(packet *brief.Context, metadata map[string]any) error {
@@ -406,10 +406,10 @@ func briefStrings(key string, value any) ([]string, error) {
 }
 
 func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input ShowInput) (*sdkmcp.CallToolResult, ShowOutput, error) {
-	return h.readIssue(ctx, input, nil, 0, nil)
+	return h.readIssue(ctx, input, nil, 0)
 }
 
-func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *brief.Context, offset int, nextOffset **int) (*sdkmcp.CallToolResult, ShowOutput, error) {
+func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *BriefOutput, offset int) (*sdkmcp.CallToolResult, ShowOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, false)
 	if err != nil {
 		return nil, ShowOutput{}, err
@@ -476,7 +476,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		commentSummaries = append(commentSummaries, summary)
 	}
 	truncated := len(commentSummaries) > commentLimit || offset > 0 || (response.CommentsTruncated != nil && *response.CommentsTruncated)
-	if packet != nil {
+	if output != nil {
 		end := len(commentSummaries)
 		if offset >= end {
 			end = 0
@@ -486,7 +486,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		start := max(0, end-commentLimit)
 		if start > 0 {
 			next := len(commentSummaries) - start
-			*nextOffset = &next
+			output.NextCommentOffset = &next
 		}
 		commentSummaries = commentSummaries[start:end]
 	} else if len(commentSummaries) > commentLimit {
@@ -505,10 +505,10 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		}
 		commentSummaries = kept
 	}
-	if packet != nil {
+	if output != nil {
 		for _, comment := range commentSummaries {
 			if !replies[comment.UID] {
-				packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
+				output.Context.AddComment(comment.UID, comment.Reply, comment.Backlinks)
 			}
 		}
 	}
@@ -516,7 +516,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeResolver(ctx, packet != nil)
+	peerAllowed, err := h.linkPeerScopeResolver(ctx, output != nil)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
@@ -530,9 +530,9 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		if allowed {
 			summary := linkSummary(response.Issue.UID, link)
 			links = append(links, summary)
-			if packet != nil {
+			if output != nil {
 				kind := strings.ReplaceAll(summary.Type, "_", "-")
-				if err := packet.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, peerResponse); err != nil {
+				if err := output.Context.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, peerResponse); err != nil {
 					return nil, ShowOutput{}, err
 				}
 			}
