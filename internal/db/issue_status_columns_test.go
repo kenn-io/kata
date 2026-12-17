@@ -62,9 +62,18 @@ func TestReplayPendingStatusRequiresExactMappedMutation(t *testing.T) {
 		origin := mapping
 		origin.Source = "github:example"
 		require.Error(t, db.ValidateImportRecords([]db.ImportRecord{issue, &origin, &inbound}), "a change never becomes pending on the source it came from")
-		for _, payload := range []string{`{"source":"github:example","status":"closed"}`, `{"status_sync_version":2,"source":"github:example","status":"closed"}`, `{"status_sync_version":1`} {
-			inbound.Payload = []byte(payload)
-			require.Error(t, db.ValidateImportRecords([]db.ImportRecord{issue, &mapping, &inbound}))
+		for _, tc := range []struct{ name, payload string }{
+			{"unmarked", `{"source":"github:example","status":"closed"}`},
+			{"future version", `{"status_sync_version":2,"source":"github:example","status":"closed"}`},
+			{"malformed", `{"status_sync_version":1`},
+			{"no source", `{"status_sync_version":1,"status":"closed"}`},
+			{"no status", `{"status_sync_version":1,"source":"github:example"}`},
+			{"unknown status", `{"status_sync_version":1,"source":"github:example","status":"done"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				inbound.Payload = []byte(tc.payload)
+				require.Error(t, db.ValidateImportRecords([]db.ImportRecord{issue, &mapping, &inbound}))
+			})
 		}
 	})
 	for _, name := range []string{"missing", "wrong issue", "wrong local ID", "payload-only issue identity", "missing issue identity", "wrong project", "wrong mutation", "non-issue mapping"} {
@@ -109,10 +118,10 @@ func TestIssueStatusEventDesired(t *testing.T) {
 		{"unmarked", "issue.updated", `{"source":"github:example","status":"closed"}`, "", false},
 		{"future version", "issue.updated", `{"status_sync_version":2,"source":"github:example","status":"closed"}`, "", false},
 		{"malformed", "issue.updated", `{"status_sync_version":1`, "", false},
-		{"no source", "issue.updated", `{"status":"closed"}`, "", false},
-		{"no status", "issue.updated", `{"source":"github:example","title":"Retitled"}`, "", false},
-		{"unknown status", "issue.updated", `{"source":"github:example","status":"done"}`, "", false},
-		{"other event", "issue.commented", `{"source":"github:example","status":"closed"}`, "", false},
+		{"no source", "issue.updated", `{"status_sync_version":1,"status":"closed"}`, "", false},
+		{"no status", "issue.updated", `{"status_sync_version":1,"source":"github:example","title":"Retitled"}`, "", false},
+		{"unknown status", "issue.updated", `{"status_sync_version":1,"source":"github:example","status":"done"}`, "", false},
+		{"other event", "issue.commented", `{"status_sync_version":1,"source":"github:example","status":"closed"}`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := db.IssueStatusEventDesired(tc.eventType, []byte(tc.payload))
