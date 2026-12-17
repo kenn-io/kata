@@ -4,7 +4,7 @@
 
 export interface FederationAuditHistoryTransfer {
   acknowledged_through_event_id: number
-  /** The retained range for this issue has been scanned up to the replay horizon. */
+  /** The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded. */
   complete: boolean
   horizon_event_id: number
   issue_uid: string
