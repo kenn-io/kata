@@ -17,6 +17,7 @@
       "deadline_on_date": "2026-08-01"
     },
     { "title": "empty", "metadata": { "teammate": "" } },
+    { "title": "trailing newline", "metadata": { "teammate": "reviewer\n" } },
     { "title": "number", "metadata": { "teammate": 7 } },
     {
       "title": "closed",

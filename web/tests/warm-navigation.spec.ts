@@ -29,7 +29,6 @@ test('a polled open list serves Delegated and Inbox without a request until focu
 
   await page.getByRole('button', { name: /^Delegated\b/ }).click()
   await expect(page.getByRole('heading', { name: 'Delegated', exact: true })).toBeVisible()
-  views.length = 0
   const refresh = page.waitForRequest((request) => {
     const url = new URL(request.url())
     return url.pathname.endsWith('/ui/snapshot') && url.searchParams.get('view') === 'all-open'
@@ -55,6 +54,18 @@ test.describe('calendar and teammate rows', () => {
       title: 'Next browser day',
       metadata: { scheduled_on: '2026-08-01T07:30:00Z' },
     })
+    const closedTask = await kata.seedIssue(page, credentials, {
+      title: 'Closed delegated task',
+      metadata: { teammate: 'reviewer-7', scheduled_on: '2026-07-31T12:00:00Z' },
+    })
+    const closed = await kata.request(
+      page,
+      credentials,
+      'POST',
+      `/api/v1/projects/${kata.projectID}/issues/${closedTask.uid}/actions/close`,
+      { actor: 'user-a', reason: 'done' },
+    )
+    expect(closed.ok()).toBe(true)
     await page.clock.setFixedTime(new Date('2026-08-01T06:59:00Z'))
     const views: (string | null)[] = []
     page.on('request', (request) => {
@@ -86,8 +97,28 @@ test.describe('calendar and teammate rows', () => {
     await page.getByRole('button', { name: /^Delegated\b/ }).click()
     await expect(page.getByRole('heading', { name: 'Delegated', exact: true })).toBeVisible()
     await expect(rows).toHaveText([/Previous browser day/])
-    await page.goto(kata.origin + '/kata?view=delegated&status=all')
-    await expect(rows).toHaveText([/Previous browser day/])
-    expect(views.at(-1)).toBe('delegated')
+    const navigate = async (search: string, view: string, status: string) => {
+      const request = page.waitForRequest((candidate) => {
+        const url = new URL(candidate.url())
+        return (
+          url.pathname.endsWith('/ui/snapshot') &&
+          url.searchParams.get('view') === view &&
+          url.searchParams.get('status') === status
+        )
+      })
+      await page.evaluate((next) => {
+        window.history.pushState({}, '', next)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }, `/kata?${search}`)
+      await request
+    }
+    await navigate('view=delegated&status=all', 'delegated', 'all')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.filter({ hasText: 'Previous browser day' })).toBeVisible()
+    await expect(rows.filter({ hasText: 'Closed delegated task' })).toBeVisible()
+    await expect(rows.filter({ hasText: 'Next browser day' })).toHaveCount(0)
+    await navigate('view=today&status=closed', 'today', 'closed')
+    await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible()
+    await expect(rows).toHaveText([/Closed delegated task/])
   })
 })

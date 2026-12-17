@@ -340,7 +340,6 @@ export function reuseOpenSnapshotIntent(
     loaded?.view === 'all-open' &&
     isOpenSubview(request.view) &&
     !request.selectedIssueUID &&
-    !request.projectUID &&
     !request.text &&
     request.closedLimit === undefined &&
     !request.statuses.length &&
