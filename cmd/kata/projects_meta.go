@@ -16,34 +16,44 @@ import (
 func projectsMetaCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "meta", Short: "read and write project metadata"}
 	var jsonValue bool
+	var setIfMatch, unsetIfMatch string
 	set := &cobra.Command{
 		Use:   "set <project> <key> <value>",
 		Short: "set one project metadata key",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateMetaIfMatchFlag(cmd, setIfMatch); err != nil {
+				return err
+			}
 			value, err := parseMetaValue(args[2], jsonValue,
 				"null is not allowed with --json-value; use kata projects meta unset to clear a key")
 			if err != nil {
 				return err
 			}
-			return runProjectMeta(cmd, args[0], args[1], value)
+			return runProjectMeta(cmd, args[0], args[1], value, setIfMatch)
 		},
 	}
 	set.Flags().BoolVar(&jsonValue, "json-value", false, "treat value as raw JSON")
-	cmd.AddCommand(set, &cobra.Command{
+	set.Flags().StringVar(&setIfMatch, "if-match", "", "expected project revision (N or rev-N)")
+	unset := &cobra.Command{
 		Use:   "unset <project> <key>",
 		Short: "remove one project metadata key",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runProjectMeta(cmd, args[0], args[1], jsontext.Value("null"))
+			if err := validateMetaIfMatchFlag(cmd, unsetIfMatch); err != nil {
+				return err
+			}
+			return runProjectMeta(cmd, args[0], args[1], jsontext.Value("null"), unsetIfMatch)
 		},
-	}, &cobra.Command{
+	}
+	unset.Flags().StringVar(&unsetIfMatch, "if-match", "", "expected project revision (N or rev-N)")
+	cmd.AddCommand(set, unset, &cobra.Command{
 		Use:   "get <project> <key>",
 		Short: "get one project metadata key",
 		Long:  "Read one key. A missing key succeeds with no text, or a null value with --json.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runProjectMeta(cmd, args[0], args[1], nil)
+			return runProjectMeta(cmd, args[0], args[1], nil, "")
 		},
 	})
 	return cmd
@@ -59,7 +69,7 @@ type projectMetaOutput struct {
 }
 
 // A nil patch is a read; a raw JSON null is an explicit deletion.
-func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Value) error {
+func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Value, ifMatch string) error {
 	if strings.TrimSpace(key) == "" {
 		return &cliError{Message: "project metadata key must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 	}
@@ -67,9 +77,14 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 	if err != nil {
 		return err
 	}
-	project, err := resolveProjectSelector(a, selector)
-	if err != nil {
-		return err
+	project := projectRef{}
+	if id, parseErr := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); parseErr == nil {
+		project.ID = id
+	} else {
+		project, err = resolveProjectSelector(a, selector)
+		if err != nil {
+			return err
+		}
 	}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
@@ -78,6 +93,19 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 
 	var body []byte
 	if patch == nil {
+		var instance struct {
+			Auth struct {
+				Scope *struct {
+					Kind string `json:"kind"`
+				} `json:"scope"`
+			} `json:"auth"`
+		}
+		if err := getInstanceStatus(a.ctx, a.client, a.baseURL, &instance); err != nil {
+			return err
+		}
+		if instance.Auth.Scope != nil && instance.Auth.Scope.Kind == "issue_subtree" {
+			return &cliError{Message: "project metadata is not visible to an issue-scoped credential", Kind: kindConflict, ExitCode: ExitConflict}
+		}
 		response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
 			PathParams: &generated.ShowProjectPath{ProjectID: project.ID},
 		})
@@ -90,10 +118,18 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		body = response.Body
 	} else {
 		actor, _ := resolveActor(a.ctx, flags.As, nil)
-		response, callErr := apiClient.PatchProjectMetadataWithResponse(a.ctx, &generated.PatchProjectMetadataRequestOptions{
+		options := &generated.PatchProjectMetadataRequestOptions{
 			PathParams: &generated.PatchProjectMetadataPath{ProjectID: project.ID},
 			Body:       &generated.PatchProjectMetadataBody{Actor: actor, Patch: map[string]any{key: patch}},
-		})
+		}
+		if ifMatch != "" {
+			etag, err := normalizeMetaIfMatch(ifMatch)
+			if err != nil {
+				return err
+			}
+			options.Header = &generated.PatchProjectMetadataHeaders{IfMatch: &etag}
+		}
+		response, callErr := apiClient.PatchProjectMetadataWithResponse(a.ctx, options)
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
@@ -164,10 +200,5 @@ func printProjectMeta(cmd *cobra.Command, out projectMetaOutput, found bool) err
 	if !found {
 		return nil
 	}
-	var display string
-	if err := json.Unmarshal(out.Value, &display); err != nil {
-		display = string(out.Value)
-	}
-	_, err := fmt.Fprintln(w, textsafe.Line(display))
-	return err
+	return printMetaTextValue(cmd, out.Value)
 }

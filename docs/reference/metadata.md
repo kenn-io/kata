@@ -166,15 +166,17 @@ key.
 ## Project metadata from the CLI
 
 ```sh
-kata projects meta set <project> <key> <value> [--json-value] [--json]
+kata projects meta set <project> <key> <value> [--json-value] [--if-match REV] [--json]
 kata projects meta get <project> <key> [--json]
-kata projects meta unset <project> <key> [--json]
+kata projects meta unset <project> <key> [--if-match REV] [--json]
 ```
 
 Name a project by name, numeric ID, or alias. These commands use Kata's normal
 daemon selection and authentication. They act on one key at a time and leave
 other metadata alone. A value is a string unless you pass `--json-value` to
 store a JSON number, boolean, object, or array. Use `unset` to clear a key.
+Use `--if-match` with a project revision to reject a write if the project changed.
+Issue-scoped credentials cannot read project metadata.
 
 ```sh
 kata projects meta set example-project custom.group research

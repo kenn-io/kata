@@ -7,11 +7,69 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestProjectsMetaScopedRead(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Delegated work", Author: "coordinator"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "full-token", Actor: "coordinator", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "full-token")
+	requireCmdOutput(t, env, "projects", "meta", "set", project.Name, "group", "research")
+	assert.Equal(t, "research\n", requireCmdOutput(t, env, "projects", "meta", "get", project.Name, "group"))
+	expiry := time.Now().Add(time.Hour)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "scoped-reader-token", Actor: "reader", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "scoped-reader-token")
+	out, err := runCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
+	require.Error(t, err)
+	assert.Empty(t, out)
+	assert.Contains(t, err.Error(), "project metadata")
+}
+
+func TestProjectsMetaIfMatch(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	ref := itoa(project.ID)
+	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
+	requireCLIError(t, err, ExitConfirm)
+	requireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
+	_, err = runCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
+	requireCLIError(t, err, ExitConfirm)
+	assert.Equal(t, "value\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
+	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
+	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
+	require.Error(t, err)
+}
+
+func TestProjectsMetaNumericSelectorSkipsCatalog(t *testing.T) {
+	var catalogs atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/projects" {
+			catalogs.Add(1)
+			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"project":{"id":7,"name":"example","revision":1,"metadata":{"key":"value"}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	for _, args := range [][]string{{"set", "7", "key", "value"}, {"get", "7", "key"}, {"unset", "7", "key"}} {
+		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL), append([]string{"projects", "meta"}, args...)...)
+		require.NoError(t, err)
+	}
+	assert.Zero(t, catalogs.Load())
+}
 
 func TestProjectsMetaRoundTrip(t *testing.T) {
 	env := testenv.New(t)
@@ -135,6 +193,10 @@ func TestProjectsMetaPreservesTransportError(t *testing.T) {
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			mux := http.NewServeMux()
+			mux.HandleFunc("GET /api/v1/instance", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"auth":{"kind":"local"}}`))
+			})
 			mux.HandleFunc("GET /api/v1/projects", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example-project","aliases":[]}]}`))
