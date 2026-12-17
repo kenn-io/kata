@@ -21,8 +21,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
-- Event responses preserve an empty payload as `{}`.
-
 - `kata federation status` shows where ordinary replay starts. On a direct
   spoke, `kata federation history fetch`, `show` and `clear` let you inspect
   [older changes to one issue](operations/federation.md#operator-commands)

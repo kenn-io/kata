@@ -10,8 +10,8 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// Both status routes carry the stored replay horizon for hub and direct spoke
-// bindings, keep it for a disabled spoke, and omit it for relay spokes.
+// Status carries the stored horizon for direct spokes, including disabled
+// bindings, and omits it for hubs and relay spokes.
 func TestFederationStatusReportsStoredReplayHorizon(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
@@ -69,7 +69,7 @@ func TestFederationStatusReportsStoredReplayHorizon(t *testing.T) {
 	require.Len(t, global, 4)
 	assert.EqualValues(t, 9001, global[spoke.Name]["replay_horizon_event_id"])
 	assert.EqualValues(t, 7001, global[disabled.Name]["replay_horizon_event_id"])
-	assert.EqualValues(t, 501, global[hub.Name]["replay_horizon_event_id"])
+	assert.NotContains(t, global[hub.Name], "replay_horizon_event_id")
 	assert.NotContains(t, global[relay.Name], "replay_horizon_event_id", "a relay spoke does not replay from the stored horizon")
 
 	scoped := statuses(projectPath(spoke.ID) + "/federation/status?compact=true&omit_errors=true")

@@ -3854,7 +3854,7 @@ components:
           description: Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set.
           type: string
         replay_horizon_event_id:
-          description: "Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. On a hub it is a local event ID. Omitted when zero, for relay spokes, and for entries without a direct binding."
+          description: "Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. Omitted when zero and for entries without a direct spoke binding."
           format: int64
           type: integer
         reset_blocker:
@@ -14314,12 +14314,12 @@ paths:
           required: true
           schema:
             type: string
-        - description: Return retained events after this hub event ID. Does not change the fetch checkpoint.
+        - description: Return retained events after this hub event ID.
           explode: false
           in: query
           name: after_hub_event_id
           schema:
-            description: Return retained events after this hub event ID. Does not change the fetch checkpoint.
+            description: Return retained events after this hub event ID.
             format: int64
             minimum: 0
             type: integer
@@ -14356,15 +14356,6 @@ paths:
           required: true
           schema:
             type: string
-        - description: Return retained events after this hub event ID. Does not change the fetch checkpoint.
-          explode: false
-          in: query
-          name: after_hub_event_id
-          schema:
-            description: Return retained events after this hub event ID. Does not change the fetch checkpoint.
-            format: int64
-            minimum: 0
-            type: integer
         - explode: false
           in: query
           name: limit

@@ -1,34 +1,18 @@
 package api
 
 import (
+	"encoding/json/jsontext"
 	"reflect"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// OptionalInt64 records whether an integer query parameter was supplied.
-type OptionalInt64 struct {
-	Value int64
-	IsSet bool
-}
-
-// Schema describes the query parameter as an integer.
-func (OptionalInt64) Schema(r huma.Registry) *huma.Schema {
-	return huma.SchemaFromType(r, reflect.TypeFor[int64]())
-}
-
-// Receiver provides the value for Huma to parse.
-func (o *OptionalInt64) Receiver() reflect.Value { return reflect.ValueOf(o).Elem().Field(0) }
-
-// OnParamSet records whether the caller supplied the parameter.
-func (o *OptionalInt64) OnParamSet(isSet bool, _ any) { o.IsSet = isSet }
-
 // ProjectFederationHistoryRequest selects a page of retained events for one issue.
 type ProjectFederationHistoryRequest struct {
-	ProjectID       int64         `path:"project_id"`
-	IssueUID        string        `path:"issue_uid"`
-	AfterHubEventID OptionalInt64 `query:"after_hub_event_id" minimum:"0" doc:"Return retained events after this hub event ID. Does not change the fetch checkpoint."`
-	Limit           OptionalInt   `query:"limit"`
+	ProjectID       int64       `path:"project_id"`
+	IssueUID        string      `path:"issue_uid"`
+	AfterHubEventID int64       `query:"after_hub_event_id" minimum:"0" doc:"Return retained events after this hub event ID."`
+	Limit           OptionalInt `query:"limit"`
 }
 
 // FederationAuditHistoryResponse returns a page and the current fetch checkpoint.
@@ -39,7 +23,7 @@ type FederationAuditHistoryResponse struct {
 // FederationAuditHistoryBody pairs hub envelopes with their transfer progress.
 type FederationAuditHistoryBody struct {
 	Transfer FederationAuditHistoryTransfer `json:"transfer"`
-	Events   []EventEnvelope                `json:"events"`
+	Events   []FederationHistoryEvent       `json:"events"`
 }
 
 // FederationAuditHistoryTransfer describes how far the spoke has read before the horizon.
@@ -62,4 +46,22 @@ type FederationAuditHistoryClearResponse struct {
 	Body struct {
 		Cleared bool `json:"cleared"`
 	}
+}
+
+// FederationHistoryEvent preserves empty payload objects on federation history wires.
+type FederationHistoryEvent struct {
+	EventEnvelope `json:",inline"`
+	Payload       jsontext.Value `json:"payload,omitzero"`
+}
+
+// FetchFederationHistoryRequest selects the next durable fetch page.
+type FetchFederationHistoryRequest struct {
+	ProjectID int64       `path:"project_id"`
+	IssueUID  string      `path:"issue_uid"`
+	Limit     OptionalInt `query:"limit"`
+}
+
+// Schema retains the shared event contract.
+func (FederationHistoryEvent) Schema(r huma.Registry) *huma.Schema {
+	return r.Schema(reflect.TypeFor[EventEnvelope](), true, "EventEnvelope")
 }

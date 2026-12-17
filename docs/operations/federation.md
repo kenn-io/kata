@@ -2782,7 +2782,7 @@ view.
 
 A direct spoke shows its stored replay horizon as a hub event ID, such as
 `replay horizon: hub event 9001; history before it may be missing on this
-spoke`. A hub shows its own boundary as `replay horizon: local event 501`.
+spoke`.
 
 On a spoke, ordinary project replay pulls hub events from the horizon onward.
 Older events can already be present in the live log for two reasons.
@@ -2808,6 +2808,7 @@ filter applies to human, agent, and JSON output.
 
 On an enabled direct spoke, use the full issue UID from `kata show <ref> --json`.
 Fetch one page of events the hub still holds before the stored horizon.
+These commands require owner or operator access.
 
 ```bash
 kata federation history fetch <issue-uid> --project spoke-project
@@ -2822,7 +2823,7 @@ project’s history.
 If the hub refuses a page, check that it still owns the issue and that the
 enrollment allows pull. Use a smaller `--limit` for large events.
 
-Fetch displays the page just fetched by default; once complete, another fetch
+Fetch displays the page just fetched; once complete, another fetch
 displays no events. Show displays the first 100 saved events by default. Set
 `--after-hub-event-id` to the last displayed ID to read the next saved page.
 This display filter leaves the fetch checkpoint alone. Use `--limit` to

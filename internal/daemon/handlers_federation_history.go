@@ -15,8 +15,8 @@ import (
 
 func registerFederationHistoryHandlers(humaAPI huma.API, cfg ServerConfig) {
 	const path = "/api/v1/projects/{project_id}/issues/{issue_uid}/federation/history"
-	huma.Register(humaAPI, huma.Operation{OperationID: "fetchIssueFederationHistory", Method: http.MethodPost, Path: path}, func(ctx context.Context, in *api.ProjectFederationHistoryRequest) (*api.FederationAuditHistoryResponse, error) {
-		return issueFederationHistory(ctx, cfg, in, true)
+	huma.Register(humaAPI, huma.Operation{OperationID: "fetchIssueFederationHistory", Method: http.MethodPost, Path: path}, func(ctx context.Context, in *api.FetchFederationHistoryRequest) (*api.FederationAuditHistoryResponse, error) {
+		return issueFederationHistory(ctx, cfg, &api.ProjectFederationHistoryRequest{ProjectID: in.ProjectID, IssueUID: in.IssueUID, Limit: in.Limit}, true)
 	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "getIssueFederationHistory", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ProjectFederationHistoryRequest) (*api.FederationAuditHistoryResponse, error) {
 		return issueFederationHistory(ctx, cfg, in, false)
@@ -67,18 +67,13 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
-	after := int64(0)
-	if in.AfterHubEventID.IsSet {
-		after = in.AfterHubEventID.Value
-	}
+	after := in.AfterHubEventID
 	if fetch {
 		var checkpoint int64
 		if err := fetchIssueHistoryPage(ctx, cfg, project, issue.UID, limit, &checkpoint); err != nil {
 			return nil, err
 		}
-		if !in.AfterHubEventID.IsSet {
-			after = checkpoint
-		}
+		after = checkpoint
 	}
 	page, err := cfg.DB.FederationHistory(ctx, project.ID, issue.UID, after, limit)
 	if errors.Is(err, db.ErrNotFound) {
@@ -97,7 +92,7 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	}
 	out := &api.FederationAuditHistoryResponse{}
 	out.Body.Transfer = api.FederationAuditHistoryTransfer{IssueUID: t.IssueUID, HorizonEventID: t.HorizonEventID, AcknowledgedThroughEventID: t.AcknowledgedThroughEventID, Complete: t.Complete}
-	out.Body.Events = make([]api.EventEnvelope, len(page.Events))
+	out.Body.Events = make([]api.FederationHistoryEvent, len(page.Events))
 	for i, e := range page.Events {
 		if err := json.Unmarshal(e.Envelope, &out.Body.Events[i], json.RejectUnknownMembers(true)); err != nil {
 			return nil, internalAPIError(err)
@@ -170,11 +165,11 @@ func fetchIssueHistoryPage(ctx context.Context, cfg ServerConfig, project db.Pro
 	return nil
 }
 
-func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.PollEventsBody, error) {
-	var poll api.PollEventsBody
+func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding, t db.FederationHistoryTransfer, limit int) (api.FederationPollEventsBody, error) {
+	var poll api.FederationPollEventsBody
 	var wire struct {
-		Schema             string `json:"$schema"`
-		api.PollEventsBody `json:",inline"`
+		Schema                       string `json:"$schema"`
+		api.FederationPollEventsBody `json:",inline"`
 	}
 	ctx, cancel := context.WithTimeout(ctx, federationRebindRequestTimeout)
 	defer cancel()
@@ -195,9 +190,18 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || db.RequireEventFeatures(db.SupportedEventFeatures, resp.HTTPResponse.Header.Get(db.RequiredEventFeaturesHeader)) != nil || json.Unmarshal(resp.Body, &wire, json.RejectUnknownMembers(true)) != nil || wire.Events == nil && !wire.ResetRequired {
 		return poll, api.NewError(502, "federation_history_unavailable", "hub did not return retained issue history", "check enrollment, issue ownership and page size", nil)
 	}
-	poll = wire.PollEventsBody
+	poll = wire.FederationPollEventsBody
 	if poll.ResetRequired {
 		return poll, api.NewError(409, "federation_history_reset", "hub no longer serves this range", "check federation status before retrying", nil)
 	}
 	return poll, nil
+}
+
+func toFederationHistoryEvents(rows []db.Event) []api.FederationHistoryEvent {
+	out := make([]api.FederationHistoryEvent, 0, len(rows))
+	for _, row := range rows {
+		e := eventToEnvelope(row)
+		out = append(out, api.FederationHistoryEvent{EventEnvelope: e, Payload: e.Payload})
+	}
+	return out
 }

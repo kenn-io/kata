@@ -3,10 +3,5 @@
  */
 
 export type FetchIssueFederationHistoryParams = {
-  /**
-   * Return retained events after this hub event ID. Does not change the fetch checkpoint.
-   * @minimum 0
-   */
-  after_hub_event_id?: number
   limit?: number
 }

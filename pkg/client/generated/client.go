@@ -8797,8 +8797,7 @@ func (c *Client) FetchIssueFederationHistory(ctx context.Context, options *Fetch
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"after_hub_event_id": {Style: "form", Explode: &[]bool{false}[0]},
-		"limit":              {Style: "form", Explode: &[]bool{false}[0]},
+		"limit": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/issues/{issue_uid}/federation/history",

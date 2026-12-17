@@ -73,7 +73,9 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 	var after int64
 	if action != "clear" {
 		cmd.Flags().IntVar(&limit, "limit", 100, "maximum events per page")
-		cmd.Flags().Int64Var(&after, "after-hub-event-id", 0, "display events after this hub event ID")
+		if action == "show" {
+			cmd.Flags().Int64Var(&after, "after-hub-event-id", 0, "display events after this hub event ID")
+		}
 	}
 	if action == "clear" {
 		cmd.Flags().StringVar(&confirm, "confirm", "", "exact confirmation string")
@@ -120,12 +122,8 @@ func federationHistoryActionCmd(action, method string) *cobra.Command {
 			}
 			body, err = resp.Body, externalCLIResponseError(resp.StatusCode, resp.Body, callErr)
 		case http.MethodPost:
-			var displayAfter *int64
-			if cmd.Flags().Changed("after-hub-event-id") {
-				displayAfter = &after
-			}
 			resp, callErr := client.FetchIssueFederationHistoryWithResponse(a.ctx, &generated.FetchIssueFederationHistoryRequestOptions{
-				PathParams: &generated.FetchIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.FetchIssueFederationHistoryQuery{Limit: new(int64(limit)), AfterHubEventID: displayAfter}})
+				PathParams: &generated.FetchIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.FetchIssueFederationHistoryQuery{Limit: new(int64(limit))}})
 			if resp == nil {
 				return externalCLITransportError(resp, callErr)
 			}
@@ -2716,10 +2714,7 @@ func formatFederationReplayHorizon(status api.FederationProjectStatus) string {
 	if status.ReplayHorizonEventID <= 0 {
 		return ""
 	}
-	if status.Role == string(db.FederationRoleSpoke) {
-		return fmt.Sprintf("replay horizon: hub event %d; history before it may be missing on this spoke", status.ReplayHorizonEventID)
-	}
-	return fmt.Sprintf("replay horizon: local event %d", status.ReplayHorizonEventID)
+	return fmt.Sprintf("replay horizon: hub event %d; history before it may be missing on this spoke", status.ReplayHorizonEventID)
 }
 
 func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBody) error {

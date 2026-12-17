@@ -84,8 +84,8 @@ func TestFederationHistoryAudit(t *testing.T) {
 	require.False(t, out.Transfer.Complete)
 	require.Len(t, out.Events, 1)
 	require.Equal(t, int64(7), out.Events[0].EventID)
-	envPostJSON(t, env, path+"?limit=1&after_hub_event_id=0", nil, &out)
-	require.Equal(t, int64(3), out.Events[0].EventID)
+	envPostJSON(t, env, path+"?limit=1", nil, &out)
+	require.Empty(t, out.Events)
 	envGetJSON(t, env, path, &out)
 	require.Len(t, out.Events, 2)
 	require.Equal(t, "alice", out.Events[0].Actor)
@@ -144,6 +144,15 @@ func TestFederationHistoryRealHub(t *testing.T) {
 	hub, hp, issue, _ := nativeCronEnrollmentFixture(t)
 	_, _, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "Older update"})
 	require.NoError(t, err)
+	_, _, _, err = hub.DB.CloseIssue(ctx, issue.ID, "done", "tester", "Completed fixture work", nil)
+	require.NoError(t, err)
+	_, reopened, _, err := hub.DB.ReopenIssue(ctx, issue.ID, "tester")
+	require.NoError(t, err)
+	// Exercise a valid empty-object event on the real hub wire with its matching hash.
+	hash, err := db.EventContentHash(db.EventHashInput{UID: reopened.UID, OriginInstanceUID: reopened.OriginInstanceUID, ProjectUID: reopened.ProjectUID, IssueUID: reopened.IssueUID, RelatedIssueUID: reopened.RelatedIssueUID, Type: reopened.Type, Actor: reopened.Actor, HLCPhysicalMS: reopened.HLCPhysicalMS, HLCCounter: reopened.HLCCounter, CreatedAt: reopened.CreatedAt.UTC().Format(db.EventTimestampFormat), Payload: []byte(`{}`)})
+	require.NoError(t, err)
+	_, err = hub.DB.ExecContext(ctx, `UPDATE events SET payload=$1, content_hash=$2 WHERE id=$3`, `{}`, hash, reopened.ID)
+	require.NoError(t, err)
 	credentials := newReplicaCredentialStore()
 	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.FederationCredentials = credentials
@@ -169,7 +178,8 @@ func TestFederationHistoryRealHub(t *testing.T) {
 			Ack      int64 `json:"acknowledged_through_event_id"`
 		} `json:"transfer"`
 		Events []struct {
-			EventID int64 `json:"event_id"`
+			EventID int64          `json:"event_id"`
+			Payload map[string]any `json:"payload"`
 		} `json:"events"`
 	}
 	envGetJSON(t, spoke, path, &out)
@@ -178,6 +188,7 @@ func TestFederationHistoryRealHub(t *testing.T) {
 	require.NoError(t, credentials.StoreFederationCredential(ctx, sp.UID, credential))
 	var last int64
 	count := 0
+	seenEmpty := false
 	for range 10 {
 		resp, raw := envDoRaw(t, spoke, http.MethodPost, path+"?limit=1", nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -185,6 +196,11 @@ func TestFederationHistoryRealHub(t *testing.T) {
 		for _, event := range out.Events {
 			require.Greater(t, event.EventID, last)
 			last = event.EventID
+			if event.EventID == reopened.ID {
+				require.NotNil(t, event.Payload)
+				require.Empty(t, event.Payload)
+				seenEmpty = true
+			}
 			count++
 		}
 		if out.Transfer.Complete {
@@ -193,6 +209,7 @@ func TestFederationHistoryRealHub(t *testing.T) {
 	}
 	require.True(t, out.Transfer.Complete)
 	require.GreaterOrEqual(t, count, 2)
+	require.True(t, seenEmpty)
 	_, after := envGetRaw(t, spoke, livePath)
 	require.JSONEq(t, string(before), string(after))
 }

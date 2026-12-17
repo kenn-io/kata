@@ -63,8 +63,7 @@ type EventEnvelope struct {
 	ContentHash         string  `json:"content_hash"`
 	// Payload is the event-type-specific JSON object. Always valid JSON
 	// because the schema enforces json_valid(payload) at write time.
-	// A valid empty object is part of the event, including in audit copies.
-	Payload   jsontext.Value `json:"payload,omitzero"`
+	Payload   jsontext.Value `json:"payload,omitempty"`
 	CreatedAt time.Time      `json:"created_at"`
 }
 

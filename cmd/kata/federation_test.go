@@ -3714,7 +3714,7 @@ func TestFederationHistoryCommands(t *testing.T) {
 	human := run("fetch", issue.UID)
 	require.NotContains(t, human, "alice")
 	require.Contains(t, human, "complete=true")
-	require.Contains(t, run("fetch", issue.UID, "--after-hub-event-id", "0"), "alice")
+	require.Contains(t, run("show", issue.UID, "--after-hub-event-id", "0"), "alice")
 	require.Contains(t, run("show", issue.UID, "--agent"), "hub_event_id=3")
 	var filtered api.FederationAuditHistoryBody
 	require.NoError(t, json.Unmarshal([]byte(run("show", issue.UID, "--json", "--after-hub-event-id", "3")), &filtered))

@@ -4250,7 +4250,7 @@ type FederationProjectStatus struct {
 	// RelayCheckpointError Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set.
 	RelayCheckpointError *string `json:"relay_checkpoint_error,omitempty"`
 
-	// ReplayHorizonEventID Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. On a hub it is a local event ID. Omitted when zero, for relay spokes, and for entries without a direct binding.
+	// ReplayHorizonEventID Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. Omitted when zero and for entries without a direct spoke binding.
 	ReplayHorizonEventID     *int64                                 `json:"replay_horizon_event_id,omitempty"`
 	ResetBlocker             *string                                `json:"reset_blocker,omitempty"`
 	Role                     string                                 `json:"role" validate:"required"`

@@ -1061,7 +1061,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return &api.FederationPollEventsResponse{
 			EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
 			PollWaitMax: int(federationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
-			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
+			Body: api.FederationPollEventsBody{Events: toFederationHistoryEvents(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
 		}, nil
 	})
 
@@ -1797,10 +1797,9 @@ func federationProjectStatus(
 		lastError = &formatted
 		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
-	// A relay spoke syncs by epoch and checkpoint, never from the stored
-	// horizon, so only hub and direct spoke bindings report it.
+	// Only direct spokes replay from the stored hub horizon.
 	var replayHorizon int64
-	if binding.RelayConfig == nil {
+	if binding.IsDirectSpoke() {
 		replayHorizon = binding.ReplayHorizonEventID
 	}
 	return api.FederationProjectStatus{

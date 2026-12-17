@@ -599,7 +599,7 @@ func (l ListIssuesQuery) Validate() error {
 }
 
 type GetIssueFederationHistoryQuery struct {
-	// AfterHubEventID Return retained events after this hub event ID. Does not change the fetch checkpoint.
+	// AfterHubEventID Return retained events after this hub event ID.
 	AfterHubEventID *int64 `json:"after_hub_event_id,omitempty" validate:"omitempty,gte=0"`
 	Limit           *int64 `json:"limit,omitempty"`
 }
@@ -609,13 +609,7 @@ func (g GetIssueFederationHistoryQuery) Validate() error {
 }
 
 type FetchIssueFederationHistoryQuery struct {
-	// AfterHubEventID Return retained events after this hub event ID. Does not change the fetch checkpoint.
-	AfterHubEventID *int64 `json:"after_hub_event_id,omitempty" validate:"omitempty,gte=0"`
-	Limit           *int64 `json:"limit,omitempty"`
-}
-
-func (f FetchIssueFederationHistoryQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+	Limit *int64 `json:"limit,omitempty"`
 }
 
 type ShowIssueQuery struct {
