@@ -12,6 +12,7 @@
   } from './lib/kata/types'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
+  import { logbookPageSize } from './lib/kata/doneLimits'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -218,6 +219,7 @@
   let preferences = $state(loadPreferences())
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
+  let logbookLimit: number | 'all' = logbookPageSize
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
@@ -480,6 +482,7 @@
       versionMismatch = true
     }
     const popstate = () => {
+      logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
       if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
         fenceCredentialAudit()
@@ -562,6 +565,7 @@
         ? `${routePath}${parsed.search}`
         : `${parsed.pathname}${parsed.search}`
     history.replaceState(null, '', canonicalTarget)
+    logbookLimit = logbookPageSize
     route = parseRoute(new URL(window.location.href))
     mode = route.kind === 'route-error' ? 'route-error' : authority?.snapshot ? 'ready' : 'loading'
     return route.kind !== 'route-error' && (await startAuthority())
@@ -603,7 +607,9 @@
       serializeFilters(route) !== serializeFilters(next)
     ) {
       boardClosedLimit = defaultDoneLimit
+      logbookLimit = logbookPageSize
     }
+    if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
     mode = authority?.snapshot ? 'ready' : 'loading'
@@ -654,7 +660,10 @@
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
     const intent = snapshotRequestIntent(
-      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
+      snapshotIntentForRoute(next, undefined, undefined, {
+        closedLimit: boardClosedLimit,
+        logbookLimit,
+      }),
     )
     return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
   }
@@ -1394,6 +1403,21 @@
     void refreshSnapshot(false)
   }
 
+  function showMoreLogbook(): void {
+    const { intent, loading } = snapshots.state
+    if (
+      loading ||
+      route.kind === 'route-error' ||
+      route.view !== 'logbook' ||
+      intent?.view !== 'logbook' ||
+      !intent.closedLimit
+    )
+      return
+    // Advance from the accepted page so retrying a failed request cannot skip a page.
+    logbookLimit = intent.closedLimit >= maxDoneLimit ? 'all' : intent.closedLimit + logbookPageSize
+    void refreshSnapshot(false)
+  }
+
   function serializeFilters(value: AppRoute): string {
     return JSON.stringify(value.filters)
   }
@@ -1622,6 +1646,7 @@
           ?.id ??
         loadedDaemons.find((daemon) => daemon.health !== 'upgrade_required')?.id
       if (retainedDaemonID !== undefined && nextDaemonID !== retainedDaemonID) {
+        logbookLimit = logbookPageSize
         snapshots.clear()
         referenceGeneration += 1
         referenceAbort?.abort()
@@ -1702,6 +1727,7 @@
     const restored = parseRoute(new URL(restoredPath, window.location.origin))
     if (restored.kind === 'route-error') return
 
+    logbookLimit = logbookPageSize
     daemonSwitching = true
     localSignInRefused = false
     daemonError = undefined
@@ -2058,6 +2084,7 @@
         onCompleteBoardIssue={completeBoardIssue}
         onAskBoardIssue={askBoardIssue}
         onShowMoreBoardDone={showMoreBoardDone}
+        onShowMoreLogbook={showMoreLogbook}
         onCreateBoardIssue={createBoardIssue}
       />
     {/if}

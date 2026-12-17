@@ -585,6 +585,7 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 		{"ordinary", "2026-10-01T16:00:00.000Z"},
 		{"imported", "2026-10-01 10:00:00.5 -0700 PDT"}, // 17:00:00.5Z
 		{"finer", "2026-10-01T17:00:00.55Z"},
+		{"later ID", "2026-10-01T17:00:00.500Z"}, // Tied at the page boundary.
 		{"oldest", "2026-10-01T15:00:00Z"},
 	} {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
@@ -601,16 +602,16 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	uids[undated.UID] = "undated"
 
 	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
+		View: "logbook", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
 	})
 	require.NoError(t, err)
 	var names []string
 	for _, issue := range data.Issues {
 		names = append(names, uids[issue.UID])
 	}
-	assert.ElementsMatch(t, []string{"finer", "imported"}, names)
+	assert.ElementsMatch(t, []string{"finer", "later ID"}, names)
 	require.NotNil(t, data.ClosedTotal)
-	assert.Equal(t, 5, *data.ClosedTotal)
+	assert.Equal(t, 6, *data.ClosedTotal)
 }
 
 func TestReadCronDeliveryConsistent(t *testing.T) {

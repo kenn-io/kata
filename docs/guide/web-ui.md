@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # Web UI
@@ -97,7 +97,9 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   one group per future date.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
-  active and completed work.
+  active and completed work. Logbook starts with the 100 most recently closed
+  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
+  choose **Load all** to reach the rest of the matching history.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
@@ -200,7 +202,7 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
 | Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
-| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
+| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lets you browse the full history | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the

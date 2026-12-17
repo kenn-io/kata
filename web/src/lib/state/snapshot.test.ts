@@ -282,12 +282,16 @@ describe('snapshotIntentForRoute', () => {
     ).toBe(90)
   })
 
-  it('leaves closed issues unpaged in the list layout', () => {
+  it('pages the Logbook independently and keeps all history reachable', () => {
     const route = parseRoute(new URL('https://daemon.example/kata?view=logbook'))
     if (route.kind === 'route-error') throw new Error('expected a Kata route')
 
+    expect(snapshotIntentForRoute(route).closedLimit).toBe(100)
     expect(
-      snapshotIntentForRoute(route, undefined, undefined, { closedLimit: 90 }),
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 200 }).closedLimit,
+    ).toBe(200)
+    expect(
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' }),
     ).not.toHaveProperty('closedLimit')
   })
 

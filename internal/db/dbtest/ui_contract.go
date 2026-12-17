@@ -1404,6 +1404,21 @@ func RunUISnapshotClosedPageContract(t *testing.T, open func(*testing.T) db.Stor
 		waitPastMillisecond(*closed.ClosedAt)
 	}
 
+	t.Run("logbook counts allowed closes and keeps links to off-page children", func(t *testing.T) {
+		createCursorLink(ctx, t, store, closedMiddle, closedFirst, "parent")
+		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "logbook", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 1,
+			AllowedIssueIDs: []int64{openA.ID, closedFirst.ID, closedMiddle.ID, otherClosed.ID},
+		})
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{openA.UID, closedFirst.UID}, uiIssueUIDs(data.Issues))
+		require.NotNil(t, data.ClosedTotal)
+		require.Equal(t, 2, *data.ClosedTotal)
+		require.Len(t, data.CollectionLinks, 1)
+		require.Equal(t, closedMiddle.UID, data.CollectionLinks[0].FromIssueUID)
+		require.Equal(t, closedFirst.UID, data.CollectionLinks[0].ToIssueUID)
+	})
+
 	t.Run("pages closed issues newest first and counts them all", func(t *testing.T) {
 		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 			View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
