@@ -183,7 +183,7 @@
   let closeWarning = $state('')
   let warningSelection: string | undefined
   $effect(() => {
-    const selection = authority?.snapshot?.selected?.issue.uid
+    const selection = selectedIssue()?.uid
     if (selection !== warningSelection) closeWarning = ''
     warningSelection = selection
   })
@@ -1209,9 +1209,9 @@
   async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
-    if (!target) return false
+    if (!selected || !target) return false
     return runMutation(
-      { draft: request, actionKind: 'issue_closed', closeRef: selected!.qualified_id },
+      { draft: request, actionKind: 'issue_closed', closeRef: selected.qualified_id },
       (context) =>
         closeIssueRequest(
           { projectId: target.project_id, ref: target.ref },
