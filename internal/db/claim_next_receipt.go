@@ -12,17 +12,11 @@ import (
 // NextClaimResolved is the project audit event for a keyed selection.
 const NextClaimResolved = "project.next_claim_resolved"
 
-// IdempotencyWindow is the lookback for time-limited retries (spec §3.6).
-const IdempotencyWindow = 7 * 24 * time.Hour
-
-// NextClaimPruneBatch caps the cleanup work in one keyed selection.
-const NextClaimPruneBatch = 16
-
 const nextClaimReceiptVersion = 1
 
-// NextClaimReceipt records a selection independent of the issue's lifetime.
+// NextClaimReceipt records a claim independent of the issue's lifetime.
 // ProjectUID survives merges that rebind the event header to the target.
-// Empty selections omit the issue and assignment UIDs.
+// Only a claim writes a receipt; an empty selection leaves the key unused.
 type NextClaimReceipt struct {
 	// The event header identifies a pulled receipt and its enrollment actor.
 	Actor             string `json:"-"`
@@ -32,18 +26,16 @@ type NextClaimReceipt struct {
 	ProjectUID         string `json:"project_uid"`
 	Key                string `json:"idempotency_key"`
 	Fingerprint        string `json:"idempotency_fingerprint"`
-	IssueUID           string `json:"issue_uid,omitempty"`
-	AssignmentEventUID string `json:"assignment_event_uid,omitempty"`
+	IssueUID           string `json:"issue_uid"`
+	AssignmentEventUID string `json:"assignment_event_uid"`
 }
 
-// NextClaimPayload encodes the outcome without copying mutable issue state.
+// NextClaimPayload encodes the claim without copying mutable issue state.
 func NextClaimPayload(projectUID string, p ClaimNextReadyParams, result ClaimResult) (string, error) {
-	r := NextClaimReceipt{Version: nextClaimReceiptVersion, ProjectUID: projectUID, Key: p.IdempotencyKey, Fingerprint: p.IdempotencyFingerprint}
-	if result.Event != nil {
-		r.IssueUID = result.Issue.UID
-		r.AssignmentEventUID = result.Event.UID
-	}
-	payload, err := json.Marshal(r)
+	payload, err := json.Marshal(NextClaimReceipt{
+		Version: nextClaimReceiptVersion, ProjectUID: projectUID, Key: p.IdempotencyKey, Fingerprint: p.IdempotencyFingerprint,
+		IssueUID: result.Issue.UID, AssignmentEventUID: result.Event.UID,
+	})
 	return string(payload), err
 }
 
@@ -63,6 +55,9 @@ func ReadNextClaimReplay(ctx context.Context, tx *sql.Tx, row *sql.Row, rewriteQ
 	if r.Version != nextClaimReceiptVersion {
 		return ClaimResult{}, fmt.Errorf("unsupported next claim receipt version %d", r.Version)
 	}
+	if r.IssueUID == "" || r.AssignmentEventUID == "" {
+		return ClaimResult{}, errors.New("next claim receipt has no issue or assignment")
+	}
 	result, err := ReadNextClaimAssignment(ctx, tx, r.ProjectUID, r.IssueUID, r.AssignmentEventUID, rewriteQuery, lookup)
 	result.Receipt = &r
 	return result, err
@@ -72,9 +67,6 @@ func ReadNextClaimReplay(ctx context.Context, tx *sql.Tx, row *sql.Row, rewriteQ
 // caught-up replica. Relay replicas need not have the hub's receipt.
 func ReadNextClaimAssignment(ctx context.Context, tx *sql.Tx, projectUID, issueUID, assignmentUID, rewriteQuery string, lookup func(string) (Issue, error)) (ClaimResult, error) {
 	var result ClaimResult
-	if issueUID == "" {
-		return result, nil
-	}
 	issue, err := lookup(issueUID)
 	if errors.Is(err, ErrNotFound) {
 		return result, nil

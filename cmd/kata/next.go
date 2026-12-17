@@ -79,7 +79,7 @@ Retry a lost reply with the same key and options. Work only when held=true.
 	cmd.Flags().BoolVar(&full, "full", false, "show full issue details")
 	cmd.Flags().BoolVar(&claim, "claim", false, "atomically claim the next unowned issue for yourself. Without --idempotency-key, retrying after a lost reply can claim a second issue.")
 	cmd.Flags().Var(durationFlag{d: &ttl}, "ttl", "expire the assignment after 1m through 24h (requires --claim)")
-	cmd.Flags().StringVar(&key, "idempotency-key", "", "reuse this key to retry the same claim, including an empty result. Use a new key for a fresh selection (requires --claim)")
+	cmd.Flags().StringVar(&key, "idempotency-key", "", "reuse this key to retry the same claim (requires --claim)")
 	cmd.MarkFlagsMutuallyExclusive("claim", "all")
 	cmd.MarkFlagsMutuallyExclusive("claim", "owner")
 	cmd.MarkFlagsMutuallyExclusive("claim", "full")
@@ -203,12 +203,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, opts n
 		return writeAgentOKLine(out, "next", fields...)
 	default:
 		if !found {
-			message := "No ready issues."
-			if claim != nil && cmd.Flags().Changed("idempotency-key") {
-				// First and replayed empty claims have identical responses.
-				message = "The saved result for this request is empty. Use a new --idempotency-key for a fresh selection."
-			}
-			_, err := fmt.Fprintln(out, message)
+			_, err := fmt.Fprintln(out, "No ready issues.")
 			return err
 		}
 		owner := "-"

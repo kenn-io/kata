@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # HTTP API schema
@@ -899,7 +899,8 @@ A writable spoke [forwards the request](#forwarding-a-ready-claim) with
 a required `ttl_seconds` and `Idempotency-Key`. Pull-only spokes return
 `409 federated_read_only`.
 
-The project audit event `project.next_claim_resolved` records each new key.
+The project audit event `project.next_claim_resolved` records each keyed
+claim. An empty queue records nothing and leaves the key unused.
 It stays out of public event polls, streams, hook delivery and relay queues.
 Spokes keep receipts from direct pulls so the project can replay its keys
 after leaving federation. Use opaque keys without secrets.
@@ -919,20 +920,20 @@ Send a fresh `Idempotency-Key` per selection. The daemon returns
 `400 validation` for keys longer than 256 characters. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
 label sets. Keys belong to the original project. A claim reserves its key
-indefinitely. An empty result reserves it for seven days, after which the same
-key starts a fresh selection. Merging projects preserves the target project's
-keys. Replay never selects another issue or renews an assignment.
+indefinitely. An empty result reserves nothing, so a retry with the same key
+selects again and can claim an issue that arrived since. Merging projects
+preserves the target project's keys. Replay never selects another issue or renews an assignment.
 A successful replay returns HTTP 200 with
 `changed: false`, `events: []` and no `event`.
 
 | Original outcome or current state | Replay |
 | --- | --- |
-| Empty queue within seven days, even if work has arrived | `issue: null`, `held: false` |
+| Empty queue | No replay. The retry selects again like a new request |
 | Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
 | Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
 | Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
 | Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
-| Different request under a used key | `409 idempotency_mismatch` after checking issue visibility |
+| Different request under a key that claimed an issue | `409 idempotency_mismatch` after checking issue visibility |
 
 ## Temporary assignments
 

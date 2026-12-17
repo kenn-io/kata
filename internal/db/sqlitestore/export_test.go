@@ -82,7 +82,6 @@ func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, erro
 }
 
 const NextClaimReceiptQueryForTest = nextClaimReceiptQuery
-const ExpiredNextClaimsForTest = expiredNextClaims
 const NextClaimRewritesQueryForTest = nextClaimRewritesQuery
 
 var ReadyQueryForTest = buildReadyIssuesQuery

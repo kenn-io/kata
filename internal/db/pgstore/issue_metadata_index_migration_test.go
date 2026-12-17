@@ -37,7 +37,7 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
 	if n, err := strconv.Atoi(version); err != nil || n < 63 {
-		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_next_claim_receipt, %s.idx_events_next_claim_empty, %s.idx_events_author_rewrite`, schema, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_next_claim_receipt, %s.idx_events_author_rewrite`, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 62 {

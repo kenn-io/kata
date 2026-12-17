@@ -245,25 +245,23 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 	if result.Receipt == nil {
 		return nil
 	}
-	if result.Receipt.IssueUID != "" {
-		current := result.Issue
-		if current.ID == 0 || current.ProjectID != projectID {
+	current := result.Issue
+	if current.ID == 0 || current.ProjectID != projectID {
+		return claimNextUnavailable()
+	}
+	// Reauthorize the current issue before even revealing a mismatch.
+	ctx, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
+	if err == nil {
+		_, err = activeProjectByID(ctx, store, current.ProjectID)
+	}
+	if err == nil {
+		err = authorizeIssueScopedIssue(ctx, store, current)
+	}
+	if err != nil {
+		if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
 			return claimNextUnavailable()
 		}
-		// Reauthorize the current issue before even revealing a mismatch.
-		ctx, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
-		if err == nil {
-			_, err = activeProjectByID(ctx, store, current.ProjectID)
-		}
-		if err == nil {
-			err = authorizeIssueScopedIssue(ctx, store, current)
-		}
-		if err != nil {
-			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
-				return claimNextUnavailable()
-			}
-			return err
-		}
+		return err
 	}
 	if result.Receipt.Fingerprint != fingerprint {
 		return api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)

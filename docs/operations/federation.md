@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # Federation
@@ -2582,8 +2582,8 @@ Keep the filters and duration unchanged. The hub checks the enrollment's
 actor, holder and instance UID and the caller's identity on the spoke.
 
 A successful claim reserves its key in the original project indefinitely.
-An empty result reserves its key for seven days. After that, retrying an
-empty result can claim new work. Use a fresh key for each new poll.
+An empty result reserves nothing, so retrying that key can claim new work.
+Use a fresh key for each new poll.
 
 A retry returns the [current issue and lease state](../reference/http-api.md#select-and-claim-a-ready-issue)
 with `changed=false`. Work only when `held=true`. The original assignment
@@ -2601,8 +2601,7 @@ the original caller can replay a retained hub receipt. A different user on
 the same spoke or a replacement spoke with a new instance UID gets
 `409 idempotency_mismatch`, even with the same enrollment actor. Use a new key
 only to request another selection. After detaching, a direct spoke replays
-matching hub receipts it has already pulled, with the same seven-day limit
-for empty results. Relay routes do not copy these receipts. Without a
+matching hub receipts it has already pulled. Relay routes do not copy these receipts. Without a
 retained receipt, retrying a hub key locally can claim another issue.
 
 ## Leases and write gates

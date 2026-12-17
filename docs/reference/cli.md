@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # CLI reference
@@ -1856,11 +1856,9 @@ ends the original lease for replay purposes.
 If the issue is returned with `held=false`,
 the command prints the result and exits with a conflict.
 
-An empty result exits successfully. Without a key, human mode prints
-`No ready issues.` With `--idempotency-key`, it describes the saved result
-for that request. For seven days the same key returns that empty result
-even if work arrives. Use a new key to check again. After seven days the
-daemon makes a fresh selection and may claim an issue.
+An empty result exits successfully, and human mode prints `No ready issues.`
+It records nothing, so the key stays unused. Retrying the same key selects
+again and may claim an issue that arrived since.
 
 Purge, deletion, a move out of the project or loss of access leaves the key
 reserved and returns `idempotency_unavailable`. Changing the request under

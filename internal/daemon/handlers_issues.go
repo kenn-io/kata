@@ -1628,7 +1628,7 @@ func loadLinkOuts(ctx context.Context, store db.Storage, issueID int64) ([]api.L
 }
 
 // idempotencyWindow is the 7-day lookback per spec §3.6.
-const idempotencyWindow = db.IdempotencyWindow
+const idempotencyWindow = 7 * 24 * time.Hour
 
 // tryIdempotencyMatch runs the §3.6 idempotency lookup. Returns the fingerprint
 // (so the caller can fold it into the issue.created event payload) and, when a

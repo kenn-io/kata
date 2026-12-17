@@ -1,0 +1,1 @@
+Index next claim receipts by original project and key, and author rewrites by project and owner.

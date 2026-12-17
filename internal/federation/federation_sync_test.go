@@ -346,12 +346,6 @@ func TestSyncFederationOnceReportsFreshPulledEvents(t *testing.T) {
 	claim, err := hub.DB.ClaimNextReady(ctx, hubProject.ID, params)
 	require.NoError(t, err)
 	require.True(t, claim.Changed)
-	params.IdempotencyKey = "empty"
-	empty, err := hub.DB.ClaimNextReady(ctx, hubProject.ID, params)
-	require.NoError(t, err)
-	require.False(t, empty.Changed)
-	cursor, err := hub.DB.MaxEventID(ctx)
-	require.NoError(t, err)
 	var delivered []db.Event
 
 	err = SyncFederationOnceWithPulledEvents(ctx, spoke.DB, binding, config.FederationCredential{
@@ -365,9 +359,9 @@ func TestSyncFederationOnceReportsFreshPulledEvents(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotEmpty(t, delivered)
-	receipts, err := spoke.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: spokeProject.ID, Types: []string{db.NextClaimResolved}, Limit: 3})
+	receipts, err := spoke.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: spokeProject.ID, Types: []string{db.NextClaimResolved}, Limit: 2})
 	require.NoError(t, err)
-	require.Len(t, receipts, 2, "direct pulls retain receipts for audit")
+	require.Len(t, receipts, 1, "direct pulls retain receipts for audit")
 	var foundCreate bool
 	for _, event := range delivered {
 		assert.NotEqual(t, db.NextClaimResolved, event.Type, "receipts must not be delivered to subscribers and hooks")
@@ -390,26 +384,6 @@ func TestSyncFederationOnceReportsFreshPulledEvents(t *testing.T) {
 		delivered = append(delivered, events...)
 	}))
 	assert.Empty(t, delivered, "duplicate/no-op pulls should not be delivered again")
-
-	// The spoke has consumed the empty receipt. Expiring it on the hub must
-	// not strand the spoke at a cursor whose row no longer exists.
-	require.Equal(t, cursor, binding.PullCursorEventID)
-	_, err = hub.DB.ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z' WHERE id=$1`, cursor)
-	require.NoError(t, err)
-	next, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "after poll", Author: "tester"})
-	require.NoError(t, err)
-	claim, err = hub.DB.ClaimNextReady(ctx, hubProject.ID, params)
-	require.NoError(t, err)
-	require.True(t, claim.Changed)
-	var count int
-	require.NoError(t, hub.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE id=$1", cursor).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, binding, config.FederationCredential{
-		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: created.Token,
-	}))
-	mirrored, err := spoke.DB.IssueByUID(ctx, next.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.Equal(t, claim.Issue.Owner, mirrored.Owner)
 }
 
 func TestSyncFederationOnceAdvancesAcrossIncompleteBaselineLinkPage(t *testing.T) {

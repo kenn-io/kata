@@ -733,18 +733,17 @@ func TestForwardNextDetached(t *testing.T) {
 	root, _, _, first := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)
 	require.Equal(t, first.UID, nextHit(t, n, true))
-	const empty = `{"issue":null,"changed":false,"held":false,"events":[]}`
-	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, n, "empty", 200)))
 	second, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
 	syncRelayMatrixNode(t, n)
 	_, err = n.store.LeaveFederationReplica(ctx, n.project.ID)
 	require.NoError(t, err)
+	// An empty selection writes no receipt, so only the claim is retained.
 	receipts, err := n.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: n.project.ID, Types: []string{db.NextClaimResolved}, Limit: 3})
 	require.NoError(t, err)
-	require.Len(t, receipts, 2)
+	require.Len(t, receipts, 1)
 	require.Equal(t, first.UID, nextHit(t, n, false))
-	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
 	require.Contains(t, string(requestNextBody(t, n, "shared", 409, `{"ttl_seconds":600}`)), "idempotency_mismatch")
 	original := n.userToken
 	n.userToken = "other-user-token"
@@ -755,6 +754,13 @@ func TestForwardNextDetached(t *testing.T) {
 	current, err := n.store.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Nil(t, current.Owner)
+	// The key that found nothing stays unused, so the detached project selects again.
+	var local api.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal(requestNext(t, n, "empty", 200), &local))
+	require.True(t, local.Changed)
+	require.True(t, local.Held)
+	require.NotNil(t, local.Issue)
+	require.Equal(t, second.UID, local.Issue.UID)
 }
 
 func TestForwardNextRejoin(t *testing.T) {
@@ -815,23 +821,19 @@ func replayUnheld(t *testing.T, n *relayMatrixNode, issueUID string) *api.IssueO
 	return out.Issue
 }
 
-func TestForwardNextEmptyReplay(t *testing.T) {
+func TestForwardNextEmptyRetry(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
-	const empty = `{"issue":null,"changed":false,"held":false,"events":[]}`
-	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, n, "empty", 200)))
 	ctx := db.WithRootAttribution(t.Context(), root.signer, root.account)
 	second, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "another", Author: root.account})
 	require.NoError(t, err)
-	require.JSONEq(t, empty, string(requestNext(t, n, "empty", 200)))
 
-	// Once the empty receipt ages out, the hub can select again. A
-	// successful selection from the same period must still replay.
-	_, err = root.store.(db.Transaction).ExecContext(ctx, `UPDATE events SET created_at='2000-01-01T00:00:00.000Z'
-		WHERE project_id=$1 AND type='project.next_claim_resolved'`, root.project.ID)
-	require.NoError(t, err)
+	// An empty result leaves the key unused, so the hub selects again.
+	// Once that retry claims, the key replays like any other claim.
 	require.Equal(t, second.UID, nextHitWithKey(t, n, "empty", true))
+	require.Equal(t, second.UID, nextHitWithKey(t, n, "empty", false))
 	require.Equal(t, issue.UID, nextHit(t, n, false))
 }
 
@@ -887,15 +889,16 @@ func TestForwardNextReceiptOnlyPull(t *testing.T) {
 	root, _, _, issue := newRelayClaimChain(t)
 	n := directNextSpoke(t, root, nil)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
+	// A claim writes its receipt right after the assignment. A page can end
+	// at the assignment, so start the pull there to see the receipt alone.
+	history, err := root.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: root.project.ID, Limit: 100})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(history), 2)
+	receipts := history[len(history)-1:]
+	require.Equal(t, db.NextClaimResolved, receipts[0].Type)
 	before, err := n.store.FederationBindingByProject(ctx, n.project.ID)
 	require.NoError(t, err)
-	// An empty selection adds only a receipt. The forwarding path has
-	// no issue to catch up, so the next background pull sees it alone.
-	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(requestNext(t, n, "empty", 200)))
-	receipts, err := root.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: root.project.ID, AfterID: before.PullCursorEventID, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, receipts, 1)
-	require.Equal(t, db.NextClaimResolved, receipts[0].Type)
+	before.PullCursorEventID = history[len(history)-2].ID
 	_, _, token, _, err := n.store.MCPEventsRematch(ctx)
 	require.NoError(t, err)
 	store := &receiptPullStore{Storage: n.store}
