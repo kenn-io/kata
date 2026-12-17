@@ -66,6 +66,8 @@ func TestAuditGitCloseUnavailable(t *testing.T) {
 	for _, response := range []string{
 		`{"reset_required":true,"events":[]}`,
 		`{"events":[{"event_id":12,"type":"issue.closed","payload":{"evidence":[{"type":"test"}]}}]}`,
+		`{"events":[{"event_id":11,"type":"issue.updated","payload":{}}]}`,
+		`{"events":[{"event_id":11,"type":"issue.closed","payload":{"evidence":"invalid"}}]}`,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -74,8 +76,69 @@ func TestAuditGitCloseUnavailable(t *testing.T) {
 		t.Cleanup(server.Close)
 		client, err := kataclient.New(server.URL)
 		require.NoError(t, err)
-		items, err := auditGitClose(t.Context(), client, 1, 11, t.TempDir(), "HEAD")
+		items, err := auditGitClose(t.Context(), client, 1, 11, "abcd", t.TempDir(), "HEAD")
 		require.NoError(t, err)
 		require.Equal(t, []auditGitDrift{{"close event", "history unavailable"}}, items)
 	}
+}
+
+func TestAuditGitResetHistory(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNotFound, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Query().Get("issue") == "" {
+					_, _ = w.Write([]byte(`{"reset_required":true,"events":[]}`))
+					return
+				}
+				require.Equal(t, "abcd", r.URL.Query().Get("issue"))
+				require.Equal(t, "10", r.URL.Query().Get("after_id"))
+				require.Equal(t, "1", r.URL.Query().Get("limit"))
+				if status != http.StatusOK {
+					w.WriteHeader(status)
+					return
+				}
+				_, _ = w.Write([]byte(`{"events":[{"event_id":11,"event_uid":"close","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["missing"]}]}}]}`))
+			}))
+			t.Cleanup(server.Close)
+			client, err := kataclient.New(server.URL)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			runGit(t, dir, "init", "-q")
+			items, err := auditGitClose(t.Context(), client, 1, 11, "abcd", dir, "HEAD")
+			if status == http.StatusInternalServerError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if status == http.StatusOK {
+				require.Equal(t, []auditGitDrift{{"missing", "missing path"}}, items)
+			} else {
+				require.Equal(t, []auditGitDrift{{"close event", "history unavailable"}}, items)
+			}
+		})
+	}
+}
+
+func TestAuditGitPathsAndDanglingBase(t *testing.T) {
+	env, dir, pid, ref := setupWorkspaceWithIssue(t, "review paths")
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "readme"), []byte("fixture"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "outside"), []byte("fixture"), 0o600))
+	runGit(t, dir, "add", "readme", "outside")
+	runGit(t, dir, "commit", "-qm", "base")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/missing")
+	runCLI(t, env, dir, "close", ref, "--done", "--reviewed", "readme", "--reviewed", "missing/../readme", "--reviewed", "../outside", "--message", "Reviewed the recorded paths for this fixture change.")
+	other := createIssue(t, env, pid, "another path")
+	runCLI(t, env, dir, "close", other, "--done", "--reviewed", "gone", "--message", "Reviewed another recorded path for this fixture change.")
+	out, err := runCLICapture(t, env, filepath.Join(dir, "sub"), "audit", "closes", "--verify-git", "--json")
+	require.Error(t, err)
+	require.Equal(t, 1, exitCodeForErr(err, true))
+	require.Contains(t, out, "missing/../readme")
+	require.Contains(t, out, "../outside")
+	require.Contains(t, out, "gone")
+	require.NotContains(t, out, `"evidence":"readme"`)
 }

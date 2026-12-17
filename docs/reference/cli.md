@@ -2297,6 +2297,9 @@ Kata groups unknown or unreachable commits, missing repository-relative
 reviewed paths and unavailable close history by issue. It checks the tree at
 the base, ignoring working tree edits. A later revert leaves the original
 commit reachable.
+Squash merges can make a branch commit unreachable even when its changes landed.
+The check makes one history request per matching Git-bearing close (and another
+after a history reset), plus Git commands for its evidence.
 
 A clean check prints `No drift detected`. Findings return exit code 1.
 Use `--json` for a `drift` array of issues with an `items` array of evidence

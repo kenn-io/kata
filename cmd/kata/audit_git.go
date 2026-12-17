@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"path"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -15,7 +15,7 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 	gitcmd "go.kenn.io/kit/git/cmd"
-	"go.kenn.io/kit/git/repo"
+	gitrepo "go.kenn.io/kit/git/repo"
 )
 
 type auditGitDrift struct {
@@ -29,6 +29,11 @@ type auditGitDriftGroup struct {
 }
 
 func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.Client, pid int64, dir, requested string, bs []byte) error {
+	root, err := gitcmd.New().Output(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	dir = strings.TrimSpace(string(root))
 	base, err := resolveAuditGitBase(ctx, dir, requested)
 	if err != nil {
 		return err
@@ -44,7 +49,7 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 		if !slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) && !slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths)) {
 			continue
 		}
-		items, err := auditGitClose(ctx, client, pid, row.EventID, dir, base)
+		items, err := auditGitClose(ctx, client, pid, row.EventID, row.Issue, dir, base)
 		if err != nil {
 			return err
 		}
@@ -73,12 +78,14 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 func resolveAuditGitBase(ctx context.Context, dir, ref string) (string, error) {
 	git := gitcmd.New()
 	if ref == "" {
-		ref = "refs/remotes/origin/HEAD"
-		if _, err := git.Output(ctx, dir, "symbolic-ref", "--quiet", ref); gitcmd.IsExitCode(err, 1) {
-			ref = "HEAD"
-		} else if err != nil {
+		base, err := auditGitObject(ctx, dir, "refs/remotes/origin/HEAD^{commit}")
+		if err != nil {
 			return "", err
 		}
+		if base != "" {
+			return base, nil
+		}
+		ref = "HEAD"
 	}
 	out, err := git.Output(ctx, dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil {
@@ -87,7 +94,7 @@ func resolveAuditGitBase(ctx context.Context, dir, ref string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID int64, dir, base string) ([]auditGitDrift, error) {
+func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID int64, issue, dir, base string) ([]auditGitDrift, error) {
 	// The audit row names the historical close, even after an issue reopens.
 	events, err := client.PollProjectEvents(ctx, &generated.PollProjectEventsRequestOptions{
 		PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
@@ -96,9 +103,21 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 	if err != nil {
 		return nil, err
 	}
+	if events.ResetRequired {
+		events, err = client.PollProjectEvents(ctx, &generated.PollProjectEventsRequestOptions{
+			PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
+			Query:      &generated.PollProjectEventsQuery{Issue: &issue, AfterID: new(eventID - 1), Limit: new(int64(1))},
+		})
+		if err != nil {
+			if status := kataclient.StatusCode(err); status == http.StatusNotFound || status == http.StatusForbidden {
+				return []auditGitDrift{{"close event", "history unavailable"}}, nil
+			}
+			return nil, err
+		}
+	}
 	evidence, err := auditCloseEvidence(events, eventID)
 	if err != nil {
-		return nil, err
+		return []auditGitDrift{{"close event", "history unavailable"}}, nil
 	}
 	if len(evidence) == 0 {
 		return []auditGitDrift{{"close event", "history unavailable"}}, nil
@@ -125,11 +144,7 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 		case api.EvidenceReviewedPaths:
 			for _, p := range e.Paths {
-				name := path.Clean(p)
-				if name == "." {
-					continue
-				}
-				object, err := auditGitObject(ctx, dir, base+":"+name)
+				object, err := auditGitObject(ctx, dir, base+":"+p)
 				if err != nil {
 					return nil, err
 				}
@@ -151,7 +166,7 @@ func auditCloseEvidence(events *generated.PollEventsBody, eventID int64) ([]db.E
 
 func auditGitObject(ctx context.Context, dir, ref string) (string, error) {
 	out, err := gitcmd.New().Output(ctx, dir, "rev-parse", "--quiet", "--verify", "--end-of-options", ref)
-	if gitcmd.IsExitCode(err, 1) {
+	if gitcmd.IsExitCode(err, 1) || gitcmd.IsExitCode(err, 128) {
 		return "", nil
 	}
 	return strings.TrimSpace(string(out)), err
