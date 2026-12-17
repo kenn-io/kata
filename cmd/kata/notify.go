@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -238,54 +239,25 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 // cannot see, a missing or malformed slot, a different sender, and a slot that
 // changed since the read all leave the request in place.
 func clearNotificationIfFromCLI(ctx context.Context, cmd *cobra.Command, client *http.Client, baseURL string, pid int64, ref resolvedIssueRef, actor, to, ifFrom string) error {
-	issue, shown, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI)
-	if err != nil {
-		return err
-	}
-	key := notificationMetadataKey(to)
-	raw, ok := issue.Metadata[key]
-	if !ok {
-		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
-	}
-	held, _, err := notification.DecodeValue(raw)
-	if err != nil || held.From != ifFrom {
-		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
-	}
-	expected := string(raw)
-	encoded, err := json.Marshal(metaPatchGuard{Key: key, IfValue: &expected})
-	if err != nil {
-		return err
-	}
-	guard := new(generated.MetadataPatchGuard)
-	if err := json.Unmarshal(encoded, guard); err != nil {
-		return err
-	}
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
 		return err
 	}
-	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: pid, Ref: ref.RefForAPI},
-		Body: &generated.PatchIssueMetadataBody{
-			Actor: &actor,
-			Patch: map[string]any{key: jsontext.Value("null")},
-			Guard: guard,
-		},
-	})
-	if response == nil {
-		return callErr
-	}
-	if response.StatusCode >= 400 {
-		apiErr := metaAPIError(response.StatusCode, response.Body)
-		if apiErr.Code == "metadata_guard_failed" {
-			return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
+	response, body, err := notification.ClearIfFrom(ctx, apiClient, pid, ref.RefForAPI, actor, to, ifFrom)
+	if err != nil {
+		if apiErr, ok := errors.AsType[*notification.ResponseError](err); ok {
+			return metaAPIError(apiErr.Status, apiErr.Body)
 		}
-		return apiErr
+		return err
 	}
-	if callErr != nil {
-		return callErr
+	if response == nil {
+		_, shown, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI)
+		if err != nil {
+			return err
+		}
+		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
 	}
-	return printNotificationMutation(cmd, response.Body, "cleared", to, ref.ProjectName)
+	return printNotificationMutation(cmd, body, "cleared", to, ref.ProjectName)
 }
 
 // printNotificationUnchanged reports a guarded clear that left the request in

@@ -2,8 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -11,6 +9,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -78,7 +77,7 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	}
 	var replace *bool
 	if input.NoReplace {
-		if err := h.requireDaemonAPI(ctx, "0.78.0", "no_replace"); err != nil {
+		if err := h.requireDaemonAPI(ctx, api.NotifyGuardsAPIVersion, "no_replace"); err != nil {
 			return nil, NotifyOutput{}, err
 		}
 		value := false
@@ -108,51 +107,19 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	return result, NotifyOutput{MutationOutput: mutation, Recipients: response.Recipients}, err
 }
 
-// clearNotificationIfFrom compares the visible value and guards the write
-// against replacement between the read and patch.
+// clearNotificationIfFrom returns the usual mutation summary for a guarded clear.
 func (h toolHandlers) clearNotificationIfFrom(ctx context.Context, project ProjectIdentity, ref, to, from string) (*sdkmcp.CallToolResult, NotifyOutput, error) {
-	shown, err := h.options.Client.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
+	response, _, err := notification.ClearIfFrom(ctx, h.options.Client, project.ID, ref, h.options.Actor, to, from)
 	if err != nil {
 		return nil, NotifyOutput{}, err
 	}
-	unchanged := func() (*sdkmcp.CallToolResult, NotifyOutput, error) {
-		result, mutation, err := h.mutationResult(ctx, project, issueFromShow(shown.JSON200.Issue), false, nil, nil)
-		return result, NotifyOutput{MutationOutput: mutation, Recipients: []string{to}}, err
-	}
-	key := notification.MetadataKey(to)
-	var snapshot struct {
-		Issue struct {
-			Metadata map[string]jsontext.Value `json:"metadata"`
-		} `json:"issue"`
-	}
-	if err := json.Unmarshal(shown.Body, &snapshot); err != nil {
-		return nil, NotifyOutput{}, err
-	}
-	raw, ok := snapshot.Issue.Metadata[key]
-	if !ok {
-		return unchanged()
-	}
-	held, _, err := notification.DecodeValue(raw)
-	if err != nil || held.From != from {
-		return unchanged()
-	}
-	guardBytes, err := json.Marshal(map[string]string{"key": key, "if_value": string(raw)})
-	if err != nil {
-		return nil, NotifyOutput{}, err
-	}
-	var guard generated.MetadataPatchGuard
-	if err := json.Unmarshal(guardBytes, &guard); err != nil {
-		return nil, NotifyOutput{}, err
-	}
-	response, err := h.options.Client.PatchIssueMetadata(ctx, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: project.ID, Ref: ref},
-		Body:       &generated.PatchIssueMetadataBody{Actor: &h.options.Actor, Patch: map[string]any{key: nil}, Guard: &guard},
-	})
-	if err != nil {
-		if envelope, ok := errors.AsType[generated.ErrorEnvelope](err); ok && envelope.ErrorData.Code == "metadata_guard_failed" {
-			return unchanged()
+	if response == nil {
+		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
+		if err != nil {
+			return nil, NotifyOutput{}, err
 		}
-		return nil, NotifyOutput{}, err
+		result, mutation, err := h.mutationResult(ctx, project, issueFromShow(shown.Issue), false, nil, nil)
+		return result, NotifyOutput{MutationOutput: mutation, Recipients: []string{to}}, err
 	}
 	result, mutation, err := h.mutationResult(ctx, project, response.Issue, response.Changed, nil, response.Event)
 	return result, NotifyOutput{MutationOutput: mutation, Recipients: []string{to}}, err

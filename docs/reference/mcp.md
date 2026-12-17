@@ -732,7 +732,7 @@ Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
 Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
 comment handle or UID that needs an answer. The daemon resolves that reference
 and fixes the sender's actor; `teammate` overrides the startup teammate, with
-an empty string suppressing it. Targeted identical retries make no change. Set
+an empty string suppressing it. Targeted identical retries make no change unless `no_replace` is true, in which case they return a conflict. Set
 `no_replace: true` on a direct send to preserve a held request and receive a
 conflict instead. The conflict names the held sender and message only when
 they are visible to the caller.

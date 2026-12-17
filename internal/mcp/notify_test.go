@@ -5,14 +5,22 @@ import (
 	"encoding/json/jsontext"
 	"maps"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 // Typed sends and clears address one exact recipient.
@@ -133,34 +141,47 @@ func TestMCPNotifyGuardsAgainstDaemon(t *testing.T) {
 }
 
 func TestMCPNotifyGuardConcurrentReplacement(t *testing.T) {
-	patched := false
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/projects":
-			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
-		case "/api/v1/projects/1/issues/abc1":
-			issue := issueJSON(1, "spoke-project", "abc1")
-			issue["metadata"] = map[string]any{notification.MetadataKey("worker"): map[string]any{"from": "alice", "message": "first"}}
-			writeJSON(w, map[string]any{"issue": issue})
-		case "/api/v1/projects/1/issues/abc1/metadata":
-			patched = true
-			var body map[string]any
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-			guard := body["guard"].(map[string]any)
-			require.Equal(t, notification.MetadataKey("worker"), guard["key"])
-			var expected map[string]any
-			require.NoError(t, json.Unmarshal([]byte(guard["if_value"].(string)), &expected))
-			require.Equal(t, "alice", expected["from"])
-			w.WriteHeader(http.StatusConflict)
-			writeJSON(w, map[string]any{"status": 409, "error": map[string]any{"code": "metadata_guard_failed", "message": "changed"}})
-		default:
-			http.NotFound(w, r)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Concurrent request", Author: "alice"})
+	require.NoError(t, err)
+	key := notification.MetadataKey("worker")
+	_, err = store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "alice", Patch: map[string]jsontext.Value{key: jsontext.Value(`{"from":"alice","message":"first"}`)}})
+	require.NoError(t, err)
+	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
+	var patched atomic.Bool
+	var showReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/issues/") && !strings.HasSuffix(r.URL.Path, "/metadata") {
+			showReads.Add(1)
 		}
-	})
-	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
-	result := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": "abc1", "to": "worker", "clear": true, "if_from": "alice"})
-	require.True(t, patched)
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/metadata") && patched.CompareAndSwap(false, true) {
+			_, err := store.PatchIssueMetadata(r.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "bob", Patch: map[string]jsontext.Value{key: jsontext.Value(`{"from":"bob","message":"replacement"}`)}})
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		daemonServer.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: project.ID, ProjectName: project.Name, Actor: "worker", Version: "test"})
+	result := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "alice"})
+	require.True(t, patched.Load())
 	require.Equal(t, false, result["changed"])
+	inbox := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "worker"})
+	require.Len(t, inbox["requests"], 1)
+	require.Equal(t, "replacement", inbox["requests"].([]any)[0].(map[string]any)["message"])
+	reads := showReads.Load()
+	result = callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "bob"})
+	require.Equal(t, true, result["changed"])
+	require.Equal(t, reads, showReads.Load(), "a successful clear should not load the issue graph")
 }
 
 func TestMCPNotifyGuardHiddenConflict(t *testing.T) {
