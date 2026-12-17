@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # CLI reference
@@ -836,11 +836,23 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
+
+Use `kata brief abc4 --agent` to hand an issue to someone without the
+conversation history. It adds the parent specification, blocker status and
+owners, related titles, a [reading list](metadata.md#reading-lists), and
+close and handoff guidance to the issue. It follows links one level and
+marks failed lookups as `unavailable`. It never changes the issue.
+
+With `--json`, the usual `show` fields stay at the top level. The extra
+`context` object identifies open findings by comment UID. These are root
+comments in the result without a visible confirm, refute, or supersede reply.
+A plain reply leaves a finding open.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the

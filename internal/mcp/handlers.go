@@ -17,7 +17,9 @@ import (
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
@@ -361,7 +363,38 @@ func (h toolHandlers) labels(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	return successResult(), LabelsOutput{Project: project, Projects: outputProjects, Labels: labels}, nil
 }
 
+func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, input BriefInput) (*sdkmcp.CallToolResult, BriefOutput, error) {
+	packet := brief.Context{Guidance: agentguide.MCPCommentRules + "\n" + agentguide.MCPCloseRules}
+	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &packet)
+	if err != nil {
+		return nil, BriefOutput{}, err
+	}
+	for _, comment := range shown.Issue.Comments {
+		packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
+	}
+	for _, path := range briefStrings(shown.Issue.Metadata["context.paths"]) {
+		packet.Paths = append(packet.Paths, brief.Path{Path: path})
+	}
+	packet.URLs = briefStrings(shown.Issue.Metadata["context.urls"])
+	return result, BriefOutput{ShowOutput: shown, Context: packet}, nil
+}
+
+func briefStrings(value any) []string {
+	var result []string
+	values, _ := value.([]any)
+	for _, entry := range values {
+		if text, ok := entry.(string); ok {
+			result = append(result, text)
+		}
+	}
+	return result
+}
+
 func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input ShowInput) (*sdkmcp.CallToolResult, ShowOutput, error) {
+	return h.readIssue(ctx, input, nil)
+}
+
+func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *brief.Context) (*sdkmcp.CallToolResult, ShowOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, false)
 	if err != nil {
 		return nil, ShowOutput{}, err
@@ -390,12 +423,15 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, ShowOutput{}, err
 	}
 	allowedProjects := map[string]bool{}
+	var allowedIDs map[int64]bool
 	if h.options.Scope.Mode() != ScopeAll {
 		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 		if err != nil {
 			return nil, ShowOutput{}, err
 		}
+		allowedIDs = make(map[int64]bool, len(projects))
 		for _, p := range projects {
+			allowedIDs[p.ID] = true
 			allowedProjects[p.UID] = true
 		}
 	}
@@ -456,7 +492,14 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 			return nil, ShowOutput{}, allowErr
 		}
 		if allowed {
-			links = append(links, linkSummary(response.Issue.UID, link))
+			summary := linkSummary(response.Issue.UID, link)
+			links = append(links, summary)
+			if packet != nil {
+				kind := strings.ReplaceAll(summary.Type, "_", "-")
+				if err := packet.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, allowedIDs); err != nil {
+					return nil, ShowOutput{}, err
+				}
+			}
 		}
 	}
 	summary := h.summaryFromIssue(project, issueFromShow(response.Issue))

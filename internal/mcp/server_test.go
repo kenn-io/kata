@@ -242,7 +242,7 @@ func TestSectionLoaderActivatesOnlyItsTypedToolsAndIsIdempotent(t *testing.T) {
 			require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
 			require.Equal(t, ToolSectionOutput{
 				Section: "issue_discovery", Available: true, Loaded: true,
-				Tools: []string{"kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
+				Tools: []string{"kata_brief", "kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
 			}, output)
 		}
 		after, err := session.ListTools(t.Context(), nil)
@@ -438,6 +438,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_set_label",
 		"kata_set_metadata",
 		"kata_set_schedule",
+		"kata_brief",
 		"kata_show",
 		"kata_status",
 		"kata_sync_once",
@@ -565,6 +566,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_recurrences":       true,
 		"kata_search":            true,
 		"kata_search_docs":       true,
+		"kata_brief":             true,
 		"kata_show":              true,
 		"kata_status":            true,
 		"kata_sync_status":       true,
@@ -888,6 +890,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	}{
 		{name: "search", tool: "kata_search", arguments: map[string]any{"query": "callback race", "limit": 3, "labels": []string{"bug"}}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/search", wantQuery: []string{"q=callback+race", "limit=3", "label=bug"}, wantMatch: "abc1"},
 		{name: "list", tool: "kata_list", arguments: map[string]any{"status": "open", "limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues", wantQuery: []string{"status=open", "limit=3", "unowned=true", "sort=created"}, wantMatch: "abc1"},
+		{name: "brief", tool: "kata_brief", arguments: map[string]any{"ref": "abc1"}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "show", tool: "kata_show", arguments: map[string]any{"ref": "abc1", "comment_limit": 1}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "ready", tool: "kata_ready", arguments: map[string]any{"limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/ready", wantQuery: []string{"limit=4", "unowned=true"}, wantMatch: "abc1"},
 		{name: "labels", tool: "kata_labels", arguments: map[string]any{}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/labels", wantMatch: "bug"},
@@ -1145,7 +1148,7 @@ func assertSummaryHydration(t *testing.T, tool string, structured map[string]any
 		issue := structured["results"].([]any)[0].(map[string]any)["issue"].(map[string]any)
 		require.NotContains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")
-	case "kata_show":
+	case "kata_show", "kata_brief":
 		issue := structured["issue"].(map[string]any)
 		require.Contains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")

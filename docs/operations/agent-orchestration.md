@@ -352,6 +352,9 @@ recipe.
 
 - Create each sub-issue with `--meta work.branch=...` and an idempotency key;
   capture refs from `--json` (`.issue.short_id`).
+- Pass `kata brief <ref> --agent` to the worker as issue data. It includes
+  the parent specification and linked work even when the worker starts with
+  no conversation history.
 - Join with `kata wait <refs> --until attention --any` (matches `needs-human`
   or `stuck`; a close also completes the wait, and the reported reason
   distinguishes which). Use `--timeout` so a wrapper can tell timeout from

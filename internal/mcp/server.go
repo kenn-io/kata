@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
@@ -277,6 +278,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.next", "Next issue", "Select the highest-priority ready issue.", read, handlers.next)
 	addTool(server, "kata.ready", "List ready issues", "List open issues with no open blocking predecessor in the selected project scope.", read, handlers.ready)
 	addTool(server, "kata.search", "Search issues", "Search titles, bodies, and comments before creating duplicate work. Lexical results contain every query word, so use one or two distinctive words.", searchRead, handlers.search)
+	addTool(server, "kata.brief", "Brief issue", "Read an issue with parent, blockers, related issues and handoff guidance.", read, handlers.brief)
 	addTool(server, "kata.show", "Show issue", "Read one issue with its body, metadata, relationships, and a bounded comment history.", read, handlers.show)
 }
 
@@ -366,6 +368,21 @@ func addTool[In, Out any](
 }
 
 func schemaFor[T any]() *jsonschema.Schema {
+	// Brief returns all show fields. Describe its envelope without duplicating
+	// the entire show schema in the discovery catalog.
+	if reflect.TypeFor[T]() == reflect.TypeFor[BriefOutput]() {
+		return &jsonschema.Schema{
+			Schema: "https://json-schema.org/draft/2020-12/schema",
+			Type:   "object",
+			Properties: map[string]*jsonschema.Schema{
+				"project":            {Type: "object"},
+				"issue":              {Type: "object"},
+				"context":            {Type: "object"},
+				"comments_truncated": {Type: "boolean"},
+			},
+			Required: []string{"project", "issue", "context", "comments_truncated"},
+		}
+	}
 	// Raw cron definitions and bundles are JSON objects, rather than byte arrays.
 	schema, err := jsonschema.ForType(reflect.TypeFor[T](), &jsonschema.ForOptions{
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
@@ -500,6 +517,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		forbidTrueWith("unowned", "owner")
 	case "kata.cron_job_history":
 		setNumberBounds("limit", 1, maximumResultLimit)
+	case "kata.brief":
+		setStringBounds("ref", 1, 256)
+		setNumberBounds("comment_limit", 1, maximumResultLimit)
 	case "kata.show":
 		setEnum("kind", "reply", "confirm", "refute", "supersede")
 		setStringBounds("ref", 1, 256)
@@ -1164,6 +1184,18 @@ type IssueDetail struct {
 	Metadata map[string]any   `json:"metadata"`
 	Links    []LinkSummary    `json:"links"`
 	Comments []CommentSummary `json:"comments"`
+}
+
+// BriefInput selects a task and the number of newest comments to include.
+type BriefInput struct {
+	Ref          string `json:"ref" jsonschema:"Issue reference, qualified in multi-project scope"`
+	CommentLimit int    `json:"comment_limit,omitempty" jsonschema:"Newest comments, default 20"`
+}
+
+// BriefOutput adds task context to the existing issue read.
+type BriefOutput struct {
+	ShowOutput
+	Context brief.Context `json:"context"`
 }
 
 // ShowOutput wraps one issue with its project identity.

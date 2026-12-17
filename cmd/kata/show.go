@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -116,10 +117,17 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return err
 	}
 	recurrence := showRecurrenceFor(ctx, apiClient, bs)
+	var packet *brief.Context
+	if agentOperation == "brief" {
+		packet, err = buildBrief(ctx, apiClient, bs, ref.ProjectName)
+		if err != nil {
+			return err
+		}
+	}
 	mode := currentOutputMode()
 	if mode == outputJSON {
-		if recurrence != nil {
-			if bs, err = withRecurrence(bs, recurrence); err != nil {
+		if recurrence != nil || packet != nil {
+			if bs, err = withShowContext(bs, recurrence, packet); err != nil {
 				return err
 			}
 		}
@@ -151,13 +159,19 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return err
 	}
 	b.Recurrence = recurrence
-	if mode == outputAgent {
-		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation)
-	}
 	out := cmd.OutOrStdout()
+	if mode == outputAgent {
+		if err := printShowAgent(out, b, ref.ProjectName, agentOperation); err != nil {
+			return err
+		}
+		return printBrief(out, packet)
+	}
 	terminal, shouldRender := outputTerminal(out)
 	if !opts.Render || !shouldRender {
-		return printShowHuman(out, b, ref.ProjectName, nil)
+		if err := printShowHuman(out, b, ref.ProjectName, nil); err != nil {
+			return err
+		}
+		return printBrief(out, packet)
 	}
 
 	display, err := config.ReadDisplayConfig()
@@ -955,4 +969,30 @@ func verificationSummary(v db.Verification) string {
 		return "no confirmed claims or open refutations"
 	}
 	return strings.Join(parts, "; ")
+}
+
+// Keep unrecognized daemon fields when enriching the raw show response.
+func withShowContext(showBody []byte, rec *recurrenceView, packet *brief.Context) ([]byte, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(showBody, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]jsontext.Value{}
+	}
+	if rec != nil {
+		encoded, err := json.Marshal(rec)
+		if err != nil {
+			return nil, err
+		}
+		fields["recurrence"] = encoded
+	}
+	if packet != nil {
+		encoded, err := json.Marshal(packet)
+		if err != nil {
+			return nil, err
+		}
+		fields["context"] = encoded
+	}
+	return json.Marshal(fields, json.Deterministic(true))
 }

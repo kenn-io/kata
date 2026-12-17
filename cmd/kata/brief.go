@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/brief"
+	"go.kenn.io/kata/internal/config"
+	kataclient "go.kenn.io/kata/pkg/client"
+)
+
+func newBriefCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "brief <issue-ref>",
+		Short: "show an issue with parent, blockers, related issues and handoff guidance",
+		Example: `  kata brief abc4 --agent
+  kata brief example-project#abc4 --json`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runShow(cmd, args[0], "brief", showRunOptions{})
+		},
+	}
+}
+
+func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project string) (*brief.Context, error) {
+	var b showResponseForCLI
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, err
+	}
+	packet := brief.New()
+	for _, link := range b.Links {
+		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, project, link.From, link.To)
+		peer := link.To
+		if peer.UID == b.Issue.UID {
+			peer = link.From
+		}
+		if err := packet.AddLink(ctx, client, kind, ref, peer.UID, nil); err != nil {
+			return nil, err
+		}
+	}
+	for _, comment := range b.Comments {
+		packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
+	}
+	var paths, urls []string
+	if json.Unmarshal(b.Issue.Metadata["context.urls"], &urls) == nil {
+		packet.URLs = urls
+	}
+	if json.Unmarshal(b.Issue.Metadata["context.paths"], &paths) == nil && len(paths) > 0 {
+		packet.Paths = briefPaths(paths)
+	}
+	return &packet, nil
+}
+
+func briefPaths(paths []string) []brief.Path {
+	start, err := resolveStartPath(flags.Workspace)
+	if err == nil {
+		if _, root, findErr := config.FindProjectConfig(start); findErr == nil && root != "" {
+			start = root
+		}
+	}
+	workspace, err := os.OpenRoot(start)
+	if err == nil {
+		defer workspace.Close()
+	}
+	entries := make([]brief.Path, 0, len(paths))
+	for _, path := range paths {
+		entry := brief.Path{Path: path}
+		if workspace != nil && filepath.IsLocal(path) {
+			entry.Path = filepath.Join(start, path)
+			_, statErr := workspace.Stat(path)
+			if statErr == nil || os.IsNotExist(statErr) {
+				exists := statErr == nil
+				entry.Exists = &exists
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func printBrief(w io.Writer, packet *brief.Context) error {
+	if packet == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, "\nBrief context:"); err != nil {
+		return err
+	}
+	var parentBody string
+	for _, issue := range packet.Issues {
+		if err := writeAgentKVRow(w,
+			agentRowField("kind", issue.Kind), agentRowField("ref", issue.Ref),
+			agentRowField("title", issue.Title), agentRowField("status", issue.Status),
+			agentOptionalRowField("owner", issue.Owner),
+		); err != nil {
+			return err
+		}
+		if issue.Kind == "parent" {
+			parentBody = issue.Body
+		}
+	}
+	if parentBody != "" {
+		if _, err := fmt.Fprint(w, "\nParent body:\n", agentFencedText(parentBody)); err != nil {
+			return err
+		}
+	}
+	for _, path := range packet.Paths {
+		exists := "unknown"
+		if path.Exists != nil {
+			exists = fmt.Sprint(*path.Exists)
+		}
+		if err := writeAgentKVRow(w, agentRowField("reading_path", path.Path), agentRowField("exists", exists)); err != nil {
+			return err
+		}
+	}
+	for _, uid := range packet.Findings {
+		if err := writeAgentKVRow(w, agentRowField("open_finding", uid)); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprint(w, "\nHandoff and closure:\n", packet.Guidance)
+	return err
+}

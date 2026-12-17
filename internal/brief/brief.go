@@ -1,0 +1,77 @@
+// Package brief builds the one-hop context shared by the CLI and MCP.
+package brief
+
+import (
+	"context"
+
+	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/commentref"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
+)
+
+// Context supplements show. Findings refer to the original comments by UID.
+type Context struct {
+	Issues   []Issue  `json:"issues,omitempty"`
+	Findings []string `json:"findings,omitempty"`
+	Paths    []Path   `json:"paths,omitempty"`
+	URLs     []string `json:"urls,omitempty"`
+	Guidance string   `json:"guidance"`
+}
+
+type Issue struct {
+	Kind   string  `json:"kind"`
+	Ref    string  `json:"ref"`
+	Title  string  `json:"title,omitempty"`
+	Status string  `json:"status"`
+	Owner  *string `json:"owner,omitempty"`
+	Body   string  `json:"body,omitempty"`
+}
+
+type Path struct {
+	Path   string `json:"path"`
+	Exists *bool  `json:"exists,omitempty"`
+}
+
+func New() Context {
+	return Context{Guidance: agentguide.HandoffRules + "\n" + agentguide.CloseRules}
+}
+
+// AddLink follows immutable UIDs so same-suffix issues in other projects
+// cannot be mistaken for one another. A nil allowlist means daemon scope.
+func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, allowed map[int64]bool) error {
+	if kind != "parent" && kind != "blocked-by" && kind != "related" {
+		return nil
+	}
+	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}
+	response, err := client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	} else {
+		peer := response.Issue
+		if allowed != nil && !allowed[peer.ProjectID] {
+			return nil
+		}
+		item.Title, item.Status, item.Owner = peer.Title, peer.Status, peer.Owner
+		if kind == "parent" {
+			item.Body = peer.Body
+		}
+	}
+	b.Issues = append(b.Issues, item)
+	return nil
+}
+
+func (b *Context) AddComment(uid string, reply *commentref.Link, backlinks []commentref.Link) {
+	if reply != nil {
+		return
+	}
+	for _, link := range backlinks {
+		switch link.Kind {
+		case "confirm", "refute", "supersede":
+			return
+		}
+	}
+	b.Findings = append(b.Findings, uid)
+}
