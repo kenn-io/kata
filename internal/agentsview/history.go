@@ -18,7 +18,7 @@ func (s *Service) CloseHistoryURL(payload string) string {
 	s.mu.RLock()
 	cfg := s.cfg
 	s.mu.RUnlock()
-	if cfg.BrowserURL == "" || len(cfg.FormerURLs) == 0 {
+	if len(s.historyFormer) == 0 {
 		return ""
 	}
 	var object struct {
@@ -37,21 +37,16 @@ func (s *Service) CloseHistoryURL(payload string) string {
 		return ""
 	}
 	// Reuse Link's validated routing suffix for every exact former-base match.
-	currentBase, err := historyURLKey(cfg.BrowserURL)
-	if err != nil {
-		return ""
-	}
 	currentLink, err := historyURLKey(link)
 	if err != nil {
 		return ""
 	}
-	suffix, ok := strings.CutPrefix(currentLink, currentBase+"/")
+	suffix, ok := strings.CutPrefix(currentLink, s.historyBase+"/")
 	if !ok {
 		return ""
 	}
-	for _, base := range cfg.FormerURLs {
-		key, err := historyURLKey(base)
-		if err == nil && key+"/"+suffix == recorded {
+	for _, key := range s.historyFormer {
+		if key+"/"+suffix == recorded {
 			return link
 		}
 	}
