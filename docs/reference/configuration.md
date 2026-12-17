@@ -1353,9 +1353,8 @@ separate closing-session transcript configuration.
 Set `former_urls` to previous AgentsView base URLs to rebuild matching close
 history links against `browser_url` from the recorded agent and session ID.
 Other recorded URLs remain unchanged, and stored events are never modified.
-A base path matches only that path and its descendants. Use the same path
-escaping in each former URL that the closing client used in its old base. You
-can set `browser_url` and `former_urls` without `url` when usage is disabled.
+List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
 You must set `browser_url` in that case.
 
 When both credential sources are set, `token_file` wins. A selected missing or

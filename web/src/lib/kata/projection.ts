@@ -369,6 +369,7 @@ function normalizeEvent(
     ...(event.attributed_teammate === undefined
       ? {}
       : { attributed_teammate: event.attributed_teammate }),
+    ...(event.transcript_url === undefined ? {} : { transcript_url: event.transcript_url }),
     payload: parseEventPayload(event.payload),
     created_at: event.created_at,
   }

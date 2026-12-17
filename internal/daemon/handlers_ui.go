@@ -1146,10 +1146,11 @@ func nonNil[S ~[]E, E any](value S) S {
 func uiHistoryEvents(events []db.Event, service *agentsview.Service) []api.UIHistoryEvent {
 	out := make([]api.UIHistoryEvent, 0, len(events))
 	for _, event := range events {
+		history := api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))}
 		if event.Type == "issue.closed" {
-			event.Payload = service.RewriteClosePayload(event.Payload)
+			history.TranscriptURL = service.CloseHistoryURL(event.Payload)
 		}
-		out = append(out, api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))})
+		out = append(out, history)
 	}
 	return out
 }

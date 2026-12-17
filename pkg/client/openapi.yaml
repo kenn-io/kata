@@ -9244,6 +9244,8 @@ components:
           type: string
         related_issue_uid:
           type: string
+        transcript_url:
+          type: string
         type:
           type: string
         uid:

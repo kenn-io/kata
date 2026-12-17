@@ -872,6 +872,21 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "https://new.example/sessions/pi/session-1")
+		var snapshot api.UISnapshotResponseBody
+		require.NoError(t, json.Unmarshal(body, &snapshot))
+		require.NotNil(t, snapshot.Selected)
+		require.NotNil(t, snapshot.Selected.EffectiveCloseEvent)
+		var found bool
+		for _, event := range snapshot.Selected.History {
+			if event.UID == "00000000000000000000000001" {
+				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.Payload, event.Payload)
+				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.ContentHash, event.ContentHash)
+				require.Equal(t, payload, event.Payload)
+				require.Equal(t, "https://new.example/sessions/pi/session-1", event.TranscriptURL)
+				found = true
+			}
+		}
+		require.True(t, found)
 		etag = resp.Header.Get("ETag")
 	}
 	unchanged, _ := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})

@@ -1,7 +1,6 @@
 package agentsview
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/url"
 	"strings"
@@ -10,67 +9,66 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-// RewriteClosePayload derives a display locator without changing the stored event.
-func (s *Service) RewriteClosePayload(payload string) string {
+// CloseHistoryURL returns a display locator for a close event when its recorded
+// URL was produced from a configured former base.
+func (s *Service) CloseHistoryURL(payload string) string {
 	if s == nil {
-		return payload
+		return ""
 	}
 	s.mu.RLock()
 	cfg := s.cfg
 	s.mu.RUnlock()
 	if cfg.BrowserURL == "" || len(cfg.FormerURLs) == 0 {
-		return payload
+		return ""
 	}
 	var object struct {
-		Transcript struct {
-			transcript.Transcript `json:",embed"`
-			Extra                 jsontext.Value `json:",embed"`
-		} `json:"transcript"`
-		Extra jsontext.Value `json:",embed"`
+		Transcript transcript.Transcript `json:"transcript"`
 	}
 	if json.Unmarshal([]byte(payload), &object) != nil || object.Transcript.URL == "" {
-		return payload
+		return ""
 	}
-	t := object.Transcript.Transcript
-	recorded, err := httpurl.CanonicalHTTPBaseURL(t.URL)
+	t := object.Transcript
+	recorded, err := historyURLKey(t.URL)
 	if err != nil {
-		return payload
+		return ""
 	}
-	matched := false
 	for _, base := range cfg.FormerURLs {
-		prefix := strings.TrimRight(base, "/")
-		if recorded != prefix && !strings.HasPrefix(recorded, prefix+"/") {
-			continue
-		}
-		remainder, err := url.PathUnescape(recorded[len(prefix):])
+		old, err := t.Link(base)
 		if err != nil {
 			continue
 		}
-		safe := true
-		for segment := range strings.SplitSeq(remainder, "/") {
-			if segment == "." || segment == ".." {
-				safe = false
-				break
-			}
+		key, err := historyURLKey(old)
+		if err != nil || key != recorded {
+			continue
 		}
-		if safe {
-			matched = true
-			break
+		link, err := t.Link(cfg.BrowserURL)
+		if err == nil {
+			return link
 		}
 	}
-	if !matched {
-		return payload
-	}
-	link, err := t.Link(cfg.BrowserURL)
+	return ""
+}
+
+// Compare decoded path segments so equivalent escapes match without treating
+// an escaped slash as a path separator.
+func historyURLKey(raw string) (string, error) {
+	canonical, err := httpurl.CanonicalHTTPBaseURL(raw)
 	if err != nil {
-		return payload
+		return "", err
 	}
-	object.Transcript.URL = link
-	result, err := json.Marshal(object)
+	u, err := url.Parse(canonical)
 	if err != nil {
-		return payload
+		return "", err
 	}
-	return string(result)
+	segments := strings.Split(u.EscapedPath(), "/")
+	for i, segment := range segments {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil {
+			return "", err
+		}
+		segments[i] = url.PathEscape(decoded)
+	}
+	return u.Scheme + "://" + u.Host + strings.Join(segments, "/"), nil
 }
 
 // HistoryTargets returns the non-secret link configuration for snapshot validators.

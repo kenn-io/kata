@@ -10006,6 +10006,7 @@ type UIHistoryEvent struct {
 	RelatedIssueID      *int64    `json:"related_issue_id,omitempty"`
 	RelatedIssueShortID *string   `json:"related_issue_short_id,omitempty"`
 	RelatedIssueUID     *string   `json:"related_issue_uid,omitempty"`
+	TranscriptURL       *string   `json:"transcript_url,omitempty"`
 	Type                string    `json:"type" validate:"required"`
 	UID                 string    `json:"uid" validate:"required"`
 }
