@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -191,13 +192,20 @@ func TestMCPNotifyGuardConcurrentReplacement(t *testing.T) {
 	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
 	require.NoError(t, err)
 	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: project.ID, ProjectName: project.Name, Actor: "worker", Version: "test"})
+	reads := showReads.Load()
+	unchanged := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "nobody"})
+	require.Equal(t, false, unchanged["changed"])
+	require.Equal(t, reads+1, showReads.Load(), "an unchanged clear should reuse its first snapshot")
 	result := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "alice"})
 	require.True(t, patched.Load())
 	require.Equal(t, false, result["changed"])
+	stored, err := store.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, strconv.FormatInt(stored.Revision, 10), result["issue"].(map[string]any)["revision"], "a lost race must report the issue after the replacement")
 	inbox := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "worker"})
 	require.Len(t, inbox["requests"], 1)
 	require.Equal(t, "replacement", inbox["requests"].([]any)[0].(map[string]any)["message"])
-	reads := showReads.Load()
+	reads = showReads.Load()
 	result = callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "bob"})
 	require.Equal(t, true, result["changed"])
 	require.Equal(t, reads+1, showReads.Load())

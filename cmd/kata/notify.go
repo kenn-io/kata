@@ -251,11 +251,7 @@ func clearNotificationIfFromCLI(ctx context.Context, cmd *cobra.Command, client 
 		return err
 	}
 	if response == nil {
-		_, shown, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI)
-		if err != nil {
-			return err
-		}
-		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
+		return printNotificationUnchanged(cmd, body, to, ref.ProjectName)
 	}
 	return printNotificationMutation(cmd, body, "cleared", to, ref.ProjectName)
 }

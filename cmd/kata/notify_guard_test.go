@@ -77,13 +77,16 @@ func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	var writes atomic.Int32
+	var writes, reads atomic.Int32
 	var patchBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/metadata") {
 			writes.Add(1)
 			patchBody, _ = io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(patchBody))
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/"+ref) {
+			reads.Add(1)
 		}
 		// Keep the fixture request owner-local through the proxy.
 		r.Host = target.Host
@@ -97,6 +100,7 @@ func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "left unchanged")
 	require.Zero(t, writes.Load())
+	require.Equal(t, int32(1), reads.Load(), "an unchanged clear should reuse its first snapshot")
 	out, err = runCLICapture(t, &proxied, dir, "notify", ref, "--to", "reader", "--clear", "--if-from", sender)
 	require.NoError(t, err)
 	require.Contains(t, out, "cleared")

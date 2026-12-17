@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -109,13 +110,13 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 
 // clearNotificationIfFrom returns the usual mutation summary for a guarded clear.
 func (h toolHandlers) clearNotificationIfFrom(ctx context.Context, project ProjectIdentity, ref, to, from string) (*sdkmcp.CallToolResult, NotifyOutput, error) {
-	response, _, err := notification.ClearIfFrom(ctx, h.options.Client, project.ID, ref, h.options.Actor, to, from)
+	response, body, err := notification.ClearIfFrom(ctx, h.options.Client, project.ID, ref, h.options.Actor, to, from)
 	if err != nil {
 		return nil, NotifyOutput{}, err
 	}
 	if response == nil {
-		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
-		if err != nil {
+		var shown generated.ShowIssueResponse
+		if err := json.Unmarshal(body, &shown); err != nil {
 			return nil, NotifyOutput{}, err
 		}
 		result, mutation, err := h.mutationResult(ctx, project, issueFromShow(shown.Issue), false, nil, nil)
