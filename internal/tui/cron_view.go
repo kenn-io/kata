@@ -489,6 +489,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "/" && len(m.cron.stack) == 0:
 		m.cron.filtering = true
 	case key == "r":
+		markCronRunCommentsDirty(m.cron.stack, "")
 		m.cron.events++
 		m.invalidateCronParentCache()
 		m.cron.closeEvents++

@@ -51,8 +51,8 @@ func TestCronRunLatestComment(t *testing.T) {
 	at := snapshotFixedNow.Add(-3 * time.Hour)
 	a.body.Comments = []CommentEntry{
 		{UID: "z", CreatedAt: at.Add(-time.Hour), Body: "Older"},
-		{UID: "b", CreatedAt: at, Author: "alice", Body: "Token\x07 \x1b[31mrotated\x1b[0m"},
 		{UID: "a", CreatedAt: at, Body: "Lower UID"},
+		{UID: "b", CreatedAt: at, Author: "alice", Body: "Token\x07 \x1b[31mrotated\x1b[0m"},
 	}
 	m, cmd := pressEnter(m)
 	require.Contains(t, m.viewBody(), "Loading the issue's latest comment…")
@@ -266,6 +266,7 @@ func TestCronRunCommentIgnoresUnrelatedEvents(t *testing.T) {
 		{eventType: "issue.commented", projectID: 7, issueUID: "another-issue"},
 		{eventType: "issue.commented", projectID: 8, issueUID: commentIssue},
 		{eventType: "issue.updated", projectID: 7, issueUID: commentIssue},
+		{eventType: "cron.run_recorded", projectID: 7},
 	} {
 		next, _ := m.handleEventReceived(event)
 		m = next.(Model)
@@ -273,4 +274,18 @@ func TestCronRunCommentIgnoresUnrelatedEvents(t *testing.T) {
 		m = deliverCron(m, cmd)
 	}
 	require.Len(t, a.reads, 1)
+}
+
+func TestCronRunCommentResetRefresh(t *testing.T) {
+	m, a := cronCommentFixture(t)
+	a.body.Comments = []CommentEntry{{Body: "Before reset"}}
+	m, cmd := pressEnter(m)
+	m = deliverCron(m, cmd)
+	a.body.Comments = []CommentEntry{{Body: "After reset"}}
+	next, _ := m.handleResetRequired(resetRequiredMsg{})
+	m = next.(Model)
+	m, cmd = m.cronSync()
+	m = deliverCron(m, cmd)
+	require.Contains(t, m.viewBody(), "After reset")
+	require.Len(t, a.reads, 2)
 }

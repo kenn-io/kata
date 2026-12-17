@@ -3298,6 +3298,8 @@ func (m Model) handleRefetchTick() (tea.Model, tea.Cmd) {
 // cursor, so resetRequiredMsg deliberately carries no payload.
 func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
+	m.cron.stack = slices.Clone(m.cron.stack)
+	markCronRunCommentsDirty(m.cron.stack, "")
 	m.cron.runEvents++
 	m.cron.events++
 	m.cron.closeEvents++

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -12,7 +11,7 @@ import (
 
 type cronRunComment struct {
 	issueUID           string
-	seq, events        uint64
+	seq                uint64
 	out, loaded, dirty bool
 	latest             *CommentEntry
 	err                error
@@ -37,13 +36,13 @@ func (m Model) cronSyncRunComment() (Model, tea.Cmd) {
 	}
 	c := cronRunComment{issueUID: uid}
 	if old := frame.comment; old != nil && old.issueUID == uid {
-		if old.out || (!old.dirty && old.events == m.cron.events) {
+		if old.out || !old.dirty {
 			return m, nil
 		}
 		c = *old
 	}
 	m.cron.historySeq++
-	c.seq, c.events, c.out, c.dirty = m.cron.historySeq, m.cron.events, true, false
+	c.seq, c.out, c.dirty = m.cron.historySeq, true, false
 	m.cron.stack = slices.Clone(m.cron.stack)
 	m.cron.stack[i].comment = &c
 
@@ -57,7 +56,7 @@ func (m Model) cronSyncRunComment() (Model, tea.Cmd) {
 		switch {
 		case err != nil:
 			msg.err = err
-		case detail == nil || detail.Issue == nil || detail.Issue.ProjectID != id || detail.Issue.UID != uid:
+		case detail.Issue.ProjectID != id || detail.Issue.UID != uid:
 			msg.err = &APIError{Status: http.StatusNotFound}
 		default:
 			msg.comments = detail.Comments
@@ -88,9 +87,7 @@ func (m Model) cronRunCommentLoaded(msg cronRunCommentMsg) Model {
 	c := *m.cron.stack[i].comment
 	c.out, c.loaded, c.err, c.latest = false, true, msg.err, nil
 	if msg.err == nil && len(msg.comments) > 0 {
-		c.latest = new(slices.MaxFunc(msg.comments, func(a, b CommentEntry) int {
-			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.UID, b.UID))
-		}))
+		c.latest = new(msg.comments[len(msg.comments)-1])
 	}
 	m.cron.stack = slices.Clone(m.cron.stack)
 	m.cron.stack[i].comment = &c
@@ -125,8 +122,19 @@ func cronRunCommentSection(d *cronDoc, run generated.CronRun, c *cronRunComment)
 	}
 }
 
-// Invalidate only comments belonging to a matching open run frame. A pending
-// read retains the dirty flag so its reply is followed by another read.
+// Mark matching frames dirty. A pending read retains the flag so its reply
+// is followed by another read. An empty UID marks all open run comments.
+func markCronRunCommentsDirty(stack []cronFrame, issueUID string) {
+	for i, frame := range stack {
+		if frame.comment == nil || (issueUID != "" && frame.comment.issueUID != issueUID) {
+			continue
+		}
+		c := *frame.comment
+		c.dirty = true
+		stack[i].comment = &c
+	}
+}
+
 func (m Model) invalidateCronRunComment(msg eventReceivedMsg) Model {
 	switch msg.eventType {
 	case "issue.commented", "issue.comment_edited", "issue.moved", "issue.soft_deleted", "issue.restored", "issue.snapshot", "issue.restated":
@@ -138,14 +146,7 @@ func (m Model) invalidateCronRunComment(msg eventReceivedMsg) Model {
 	if msg.issueUID == "" || (msg.eventType != "issue.moved" && msg.projectID != m.scope.projectID) {
 		return m
 	}
-	for i, frame := range m.cron.stack {
-		if frame.comment == nil || frame.comment.issueUID != msg.issueUID {
-			continue
-		}
-		m.cron.stack = slices.Clone(m.cron.stack)
-		c := *frame.comment
-		c.dirty = true
-		m.cron.stack[i].comment = &c
-	}
+	m.cron.stack = slices.Clone(m.cron.stack)
+	markCronRunCommentsDirty(m.cron.stack, msg.issueUID)
 	return m
 }
