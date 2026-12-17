@@ -148,11 +148,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.ProjectAlias == "" && in.ProjectAliasKind == "" {
 			resolved, err = resolveByName(ctx, cfg.DB, name)
 		} else {
-			info := config.AliasInfo{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}
-			if err := config.ValidateAliasInfo(info); err != nil {
-				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
-			}
-			resolved, err = resolveByAliasInputWithOptions(ctx, cfg.DB, &api.AliasInput{Identity: info.Identity, Kind: info.Kind}, name, false, true)
+			resolved, err = resolveByAliasInputWithOptions(ctx, cfg.DB, &api.AliasInput{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}, name, false, true)
 		}
 		if err != nil {
 			return nil, hideMissingProject(ctx, err)

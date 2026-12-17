@@ -15,6 +15,28 @@ import (
 
 type unavailableWorkspaceCredentials struct{ reads int }
 
+type workspaceAliasMissStore struct {
+	db.Storage
+	aliasReads int
+}
+
+func (s *workspaceAliasMissStore) AliasByIdentity(context.Context, string) (db.ProjectAlias, error) {
+	s.aliasReads++
+	return db.ProjectAlias{}, db.ErrNotFound
+}
+
+func (s *workspaceAliasMissStore) ProjectByNameIncludingArchived(context.Context, string) (db.Project, error) {
+	panic("read-only alias miss consulted unrelated project names")
+}
+
+func TestWorkspaceAliasMissDoesNotSuggestInit(t *testing.T) {
+	store := &workspaceAliasMissStore{}
+	_, err := resolveByAliasInputWithOptions(t.Context(), store, &api.AliasInput{Identity: "example.org/group/missing", Kind: "git"}, "", false, true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "workspace project not found")
+	require.Equal(t, 1, store.aliasReads)
+}
+
 func (s *unavailableWorkspaceCredentials) FederationCredential(context.Context, string) (config.FederationCredential, bool, error) {
 	s.reads++
 	return config.FederationCredential{}, false, errors.New("credential store unavailable")

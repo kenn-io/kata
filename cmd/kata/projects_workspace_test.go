@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,12 +53,12 @@ func TestProjectsShowWorkspaceReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	testfix.WriteKataToml(t, dir, "old-name")
 	file := filepath.Join(dir, ".kata.toml")
-	before, err := os.ReadFile(file)
+	before, err := fs.ReadFile(os.DirFS(dir), ".kata.toml")
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleHub, HubProjectUID: p.UID, Enabled: true})
 	require.NoError(t, err)
 	show("root", env.DB.InstanceUID())
-	after, err := os.ReadFile(file)
+	after, err := fs.ReadFile(os.DirFS(dir), ".kata.toml")
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 	_, err = env.DB.CreateProject(ctx, "old-name")

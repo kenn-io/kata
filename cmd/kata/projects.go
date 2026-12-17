@@ -541,6 +541,9 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 		Header: headers,
 		Query:  &generated.ReadWorkspaceProjectQuery{Name: &name},
 	})
+	if response == nil {
+		return externalCLITransportError(response, callErr)
+	}
 	if err := externalCLITransportError(response, callErr); err != nil {
 		return err
 	}

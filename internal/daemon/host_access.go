@@ -201,20 +201,20 @@ func hostAccessGoverns(ctx context.Context) bool {
 	return ok && state != nil && state.controller != nil
 }
 
-// hostAllowsFederationStatus checks the separate read grant before a project
-// listing includes federation data. Refusal leaves the basic listing intact.
+// hostAllowsFederationStatus checks the project-scoped federation read grant
+// before returning workspace federation data.
 func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID string) bool {
 	if !hostAccessGoverns(ctx) {
 		return true
 	}
 	state := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
-	policy, ok := hostOperationPolicy("getFederationStatus")
+	policy, ok := hostOperationPolicy("getProjectFederationStatus")
 	if !ok || !state.authorized {
 		return false
 	}
 	request := state.request
 	request.Operation = HostOperation{
-		ID: "getFederationStatus", Method: http.MethodGet, Path: "/api/v1/federation/status",
+		ID: "getProjectFederationStatus", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/status",
 		ProjectIDs: []int64{projectID}, ProjectUIDs: []string{projectUID}, Policy: policy,
 	}
 	_, err := state.controller.Authorize(ctx, request)
