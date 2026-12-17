@@ -457,6 +457,11 @@
               {/if}
             </div>
             <CreationAttribution creation={creationFor(comment).creation} />
+            {#if comment.finding_severity}
+              <p>
+                {`Finding: ${comment.finding_severity}${comment.finding_scope ? ` · scope: ${comment.finding_scope}` : ''}${comment.finding_status ? ` · status: ${comment.finding_status}` : ''}`}
+              </p>
+            {/if}
             {#if comment.reply}<div class="comment-links">
                 ↳ <Button
                   size="sm"

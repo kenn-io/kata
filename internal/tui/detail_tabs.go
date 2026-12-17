@@ -55,6 +55,16 @@ func commentChunks(cs []CommentEntry, width, cursor int, ts tabState) []entryChu
 		for _, row := range creationAttributionLines(c.AttributionView, c.Author, c.Teammate, max(1, renderWidth-2)) {
 			lines = append(lines, "  "+subtleStyle.Render(row))
 		}
+		if c.FindingSeverity != "" {
+			finding := "Finding: " + c.FindingSeverity
+			if c.FindingScope != "" {
+				finding += " · scope: " + c.FindingScope
+			}
+			if c.FindingStatus != "" {
+				finding += " · status: " + c.FindingStatus
+			}
+			lines = append(lines, wrapDetailRow("  ", sanitizeForDisplay(finding), renderWidth)...)
+		}
 		if tags := commentTags(c.Backlinks); tags != "" {
 			lines = append(lines, wrapCommentTags(tags, renderWidth)...)
 		}

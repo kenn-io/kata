@@ -4,6 +4,16 @@ import type { UISnapshot } from '../state/snapshot'
 import { normalizeKataUISnapshot } from './projection'
 
 describe('normalizeKataUISnapshot', () => {
+  test('preserves finding metadata without inventing a status', () => {
+    const wire = snapshot()
+    Object.assign(wire.selected!.comments[0]!, {
+      finding_severity: 'blocker',
+      finding_scope: 'parser.go:12',
+    })
+    const comment = normalizeKataUISnapshot(wire).selected_detail!.comments[0]!
+    expect(comment).toMatchObject({ finding_severity: 'blocker', finding_scope: 'parser.go:12' })
+    expect(comment).not.toHaveProperty('finding_status')
+  })
   test('carries each collection issue comment count, treating an absent count as none', () => {
     const wire = snapshot()
     wire.collection[0] = { ...wire.collection[0]!, comment_count: 4 }

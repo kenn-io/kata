@@ -17,6 +17,19 @@ function deferred<T>() {
 describe('Comments', () => {
   afterEach(cleanup)
 
+  it('shows only returned finding metadata', () => {
+    const model = issue()
+    Object.assign(model.comments[0]!, {
+      finding_severity: 'blocker',
+      finding_scope: 'parser.go:12',
+      finding_status: 'open',
+    })
+    Object.assign(model.comments[1]!, { finding_severity: 'major', finding_scope: 'other.go' })
+    renderComments({ issue: model })
+    expect(screen.getByText('Finding: blocker · scope: parser.go:12 · status: open')).toBeTruthy()
+    expect(screen.getByText('Finding: major · scope: other.go')).toBeTruthy()
+  })
+
   it('shows retained contributors and suppresses empty routing fallback', () => {
     const model = issue()
     Object.assign(model.comments[0]!, { teammate: 'route', attributed_teammate: 'writer' })
