@@ -2357,6 +2357,31 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 	}
 }
 
+func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/federation/enrollments" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+	_, err := runCmdOutput(t, env, "federation", "leave", "--project", "spoke-project", "--yes")
+	var cli *cliError
+	require.ErrorAs(t, err, &cli)
+	assert.Equal(t, kindNotFound, cli.Kind)
+	assert.Contains(t, cli.Message, "enrollment list")
+	assert.Contains(t, cli.Message, "administrator token")
+	assert.Contains(t, cli.Message, "--hub-token-env")
+	assert.Contains(t, cli.Message, "--local-only")
+	_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+}
+
 // TestFederationLeaveAbortsOnEnrollmentUIDMismatch: when no active enrollment
 // matches this spoke's instance UID but project-scoped enrollment(s) for the
 // hub project are still active, "zero matches is success" would silently
