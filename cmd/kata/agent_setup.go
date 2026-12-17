@@ -712,7 +712,15 @@ func newAgentSetupCmd() *cobra.Command {
 			return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), "or pass --agent", "or name an agent"))
 		}
 		if mcp && !slices.ContainsFunc(report.Rows, func(row agentsetup.Row) bool { return row.Piece == "mcp kata" }) {
-			return fmt.Errorf("MCP setup requires Claude Code or Codex; install one or name a supported agent")
+			agent := report.Rows[0]
+			report.Rows = append(report.Rows, agentsetup.Row{
+				Agent: agent.Agent, AgentName: agent.AgentName, Piece: "mcp kata",
+				Status: agentsetup.Status{
+					State:    agentsetup.StateMissing,
+					Reason:   "MCP setup requires Claude Code or Codex",
+					NextStep: "Install Claude Code or Codex, or name a supported agent",
+				},
+			})
 		}
 		for _, warning := range warnings {
 			cmd.PrintErrln(warning)

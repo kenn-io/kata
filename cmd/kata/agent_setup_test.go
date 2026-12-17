@@ -182,11 +182,43 @@ func TestAgentSetupMCPAutomaticUnsupported(t *testing.T) {
 	t.Setenv("PATH", dir)
 	_, err := runHookSetup(t, "install", "antigravity", "--executable", os.Args[0])
 	require.NoError(t, err)
-	for _, extra := range [][]string{{"--check"}, {}} {
-		args := append([]string{"agent", "setup", "--mcp"}, extra...)
-		_, stderr, err := executeAgentHook(t, unreadableHookInput{}, args...)
-		require.Error(t, err)
-		require.Contains(t, stderr+err.Error(), "MCP")
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{{"check", []string{"--check"}}, {"install", nil}} {
+		for _, jsonOutput := range []bool{false, true} {
+			name := mode.name + "/text"
+			if jsonOutput {
+				name = mode.name + "/json"
+			}
+			t.Run(name, func(t *testing.T) {
+				args := append([]string{"agent", "setup", "--mcp"}, mode.args...)
+				if jsonOutput {
+					args = append(args, "--json")
+				}
+				out, _, err := executeAgentHook(t, unreadableHookInput{}, args...)
+				require.Error(t, err)
+				if jsonOutput {
+					var report agentSetupReport
+					require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+					require.Len(t, report.Rows, 2)
+					require.Equal(t, "hooks", report.Rows[0].Piece)
+					require.Equal(t, "ok", report.Rows[0].State)
+					require.Equal(t, "agy", report.Rows[1].Agent)
+					require.Equal(t, "mcp kata", report.Rows[1].Piece)
+					require.NotEqual(t, "ok", report.Rows[1].State)
+					require.Contains(t, report.Rows[1].Reason, "MCP")
+					require.Contains(t, report.Rows[1].NextStep, "Claude Code or Codex")
+				} else {
+					require.Contains(t, out, "hooks")
+					require.Contains(t, out, "mcp kata")
+					require.Contains(t, out, "MCP")
+					require.Contains(t, out, "Claude Code or Codex")
+					require.Contains(t, out, "Attention needed")
+					require.NotContains(t, out, "Done.")
+				}
+			})
+		}
 	}
 }
 
