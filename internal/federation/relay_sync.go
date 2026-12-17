@@ -516,10 +516,10 @@ func hubSignatureRejection(status *HubStatusError) bool {
 	return envelope.Error.Code == "signature_invalid" || envelope.Error.Code == "signing_unavailable" || envelope.Error.Code == "hub_signing_required"
 }
 
-// A throttled or unavailable hub keeps its status in the chain so its
-// Retry-After applies. Other statuses stay out so a 401 or 404 cannot revoke the grant.
+// Keep unavailable statuses and disconnects in the chain for retry backoff.
+// Other statuses stay out so a 401 or 404 cannot revoke the grant.
 func relayOfferFailure(err error) error {
-	if status, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(status.StatusCode) {
+	if status, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(status.StatusCode) || !ok && noAnswer(err) {
 		return fmt.Errorf("relay root-key offer failed: %w", err)
 	}
 	return fmt.Errorf("relay root-key offer failed: %s", err)
