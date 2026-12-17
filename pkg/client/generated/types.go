@@ -4922,10 +4922,13 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
-	Name     *string `json:"name,omitempty"`
-	Reassign *bool   `json:"reassign,omitempty"`
-	Replace  *bool   `json:"replace,omitempty"`
+	// Name project name; when start_path is empty it may be omitted only if alias metadata is supplied
+	Name *string `json:"name,omitempty"`
+
+	// NameCandidates client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+	NameCandidates []string `json:"name_candidates,omitempty"`
+	Reassign       *bool    `json:"reassign,omitempty"`
+	Replace        *bool    `json:"replace,omitempty"`
 
 	// StartPath absolute path on the daemon's filesystem; omit for path-free init
 	StartPath *string `json:"start_path,omitempty"`
@@ -8201,6 +8204,63 @@ func (r RelayResetTranslation) Validate() error {
 	}
 	if err := typesValidator.Var(r.SnapshotUID, "required"); err != nil {
 		errors = errors.Append("SnapshotUID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyPin struct {
+	AuthorityUID string `json:"authority_uid" validate:"required"`
+	KeyID        string `json:"key_id" validate:"required"`
+	ProjectUID   string `json:"project_uid" validate:"required"`
+	PublicKey    string `json:"public_key" validate:"required"`
+	Retired      *bool  `json:"retired,omitempty"`
+}
+
+func (r RelayRootKeyPin) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RelayRootKeyTransition struct {
+	Next          RelayRootKeyPin `json:"next"`
+	PreviousKeyID string          `json:"previous_key_id" validate:"required"`
+	Signature     *string         `json:"signature,omitempty"`
+	Version       int64           `json:"version"`
+}
+
+func (r RelayRootKeyTransition) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(r.Next).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Next", err)
+		}
+	}
+	if err := typesValidator.Var(r.PreviousKeyID, "required"); err != nil {
+		errors = errors.Append("PreviousKeyID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyTransitionsRequestBody struct {
+	Transitions []RelayRootKeyTransition `json:"transitions" validate:"required"`
+}
+
+func (r RelayRootKeyTransitionsRequestBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Transitions, "required"); err != nil {
+		errors = errors.Append("Transitions", err)
+	}
+	for i, item := range r.Transitions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Transitions[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

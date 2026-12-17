@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Web UI
@@ -12,7 +12,7 @@ ledger that the CLI and TUI use.
 - [Open the application](#open-the-application): launch `kata ui` or open a
   specific issue directly.
 - [Projects, lists, and collections](#navigate-projects-and-collections):
-  Inbox, Today, Scheduled, Delegated, All open, Logbook, and Settings.
+  Inbox, Scheduled, Delegated, All open, Logbook, and Settings.
 - [Needs attention](#needs-attention): open work waiting on a human (`stuck`,
   `needs-human`, `kata notify` requests, and `needs-review`).
 - [Work on a board](#work-on-a-board): switch any project or **All open** to
@@ -67,7 +67,7 @@ while the standalone `kata ui` command keeps its existing route.
 
 ![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
 
-The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
+The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
   `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
@@ -92,22 +92,26 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
-- **Today** shows tasks whose start date or deadline has arrived.
-- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
+- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
-- **Settings** contains **General** (theme, and default time zone on a local
-  daemon), **Search by meaning**, **Backups** (on a local daemon), and
-  **Access** (for administrators). It opens on **Search by meaning**. Sections
-  use `?view=settings&section=…`.
+- **Settings** shows category pills across the top for **General** (theme, and
+  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  local daemon), **Attachments** (on a local daemon, to
+  [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
+  (for administrators). It opens on **Search by meaning**. Sections use
+  `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
+
+To see tasks whose start date or deadline has arrived, open `?view=today`
+directly. **Today** has no separate sidebar entry.
 
 ### Needs attention
 

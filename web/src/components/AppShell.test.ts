@@ -641,7 +641,7 @@ describe('AppShell', () => {
       await fireEvent.input(input, { target: { value: 'Draft the announcement' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
 
-      expect(onCreateBoardIssue).toHaveBeenCalledWith(7, 'Draft the announcement')
+      expect(onCreateBoardIssue).toHaveBeenCalledWith(7, 'Draft the announcement', false)
     })
 
     test('offers no add-card on the all-projects board or without write access', () => {
@@ -696,10 +696,10 @@ describe('AppShell', () => {
       )
 
       expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ projectUID, board: true }))
-      await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
       expect(onNavigate).toHaveBeenLastCalledWith({
         kind: 'kata',
-        view: 'today',
+        view: 'scheduled',
         graph: false,
         filters,
       })
@@ -1205,10 +1205,10 @@ describe('AppShell', () => {
       }),
     ).not.toBeNull()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
@@ -1999,7 +1999,7 @@ describe('AppShell', () => {
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
     expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
-    expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
+    expect(screen.getByRole('button', { name: 'All open' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
   })
 
@@ -2292,14 +2292,14 @@ describe('AppShell', () => {
     const issue = screen.getByRole('button', { name: /Example issue/ })
     issue.focus()
     await fireEvent.keyDown(issue, { key: 'j', code: 'KeyJ' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await fireEvent.keyUp(window, { key: 'j', code: 'KeyJ' })
     await vi.advanceTimersByTimeAsync(100)
 
     expect(onNavigate).toHaveBeenCalledTimes(1)
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
@@ -2847,11 +2847,141 @@ describe('AppShell', () => {
           'Example task',
           undefined,
           '01J00000000000000000000002',
+          undefined,
         ),
       )
       expect(onNavigate).not.toHaveBeenCalled()
     },
   )
+
+  test.each([
+    { name: 'the default daemon', props: {}, href: '/kata?view=all-open&issue=u1' },
+    {
+      name: 'a selected daemon',
+      props: { activeDaemonID: 'example hub' },
+      href: '/kata?view=all-open&issue=u1#daemon=example%20hub',
+    },
+    {
+      name: 'a direct target',
+      props: { activeDaemonID: 'example-hub', directDaemonTarget: true },
+      href: '/kata?view=all-open&issue=u1#daemon=example-hub&direct=1',
+    },
+  ])('links a matching task on $name and opens it', async ({ props, href }) => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'settings',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        ...props,
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    const link = await within(dialog).findByRole('link', { name: /k-1\s+Buy milk/ })
+    expect(link.getAttribute('href')).toBe(href)
+    await fireEvent.click(link)
+    expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'kata', view: 'all-open', issueUID: 'u1', graph: false }),
+    )
+  })
+
+  test('matching links select the chosen task from a resolved short link', async () => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const candidates = [
+      { uid: 'u1', short_id: 'k-1', title: 'Buy milk' },
+      { uid: 'u2', short_id: 'k-2', title: 'Buy more milk' },
+    ]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('Matches'), { candidates }))
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          issueUID: 'u1',
+          link: { scope: 'kata', issue: 'k-1' },
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    const link = await within(dialog).findByRole('link', { name: /k-2\s+Buy more milk/ })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
+    expect(onCreateIssue.mock.calls.at(-1)![3]).toBe(true)
+    expect(link.getAttribute('href')).toBe('/kata?view=all-open&issue=u2')
+    await fireEvent.click(link)
+    expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ issueUID: 'u2' }))
+    expect(onNavigate.mock.lastCall![0]).not.toHaveProperty('link')
+  })
+
+  test('the first-task field passes a repeated Add through with its project slot unused', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
+      .mockResolvedValue(undefined)
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({
+          changed: true,
+          project: { id: 7, uid: '01J00000000000000000000002' },
+        })),
+      },
+    })
+
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByRole('status')
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
+    expect(onCreateIssue.mock.calls[1]![3]).toBe(true)
+  })
 
   test.each(['from another view', 'with a typed project name', 'from the mobile drawer'] as const)(
     'New task with no projects opens the Inbox task field %s',
@@ -2972,7 +3102,7 @@ describe('AppShell', () => {
     else await fireEvent.keyDown(input, { key: 'Escape' })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(onCreateIssue).toHaveBeenCalledWith('Example task', undefined, expected),
+      expect(onCreateIssue).toHaveBeenCalledWith('Example task', undefined, expected, undefined),
     )
   })
 
@@ -3011,6 +3141,7 @@ describe('AppShell', () => {
       'New example task',
       undefined,
       '01J00000000000000000000002',
+      undefined,
     )
     await view.rerender({ mutationMessage: 'validation: Action refused' })
     await waitFor(() => expect(screen.getAllByText('validation: Action refused')).toHaveLength(1))
@@ -3114,7 +3245,12 @@ describe('AppShell', () => {
         )
         await fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() =>
-          expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, undefined),
+          expect(onCreateIssue).toHaveBeenCalledWith(
+            'Renew passport',
+            undefined,
+            undefined,
+            undefined,
+          ),
         )
       } else {
         expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
@@ -3466,7 +3602,7 @@ describe('AppShell', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(1))
-    expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, project)
+    expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, project, undefined)
     const created = snapshot()
     created.collection = []
     created.catalog[0]!.stats!.Open = 0
@@ -4307,11 +4443,16 @@ describe('AppShell', () => {
     await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Quick capture' }), {
       key: 'Enter',
     })
-    expect(onCreateIssue).toHaveBeenCalledWith('Scoped child task', {
-      projectID: 7,
-      projectUID: '01J00000000000000000000002',
-      issueUID: '01J00000000000000000000001',
-    })
+    expect(onCreateIssue).toHaveBeenCalledWith(
+      'Scoped child task',
+      {
+        projectID: 7,
+        projectUID: '01J00000000000000000000002',
+        issueUID: '01J00000000000000000000001',
+      },
+      undefined,
+      undefined,
+    )
   })
 })
 

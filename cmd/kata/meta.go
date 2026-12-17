@@ -29,7 +29,7 @@ func newMetaCmd() *cobra.Command {
   work.attention_msg  one-line reason shown with work.attention
   work.branch         git branch doing the work
   work.pr_url         the issue's PR URL, still valid after close
-  work.pr_state       draft | open | queued | merged | closed  (last reported PR state)
+  work.pr_state       open | merged | closed  (last reported PR state)
   verify.required     true (with --json-value) requires a --confirmed claim on close --done
   someday             true (with --json-value) parks the issue without a date
 Kata accepts only the listed work.attention and work.pr_state values.

@@ -92,7 +92,7 @@ func TestMetaPRState(t *testing.T) {
 	} {
 		_, stderr, err := runCLIWithErr(t, env, dir, args...)
 		_ = requireCLIError(t, err, ExitValidation)
-		assert.Contains(t, stderr, "draft, open, queued, merged, closed")
+		assert.Contains(t, stderr, "open, merged, closed")
 	}
 
 	runCLI(t, env, dir, "meta", "set", ref, "work.pr_url", "opaque")

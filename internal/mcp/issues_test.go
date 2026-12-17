@@ -51,6 +51,27 @@ func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 	require.Empty(t, *requests)
 }
 
+func TestCreateRefCanBeClaimed(t *testing.T) {
+	f := newCronFixture(t)
+	allowlist, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		session *sdkmcp.ClientSession
+	}{
+		{"allowlist", connectTestServerWithOptions(t, Options{Client: f.client, Scope: allowlist, Actor: "example-agent", Version: "test"})},
+		{"bound", f.session},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created := cronOK(t, tc.session, "create", map[string]any{"project": f.project.Name, "title": tc.name, "idempotency_key": tc.name})
+			issue := created["issue"].(map[string]any)
+			ref := issue["ref"].(string)
+			claimed := cronOK(t, tc.session, "claim", map[string]any{"ref": ref})
+			require.Equal(t, "example-agent", claimed["issue"].(map[string]any)["owner"])
+		})
+	}
+}
+
 func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
 	session, requests := connectMultiProjectServer(t, nil)
 

@@ -12,9 +12,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -348,6 +348,37 @@ func TestWaitAllWaitsForEvery(t *testing.T) {
 	assert.Contains(t, stdout, ref2)
 }
 
+func TestWaitCanceledDuringPollSleep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Second, cancel)
+		run := waitRun{poll: 5 * time.Second, deadline: time.Now().Add(10 * time.Second)}
+		err := waitPollLoop(ctx, http.DefaultClient, "http://daemon.example", run, waitStateTargets(targetPending), &waitReporter{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 130, exitCodeForErr(err, true))
+
+		var stderr bytes.Buffer
+		emitAgentError(&stderr, "wait", err)
+		assert.Equal(t, "ERR wait canceled: interrupted by caller\n", stderr.String())
+		stderr.Reset()
+		emitJSONError(&stderr, err, true)
+		assert.JSONEq(t, `{"error":{"kind":"canceled","code":"canceled","message":"interrupted by caller","exit_code":130}}`, stderr.String())
+	})
+}
+
+func TestWaitCanceledBeforeDeadlineResumesAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := waitRun{poll: 5 * time.Second, deadline: time.Now().Add(time.Second)}
+		ctx, cancel := context.WithDeadline(t.Context(), run.deadline)
+		cancel()
+		time.Sleep(2 * time.Second)
+		err := waitPollLoop(ctx, http.DefaultClient, "http://daemon.example", run, waitStateTargets(targetPending), &waitReporter{})
+		require.ErrorIs(t, err, context.Canceled)
+		_ = requireCLIError(t, err, 130)
+	})
+}
+
 func TestWaitTimeoutReportsPendingAndExitCode(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "never changes")
@@ -490,44 +521,60 @@ func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 	assert.True(t, canceled.Load(), "the stalled ref resolution must be canceled when --timeout expires")
 }
 
-// TestWaitTimeoutAfterTransientFailsReportsTimeout: a fetch cut short by the
-// --timeout deadline must not be counted toward the consecutive-failure budget.
-// With two prior transient (5xx) failures, a third deadline-canceled fetch must
-// still surface as ExitWaitTimeout, not ExitInternal.
-func TestWaitTimeoutAfterTransientFailsReportsTimeout(t *testing.T) {
-	var issueGets int
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/projects/resolve":
-			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))
-		case strings.HasPrefix(r.URL.Path, "/api/v1/projects/1/issues/"):
-			mu.Lock()
-			issueGets++
-			n := issueGets
-			mu.Unlock()
-			if n <= 2 {
-				// Two transient failures prime the consecutive-fail counter.
-				http.Error(w, "transient", http.StatusInternalServerError)
+// The interrupted request must not count toward the consecutive-failure budget.
+func TestWaitInterruptedRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interruptAt int // 0 for project resolution, otherwise the issue GET number
+		timeout     bool
+	}{
+		{"cancel resolution", 0, false},
+		{"cancel first fetch", 1, false},
+		{"cancel after two transient failures", 3, false},
+		{"timeout after two transient failures", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var gets atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/projects/resolve":
+					if tc.interruptAt != 0 {
+						_, _ = io.WriteString(w, `{"project":{"id":1,"name":"kata"}}`)
+						return
+					}
+					_, _ = io.Copy(io.Discard, r.Body)
+				case "/api/v1/projects/1/issues/abcd":
+					if int(gets.Add(1)) < tc.interruptAt {
+						http.Error(w, "transient", http.StatusInternalServerError)
+						return
+					}
+				default:
+					http.NotFound(w, r)
+					return
+				}
+				if !tc.timeout {
+					cancel()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			}))
+			t.Cleanup(srv.Close)
+			stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, srv.URL),
+				"wait", "kata#abcd", "--timeout", "500ms", "--poll-interval", "20ms", "--agent")
+			if tc.timeout {
+				_ = requireCLIError(t, err, ExitWaitTimeout)
 				return
 			}
-			// The next fetch hangs until the wait deadline cancels it.
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	resetFlags(t)
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
-		"wait", "kata#abcd", "--timeout", "500ms", "--poll-interval", "20ms")
-
-	// A deadline-canceled fetch is a timeout, not the 3rd consecutive failure.
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+			assert.Empty(t, stdout)
+			assert.Equal(t, "ERR wait canceled: interrupted by caller\n", stderr)
+			require.ErrorIs(t, err, context.Canceled)
+			_ = requireCLIError(t, err, 130)
+		})
+	}
 }
 
 // TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout: when the command runs
@@ -605,6 +652,29 @@ func TestWaitBadRefFailsFast(t *testing.T) {
 		"wait", "zzzz", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
 	_ = requireCLIError(t, err, ExitNotFound)
+}
+
+func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	first := createIssue(t, env, pid, "Pack crates")
+	last := createIssue(t, env, pid, "Print labels")
+	run := func(missing string, extra ...string) string {
+		t.Helper()
+		args := []string{"--workspace", dir, "wait", first, missing, last, "--all", "--timeout", "1s"}
+		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
+		_ = requireCLIError(t, err, ExitNotFound)
+		return stderr
+	}
+
+	assert.Contains(t, run("zzzz"), "kata: zzzz: issue not found")
+	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: zzzz: issue not found")
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
+	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
+	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"kata\r#zzzz: issue not found","exit_code":4}}`,
+		run("kata\r#zzzz", "--json"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+		run("kata\r#zzzz", "zzzy", "--json"))
 }
 
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {

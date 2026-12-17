@@ -58,7 +58,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `timezone` | Issue | IANA timezone name |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
-| `work.pr_state` | Issue | `draft`, `open`, `queued`, `merged`, or `closed` |
+| `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
@@ -161,7 +161,7 @@ metadata without waiting for a daemon release. When an opaque key later needs
 faster queries, the documented promotion path is a **SQLite expression index**
 over the JSON path, with no schema column and no change to the stored shape.
 Kata normally reserves a key when the daemon uses its value. It also reserves
-`work.pr_state` so independent writers and readers can rely on the same five
+`work.pr_state` so independent writers and readers can rely on the same three
 values when filtering issues. The daemon takes no action based on PR state.
 
 ## Project Inbox designation
@@ -331,16 +331,13 @@ recipe.
   open. Replace the URL and `work.pr_state` in one metadata patch. If you
   use separate commands, run `kata meta unset abc4 work.pr_state` before
   replacing the URL. Attach the PR as evidence when closing the issue as done.
-- **`work.pr_state`** (`draft | open | queued | merged | closed`). The last
+- **`work.pr_state`** (`open | merged | closed`). The last
   reported state of the linked PR:
-    - `draft`: open but not ready for review.
-    - `open`: open and ready for review.
-    - `queued`: waiting in a merge queue.
+    - `open`: open, including draft PRs and PRs in a merge queue.
     - `merged`: merged.
     - `closed`: closed without merging.
 
-  These match the states GitHub shows for a PR. A PR in `draft`, `open`, or
-  `queued` is unfinished. A missing key means the state is unknown. The daemon never fetches PR state or changes
+  A missing key means the state is unknown. The daemon never fetches PR state or changes
   issue status based on it. Verify the reported state before acting on it.
 - **`work.attention`** (`ok | needs-human | stuck`). The working-agent side's
   live signal about whether a human is wanted:

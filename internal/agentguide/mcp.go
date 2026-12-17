@@ -4,7 +4,10 @@ package agentguide
 const MCPCommentRules = `Comment with kata_comment and a stable idempotency_key only for findings a
 later reader needs; keep live status in work.attention_msg. Correct your own
 comment with kata_edit_comment. Record an open PR's URL in work.pr_url with
-kata_set_metadata and attach it as pr evidence when closing. A PR that is open
+kata_set_metadata and attach it as pr evidence when closing. When replacing the
+URL, clear work.pr_state first or update both in one patch. The tool with forge
+access records the state: open (including drafts and queued PRs), merged, or
+closed. A PR that is open
 and not merged is unfinished work. Leave the issue open,
 update work.attention and work.attention_msg, and set the needs-review label.
 `

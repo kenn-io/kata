@@ -360,6 +360,14 @@ and identity variables. Project Muse hooks use launcher attention. Because
 native project discovery for Hermes, Kimi CLI, Kimi Code, and ZCode is
 unverified, Kata rejects `--scope project` for them.
 
+The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and links them to the agents doing
+the work. The plugin supports oh-my-pi, pi, OpenCode, Claude Code, Codex,
+dsh (the DeepSeek Harness), Antigravity, and Hermes Agent.
+On OpenCode, the plugin builds on `kata agent-hook install opencode`.
+See the plugin README for each host’s setup requirements.
+Kata does not ship or support the plugin.
+
 ### Inspect, customize and remove
 
 ```sh
@@ -1103,7 +1111,7 @@ Use `--related` only for context.
 
 ## Close only when verified
 
-Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done.
+Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done. Before replacing the URL, clear `work.pr_state`; the tool with forge access records the new state as `open`, including for drafts and queued PRs.
 
 Do not close an issue because you attempted the work. Close it only when the
 requested work is complete and freshly verified:
@@ -1187,5 +1195,5 @@ asks for that exact operation and issue ref. `delete` is reversible, while
 4. Comment with findings a later reader needs; keep status in `work.attention_msg`.
 5. Implement and verify.
 6. Commit repository changes.
-7. Record an open PR in `work.pr_url` and close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
+7. Record an open PR in `work.pr_url`; before replacing the URL, clear `work.pr_state`, then have the tool with forge access record `open` for the new PR. Close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
 8. Move to the next ready issue.

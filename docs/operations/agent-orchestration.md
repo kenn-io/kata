@@ -25,7 +25,7 @@ Coordination uses the `work.*` metadata convention documented in the
 - `work.branch`: the git branch doing the work.
 - `work.pr_url`: the issue's PR URL, still valid after close.
 - `work.pr_state`: the last reported PR state,
-  `draft | open | queued | merged | closed`.
+  `open | merged | closed`.
 - `work.attention`: `ok | needs-human | stuck`, the live signal about whether a
   human is wanted.
 - `work.attention_msg`: a one-line current-state message.
@@ -242,10 +242,10 @@ dashboard sees exactly when an attention level changes.
 ## Record and check PR state
 
 Have one writer that already has forge credentials report the PR state. This
-can be a CI step, a daemon hook, a cron job, or the launcher. After verifying
-a merge, run `kata meta set <ref> work.pr_state merged`. Use `draft` for a PR
-not yet ready for review, `queued` for one waiting in a merge queue, and
-`closed` for a PR closed without merging. The designated writer can refresh
+can be a CI step, a daemon hook, a cron job, or the launcher. When opening a PR,
+record `open` alongside its URL, including for drafts and PRs in a merge queue.
+After verifying a merge, record `merged`; use `closed` for a PR closed without
+merging. The designated writer can refresh
 `work.pr_state` even after the issue closes. Agents otherwise treat `work.*`
 as read-only on closed issues.
 
@@ -253,14 +253,12 @@ Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
 CLI commands, clear the state before replacing the URL so a failed update
 cannot leave the previous PR's state on the new link.
 
-Find closed issues whose PR was last reported unfinished (`draft`, `open`, or
-`queued`), or open issues whose PR merged or closed without merging. Each
-`--meta` filter matches one value, so run one command per state.
+Find closed issues whose PR was last reported open, or open issues whose PR
+merged or closed without merging. Each `--meta` filter matches one value, so
+run one command per state.
 
 ```sh
-kata list --status closed --meta work.pr_state=draft
 kata list --status closed --meta work.pr_state=open
-kata list --status closed --meta work.pr_state=queued
 kata list --status open --meta work.pr_state=merged
 kata list --status open --meta work.pr_state=closed
 ```

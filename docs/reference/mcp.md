@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Model Context Protocol server
@@ -229,8 +229,8 @@ started in. To widen that boundary, pass an explicit startup flag:
 - `--all` follows the selected daemon's active project catalog for long-lived
   clients that need every project the daemon can reach.
 
-In multi-project mode, issue reads and writes use `project#ref`, and
-project-list tools can read all projects in scope. Multi-project results carry
+In multi-project mode, issue reads and writes use `project#ref`, and issue results return `ref` in that form.
+Project-list tools can read all projects in scope. Multi-project results carry
 a `projects` list and omit the singular `project` field. Multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
@@ -487,6 +487,8 @@ assignment expiry and previous owner when present. When a timed claim on an open
 owner, priority, relationship, scheduling, and generic metadata changes. Keep
 issue-field or relationship changes separate from metadata changes in distinct
 `kata_edit` calls so one failed request cannot leave a partial edit.
+
+For issue-field edits, pass `expected_content_revision` from `kata_show` to reject the entire edit if the title or body changed since that read. Zero is valid; omit the field for an unconditional edit. The guard requires daemon API 0.53.0 or newer and cannot guard metadata edits. MCP issue reads include `content_revision`, but on older daemons it appears as 0 and is not meaningful. A guarded edit that resolves to no issue-field or relationship write is refused rather than checked. After a conflict, re-read and compare the issue before retrying; a previous attempt may have succeeded even if its response was lost.
 
 `kata_create` and `kata_set_label` reject labels `p0` through `p4` and labels beginning with `priority:`. Set the priority field with `kata_create` or `kata_edit`.
 
