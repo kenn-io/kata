@@ -3149,6 +3149,7 @@ func (c *Client) ShowIssueByUID(ctx context.Context, options *ShowIssueByUIDRequ
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"findings":        {Style: "form", Explode: &[]bool{false}[0]},
 		"inbound":         {Style: "form", Explode: &[]bool{false}[0]},
 		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
 		"kind":            {Style: "form", Explode: &[]bool{false}[0]},
@@ -8658,6 +8659,7 @@ func (c *Client) ShowIssue(ctx context.Context, options *ShowIssueRequestOptions
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"findings":        {Style: "form", Explode: &[]bool{false}[0]},
 		"inbound":         {Style: "form", Explode: &[]bool{false}[0]},
 		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
 		"kind":            {Style: "form", Explode: &[]bool{false}[0]},
@@ -11221,6 +11223,7 @@ func (c *Client) IssuePlanningDates(ctx context.Context, options *IssuePlanningD
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"findings":        {Style: "form", Explode: &[]bool{false}[0]},
 		"inbound":         {Style: "form", Explode: &[]bool{false}[0]},
 		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
 		"kind":            {Style: "form", Explode: &[]bool{false}[0]},

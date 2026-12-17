@@ -179,11 +179,14 @@ func (l ListAllIssuesQuery) Validate() error {
 }
 
 type ShowIssueByUIDQuery struct {
-	Thread         *string                  `json:"thread,omitempty"`
-	Inbound        *string                  `json:"inbound,omitempty"`
-	Kind           *ShowIssueByUIDQueryKind `json:"kind,omitempty"`
-	Since          *string                  `json:"since,omitempty"`
-	IncludeDeleted *bool                    `json:"include_deleted,omitempty"`
+	Thread  *string                  `json:"thread,omitempty"`
+	Inbound *string                  `json:"inbound,omitempty"`
+	Kind    *ShowIssueByUIDQueryKind `json:"kind,omitempty"`
+	Since   *string                  `json:"since,omitempty"`
+
+	// Findings List this issue's review findings, most severe first: open (unresolved only) or all
+	Findings       *ShowIssueByUIDQueryFindings `json:"findings,omitempty"`
+	IncludeDeleted *bool                        `json:"include_deleted,omitempty"`
 }
 
 func (s ShowIssueByUIDQuery) Validate() error {
@@ -192,6 +195,13 @@ func (s ShowIssueByUIDQuery) Validate() error {
 		if v, ok := any(s.Kind).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Kind", err)
+			}
+		}
+	}
+	if s.Findings != nil {
+		if v, ok := any(s.Findings).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Findings", err)
 			}
 		}
 	}
@@ -599,11 +609,14 @@ func (l ListIssuesQuery) Validate() error {
 }
 
 type ShowIssueQuery struct {
-	Thread         *string             `json:"thread,omitempty"`
-	Inbound        *string             `json:"inbound,omitempty"`
-	Kind           *ShowIssueQueryKind `json:"kind,omitempty"`
-	Since          *string             `json:"since,omitempty"`
-	IncludeDeleted *bool               `json:"include_deleted,omitempty"`
+	Thread  *string             `json:"thread,omitempty"`
+	Inbound *string             `json:"inbound,omitempty"`
+	Kind    *ShowIssueQueryKind `json:"kind,omitempty"`
+	Since   *string             `json:"since,omitempty"`
+
+	// Findings List this issue's review findings, most severe first: open (unresolved only) or all
+	Findings       *ShowIssueQueryFindings `json:"findings,omitempty"`
+	IncludeDeleted *bool                   `json:"include_deleted,omitempty"`
 }
 
 func (s ShowIssueQuery) Validate() error {
@@ -612,6 +625,13 @@ func (s ShowIssueQuery) Validate() error {
 		if v, ok := any(s.Kind).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Kind", err)
+			}
+		}
+	}
+	if s.Findings != nil {
+		if v, ok := any(s.Findings).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Findings", err)
 			}
 		}
 	}
@@ -668,11 +688,14 @@ func (d DeleteLinkQuery) Validate() error {
 }
 
 type IssuePlanningDatesQuery struct {
-	Thread         *string                      `json:"thread,omitempty"`
-	Inbound        *string                      `json:"inbound,omitempty"`
-	Kind           *IssuePlanningDatesQueryKind `json:"kind,omitempty"`
-	Since          *string                      `json:"since,omitempty"`
-	IncludeDeleted *bool                        `json:"include_deleted,omitempty"`
+	Thread  *string                      `json:"thread,omitempty"`
+	Inbound *string                      `json:"inbound,omitempty"`
+	Kind    *IssuePlanningDatesQueryKind `json:"kind,omitempty"`
+	Since   *string                      `json:"since,omitempty"`
+
+	// Findings List this issue's review findings, most severe first: open (unresolved only) or all
+	Findings       *IssuePlanningDatesQueryFindings `json:"findings,omitempty"`
+	IncludeDeleted *bool                            `json:"include_deleted,omitempty"`
 }
 
 func (i IssuePlanningDatesQuery) Validate() error {
@@ -681,6 +704,13 @@ func (i IssuePlanningDatesQuery) Validate() error {
 		if v, ok := any(i.Kind).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Kind", err)
+			}
+		}
+	}
+	if i.Findings != nil {
+		if v, ok := any(i.Findings).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Findings", err)
 			}
 		}
 	}

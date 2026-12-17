@@ -179,10 +179,11 @@ type ListAllIssuesParams struct {
 type CreateCommentParams struct {
 	// ValidateReply enables local request validation. Replay/import writes may
 	// retain links whose targets have not arrived yet.
-	ValidateReply          bool
-	Force                  bool
-	ReplyToUID             string
-	ReplyKind              string
+	ValidateReply bool
+	Force         bool
+	ReplyToUID    string
+	ReplyKind     string
+	CommentFinding
 	IssueID                int64
 	Author                 string
 	Teammate               string
@@ -197,6 +198,8 @@ type EditCommentParams struct {
 	CommentUID string
 	Actor      string
 	Body       string
+	// ValidateFinding enforces the rationale minimum on local accepted-risk edits.
+	ValidateFinding bool
 }
 
 // RewriteAuthorIdentityParams carries a scoped project identity rewrite.

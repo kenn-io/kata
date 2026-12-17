@@ -437,21 +437,33 @@ type IssueContent struct {
 	ContentRevision int64
 }
 
+// CommentFinding marks a root comment as a review finding, or a reply as a
+// disposition of one. A finding has a severity and optionally a scope and a
+// caller-supplied key; a plain reply with FindingDisposition accepted_risk
+// resolves its target finding without a fix.
+type CommentFinding struct {
+	FindingSeverity    string `json:"finding_severity,omitempty"`
+	FindingScope       string `json:"finding_scope,omitempty"`
+	FindingKey         string `json:"finding_key,omitempty"`
+	FindingDisposition string `json:"finding_disposition,omitempty"`
+}
+
 // Comment mirrors a row in comments.
 type Comment struct {
 	// AttributedTeammate is the display-only creation contributor.
 	AttributedTeammate *string `json:"attributed_teammate,omitzero"`
 	AttributionView
-	ReplyToUID string     `json:"reply_to_uid,omitempty"`
-	ReplyKind  string     `json:"reply_kind,omitempty"`
-	EditedAt   *time.Time `json:"edited_at,omitempty"`
-	ID         int64      `json:"id"`
-	UID        string     `json:"uid"`
-	IssueID    int64      `json:"issue_id"`
-	Author     string     `json:"author"`
-	Teammate   string     `json:"teammate,omitempty"`
-	Body       string     `json:"body"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ReplyToUID string `json:"reply_to_uid,omitempty"`
+	ReplyKind  string `json:"reply_kind,omitempty"`
+	CommentFinding
+	EditedAt  *time.Time `json:"edited_at,omitempty"`
+	ID        int64      `json:"id"`
+	UID       string     `json:"uid"`
+	IssueID   int64      `json:"issue_id"`
+	Author    string     `json:"author"`
+	Teammate  string     `json:"teammate,omitempty"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 // Event mirrors a row in events. IssueShortID and RelatedIssueShortID are

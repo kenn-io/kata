@@ -679,6 +679,14 @@ components:
         edited_at:
           format: date-time
           type: string
+        finding_disposition:
+          type: string
+        finding_key:
+          type: string
+        finding_scope:
+          type: string
+        finding_severity:
+          type: string
         id:
           format: int64
           type: integer
@@ -777,6 +785,20 @@ components:
         edited_at:
           format: date-time
           type: string
+        finding_disposition:
+          type: string
+        finding_key:
+          type: string
+        finding_scope:
+          type: string
+        finding_severity:
+          type: string
+        finding_status:
+          description: "Set on review findings: resolved once a confirm, refute, supersede, or accepted-risk reply targets it"
+          enum:
+            - open
+            - resolved
+          type: string
         handle:
           type: string
         id:
@@ -829,10 +851,30 @@ components:
           type: string
         body:
           type: string
+        finding_disposition:
+          description: With kind reply, accepts the target finding's risk without a fix; needs 40 characters of rationale
+          enum:
+            - accepted_risk
+          type: string
+        finding_key:
+          description: Caller key; a finding with this key on the issue is returned instead of a new one
+          maxLength: 256
+          type: string
+        finding_scope:
+          description: Path, path:L10-L20, or section the finding covers
+          maxLength: 512
+          type: string
+        finding_severity:
+          description: Marks a root comment as a review finding
+          enum:
+            - blocker
+            - major
+            - nit
+          type: string
         force:
           type: boolean
         kind:
-          description: reply is a general response; confirm asserts verification or reproduction
+          description: reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
           enum:
             - reply
             - confirm
@@ -6236,6 +6278,11 @@ components:
           $ref: "#/components/schemas/Event"
         issue:
           $ref: "#/components/schemas/Issue"
+        open_blocker_findings:
+          description: Handles of unresolved blocker findings on the issue; set only by close when the open-blocker policy is warn.
+          items:
+            type: string
+          type: array
         original_event:
           $ref: "#/components/schemas/Event"
         parent_ready:
@@ -10076,7 +10123,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.134.0
+  version: 0.145.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -11336,6 +11383,16 @@ paths:
           in: query
           name: since
           schema:
+            type: string
+        - description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+          explode: false
+          in: query
+          name: findings
+          schema:
+            description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+            enum:
+              - open
+              - all
             type: string
         - in: path
           name: uid
@@ -14577,6 +14634,16 @@ paths:
           name: since
           schema:
             type: string
+        - description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+          explode: false
+          in: query
+          name: findings
+          schema:
+            description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+            enum:
+              - open
+              - all
+            type: string
         - in: path
           name: project_id
           required: true
@@ -16238,6 +16305,16 @@ paths:
           in: query
           name: since
           schema:
+            type: string
+        - description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+          explode: false
+          in: query
+          name: findings
+          schema:
+            description: "List this issue's review findings, most severe first: open (unresolved only) or all"
+            enum:
+              - open
+              - all
             type: string
         - in: path
           name: project_id

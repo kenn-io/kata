@@ -26,6 +26,9 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 	if err := db.ValidateCommentReply("", params.ReplyToUID, params.ReplyKind); err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
+	if err := db.ValidateCommentFinding(params.ReplyToUID, params.ReplyKind, params.CommentFinding); err != nil {
+		return db.Comment{}, db.Event{}, fmt.Errorf("%w: %v", db.ErrCommentReplyInvalid, err)
+	}
 	var comment db.Comment
 	var event db.Event
 	var committedEvents []db.Event
@@ -60,10 +63,11 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 		}
 		createdAt := nowStoredTimestamp()
 		comment, err = scanComment(tx.QueryRowContext(ctx,
-			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind)
-			 VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''))
+			`INSERT INTO comments(uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, finding_severity, finding_scope, finding_key, finding_disposition)
+			 VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''),NULLIF($9, ''),NULLIF($10, ''),NULLIF($11, ''),NULLIF($12, ''))
 			 RETURNING `+commentColumns,
 			commentUID, issue.ID, effectiveActor, params.Body, createdAt, params.Teammate, params.ReplyToUID, params.ReplyKind,
+			params.FindingSeverity, params.FindingScope, params.FindingKey, params.FindingDisposition,
 		))
 		if err != nil {
 			return err
@@ -73,8 +77,9 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 			return mapSQLError(err, nil)
 		}
 		payload, err := json.Marshal(struct {
-			ReplyToUID             string `json:"reply_to_uid,omitempty"`
-			ReplyKind              string `json:"reply_kind,omitempty"`
+			ReplyToUID string `json:"reply_to_uid,omitempty"`
+			ReplyKind  string `json:"reply_kind,omitempty"`
+			db.CommentFinding
 			CommentUID             string `json:"comment_uid"`
 			Author                 string `json:"author"`
 			Teammate               string `json:"teammate,omitempty"`
@@ -84,6 +89,7 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 			IdempotencyFingerprint string `json:"idempotency_fingerprint,omitempty"`
 		}{
 			ReplyToUID: params.ReplyToUID, ReplyKind: params.ReplyKind,
+			CommentFinding:         params.CommentFinding,
 			CommentUID:             comment.UID,
 			Author:                 comment.Author,
 			Teammate:               comment.Teammate,
@@ -180,6 +186,11 @@ func (s *Store) editComment(
 		}
 		if comment.Body == params.Body {
 			return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr)
+		}
+		if params.ValidateFinding {
+			if err := db.ValidateFindingRationale(comment.FindingDisposition, params.Body); err != nil {
+				return err
+			}
 		}
 		var externallyOwned bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -423,7 +434,8 @@ func scanComment(row rowScanner) (db.Comment, error) {
 	var createdAt string
 	var teammate, replyTo, replyKind, editedAt sql.NullString
 	err := row.Scan(
-		&comment.ID, &comment.UID, &comment.IssueID, &comment.Author, &comment.Body, &createdAt, &teammate, &replyTo, &replyKind, &editedAt, &comment.AttributionView,
+		&comment.ID, &comment.UID, &comment.IssueID, &comment.Author, &comment.Body, &createdAt, &teammate, &replyTo, &replyKind, &editedAt,
+		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition, &comment.AttributionView,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Comment{}, db.ErrNotFound

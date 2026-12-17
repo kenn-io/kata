@@ -272,14 +272,16 @@ SELECT DISTINCT recurrence_id FROM issues WHERE recurrence_id IS NOT NULL AND de
 func (s *Store) ExportComments(ctx context.Context, filter db.ExportFilter) iter.Seq2[db.CommentExport, error] {
 	where, args := pgExportWhere("issues", filter)
 	query := `SELECT comments.id, comments.uid, comments.issue_id, comments.author,
-	       comments.body, comments.created_at, comments.teammate, comments.reply_to_uid, comments.reply_kind, CAST(comments.edited_at AS TEXT)
+	       comments.body, comments.created_at, comments.teammate, comments.reply_to_uid, comments.reply_kind, CAST(comments.edited_at AS TEXT),
+	       COALESCE(comments.finding_severity, ''), COALESCE(comments.finding_scope, ''), COALESCE(comments.finding_key, ''), COALESCE(comments.finding_disposition, '')
   FROM comments JOIN issues ON issues.id = comments.issue_id` + where + ` ORDER BY comments.id ASC`
 	return streamExportRows(ctx, s, "comments", query, args,
 		func(rows *sql.Rows) (db.CommentExport, error) {
 			var record db.CommentExport
 			var teammate, replyTo, replyKind, editedAt sql.NullString
 			if err := rows.Scan(&record.ID, &record.UID, &record.IssueID, &record.Author,
-				&record.Body, &record.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt); err != nil {
+				&record.Body, &record.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt,
+				&record.FindingSeverity, &record.FindingScope, &record.FindingKey, &record.FindingDisposition); err != nil {
 				return db.CommentExport{}, pgExportScanError("comment", err)
 			}
 			record.Teammate = teammate.String

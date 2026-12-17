@@ -9,6 +9,8 @@ export interface MutationResponseBody {
   changed: boolean
   event: Event
   issue: Issue
+  /** Handles of unresolved blocker findings on the issue; set only by close when the open-blocker policy is warn. */
+  open_blocker_findings?: string[]
   original_event?: Event
   /** Open parent with no open children after this close; set only by close. */
   parent_ready?: IssueRef

@@ -397,7 +397,7 @@ func federationIssueComments(
 	issueID int64,
 ) ([]db.IssueDocumentComment, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT uid,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at FROM comments WHERE issue_id=$1 ORDER BY id ASC`, issueID)
+		`SELECT uid,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,`+commentFindingColumns+` FROM comments WHERE issue_id=$1 ORDER BY id ASC`, issueID)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
@@ -406,7 +406,8 @@ func federationIssueComments(
 	for rows.Next() {
 		var comment db.IssueDocumentComment
 		var teammate, replyTo, replyKind, editedAt sql.NullString
-		if err := rows.Scan(&comment.CommentUID, &comment.Author, &comment.Body, &comment.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt); err != nil {
+		if err := rows.Scan(&comment.CommentUID, &comment.Author, &comment.Body, &comment.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt,
+			&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition); err != nil {
 			return nil, mapSQLError(err, nil)
 		}
 		comment.Teammate = teammate.String
@@ -1288,18 +1289,22 @@ func reconcileFederatedComments(
 				}
 				continue
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE comments SET issue_id=$1,author=$2,body=$3,created_at=$4,teammate=NULLIF($5, ''),reply_to_uid=NULLIF($7, ''),reply_kind=NULLIF($8, ''),edited_at=NULLIF($9, '')
+			_, err = tx.ExecContext(ctx, `UPDATE comments SET issue_id=$1,author=$2,body=$3,created_at=$4,teammate=NULLIF($5, ''),reply_to_uid=NULLIF($7, ''),reply_kind=NULLIF($8, ''),edited_at=NULLIF($9, ''),
+finding_severity=NULLIF($10, ''),finding_scope=NULLIF($11, ''),finding_key=NULLIF($12, ''),finding_disposition=NULLIF($13, '')
 WHERE id=$6`, issueID, nonEmptyFederationAuthor(comment.Author), comment.Body,
-				nonEmptyFederationTime(comment.CreatedAt), comment.Teammate, row.id, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt)
+				nonEmptyFederationTime(comment.CreatedAt), comment.Teammate, row.id, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt,
+				comment.FindingSeverity, comment.FindingScope, comment.FindingKey, comment.FindingDisposition)
 			if err != nil {
 				return mapSQLError(err, nil)
 			}
 			continue
 		}
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO comments(uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at) VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''),NULLIF($9, ''))`,
+			`INSERT INTO comments(uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,finding_severity,finding_scope,finding_key,finding_disposition)
+VALUES($1,$2,$3,$4,$5,NULLIF($6, ''),NULLIF($7, ''),NULLIF($8, ''),NULLIF($9, ''),NULLIF($10, ''),NULLIF($11, ''),NULLIF($12, ''),NULLIF($13, ''))`,
 			comment.UID, issueID, nonEmptyFederationAuthor(comment.Author), comment.Body,
-			nonEmptyFederationTime(comment.CreatedAt), comment.Teammate, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt)
+			nonEmptyFederationTime(comment.CreatedAt), comment.Teammate, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt,
+			comment.FindingSeverity, comment.FindingScope, comment.FindingKey, comment.FindingDisposition)
 		if err != nil {
 			return mapSQLError(err, nil)
 		}

@@ -492,7 +492,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		return buildShowIssueResponse(ctx, cfg, issue, in.IncludeDeleted, commentref.Options{Thread: in.Thread, Inbound: in.Inbound, Kind: in.Kind, Since: in.Since})
+		return buildShowIssueResponse(ctx, cfg, issue, in.IncludeDeleted, commentref.Options{Thread: in.Thread, Inbound: in.Inbound, Kind: in.Kind, Since: in.Since, Findings: in.Findings})
 	})
 
 	huma.Register(humaAPI, huma.Operation{
@@ -521,7 +521,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := authorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
 			return nil, err
 		}
-		return buildShowIssueResponse(ctx, cfg, issue, in.IncludeDeleted, commentref.Options{Thread: in.Thread, Inbound: in.Inbound, Kind: in.Kind, Since: in.Since})
+		return buildShowIssueResponse(ctx, cfg, issue, in.IncludeDeleted, commentref.Options{Thread: in.Thread, Inbound: in.Inbound, Kind: in.Kind, Since: in.Since, Findings: in.Findings})
 	})
 
 	huma.Register(humaAPI, huma.Operation{
@@ -1166,7 +1166,19 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if v.Activity || v.Required || len(v.Evidence) > 0 {
 		out.Body.Verification = &v
 	}
-	selected, err := commentref.Select(records, issue.UID, opts)
+	// A scoped caller may not see every resolving reply, so its finding
+	// status comes from the same unscoped read the close guard uses.
+	var resolved map[string]bool
+	if issueScopeFromContext(ctx) != nil && slices.ContainsFunc(records, func(r commentref.Record) bool {
+		return r.IssueUID == issue.UID && r.FindingSeverity != ""
+	}) {
+		unscoped, err := findingResolutionRecords(ctx, cfg, issue)
+		if err != nil {
+			return nil, err
+		}
+		resolved = commentref.ResolvedFindings(unscoped)
+	}
+	selected, err := commentref.SelectResolved(records, issue.UID, opts, resolved)
 	if err != nil {
 		return nil, commentReferenceError(err)
 	}

@@ -306,7 +306,8 @@ func (d *Store) ExportIssueSyncStatus(ctx context.Context, f db.ExportFilter) it
 // ExportComments streams comments ordered by id, scoped via the parent issue
 // (project + soft-delete rides on issues).
 func (d *Store) ExportComments(ctx context.Context, f db.ExportFilter) iter.Seq2[db.CommentExport, error] {
-	query := `SELECT comments.id, comments.uid, comments.issue_id, comments.author, comments.body, CAST(comments.created_at AS TEXT), comments.teammate, comments.reply_to_uid, comments.reply_kind, CAST(comments.edited_at AS TEXT)
+	query := `SELECT comments.id, comments.uid, comments.issue_id, comments.author, comments.body, CAST(comments.created_at AS TEXT), comments.teammate, comments.reply_to_uid, comments.reply_kind, CAST(comments.edited_at AS TEXT),
+	          COALESCE(comments.finding_severity, ''), COALESCE(comments.finding_scope, ''), COALESCE(comments.finding_key, ''), COALESCE(comments.finding_disposition, '')
 	          FROM comments
 	          JOIN issues ON issues.id = comments.issue_id` +
 		exportWhere("issues", f) + ` ORDER BY comments.id ASC`
@@ -314,7 +315,8 @@ func (d *Store) ExportComments(ctx context.Context, f db.ExportFilter) iter.Seq2
 		func(rows *sql.Rows) (db.CommentExport, error) {
 			var rec db.CommentExport
 			var teammate, replyTo, replyKind, editedAt sql.NullString
-			if err := rows.Scan(&rec.ID, &rec.UID, &rec.IssueID, &rec.Author, &rec.Body, &rec.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt); err != nil {
+			if err := rows.Scan(&rec.ID, &rec.UID, &rec.IssueID, &rec.Author, &rec.Body, &rec.CreatedAt, &teammate, &replyTo, &replyKind, &editedAt,
+				&rec.FindingSeverity, &rec.FindingScope, &rec.FindingKey, &rec.FindingDisposition); err != nil {
 				return db.CommentExport{}, scanError("comment", err)
 			}
 			rec.Teammate = teammate.String

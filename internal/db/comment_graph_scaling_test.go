@@ -26,7 +26,7 @@ func TestSelectedCommentGraphWorkIgnoresUnrelatedBodies(t *testing.T) {
 				for _, query := range []string{
 					`CREATE TABLE projects(id INTEGER PRIMARY KEY,uid TEXT,name TEXT,deleted_at TEXT)`,
 					`CREATE TABLE issues(id INTEGER PRIMARY KEY,uid TEXT,short_id TEXT,project_id INTEGER,deleted_at TEXT)`,
-					`CREATE TABLE comments(id INTEGER PRIMARY KEY,uid TEXT,issue_id INTEGER,author TEXT,body TEXT,created_at TEXT,teammate TEXT,reply_to_uid TEXT,reply_kind TEXT,edited_at TEXT)`,
+					`CREATE TABLE comments(id INTEGER PRIMARY KEY,uid TEXT,issue_id INTEGER,author TEXT,body TEXT,created_at TEXT,teammate TEXT,reply_to_uid TEXT,reply_kind TEXT,edited_at TEXT,finding_severity TEXT,finding_scope TEXT,finding_key TEXT,finding_disposition TEXT)`,
 					`CREATE TABLE events(uid TEXT,origin_instance_uid TEXT,type TEXT,issue_uid TEXT,related_issue_uid TEXT,hlc_physical_ms INTEGER,hlc_counter INTEGER,created_at TEXT,payload TEXT)`,
 					`CREATE TABLE purge_log(issue_uid TEXT)`,
 					`INSERT INTO projects VALUES(1,'01M40000000000000000000001','example-project',NULL)`,
@@ -105,7 +105,7 @@ func TestReadCommentGraphPendingTargetWork(t *testing.T) {
 		for _, query := range []string{
 			`CREATE TABLE projects(id INTEGER PRIMARY KEY,uid TEXT,name TEXT,deleted_at TEXT)`,
 			`CREATE TABLE issues(id INTEGER PRIMARY KEY,uid TEXT,short_id TEXT,project_id INTEGER,deleted_at TEXT)`,
-			`CREATE TABLE comments(id INTEGER PRIMARY KEY,uid TEXT,issue_id INTEGER,author TEXT,body TEXT,created_at TEXT,teammate TEXT,reply_to_uid TEXT,reply_kind TEXT,edited_at TEXT)`,
+			`CREATE TABLE comments(id INTEGER PRIMARY KEY,uid TEXT,issue_id INTEGER,author TEXT,body TEXT,created_at TEXT,teammate TEXT,reply_to_uid TEXT,reply_kind TEXT,edited_at TEXT,finding_severity TEXT,finding_scope TEXT,finding_key TEXT,finding_disposition TEXT)`,
 			`CREATE TABLE events(uid TEXT,origin_instance_uid TEXT,type TEXT,issue_uid TEXT,related_issue_uid TEXT,hlc_physical_ms INTEGER,hlc_counter INTEGER,created_at TEXT,payload TEXT)`,
 			`CREATE TABLE purge_log(issue_uid TEXT)`,
 			`INSERT INTO projects VALUES(1,'01M40000000000000000000001','example-project',NULL)`,

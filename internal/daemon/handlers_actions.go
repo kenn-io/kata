@@ -166,6 +166,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, parentCloseRefusal(ctx, err, hint)
 		}
+		openBlockers, err := checkOpenBlockerFindings(ctx, cfg, issue, in.Body.Reason)
+		if err != nil {
+			return nil, err
+		}
 		now := time.Now()
 		if _, err := db.ResolveAttachmentEvidence(issue, dbEvidence); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
@@ -342,6 +346,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = updated
 		out.Body.Event = evt
 		out.Body.Changed = changed
+		out.Body.OpenBlockerFindings = openBlockers
 		return out, nil
 	}))
 

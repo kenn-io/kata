@@ -67,4 +67,5 @@ func projectScopedCommentReplies(
 func clearCommentReply(comment *db.Comment) {
 	comment.ReplyToUID = ""
 	comment.ReplyKind = ""
+	comment.FindingDisposition = ""
 }

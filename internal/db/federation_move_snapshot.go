@@ -30,6 +30,7 @@ type moveSnapshotComment struct {
 	EditedAt   string `json:"edited_at"`
 	ReplyToUID string `json:"reply_to_uid"`
 	ReplyKind  string `json:"reply_kind"`
+	CommentFinding
 }
 
 func (c moveSnapshotComment) normalized() moveSnapshotComment {
@@ -256,7 +257,7 @@ func (v *FederationMoveSnapshotValidator) proof(ctx context.Context, event Remot
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	rows, err := v.tx.QueryContext(ctx, `SELECT c.uid,c.author,c.body,c.created_at,c.edited_at,COALESCE(c.reply_to_uid,''),COALESCE(c.reply_kind,''),COALESCE(c.teammate,'') FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=$1`, uid)
+	rows, err := v.tx.QueryContext(ctx, `SELECT c.uid,c.author,c.body,c.created_at,c.edited_at,COALESCE(c.reply_to_uid,''),COALESCE(c.reply_kind,''),COALESCE(c.teammate,''),COALESCE(c.finding_severity,''),COALESCE(c.finding_scope,''),COALESCE(c.finding_key,''),COALESCE(c.finding_disposition,'') FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=$1`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +265,8 @@ func (v *FederationMoveSnapshotValidator) proof(ctx context.Context, event Remot
 		var comment moveSnapshotComment
 		var created string
 		var edited sql.NullString
-		if err := rows.Scan(&comment.UID, &comment.Author, &comment.Body, &created, &edited, &comment.ReplyToUID, &comment.ReplyKind, &comment.Teammate); err != nil {
+		if err := rows.Scan(&comment.UID, &comment.Author, &comment.Body, &created, &edited, &comment.ReplyToUID, &comment.ReplyKind, &comment.Teammate,
+			&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey, &comment.FindingDisposition); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -325,7 +327,7 @@ func (v *FederationMoveSnapshotValidator) proof(ctx context.Context, event Remot
 		}
 		for _, comment := range projection.Comments {
 			if comment.IssueUID == uid && comment.Author != "" {
-				proof.addComment(moveSnapshotComment{UID: comment.UID, Author: comment.Author, Teammate: comment.Teammate, Body: comment.Body, CreatedAt: comment.CreatedAt, EditedAt: comment.EditedAt, ReplyToUID: comment.ReplyToUID, ReplyKind: comment.ReplyKind})
+				proof.addComment(moveSnapshotComment{UID: comment.UID, Author: comment.Author, Teammate: comment.Teammate, Body: comment.Body, CreatedAt: comment.CreatedAt, EditedAt: comment.EditedAt, ReplyToUID: comment.ReplyToUID, ReplyKind: comment.ReplyKind, CommentFinding: comment.CommentFinding})
 			}
 		}
 		for key, state := range projection.Links {

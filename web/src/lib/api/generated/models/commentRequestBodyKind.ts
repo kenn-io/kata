@@ -3,7 +3,7 @@
  */
 
 /**
- * reply is a general response; confirm asserts verification or reproduction
+ * reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply)
  */
 export type CommentRequestBodyKind =
   (typeof CommentRequestBodyKind)[keyof typeof CommentRequestBodyKind]

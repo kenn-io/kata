@@ -97,6 +97,7 @@ type FoldComment struct {
 	Body               string
 	CreatedAt          string
 	Clock              FoldClock
+	CommentFinding
 }
 
 // FoldLabelKey identifies one issue-label edge.

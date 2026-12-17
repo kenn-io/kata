@@ -233,8 +233,10 @@ close checks its key without reading the project's event history; see the
 [schema 62 migration requirements](../development/postgres-migrations.md#schema-62-close-idempotency-index).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schema 62 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62 and 66 add no new tables,
 sequences, or functions.
+Schema 66 adds nullable review finding columns to `comments`; see the
+[schema 66 migration requirements](../development/postgres-migrations.md#schema-66-comment-review-findings).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

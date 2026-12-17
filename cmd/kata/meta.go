@@ -424,7 +424,7 @@ func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pi
 		opts = selectors[0]
 	}
 	response, callErr := apiClient.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{
-		Query:      &generated.ShowIssueQuery{Thread: nonemptyStringPointer(opts.Thread), Inbound: nonemptyStringPointer(opts.Inbound), Kind: (*generated.ShowIssueQueryKind)(nonemptyStringPointer(opts.Kind)), Since: nonemptyStringPointer(opts.Since)},
+		Query:      &generated.ShowIssueQuery{Thread: nonemptyStringPointer(opts.Thread), Inbound: nonemptyStringPointer(opts.Inbound), Kind: (*generated.ShowIssueQueryKind)(nonemptyStringPointer(opts.Kind)), Since: nonemptyStringPointer(opts.Since), Findings: (*generated.ShowIssueQueryFindings)(nonemptyStringPointer(opts.Findings))},
 		PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref},
 	})
 	if response == nil {

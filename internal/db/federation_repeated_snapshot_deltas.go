@@ -115,6 +115,7 @@ type repeatedImportComment struct {
 	EditedAt           string         `json:"edited_at,omitempty"`
 	ReplyToUID         string         `json:"reply_to_uid,omitempty"`
 	ReplyKind          string         `json:"reply_kind,omitempty"`
+	CommentFinding
 }
 
 // repeatedImportPayload is the payload of a RepeatedImportEventType event.
@@ -193,6 +194,7 @@ func RepeatedSnapshotDeltas(actor string, current, incoming jsontext.Value, look
 				AttributedTeammate: comment.AttributedTeammate,
 				Body:               comment.Body, CreatedAt: comment.CreatedAt, EditedAt: comment.EditedAt,
 				ReplyToUID: comment.ReplyToUID, ReplyKind: comment.ReplyKind,
+				CommentFinding: comment.CommentFinding,
 			})
 		}
 	}

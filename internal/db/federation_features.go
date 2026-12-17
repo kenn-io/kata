@@ -49,7 +49,7 @@ const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 const CommentDisplayEventFeature = "comment_display_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + CommentFindingsEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -85,13 +85,14 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
 	sessions, sessionsErr := runSessionFeature(kind, payload)
 	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
-	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr); err != nil {
+	findings, findingsErr := payloadCommentFindingsFeature(kind, payload)
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr, findingsErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary, commentDisplayFeature(kind, payload))
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary, findings, commentDisplayFeature(kind, payload))
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}

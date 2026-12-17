@@ -737,13 +737,13 @@ Choose the reply kind explicitly:
 | Flag | Meaning | Body requirement |
 | --- | --- | --- |
 | `--reply <cref>` | Responds to or builds on the target | Explain the response |
-| `--confirm <cref>` | Reproduced or verified the target | At least 40 characters of evidence |
+| `--confirm <cref>` | Reproduced or verified the target; on a review finding, verified its fix | At least 40 characters of evidence |
 | `--refute <cref>` | Contradicts the target | At least 40 characters of evidence |
 | `--supersede <cref>` | Replaces the target; the target is outdated | Explain the replacement |
 
 ```sh
 kata comment abc4 --reply c:xbzxrq --body-stdin <<'EOF'
-This builds on the finding.
+This builds on the earlier note.
 EOF
 kata comment abc4 --confirm c:xbzxrq --body-stdin <<'EOF'
 Reproduced the result with the documented retry steps.
@@ -766,6 +766,29 @@ handle. Use `--force` only when you intentionally want a second assertion. For
 retries, pass `kata comment --idempotency-key <key>` and reuse that key with the
 same body, target, and kind. The receipt protects retries on one daemon, but it
 does not promise exactly-once delivery across daemons.
+
+### Record review findings
+
+A reviewer marks a root comment as a review finding with a severity, and may
+name its scope and a stable key so a later round can find it again:
+
+```sh
+kata comment abc4 --finding blocker --scope internal/parser.go:L10-L20 \
+  --finding-key review-r1-3 --body-stdin <<'EOF'
+The parser drops the last value when the input ends with a comma.
+EOF
+```
+
+A finding stays open until a `--confirm`, `--refute`, or `--supersede` reply
+targets it, or someone records `--accept-risk <cref>` with at least 40
+characters of rationale. On a finding, `--confirm` means its fix is verified, so
+name the fix commit; to report that you reproduced a finding, use `--reply`,
+which leaves it open. A `--refute` aimed at a resolving reply withdraws it and
+reopens the finding. `kata show abc4 --findings open` lists what is left,
+blockers first, and closing an issue as done with an open blocker warns or is
+refused according to
+[`[close.verification]`](../reference/configuration.md#close-verification).
+See the [CLI reference](../reference/cli.md#issue-lifecycle) for the full rules.
 
 ### Read replies and changed findings
 

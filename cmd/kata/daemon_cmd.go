@@ -1668,6 +1668,10 @@ func runDaemonProcess(
 	if err != nil {
 		return err
 	}
+	openBlockers, err := dcfg.Close.Verification.OpenBlockersMode()
+	if err != nil {
+		return err
+	}
 
 	allowLocalSession := webEndpoint.AllowsLocalSession(dcfg.Auth)
 	allowTrustedProxySession := webEndpoint.AllowsTrustedProxySession(dcfg.Auth)
@@ -2061,6 +2065,7 @@ func runDaemonProcess(
 			SiblingBurstWindow:  closeThrottleWindow,
 		},
 		FileEvidence:                  dcfg.FileEvidence,
+		CloseVerification:             daemon.CloseVerificationPolicy{OpenBlockers: openBlockers},
 		Auth:                          dcfg.Auth,
 		WebSessions:                   webSessions,
 		Telemetry:                     telemetryReporter,

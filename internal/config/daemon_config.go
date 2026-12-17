@@ -435,8 +435,28 @@ type CatalogDaemonConfig struct {
 
 // CloseConfig is the [close] block of <KATA_HOME>/config.toml.
 type CloseConfig struct {
-	Throttle   CloseThrottleConfig `toml:"throttle"`
-	Transcript closeTranscriptFile `toml:"transcript"`
+	Throttle     CloseThrottleConfig     `toml:"throttle"`
+	Transcript   closeTranscriptFile     `toml:"transcript"`
+	Verification CloseVerificationConfig `toml:"verification"`
+}
+
+// CloseVerificationConfig sets how close treats unresolved blocker review
+// findings on the issue: warn (the default) closes and reports them, block
+// refuses the close, and off skips the check.
+type CloseVerificationConfig struct {
+	OpenBlockers string `toml:"open_blockers"`
+}
+
+// OpenBlockersMode returns the resolved open-blocker policy.
+func (c CloseVerificationConfig) OpenBlockersMode() (string, error) {
+	switch mode := strings.TrimSpace(c.OpenBlockers); mode {
+	case "":
+		return "warn", nil
+	case "warn", "block", "off":
+		return mode, nil
+	default:
+		return "", fmt.Errorf("close.verification.open_blockers must be warn, block, or off, not %q", mode)
+	}
 }
 
 const defaultCloseThrottleWindow = 60 * time.Second
