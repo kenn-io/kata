@@ -354,6 +354,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 		"push-enabled: true",
 		"pull cursor: 12",
 		"push cursor: 0",
+		"replay horizon: hub event 9",
 		"pending push: 1",
 		"last successful sync: 2026-05-23T12:05:00Z",
 		"last error: 2026-05-23T12:07:00Z hub offline",
@@ -3692,4 +3693,32 @@ func TestFederationEnableCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, enabled.Load(), "enable mutation must reach the daemon")
 	assert.Contains(t, out, "hub-project")
+}
+
+func TestFederationHistoryCommands(t *testing.T) {
+	env, p := setupFederationStatusCLIState(t)
+	ctx := t.Context()
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "History", Author: "tester"})
+	require.NoError(t, err)
+	start := db.FederationHistoryPage{Transfer: db.FederationHistoryTransfer{ProjectID: p.ID, IssueUID: issue.UID, HorizonEventID: 9}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, start))
+	page, err := env.DB.FederationHistory(ctx, p.ID, issue.UID, 0, 1)
+	require.NoError(t, err)
+	page.Transfer.Complete = true
+	page.Events = []db.FederationHistoryEvent{{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4H1", HubEventID: 3, ContentHash: "hash", Envelope: []byte(`{"event_id":3,"type":"issue.edited","actor":"alice","project_id":42,"created_at":"2026-10-05T10:00:00Z","payload":{}}`)}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, page))
+	run := func(args ...string) string {
+		t.Helper()
+		return requireCmdOutput(t, env, append([]string{"--project", p.Name, "federation", "history"}, args...)...)
+	}
+	human := run("fetch", issue.UID)
+	t.Log(human)
+	require.Contains(t, human, "alice")
+	require.Contains(t, human, "complete=true")
+	require.Contains(t, run("show", issue.UID, "--agent"), "hub_event_id=3")
+	var filtered api.FederationAuditHistoryBody
+	require.NoError(t, json.Unmarshal([]byte(run("show", issue.UID, "--json", "--after-hub-event-id", "3")), &filtered))
+	require.Empty(t, filtered.Events)
+	require.Equal(t, int64(3), filtered.Transfer.AcknowledgedThroughEventID)
+	require.Contains(t, run("clear", issue.UID, "--confirm", "CLEAR FEDERATION AUDIT HISTORY"), "cleared=true")
 }

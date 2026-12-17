@@ -54,8 +54,116 @@ func newFederationCmd() *cobra.Command {
 		federationRootKeyCmd(),
 		federationStatusCmd(),
 		federationQuarantineCmd(),
+		federationHistoryCmd(),
 		newFederationLeaseCmd(),
 	)
+	return cmd
+}
+
+func federationHistoryCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "history", Short: "inspect retained issue federation history"}
+	cmd.AddCommand(federationHistoryActionCmd("fetch", http.MethodPost), federationHistoryActionCmd("show", http.MethodGet), federationHistoryActionCmd("clear", http.MethodDelete))
+	return cmd
+}
+
+func federationHistoryActionCmd(action, method string) *cobra.Command {
+	cmd := &cobra.Command{Use: action + " <issue-uid>", Args: cobra.ExactArgs(1), Short: action + " local federation issue history"}
+	var confirm string
+	var limit int
+	var after int64
+	if action != "clear" {
+		cmd.Flags().IntVar(&limit, "limit", 100, "maximum events per page")
+		cmd.Flags().Int64Var(&after, "after-hub-event-id", 0, "display events after this hub event ID")
+	}
+	if action == "clear" {
+		cmd.Flags().StringVar(&confirm, "confirm", "", "exact confirmation string")
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if !katauid.Valid(args[0]) {
+			return refError(errors.New("provide the full issue UID"))
+		}
+		a, err := dialDaemon(cmd.Context())
+		if err != nil {
+			return err
+		}
+		project, err := resolveFederationProject(cmd, a, nil, false, "")
+		if err != nil {
+			return err
+		}
+		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		if err != nil {
+			return err
+		}
+		var body []byte
+		switch method {
+		case http.MethodDelete:
+			expected := "CLEAR FEDERATION AUDIT HISTORY"
+			confirm, err = resolveConfirm(cmd, confirm, expected, fmt.Sprintf("Type %q to clear this federation history: ", expected))
+			if err != nil {
+				return err
+			}
+			resp, callErr := client.ClearIssueFederationHistoryWithResponse(a.ctx, &generated.ClearIssueFederationHistoryRequestOptions{
+				PathParams: &generated.ClearIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Header: &generated.ClearIssueFederationHistoryHeaders{XKataConfirm: &confirm}})
+			if resp == nil {
+				return externalCLITransportError(resp, callErr)
+			}
+			body, err = resp.Body, externalCLIResponseError(resp.StatusCode, resp.Body, callErr)
+		case http.MethodGet:
+			resp, callErr := client.GetIssueFederationHistoryWithResponse(a.ctx, &generated.GetIssueFederationHistoryRequestOptions{
+				PathParams: &generated.GetIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.GetIssueFederationHistoryQuery{Limit: new(int64(limit)), AfterHubEventID: &after}})
+			if resp == nil {
+				return externalCLITransportError(resp, callErr)
+			}
+			body, err = resp.Body, externalCLIResponseError(resp.StatusCode, resp.Body, callErr)
+		case http.MethodPost:
+			resp, callErr := client.FetchIssueFederationHistoryWithResponse(a.ctx, &generated.FetchIssueFederationHistoryRequestOptions{
+				PathParams: &generated.FetchIssueFederationHistoryPath{ProjectID: project.ID, IssueUID: args[0]}, Query: &generated.FetchIssueFederationHistoryQuery{Limit: new(int64(limit)), AfterHubEventID: &after}})
+			if resp == nil {
+				return externalCLITransportError(resp, callErr)
+			}
+			body, err = resp.Body, externalCLIResponseError(resp.StatusCode, resp.Body, callErr)
+		}
+		if err != nil {
+			return err
+		}
+		if currentOutputMode() == outputJSON {
+			return emitJSON(cmd.OutOrStdout(), jsontext.Value(body))
+		}
+		if flags.Quiet {
+			return nil
+		}
+		out := cmd.OutOrStdout()
+		if action == "clear" {
+			var result struct {
+				Cleared bool `json:"cleared"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "OK federation-history-clear issue_uid=%s cleared=%t\n", args[0], result.Cleared)
+			return err
+		}
+		var history api.FederationAuditHistoryBody
+		if err := json.Unmarshal(body, &history); err != nil {
+			return err
+		}
+		t := history.Transfer
+		if currentOutputMode() == outputAgent {
+			if _, err := fmt.Fprintf(out, "OK federation-history-%s issue_uid=%s horizon=%d through=%d complete=%t count=%d\n", action, args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete, len(history.Events)); err != nil {
+				return err
+			}
+			for _, e := range history.Events {
+				if err := writeAgentKVRow(out, agentRowField("hub_event_id", strconv.FormatInt(e.EventID, 10)), agentRowField("type", e.Type), agentRowField("actor", e.Actor), agentRowField("created_at", e.CreatedAt.Format(time.RFC3339))); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if _, err := fmt.Fprintf(out, "Audit history for %s before hub event %d (through %d, complete=%t)\n", args[0], t.HorizonEventID, t.AcknowledgedThroughEventID, t.Complete); err != nil {
+			return err
+		}
+		return printEventsHuman(cmd, body)
+	}
 	return cmd
 }
 
@@ -2381,6 +2489,11 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("push-enabled: %t", status.PushEnabled),
 			fmt.Sprintf("pull cursor: %d", status.PullCursorEventID),
 			fmt.Sprintf("push cursor: %d", status.PushCursorEventID),
+		}
+		if line := formatFederationReplayHorizon(status); line != "" {
+			lines = append(lines, line)
+		}
+		lines = append(lines,
 			fmt.Sprintf("pending push: %d", status.PendingPushCount),
 			fmt.Sprintf("last successful sync: %s", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
 			fmt.Sprintf("last error: %s", formatFederationStatusError(status.LastErrorAt, status.LastError)),
@@ -2391,7 +2504,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("reset blocker: %s", formatFederationResetBlocker(status.ResetBlocker)),
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
-		}
+		)
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2588,6 +2701,19 @@ func federationReconciliationAgentFields(rec *api.FederationConfigReconciliation
 	return state, errCategory, errStatus, nextAttempt
 }
 
+// formatFederationReplayHorizon describes the stored replay horizon. It is
+// empty when the daemon reported none. The spoke caveat stays conditional:
+// status reads no history, so it cannot say whether older events are absent.
+func formatFederationReplayHorizon(status api.FederationProjectStatus) string {
+	if status.ReplayHorizonEventID <= 0 {
+		return ""
+	}
+	if status.Role == string(db.FederationRoleSpoke) {
+		return fmt.Sprintf("replay horizon: hub event %d; history before it may be missing on this spoke", status.ReplayHorizonEventID)
+	}
+	return fmt.Sprintf("replay horizon: local event %d", status.ReplayHorizonEventID)
+}
+
 func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBody) error {
 	out := cmd.OutOrStdout()
 	if _, err := fmt.Fprintf(out, "OK federation-status count=%d\n", len(body.Statuses)); err != nil {
@@ -2600,6 +2726,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var replayHorizon string
+		if status.ReplayHorizonEventID > 0 {
+			replayHorizon = strconv.FormatInt(status.ReplayHorizonEventID, 10)
+		}
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
@@ -2615,6 +2745,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("push_enabled", strconv.FormatBool(status.PushEnabled)),
 			agentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
 			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
+			agentOptionalRowField("replay_horizon", &replayHorizon),
 			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
 			agentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
 			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),

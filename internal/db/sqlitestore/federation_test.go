@@ -29,6 +29,8 @@ func TestFederationSchemaVersionAndTable(t *testing.T) {
 	assertSchemaObject(t, d, "federation_enrollments")
 	assertSchemaObject(t, d, "federation_sync_status")
 	assertSchemaObject(t, d, "federation_quarantine")
+	assertSchemaObject(t, d, "federation_history_transfers")
+	assertSchemaObject(t, d, "federation_history_events")
 	assertSchemaObject(t, d, "uniq_federation_quarantine_active")
 	assertSchemaObject(t, d, "idx_events_origin_project_id")
 	assertFederationBindingColumn(t, d, "push_enabled")

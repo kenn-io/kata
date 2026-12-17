@@ -679,3 +679,12 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 65: local federation audit history
+
+The 62→65 migration creates two empty tables, `federation_history_transfers`
+and `federation_history_events`. It reads no historical events. Stop daemons
+and imports, take a backup and run `kata storage postgres migrate` as the
+schema owner. The foreign keys take brief locks on `federation_bindings` and
+`issues`. Apply the usual runtime grants to both tables before restarting
+with the matching binary. To roll back, restore the backup and older binary.

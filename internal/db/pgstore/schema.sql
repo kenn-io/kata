@@ -1006,6 +1006,28 @@ CREATE TABLE federation_embedding_artifacts (
 CREATE INDEX idx_embedding_artifacts_input ON federation_embedding_artifacts(project_uid,issue_uid,input_hash,recipe_fingerprint);
 CREATE INDEX idx_embedding_artifacts_staging ON federation_embedding_artifacts(project_uid,staging_expires_at) WHERE staging_expires_at IS NOT NULL;
 
+-- Issue-scoped audit history stays outside the live event log and cursors.
+CREATE TABLE federation_history_transfers (
+ project_id BIGINT NOT NULL REFERENCES federation_bindings(project_id) ON DELETE CASCADE,
+ issue_uid TEXT NOT NULL REFERENCES issues(uid) ON DELETE CASCADE,
+ horizon_event_id BIGINT NOT NULL,
+ acknowledged_through_event_id BIGINT NOT NULL DEFAULT 0,
+ complete INTEGER NOT NULL DEFAULT 0,
+ started_at TEXT NOT NULL,
+ PRIMARY KEY(project_id,issue_uid)
+);
+CREATE TABLE federation_history_events (
+ project_id BIGINT NOT NULL,
+ issue_uid TEXT NOT NULL,
+ event_uid TEXT NOT NULL,
+ hub_event_id BIGINT NOT NULL,
+ content_hash TEXT NOT NULL,
+ envelope TEXT NOT NULL,
+ PRIMARY KEY(project_id,event_uid),
+ UNIQUE(project_id,issue_uid,hub_event_id),
+ FOREIGN KEY(project_id,issue_uid) REFERENCES federation_history_transfers(project_id,issue_uid) ON DELETE CASCADE
+);
+
 -- Daemon-owned MCP Events subscriptions. Callback delivery state, retry state
 -- and cursors live in one row per subscription. Validation is in Go.
 CREATE TABLE mcp_event_subscriptions (

@@ -580,6 +580,33 @@ func (c CreateIssuePath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type ClearIssueFederationHistoryPath struct {
+	ProjectID int64  `json:"project_id"`
+	IssueUID  string `json:"issue_uid" validate:"required"`
+}
+
+func (c ClearIssueFederationHistoryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type GetIssueFederationHistoryPath struct {
+	ProjectID int64  `json:"project_id"`
+	IssueUID  string `json:"issue_uid" validate:"required"`
+}
+
+func (g GetIssueFederationHistoryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type FetchIssueFederationHistoryPath struct {
+	ProjectID int64  `json:"project_id"`
+	IssueUID  string `json:"issue_uid" validate:"required"`
+}
+
+func (f FetchIssueFederationHistoryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type ShowIssuePath struct {
 	ProjectID int64  `json:"project_id"`
 	Ref       string `json:"ref" validate:"required"`

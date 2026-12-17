@@ -56,7 +56,7 @@ func admitCronSummary(ctx context.Context, cfg ServerConfig, projectID int64) (c
 	if err != nil {
 		return fail(err)
 	}
-	client, _, origin, err := resolveCronHubTransport(ctx, cfg, project.UID, binding)
+	client, _, origin, err := resolveFederationHubTransport(ctx, cfg, project.UID, binding)
 	if err != nil {
 		return fail(cronSummaryUnsupported())
 	}

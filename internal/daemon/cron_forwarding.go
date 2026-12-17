@@ -142,7 +142,7 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 	if err != nil {
 		return empty, noCredential, nil, "", err
 	}
-	client, cred, bindingOrigin, err := resolveCronHubTransport(ctx, cfg, project.UID, binding)
+	client, cred, bindingOrigin, err := resolveFederationHubTransport(ctx, cfg, project.UID, binding)
 	if err != nil {
 		return empty, noCredential, nil, "", err
 	}
@@ -150,14 +150,14 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 	return project, cred, client, bindingOrigin, nil
 }
 
-// resolveCronHubTransport pins credentials to the binding and keeps shared clients immutable.
-func resolveCronHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
+// resolveFederationHubTransport pins credentials to the binding and keeps shared clients immutable.
+func resolveFederationHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
 	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, projectUID)
 	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
-		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
+		return nil, cred, "", cronForwardUnavailable("federation credentials are unavailable")
 	}
 	if cred.ProviderAuthorizationPending() {
-		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before forwarding cron writes", nil)
+		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before retrying", nil)
 	}
 	credentialOrigin, e1 := httpurl.CanonicalHTTPBaseURL(cred.HubURL)
 	bindingOrigin, e2 := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
