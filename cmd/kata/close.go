@@ -416,7 +416,7 @@ func runActionWithHeaders(
 		return fmt.Errorf("unknown issue action %q", action)
 	}
 	if extra["dry_run"] == true {
-		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+		return printActionResult(cmd, bs, issue.ProjectName, nil, hints)
 	}
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
@@ -454,10 +454,15 @@ func runActionWithHeaders(
 	if parentRef != "" {
 		hints = append(hints, parentReadyHint(parentRef))
 	}
-	if bs, err = reportHint(cmd, bs, hints...); err != nil {
+	return printActionResult(cmd, bs, issue.ProjectName, commentErr, hints)
+}
+
+func printActionResult(cmd *cobra.Command, bs []byte, project string, commentErr error, hints []cliHint) error {
+	bs, err := reportHint(cmd, bs, hints...)
+	if err != nil {
 		return errors.Join(commentErr, err)
 	}
-	if err := printMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
+	if err := printMutationWithApplied(cmd, bs, nil, project); err != nil {
 		return errors.Join(commentErr, err)
 	}
 	return commentErr
@@ -465,7 +470,7 @@ func runActionWithHeaders(
 
 func openBlockerFindingsHint(handles []string) cliHint {
 	return cliHint{Code: "open_blocker_findings", Message: fmt.Sprintf(
-		"closed with %d open blocker finding(s): %s; to answer each with --confirm, --refute, --supersede, or --accept-risk, reopen the issue or reply from an open issue",
+		"%d open blocker finding(s): %s; to answer each with --confirm, --refute, --supersede, or --accept-risk, reopen the issue or reply from an open issue",
 		len(handles), strings.Join(handles, ", "))}
 }
 

@@ -106,6 +106,6 @@ func TestShowFindingsAndCloseWarningCLI(t *testing.T) {
 	require.Contains(t, agent, "finding_status")
 
 	closed := runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the example behavior and ran the focused tests.", "--test", "go test ./internal/example")
-	require.Contains(t, closed, "closed with 1 open blocker finding(s): "+blocker)
+	require.Contains(t, closed, "1 open blocker finding(s): "+blocker)
 	require.Contains(t, closed, "reopen", "the hint names a step that works on a closed issue")
 }

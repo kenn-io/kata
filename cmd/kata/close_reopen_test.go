@@ -149,6 +149,49 @@ func TestClose_AgentDryRunSuppressesHumanBanner(t *testing.T) {
 	assert.Empty(t, stderr)
 }
 
+func TestCloseDryRunReportsOpenBlockers(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, mode := range []string{"human", "agent", "json"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/projects/resolve":
+					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
+				case "/api/v1/projects/1/issues/abc1/actions/close":
+					calls++
+					var body map[string]any
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					assert.Equal(t, true, body["dry_run"])
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"issue":{"short_id":"abc1","title":"Review","status":"open"},"changed":false,"open_blocker_findings":["c:abcdef"]}`))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			args := []string{"--project", "example-project"}
+			if mode != "human" {
+				args = append(args, "--"+mode)
+			}
+			args = append(args, "close", "abc1", "--done", "--message", "Implemented the example behavior and ran the focused tests.", "--test", "go test ./example", "--comment", "follow-up", "--dry")
+			resetFlags(t)
+			stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+			if mode == "json" {
+				assert.Contains(t, stdout, `"open_blocker_findings":["c:abcdef"]`)
+			} else {
+				assert.Contains(t, stderr, "open blocker finding(s): c:abcdef")
+				assert.NotContains(t, stderr, "closed with")
+				assert.NotContains(t, stdout, "Status: closed")
+			}
+		})
+	}
+}
+
 func TestReopen_AgentOutput(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
 	runCLI(t, env, dir, "close", ref,
