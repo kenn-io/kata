@@ -246,8 +246,9 @@ can be a CI step, a daemon hook, a cron job, or the launcher. When opening a PR,
 record `open` alongside its URL, including for drafts and PRs in a merge queue.
 After verifying a merge, record `merged`; use `closed` for a PR closed without
 merging. The designated writer can refresh
-`work.pr_state` even after the issue closes. Agents otherwise treat `work.*`
-as read-only on closed issues.
+`work.pr_state` even after the issue closes. Find PRs to refresh with
+`kata list --status all --meta work.pr_state=open`. Agents otherwise treat
+`work.*` as read-only on closed issues.
 
 Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
 CLI commands, clear the state before replacing the URL so a failed update
@@ -276,6 +277,7 @@ meta=$(kata meta get abc4 work.branch --json) || exit
 branch=$(printf '%s\n' "$meta" | jq -r '.value | select(. != null)')   # "agent/widget-export"
 [ -n "$branch" ] || { echo "abc4 has no work.branch" >&2; exit 1; }
 # ... merge and verify the branch ...
+kata meta set abc4 work.pr_state merged || exit
 kata close abc4 --done \
   --message "Merged widget export; export round-trips and unit tests pass." \
   --pr <url>

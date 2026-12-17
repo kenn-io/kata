@@ -349,7 +349,9 @@ recipe.
   accompanies the attention level.
 
 You can clear either validated key. Older values remain until you rewrite or
-clear them. New recurring issues omit unsupported values from older templates.
+clear them. New recurring issues omit unsupported attention values from older
+templates. An unsupported PR state prevents an occurrence from being created
+until the template is corrected.
 
 When `work.attention` is `stuck` or `needs-human`, the TUI marks the list row
 with a leading `!` and shows the level with `work.attention_msg` as an

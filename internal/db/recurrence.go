@@ -179,13 +179,13 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, sou
 			continue
 		}
 		// Older versions accepted arbitrary JSON for these keys. Preserve
-		// stored values but omit unsupported ones from new occurrences.
+		// stored values on existing issues and templates.
 		work := key == "work.attention" || key == "work.pr_state"
 		if work && source == retainedMetadata {
 			continue
 		}
 		if err := metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key]); err != nil {
-			if work && source == inheritedTemplate {
+			if key == "work.attention" && source == inheritedTemplate {
 				delete(object, key)
 				continue
 			}
