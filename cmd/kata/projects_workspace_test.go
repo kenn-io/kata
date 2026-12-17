@@ -69,7 +69,7 @@ func TestProjectsShowWorkspaceUnbound(t *testing.T) {
 }
 
 func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("test-owner"))
+	env := testenv.New(t, testenv.WithAuthToken("test-owner"), testenv.WithRequireTokenIdentity())
 	ctx := t.Context()
 	p, err := env.DB.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -165,6 +165,35 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 			expectedRoot = env.DB.InstanceUID()
 		}
 		assert.Equal(t, expectedRoot, got.Project.Federation.Authority)
+	}
+	team, _, err := env.DB.CreateTeam(ctx, "project-team", "owner")
+	require.NoError(t, err)
+	_, err = env.DB.SetTeamMembership(ctx, team.UID, "member", true, "owner")
+	require.NoError(t, err)
+	_, _, err = env.DB.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: p.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "owner")
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "member-token")
+	for _, mode := range []string{"--json", "text", "--agent"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"projects", "show", "--workspace", dir}
+			if mode != "text" {
+				args = append(args, mode)
+			}
+			out := requireCmdOutput(t, env, args...)
+			assert.Contains(t, out, p.UID)
+			assert.NotContains(t, out, root)
+			if mode == "--json" {
+				var result map[string]any
+				require.NoError(t, json.Unmarshal([]byte(out), &result))
+				project := result["project"].(map[string]any)
+				federation := project["federation"].(map[string]any)
+				assert.NotContains(t, federation, "root_authority_uid")
+			} else {
+				assert.Contains(t, out, "root_authority_uid=unknown")
+			}
+		})
 	}
 }
 

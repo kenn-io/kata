@@ -1786,9 +1786,7 @@ func federationProjectStatus(
 	// tokenless rejoin that skipped the credential rewrite) must not authorize
 	// plaintext bearer transport to the binding's CURRENT hub. Same URL
 	// normalization as the leave client's catalog matching.
-	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
-		credentialMetadata.HubProjectID == binding.HubProjectID &&
-		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	credentialAllowInsecure := credentialMetadata.AllowInsecure && matchesBinding(credentialMetadata, binding)
 	var lastError *string
 	var lastHubErrors []api.ErrorBody
 	if syncStatus.LastError != nil {

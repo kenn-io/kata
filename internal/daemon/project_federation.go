@@ -164,10 +164,7 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 			credential = &config.FederationCredentialMetadata{}
 		}
 	}
-	// The per-project federation status route exposes this UID for active projects.
-	if b.owner || project.DeletedAt == nil {
-		upstream.ProjectUID = binding.HubProjectUID
-	}
+	upstream.ProjectUID = binding.HubProjectUID
 	summary.Upstream = upstream
 	if relay := binding.RelayConfig; relay != nil {
 		if relay.ServeDownstream {
