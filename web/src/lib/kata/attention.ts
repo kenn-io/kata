@@ -96,7 +96,11 @@ export function attentionReasons(
     if (request) reasons.push({ kind: 'request', key, text: request })
   }
   if (issue.labels?.includes(needsReviewLabel)) {
-    reasons.push({ kind: 'needs-review', text: 'Needs review' })
+    reasons.push(
+      message && attention !== 'stuck' && attention !== 'needs-human'
+        ? { kind: 'needs-review', text: `Needs review: ${message}`, message }
+        : { kind: 'needs-review', text: 'Needs review' },
+    )
   }
   return reasons
 }

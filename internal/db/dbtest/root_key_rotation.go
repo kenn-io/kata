@@ -54,6 +54,18 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	current, err = store.RootAuthority(ctx, project.UID)
 	require.NoError(t, err)
 	require.Equal(t, next, current)
+	oldKey, err := store.RootAuthorityKey(ctx, project.UID, pin.KeyID)
+	require.NoError(t, err)
+	retiredPin := pin
+	retiredPin.Retired = true
+	require.Equal(t, retiredPin, oldKey)
+	newKey, err := store.RootAuthorityKey(ctx, project.UID, next.KeyID)
+	require.NoError(t, err)
+	require.Equal(t, next, newKey)
+	_, err = store.RootAuthorityKey(ctx, project.UID, "missing")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, err = store.RootAuthorityKey(db.WithAuthorizedProjects(ctx, []string{}), project.UID, pin.KeyID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	history, err := rotation.RootKeyTransitions(ctx, project.UID)
 	require.NoError(t, err)
 	require.Equal(t, []db.RootKeyTransition{transition}, history)

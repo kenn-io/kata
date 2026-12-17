@@ -192,6 +192,9 @@ type ClientInterface interface {
 	Doctor(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*DoctorResponse, error)
 	DoctorWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*DoctorResp, error)
 
+	TurnOffLocalEmbeddings(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffLocalEmbeddingsResponse, error)
+	TurnOffLocalEmbeddingsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffLocalEmbeddingsResp, error)
+
 	GetLocalEmbeddings(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetLocalEmbeddingsResponse, error)
 	GetLocalEmbeddingsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetLocalEmbeddingsResp, error)
 
@@ -486,6 +489,9 @@ type ClientInterface interface {
 
 	GetRelayReset(ctx context.Context, options *GetRelayResetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetRelayResetResponse, error)
 	GetRelayResetWithResponse(ctx context.Context, options *GetRelayResetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetRelayResetResp, error)
+
+	RelayRootKeyTransitions(ctx context.Context, options *RelayRootKeyTransitionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error)
+	RelayRootKeyTransitionsWithResponse(ctx context.Context, options *RelayRootKeyTransitionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RelayRootKeyTransitionsResp, error)
 
 	AcceptRelayDeliveries(ctx context.Context, options *AcceptRelayDeliveriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AcceptRelayDeliveriesResponse, error)
 	AcceptRelayDeliveriesWithResponse(ctx context.Context, options *AcceptRelayDeliveriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AcceptRelayDeliveriesResp, error)
@@ -1636,6 +1642,67 @@ func (c *Client) Doctor(ctx context.Context, reqEditors ...runtime.RequestEditor
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/doctor")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+func (c *Client) TurnOffLocalEmbeddings(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffLocalEmbeddingsResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/embeddings/local",
+		Method:     "DELETE",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*TurnOffLocalEmbeddingsResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 202 {
+			target := new(TurnOffLocalEmbeddingsErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "TurnOffLocalEmbeddingsErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(TurnOffLocalEmbeddingsResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "TurnOffLocalEmbeddingsResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/embeddings/local")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}
@@ -7695,6 +7762,54 @@ func (c *Client) GetRelayReset(ctx context.Context, options *GetRelayResetReques
 	return responseParser(ctx, resp)
 }
 
+func (c *Client) RelayRootKeyTransitions(ctx context.Context, options *RelayRootKeyTransitionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/federation/relay/root-key-transitions",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*struct{}, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 204 {
+			target := new(RelayRootKeyTransitionsErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "RelayRootKeyTransitionsErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		return nil, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/{project_id}/federation/relay/root-key-transitions")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
 func (c *Client) AcceptRelayDeliveries(ctx context.Context, options *AcceptRelayDeliveriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AcceptRelayDeliveriesResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -12894,16 +13009,17 @@ func (c *Client) ReadUISnapshot(ctx context.Context, options *ReadUISnapshotRequ
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"closed_limit":       {Style: "form", Explode: &[]bool{false}[0]},
-		"include_graph":      {Style: "form", Explode: &[]bool{false}[0]},
-		"include_history":    {Style: "form", Explode: &[]bool{false}[0]},
-		"limit":              {Style: "form", Explode: &[]bool{false}[0]},
-		"local_date":         {Style: "form", Explode: &[]bool{false}[0]},
-		"project_uid":        {Style: "form", Explode: &[]bool{false}[0]},
-		"selected_issue_uid": {Style: "form", Explode: &[]bool{false}[0]},
-		"text":               {Style: "form", Explode: &[]bool{false}[0]},
-		"time_zone":          {Style: "form", Explode: &[]bool{false}[0]},
-		"view":               {Style: "form", Explode: &[]bool{false}[0]},
+		"closed_limit":        {Style: "form", Explode: &[]bool{false}[0]},
+		"include_descendants": {Style: "form", Explode: &[]bool{false}[0]},
+		"include_graph":       {Style: "form", Explode: &[]bool{false}[0]},
+		"include_history":     {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":               {Style: "form", Explode: &[]bool{false}[0]},
+		"local_date":          {Style: "form", Explode: &[]bool{false}[0]},
+		"project_uid":         {Style: "form", Explode: &[]bool{false}[0]},
+		"selected_issue_uid":  {Style: "form", Explode: &[]bool{false}[0]},
+		"text":                {Style: "form", Explode: &[]bool{false}[0]},
+		"time_zone":           {Style: "form", Explode: &[]bool{false}[0]},
+		"view":                {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/ui/snapshot",

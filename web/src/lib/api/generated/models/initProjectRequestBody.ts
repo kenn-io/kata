@@ -7,8 +7,10 @@ export interface InitProjectRequestBody {
   actor?: string
   /** client-derived alias metadata; only honored when start_path is empty */
   alias?: AliasInput
-  /** project name; when start_path is empty it may be omitted only if a git alias is supplied */
+  /** project name; when start_path is empty it may be omitted only if alias metadata is supplied */
   name?: string
+  /** client-derived project names for a local alias, shortest first; path-free init without name takes the first available one */
+  name_candidates?: string[]
   reassign?: boolean
   replace?: boolean
   /** absolute path on the daemon's filesystem; omit for path-free init */

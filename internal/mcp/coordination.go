@@ -204,7 +204,7 @@ func (h toolHandlers) status(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	}
 	issue := shown.Issue
 	output := StatusOutput{
-		Project: project, Ref: issue.ShortID, QualifiedRef: project.Name + "#" + issue.ShortID,
+		Project: project, Ref: outputRef(h.options.Scope.Mode(), issue.ShortID, project.Name+"#"+issue.ShortID), QualifiedRef: project.Name + "#" + issue.ShortID,
 		Status: issue.Status, Revision: issue.Revision, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		PendingLeaseCount:   len(shown.PendingLeases),

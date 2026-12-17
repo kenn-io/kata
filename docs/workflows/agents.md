@@ -362,6 +362,14 @@ and identity variables. Project Muse hooks use launcher attention. Because
 native project discovery for Hermes, Kimi CLI, Kimi Code, and ZCode is
 unverified, Kata rejects `--scope project` for them.
 
+The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and links them to the agents doing
+the work. The plugin supports oh-my-pi, pi, OpenCode, Claude Code, Codex,
+dsh (the DeepSeek Harness), Antigravity, and Hermes Agent.
+On OpenCode, the plugin builds on `kata agent-hook install opencode`.
+See the plugin README for each host’s setup requirements.
+Kata does not ship or support the plugin.
+
 ### Inspect, customize and remove
 
 ```sh
@@ -961,7 +969,7 @@ kata mcp serve \
 ```
 
 The server starts with issue discovery and mutation tools, `kata_close`, and
-`kata_projects`. Section loaders add
+`kata_projects`, plus `kata_project_create` with `--all`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the

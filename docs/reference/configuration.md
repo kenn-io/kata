@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Configuration
@@ -1389,6 +1389,11 @@ recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
+Set `off = true` in `[search.embeddings]` and restart the daemon to use word
+matching. This overrides saved, environment, and shared providers while keeping
+their settings. Turn on search by meaning to remove `off` and restore the
+provider. Older Kata releases reject the `off` key.
+
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
 model:
@@ -1456,6 +1461,50 @@ and Kata reuses stored vectors. Setting any affix or enabling dimension requests
 creates a separate generation. `dims` always validates response width, while
 `request_dimensions` also sends that width as the request's `dimensions` field.
 Kata never slices vectors to fit.
+
+### Nemotron 3.5 Embed 8B on SQLite
+
+To use the `Q4_K_M` artifact on an external Kennembed server, replace the
+example URL with the server's `/v1` base and restart the daemon.
+
+```toml
+[search.embeddings]
+local = false
+base_url = "http://127.0.0.1:8080/v1"
+model = "maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M"
+dims = 4096
+request_dimensions = false
+query_prefix = "query: "
+document_prefix = "passage: "
+batch_size = 8
+timeout_seconds = 300
+```
+
+Keep the trailing spaces. Kata joins the issue title and body with two
+newlines, splits the text into 2,000-rune chunks with 200 runes of overlap,
+then prefixes each chunk once. It prefixes each query once. Send plain text
+to Kata and leave server-side prefixing off. The 300-second timeout allows
+for long indexing batches. If a cold model takes more than three seconds to
+embed a query, automatic search falls back to keyword matches.
+
+An explicit provider takes precedence over a shared choice. If a named
+Kennembed server lists Kata and advertises this exact model at 4,096
+dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
+unless you override them. If the server advertises a different width for
+this model, Kata logs the mismatch and keeps keyword search active without
+switching to a built-in model.
+Named servers running other models known to Kit get their model's prefixes,
+but not these batch and timeout defaults.
+
+Named servers receive the role and width at `/embed`. The example above
+uses `/embeddings` without `dimensions`. Switching APIs triggers a
+[rebuild](../guide/semantic-search.md#change-the-model) because the fingerprint
+includes the API, model ID, width and text recipe. Change `fingerprint_salt`
+if the weights change under the same model ID.
+
+Kata's PostgreSQL vector guard rejects this generation because the `halfvec`
+index limit is 4,000 dimensions. Kata never truncates vectors. Attachment
+content and vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 

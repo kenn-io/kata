@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Backup and restore
@@ -239,6 +239,15 @@ To restore into a fresh SQLite database file, run:
 kata import --input backups/kata-20260531.jsonl --target ~/.kata/restored.db
 ```
 
+Import checks for a running daemon in the current `KATA_HOME` before it
+checks `--target`. If the source daemon needs to stay up, use a separate
+idle home and a fresh SQLite path:
+
+```sh
+KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl --target "$PWD/restored.db"
+```
+
+Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
 database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file
 or move it into `KATA_HOME` as `kata.db`, and then restart.
@@ -302,7 +311,7 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-A relay directly connected to a restored root hub resends acknowledged edits the backup lost when its next edit is pushed. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
+A relay directly connected to a restored root hub resends acknowledged edits the backup lost, even when the relay is several resets ahead of the root. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
 
 After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every legacy direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
 
@@ -450,9 +459,11 @@ If another project already uses the imported name, Kata assigns the next
 available suffix, such as `example-project-2`.
 
 If an imported project or object UID already exists, Kata refuses the import
-without modifying the target. As a result, re-importing the same snapshot is
-not an incremental refresh. When restoring several projects, run one merge per
-scoped snapshot.
+without modifying the target. The error names the colliding UID and exits
+with status 5 (conflict). With `--json`, the error code is
+`project_merge_uid_conflict`. Re-importing the same snapshot is not an
+incremental refresh. When restoring several projects, run one merge per scoped
+snapshot.
 
 ### Links between merged projects
 

@@ -137,6 +137,9 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 	if options.ServeStartup {
 		registerCloseTool(server, handlers)
 		registerProjectsTool(server, handlers)
+		if options.Scope.Mode() == ScopeAll {
+			registerProjectCreateTool(server, handlers)
+		}
 	}
 	return nil
 }

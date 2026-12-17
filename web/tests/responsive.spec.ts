@@ -78,9 +78,32 @@ test('mobile navigation stays out of the task flow until opened', async ({ page,
   const navigation = page.getByRole('dialog', { name: 'Navigation' })
   await expect(navigation).toBeVisible()
   await expect(navigation.locator('[data-testid="daemon-chip"]')).toHaveCount(1)
-  await navigation.getByRole('button', { name: 'Today' }).click()
+  await navigation.getByRole('button', { name: 'Scheduled' }).click()
   await expect(navigation).toBeHidden()
+  await expect(page).toHaveURL(/view=scheduled/)
+})
+
+test('a direct Today link still opens without a sidebar row', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 1000, height: 684 })
+  await kata.launch(page, '/kata?view=today')
+
   await expect(page).toHaveURL(/view=today/)
+  await expect(page).toHaveTitle(/^Today/)
+  const navigation = page.getByRole('region', { name: 'Kata navigation' })
+  await expect(navigation.getByRole('button', { name: /^Today\b/ })).toHaveCount(0)
+  const rows = navigation.getByRole('navigation', { name: 'System views' }).getByRole('button')
+  const labels = await rows.locator('.nav-label').allTextContents()
+  expect(labels.slice(0, 3)).toEqual(['Inbox', 'Needs attention', 'Scheduled'])
+  const inbox = (await rows.nth(0).boundingBox())!
+  const attention = (await rows.nth(1).boundingBox())!
+  const scheduled = (await rows.nth(2).boundingBox())!
+  expect(scheduled.y - attention.y - attention.height).toBe(attention.y - inbox.y - inbox.height)
+
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('button', { name: /^Today\b/ })).toHaveCount(0)
 })
 
 test('resizing an open drawer restores desktop navigation and its project state', async ({
@@ -99,7 +122,7 @@ test('resizing an open drawer restores desktop navigation and its project state'
   await page.setViewportSize({ width: 1000, height: 684 })
 
   await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Today' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Scheduled' })).toBeVisible()
   await expect(projects).toHaveAttribute('aria-expanded', 'false')
 })
 
@@ -451,7 +474,7 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await expect(sidebar).toBeHidden()
 
   await page.getByRole('button', { name: 'Expand sidebar' }).click()
-  await expect(page.getByRole('button', { name: 'Today' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Scheduled' })).toBeVisible()
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
 })
 

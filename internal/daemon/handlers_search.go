@@ -64,7 +64,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
 			return nil, internalAPIError(bindingErr)
 		}
-		direct := bindingErr == nil && binding.IsDirectSpoke()
+		direct := bindingErr == nil && binding.IsDirectSpoke() && !cfg.EmbeddingsOff
 		if insecureReadonlyRequest(ctx) && (cfg.Embedder != nil || direct) {
 			switch mode {
 			case "hybrid", "semantic":

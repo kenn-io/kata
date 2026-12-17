@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -264,10 +265,16 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if err != nil {
 			return err
 		}
+		// Older schemas still need an existence check, even without UID-scoped metadata.
+		query := `SELECT '' FROM projects WHERE id=?`
 		if number >= 33 {
-			if err := d.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, opts.ProjectID).Scan(&selectedProjectUID); err != nil {
-				return err
+			query = `SELECT uid FROM projects WHERE id=?`
+		}
+		if err := d.QueryRowContext(ctx, query, opts.ProjectID).Scan(&selectedProjectUID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrExportProjectNotFound
 			}
+			return err
 		}
 	}
 	rows, err := d.QueryContext(ctx, `SELECT key, value FROM meta ORDER BY key ASC`)
