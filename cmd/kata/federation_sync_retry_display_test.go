@@ -46,8 +46,11 @@ func TestFederationStatusAgentDirectSpoke(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 4)
 	require.Contains(t, lines[1], "direct_spoke=true")
+	require.Contains(t, lines[1], "creation_proof=none")
 	require.NotContains(t, lines[2], "direct_spoke=")
+	require.NotContains(t, lines[2], "creation_proof=")
 	require.NotContains(t, lines[3], "direct_spoke=")
+	require.NotContains(t, lines[3], "creation_proof=")
 }
 
 func TestFederationStatusSyncRetryPresentation(t *testing.T) {
