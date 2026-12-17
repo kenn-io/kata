@@ -8,7 +8,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
-
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in
