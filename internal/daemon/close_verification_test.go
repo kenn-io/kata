@@ -145,6 +145,37 @@ func TestCloseVerification_ConfirmedAndVerifyRequired(t *testing.T) {
 	assert.NotEmpty(t, afterClose.CloseEventUID)
 }
 
+func TestCloseVerification_EditedVerdict(t *testing.T) {
+	for _, tc := range []struct{ kind, reason, evidence, replacement, rejection string }{
+		{"confirm", "done", "confirmed", "ok", "no confirmation from another teammate or author"},
+		{"refute", "wontfix", "refuted", "o" + strings.Repeat(" \t", 20) + "k", "no open refutation from another teammate or author"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			env := testenv.New(t)
+			p, iss := seedProjectAndIssue(t, env)
+			claim := postComment(t, env, p.ID, iss.ShortID, "alice", "All samples were calibrated in litres.", "", "")
+			const body = "I recalculated the complete volume series and compared all calibrated samples."
+			verdict := postComment(t, env, p.ID, iss.ShortID, "bob", body, claim.Handle, tc.kind)
+			_, _, changed, err := env.DB.EditComment(t.Context(), db.EditCommentParams{
+				IssueID: iss.ID, CommentUID: verdict.UID, Actor: "bob", Body: tc.replacement,
+			})
+			require.NoError(t, err)
+			require.True(t, changed)
+
+			closeURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", p.ID, iss.ShortID)
+			payload := map[string]any{
+				"actor": "alice", "reason": tc.reason,
+				"message":  "Checked the daily volume measurements against the sample calibration report.",
+				"evidence": []any{map[string]any{"type": tc.evidence, "comment": claim.Handle}},
+			}
+			resp, raw := envDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+			refusal := assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+			assert.Contains(t, refusal.Error.Message, tc.rejection)
+			assert.Contains(t, refusal.Error.Message, "at least 40 characters after whitespace normalization")
+		})
+	}
+}
+
 type closeVerificationRaceStore struct {
 	db.Storage
 	beforeClose func(context.Context, db.CloseIssueParams) error

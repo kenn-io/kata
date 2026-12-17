@@ -24,6 +24,15 @@ func (e *DuplicateCommentReplyError) Error() string {
 	return "a reply of this kind already exists for this actor and teammate"
 }
 
+// MinVerdictBodyRunes is the evidence minimum after whitespace normalization.
+const MinVerdictBodyRunes = 40
+
+// VerdictBodyQualifies applies the same evidence standard to new replies and
+// the current text of a confirmation or refutation after edits.
+func VerdictBodyQualifies(body string) bool {
+	return utf8.RuneCountInString(strings.Join(strings.Fields(body), " ")) >= MinVerdictBodyRunes
+}
+
 // ValidateLocalCommentReply applies local write contracts to rows read inside
 // the comment-create transaction. A nil target means it could not be found.
 // Duplicate detection is project-wide and uses the effective attributed actor.
@@ -46,8 +55,8 @@ func ValidateLocalCommentReply(commentUID string, p CreateCommentParams, source 
 	if target == nil || target.ProjectID != source.ProjectID || target.DeletedAt != nil {
 		return ErrCommentReplyTarget
 	}
-	if (p.ReplyKind == "confirm" || p.ReplyKind == "refute") && utf8.RuneCountInString(strings.Join(strings.Fields(p.Body), " ")) < 40 {
-		return fmt.Errorf("%w: %s body needs at least 40 characters after whitespace normalization", ErrCommentReplyInvalid, p.ReplyKind)
+	if (p.ReplyKind == "confirm" || p.ReplyKind == "refute") && !VerdictBodyQualifies(p.Body) {
+		return fmt.Errorf("%w: %s body needs at least %d characters after whitespace normalization", ErrCommentReplyInvalid, p.ReplyKind, MinVerdictBodyRunes)
 	}
 	if duplicate != nil && !p.Force {
 		return &DuplicateCommentReplyError{Comment: *duplicate}

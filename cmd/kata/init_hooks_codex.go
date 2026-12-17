@@ -43,7 +43,7 @@ func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativ
 	}
 	defer func() { _ = root.Close() }()
 	plan.Warnings = append(plan.Warnings, codexConfigHooksWarnings(root)...)
-	if userPath == "" {
+	if userPath == "" || len(plan.Foreign) > 0 {
 		return plan, nil
 	}
 	if tracked {
@@ -51,7 +51,7 @@ func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativ
 		return plan, nil
 	}
 	change := &plan.Changes[0]
-	removal, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, change.Path, change.Content, !change.Remove, contractHook, nil)
+	removal, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, change.Path, change.Content, !change.Remove, contractHook, nil, false)
 	if err != nil {
 		return plan, err
 	}
@@ -100,6 +100,19 @@ func applyCodexHooks(ctx context.Context, dir string) (bool, []string, error) {
 		return false, nil, err
 	}
 	warnings := codexConfigHooksWarnings(root)
+	entries, err := inspectAgentHookEntries(agenthook.AgentCodex, configPath)
+	if err != nil {
+		return false, nil, err
+	}
+	var foreign []agentHookEntry
+	for _, entry := range entries {
+		if entry.ForeignKind != "" {
+			foreign = append(foreign, entry)
+		}
+	}
+	if len(foreign) > 0 {
+		return false, warnings, fmt.Errorf("%w: %s", agenthook.ErrForeignHook, foreignAgentHookReason(foreign, "kata agent-hook install codex --local --replace"))
+	}
 	if userPath != "" {
 		return applyCodexUserContract(ctx, dir, configPath, userPath, warnings)
 	}

@@ -530,6 +530,9 @@ components:
           type: string
         lease:
           $ref: "#/components/schemas/IssueClaimOut"
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim.
+          type: string
       required:
         - held
         - holder
@@ -8779,6 +8782,9 @@ components:
           items:
             $ref: "#/components/schemas/PendingClaimOut"
           type: array
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim, when known.
+          type: string
         verification:
           $ref: "#/components/schemas/Verification"
         web_url:
@@ -9343,6 +9349,8 @@ components:
         related_issue_short_id:
           type: string
         related_issue_uid:
+          type: string
+        transcript_url:
           type: string
         type:
           type: string

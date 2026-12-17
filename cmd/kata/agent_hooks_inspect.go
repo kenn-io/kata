@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"go.kenn.io/kit/agenthook"
 
@@ -29,6 +30,8 @@ type agentHookEntry struct {
 	AlternateCommand string
 	Fields           map[string]any
 	GroupFields      map[string]any
+	ManagedBy        string
+	ForeignKind      agentHookKind
 	Kind             agentHookKind
 	Contract         bool
 	Attention        bool
@@ -90,6 +93,9 @@ func parseAgentHookEntries(agent agenthook.Agent, data []byte) ([]agentHookEntry
 			}
 		}
 	}
+	if err := markForeignAgentHookEntries(agent, entries); err != nil {
+		return nil, err
+	}
 	return entries, nil
 }
 
@@ -126,10 +132,73 @@ func makeAgentHookEntry(agent agenthook.Agent, event string, groupIndex, handler
 	if entry.AlternateCommand == "" {
 		entry.AlternateCommand, _ = handler["powershell"].(string)
 	}
-	entry.Kind = classifyAgentHookHandler(agent, handler)
-	entry.Contract = entry.Kind == contractHook
-	entry.Attention = entry.Kind == attentionStartHook || entry.Kind == attentionEndHook
+	entry.setKind(classifyAgentHookHandler(agent, handler))
 	return entry
+}
+
+func (entry *agentHookEntry) setKind(kind agentHookKind) {
+	entry.Kind = kind
+	entry.Contract = kind == contractHook
+	entry.Attention = kind == attentionStartHook || kind == attentionEndHook
+}
+
+func claimForeignAgentHooks(entries []agentHookEntry) {
+	for i := range entries {
+		if entries[i].ForeignKind != "" {
+			entries[i].setKind(entries[i].ForeignKind)
+		}
+	}
+}
+
+// Kit interprets manager metadata; classification still requires an exact Kata command.
+func markForeignAgentHookEntries(agent agenthook.Agent, entries []agentHookEntry) error {
+	for i := range entries {
+		e := &entries[i]
+		manager, err := agenthook.ManagedBy(agent, e.Fields, e.GroupFields)
+		if err != nil {
+			return err
+		}
+		if manager == "" {
+			continue
+		}
+		kind := e.Kind
+		if kind == "" {
+			fields := maps.Clone(e.Fields)
+			for _, field := range agentHookCommandFields {
+				command, ok := fields[field].(string)
+				if !ok {
+					continue
+				}
+				// Only remove a comment Kit recognizes on this command. Try each
+				// hash so quoted hashes in paths and comment text stay intact.
+				owner, err := agenthook.ManagedBy(agent, map[string]any{field: command}, nil)
+				if err != nil {
+					return err
+				}
+				if owner == "" {
+					continue
+				}
+				for pos := 0; pos < len(command); pos++ {
+					if command[pos] != '#' {
+						continue
+					}
+					candidate := maps.Clone(fields)
+					candidate[field] = strings.TrimSpace(command[:pos])
+					if classifyAgentHookHandler(agent, map[string]any{field: candidate[field]}) != "" {
+						fields = candidate
+						break
+					}
+				}
+			}
+			kind = classifyAgentHookHandler(agent, fields)
+		}
+		if kind != "" {
+			e.ManagedBy = manager
+			e.ForeignKind = kind
+			e.setKind("")
+		}
+	}
+	return nil
 }
 
 func ownedContractMatches(current, planned []agentHookEntry) bool {

@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry` validates without writing an event or
+it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -1364,6 +1364,7 @@ Kata refuses usage from other API versions until their contracts are supported.
 [agentsview]
 url = "https://agentsview.example/archive"
 browser_url = "https://agentsview.example" # optional; defaults to url
+former_urls = ["https://old.example/archive"] # optional
 token_file = "/etc/kata/agentsview-token"   # optional
 token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
@@ -1373,19 +1374,26 @@ AgentsView for those sessions. A different valid agent reports an agent mismatch
 check the recorded agent. An invalid producer identity reports usage as
 unavailable.
 
-An empty `url` turns usage off, even when other keys are set; Kata does not
+An empty `url` turns usage off, even when other keys are set. Kata does not
 resolve the token in that case. The URL may contain a base path, but no
 credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
 private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
+Set `former_urls` to previous AgentsView base URLs to rebuild matching close
+history links against `browser_url` from the recorded agent and session ID.
+Other recorded URLs remain unchanged, and stored events are never modified.
+List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
+You must set `browser_url` in that case.
+
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential for the same API and browser URLs. Changing
-either URL or turning the source on or off requires a daemon restart; reload
-keeps the running source. Startup logs the source state and origin host, never
-the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
+credential for the same API and browser URLs. Changing either URL, the former
+URLs, or turning the source on or off requires a daemon restart. Reload keeps the running source. Startup logs the source state and
+origin host, never the token. [Doctor](../operations/doctor.md) probes the
+selected daemon's source.
 
 ## Semantic search
 
@@ -1524,6 +1532,8 @@ dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
 unless you override them. If the server advertises a different width for
 this model, Kata logs the mismatch and keeps keyword search active without
 switching to a built-in model.
+Named servers running other models known to Kit get their model's prefixes,
+but not these batch and timeout defaults.
 
 Named servers receive the role and width at `/embed`. The example above
 uses `/embeddings` without `dimensions`. Switching APIs triggers a

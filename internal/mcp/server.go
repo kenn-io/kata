@@ -616,6 +616,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("for", 1, notification.RecipientMaxBytes)
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.notify":
+		if field := property("if_from"); field != nil {
+			field.Type, field.Types = "string", nil
+		}
 		setStringBounds("ref", 1, 256)
 		setStringBounds("to", 1, notification.RecipientMaxBytes)
 		setStringBounds("message", 0, notification.MessageMaxBytes)
@@ -1062,16 +1065,23 @@ type IssueSummary struct {
 	UpdatedAt           string    `json:"updated_at"`
 	ScheduledOn         *string   `json:"scheduled_on,omitempty"`
 	Timezone            *string   `json:"timezone,omitempty"`
-	ScheduledOnDate     *string   `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable or the daemon predates API 0.36.0"`
-	DeadlineOnDate      *string   `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable or the daemon predates API 0.36.0"`
+	ScheduledOnDate     *string   `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as YYYY-MM-DD; date-only values keep their date; others use their saved zone, else the issue zone, the recurrence zone (occurrences only), the daemon zone, or UTC; omitted when absent, unreadable, or the daemon predates API 0.36.0"`
+	DeadlineOnDate      *string   `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as YYYY-MM-DD; date-only values keep their date; others use their saved zone, else the issue zone, the daemon zone, or UTC; omitted when absent, unreadable, or the daemon predates API 0.36.0"`
 	updatedAt           time.Time
 	metadata            map[string]any
 	// oversized marks a compact row the daemon sent as identity only.
 	oversized bool
 }
 
-// IssueListOutput is a bounded collection without issue bodies or comments.
-type IssueListOutput struct {
+// IssueReadSummary adds closure information to issue discovery reads.
+type IssueReadSummary struct {
+	IssueSummary
+	ClosedReason *string          `json:"closed_reason,omitempty"`
+	Successor    *LinkPeerSummary `json:"successor,omitempty"`
+}
+
+// issueListOutput is the shared envelope for bounded issue collections.
+type issueListOutput[T any] struct {
 	Total *int64 `json:"total,omitempty"`
 
 	Complete   bool    `json:"complete"`
@@ -1079,15 +1089,21 @@ type IssueListOutput struct {
 
 	Project   *ProjectIdentity  `json:"project,omitempty"`
 	Projects  []ProjectIdentity `json:"projects,omitempty"`
-	Issues    []IssueSummary    `json:"issues"`
+	Issues    []T               `json:"issues"`
 	Truncated bool              `json:"truncated"`
 }
 
+// IssueListOutput is a bounded collection without issue bodies or comments.
+type IssueListOutput = issueListOutput[IssueReadSummary]
+
+// ReadyOutput is a bounded collection of ready issues.
+type ReadyOutput = issueListOutput[IssueSummary]
+
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	Issue     IssueSummary `json:"issue"`
-	Score     float64      `json:"score"`
-	MatchedIn []string     `json:"matched_in"`
+	Issue     IssueReadSummary `json:"issue"`
+	Score     float64          `json:"score"`
+	MatchedIn []string         `json:"matched_in"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.
@@ -1157,7 +1173,7 @@ type LinkSummary struct {
 
 // IssueDetail is the full bounded result for kata.show.
 type IssueDetail struct {
-	IssueSummary
+	IssueReadSummary
 	Labels   []string         `json:"labels"`
 	Body     string           `json:"body"`
 	Author   string           `json:"author"`

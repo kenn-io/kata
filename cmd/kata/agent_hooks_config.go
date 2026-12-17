@@ -534,7 +534,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 	}
 	for key, value := range entry.Fields {
 		switch key {
-		case "type", "command", "commandWindows", "bash", "powershell", "timeout", "timeoutSec", "matcher":
+		case "type", "command", "commandWindows", "bash", "powershell", "timeout", "timeoutSec", "matcher", "_managedBy":
 		case "args":
 			// Contract classification already validated exec-form args.
 			if _, _, execForm, _ := agentHookExecForm(agent, entry.Fields); !execForm {
@@ -548,7 +548,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		}
 	}
 	for key := range entry.GroupFields {
-		if key != "matcher" && key != "hooks" {
+		if key != "matcher" && key != "hooks" && key != "_managedBy" {
 			return false
 		}
 	}
@@ -679,12 +679,12 @@ func planOwnedAgentHookMutation(agent agenthook.Agent, path string, kind agentHo
 	if err := validateAgentHookSnapshot(agent, path, original); err != nil {
 		return ownedAgentHookPlan{}, err
 	}
-	return planOwnedAgentHookSnapshot(agent, path, original, originalExists, kind, opts)
+	return planOwnedAgentHookSnapshot(agent, path, original, originalExists, kind, opts, false)
 }
 
 // Derive handler indexes and staged bytes from the same captured config, even
 // when another installer replaces the original path while this plan is built.
-func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []byte, originalExists bool, kind agentHookKind, opts *agenthook.InstallOptions) (ownedAgentHookPlan, error) {
+func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []byte, originalExists bool, kind agentHookKind, opts *agenthook.InstallOptions, replace bool) (ownedAgentHookPlan, error) {
 	captured := bytes.Clone(original)
 	plan := ownedAgentHookPlan{
 		result:         agenthook.Result{Agent: agent, ConfigPath: path, Data: bytes.Clone(captured)},
@@ -713,6 +713,15 @@ func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []b
 	current, err := parseAgentHookEntries(agent, original)
 	if err != nil {
 		return plan, err
+	}
+	if replace {
+		claimForeignAgentHooks(current)
+	} else if opts != nil {
+		for _, entry := range current {
+			if entry.ForeignKind == kind {
+				return plan, nil
+			}
+		}
 	}
 	marker := "kata-owned-hook-placeholder"
 	var desiredEntries []agentHookEntry

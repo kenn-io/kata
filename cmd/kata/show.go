@@ -368,9 +368,10 @@ func compactJSON(raw jsontext.Value) string {
 // response. It is shared by both the human and agent renderers; the
 // federation lease fields are zero when the issue is not federated.
 type showResponseForCLI struct {
-	Verification  *db.Verification `json:"verification"`
-	CloseEvidence []db.Evidence    `json:"close_evidence"`
-	Issue         struct {
+	TimedClaimActor string           `json:"timed_claim_actor"`
+	Verification    *db.Verification `json:"verification"`
+	CloseEvidence   []db.Evidence    `json:"close_evidence"`
+	Issue           struct {
 		ProjectID    int64            `json:"project_id"`
 		ShortID      string           `json:"short_id"`
 		UID          string           `json:"uid"`
