@@ -2213,6 +2213,11 @@ func TestFederationHistoryRequiresOwner(t *testing.T) {
 			status, _, body := f.request(t, method, path, "member", nil, headers)
 			require.Equal(t, http.StatusNotFound, status, "%s: %s", method, body)
 		}
+		scopedHeaders := map[string]string{"X-Kata-Confirm": "CLEAR FEDERATION AUDIT HISTORY", "X-Kata-Project-Scope": fmt.Sprintf(`["%s"]`, f.private.UID)}
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			status, _, body := f.request(t, method, path, "admin", nil, scopedHeaders)
+			require.Equal(t, http.StatusNotFound, status, "%s: %s", method, body)
+		}
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
 			status, _, body := f.request(t, method, path, "admin", nil, headers)
 			require.Equal(t, http.StatusOK, status, "%s: %s", method, body)

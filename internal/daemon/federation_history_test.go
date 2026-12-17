@@ -39,7 +39,10 @@ func TestFederationHistoryAudit(t *testing.T) {
 		}
 		if unknown.Load() {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"events":[{"event_id":3,"event_uid":"01HZNQ7VFPK1XGD8R5MABCD4H1","issue_uid":%q,"content_hash":"hash","future_field":true}],"next_after_id":3}`, uid)
+			eventUID := "01HZNQ7VFPK1XGD8R5MABCD4H1"
+			hash, err := db.RemoteEventContentHash(db.RemoteEvent{EventUID: eventUID, IssueUID: &uid, Type: "issue.edited", Actor: "alice"})
+			require.NoError(t, err)
+			_, _ = fmt.Fprintf(w, `{"events":[{"event_id":3,"event_uid":%q,"issue_uid":%q,"type":"issue.edited","actor":"alice","content_hash":%q,"future_field":true}],"next_after_id":3}`, eventUID, uid, hash)
 			return
 		}
 		id := 3
@@ -227,13 +230,11 @@ func TestFederationHistoryRealHub(t *testing.T) {
 	require.JSONEq(t, string(before), string(after))
 }
 
-func TestFederationHistoryDeletedHostBoundary(t *testing.T) {
+func TestFederationHistoryHostBoundary(t *testing.T) {
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) { cfg.HostAccess = &hostAccess{} })
 	ctx := t.Context()
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/federation/history", f.sp.ID, f.parent.UID)
 	require.NoError(t, f.spoke.DB.PutFederationHistoryPage(ctx, db.FederationHistoryPage{Transfer: db.FederationHistoryTransfer{ProjectID: f.sp.ID, IssueUID: f.parent.UID, HorizonEventID: 1}}))
-	_, err := f.spoke.DB.ExecContext(ctx, `UPDATE issues SET deleted_at=$1 WHERE uid=$2`, "2026-01-01T00:00:00Z", f.parent.UID)
-	require.NoError(t, err)
 	resp, _ := envGetRaw(t, f.spoke, path)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {

@@ -2808,7 +2808,7 @@ filter applies to human, agent, and JSON output.
 
 On an enabled direct spoke, use the full issue UID from `kata show <ref> --json`.
 Fetch one page of events the hub still holds before the stored horizon.
-These commands require owner or operator access.
+These commands require unrestricted owner access. Host callers and callers with a restricted project or issue scope cannot access raw history, which may refer to other projects.
 
 ```bash
 kata federation history fetch <issue-uid> --project spoke-project

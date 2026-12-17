@@ -456,12 +456,20 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 		// project access; the selectors below fence every project they name.
 		// Token, team and federation administration grant or route authority
 		// beyond one project, so they stay with the daemon owner.
-		ownerOnly := policy.Kind == hostOperationTokenAdministration || op.OperationID == "fetchIssueFederationHistory" || op.OperationID == "getIssueFederationHistory" || op.OperationID == "clearIssueFederationHistory" || op.OperationID == "getFederationStatus" || op.OperationID == "listFederationEnrollments" || op.OperationID == "revokeFederationEnrollment" || op.OperationID == "setFederationSpokeName" || op.OperationID == "clearFederationSpokeName" || op.OperationID == "createFederationReplica" || op.OperationID == "disconnectFederationBridge" || op.OperationID == "connectFederationBridge" || op.OperationID == "getFederationBridgeStatus" || op.OperationID == "repinFederationRootKey"
+		ownerOnly := policy.Kind == hostOperationTokenAdministration || op.OperationID == "getFederationStatus" || op.OperationID == "listFederationEnrollments" || op.OperationID == "revokeFederationEnrollment" || op.OperationID == "setFederationSpokeName" || op.OperationID == "clearFederationSpokeName" || op.OperationID == "createFederationReplica" || op.OperationID == "disconnectFederationBridge" || op.OperationID == "connectFederationBridge" || op.OperationID == "getFederationBridgeStatus" || op.OperationID == "repinFederationRootKey"
 		principal, authenticated := PrincipalFromContext(ctx.Context())
 		// A mounting host adjudicates its administrative capabilities through
 		// HostAccess. Native project selection/fences still intersect that grant.
 		hosted, _ := ctx.Context().Value(projectHostedContextKey{}).(bool)
 		hostPrincipal := hosted && authenticated && validHostPrincipal(principal)
+		history := op.OperationID == "fetchIssueFederationHistory" || op.OperationID == "getIssueFederationHistory" || op.OperationID == "clearIssueFederationHistory"
+		// Raw history can reference projects outside the destination, including
+		// projects no longer in the catalog. A scoped or host grant cannot
+		// establish authority over that history.
+		if history && (!projectOwnerAuthority(ctx.Context()) || hostPrincipal || restrictedProjectLookup(ctx.Context())) {
+			writeHostAccessError(ctx, 404, "not_found", "resource not found")
+			return
+		}
 		if !projectOwnerAuthority(ctx.Context()) && !hostPrincipal && ownerOnly {
 			writeHostAccessError(ctx, 404, "not_found", "resource not found")
 			return

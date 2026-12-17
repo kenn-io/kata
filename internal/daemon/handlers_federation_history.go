@@ -30,15 +30,6 @@ func registerFederationHistoryHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		if hostAccessGoverns(ctx) {
-			issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedNo)
-			if errors.Is(err, db.ErrNotFound) || err == nil && issue.ProjectID != in.ProjectID {
-				return nil, api.NewError(404, "not_found", "issue not found", "", nil)
-			}
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-		}
 		n, err := cfg.DB.ClearFederationHistory(ctx, in.ProjectID, in.IssueUID)
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -58,11 +49,7 @@ func issueFederationHistory(ctx context.Context, cfg ServerConfig, in *api.Proje
 	if err != nil {
 		return nil, err
 	}
-	include := db.IncludeDeletedYes
-	if hostAccessGoverns(ctx) {
-		include = db.IncludeDeletedNo
-	}
-	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, include)
+	issue, err := cfg.DB.IssueByUID(ctx, in.IssueUID, db.IncludeDeletedYes)
 	if errors.Is(err, db.ErrNotFound) || err == nil && issue.ProjectID != project.ID {
 		return nil, api.NewError(404, "not_found", "issue not found", "", nil)
 	}
@@ -175,7 +162,7 @@ func pollAuditHistory(ctx context.Context, cfg ServerConfig, projectUID string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, federationRebindRequestTimeout)
 	defer cancel()
-	client, _, origin, err := resolveFederationHubTransport(ctx, cfg, projectUID, binding)
+	client, _, origin, err := resolveCronHubTransport(ctx, cfg, projectUID, binding)
 	if err != nil {
 		return poll, err
 	}
