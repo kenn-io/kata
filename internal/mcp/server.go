@@ -1173,14 +1173,16 @@ type IssueDetail struct {
 
 // BriefInput selects a task and the number of newest comments to include.
 type BriefInput struct {
-	Ref          string `json:"ref" jsonschema:"Issue reference, qualified in multi-project scope"`
-	CommentLimit int    `json:"comment_limit,omitempty" jsonschema:"Newest comments, default 20"`
+	Ref           string `json:"ref" jsonschema:"Issue reference, qualified in multi-project scope"`
+	CommentLimit  int    `json:"comment_limit,omitempty" jsonschema:"Newest comments, default 20"`
+	CommentOffset int    `json:"comment_offset,omitempty" jsonschema:"Number of newest comments to skip; nonnegative"`
 }
 
 // BriefOutput adds task context to the existing issue read.
 type BriefOutput struct {
 	ShowOutput
-	Context brief.Context `json:"context"`
+	Context           brief.Context `json:"context"`
+	NextCommentOffset *int          `json:"next_comment_offset,omitempty" jsonschema:"Offset for the next older comment window"`
 }
 
 // ShowOutput wraps one issue with its project identity.

@@ -856,8 +856,9 @@ A plain reply leaves a finding open. These are reading hints, distinct from
 the verification verdict. They cover only the comments returned by `show`;
 check `comments_truncated` for an incomplete window.
 The daemon redacts the reply link when its target is invisible to the caller,
-so the visible reply can appear as an open finding. Older daemons without reply
-annotations can also over-report findings.
+so the visible reply can appear as an open finding. `kata brief` requires
+daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
+does not have this requirement.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the

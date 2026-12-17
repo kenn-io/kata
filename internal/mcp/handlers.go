@@ -364,8 +364,15 @@ func (h toolHandlers) labels(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 }
 
 func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, input BriefInput) (*sdkmcp.CallToolResult, BriefOutput, error) {
+	if input.CommentOffset < 0 {
+		return nil, BriefOutput{}, fmt.Errorf("comment_offset must be nonnegative")
+	}
+	if err := h.requireCommentLinksAPI(ctx); err != nil {
+		return nil, BriefOutput{}, err
+	}
 	packet := brief.Context{Guidance: agentguide.MCPCommentRules + "\n" + agentguide.MCPCloseRules}
-	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &packet)
+	var nextOffset *int
+	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &packet, input.CommentOffset, &nextOffset)
 	if err != nil {
 		return nil, BriefOutput{}, err
 	}
@@ -375,7 +382,7 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if err := briefReadingList(&packet, shown.Issue.Metadata); err != nil {
 		return nil, BriefOutput{}, err
 	}
-	return result, BriefOutput{ShowOutput: shown, Context: packet}, nil
+	return result, BriefOutput{ShowOutput: shown, Context: packet, NextCommentOffset: nextOffset}, nil
 }
 
 func briefReadingList(packet *brief.Context, metadata map[string]any) error {
@@ -399,10 +406,10 @@ func briefStrings(key string, value any) ([]string, error) {
 }
 
 func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input ShowInput) (*sdkmcp.CallToolResult, ShowOutput, error) {
-	return h.readIssue(ctx, input, nil)
+	return h.readIssue(ctx, input, nil, 0, nil)
 }
 
-func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *brief.Context) (*sdkmcp.CallToolResult, ShowOutput, error) {
+func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *brief.Context, offset int, nextOffset **int) (*sdkmcp.CallToolResult, ShowOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, false)
 	if err != nil {
 		return nil, ShowOutput{}, err
@@ -468,8 +475,21 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		}
 		commentSummaries = append(commentSummaries, summary)
 	}
-	truncated := len(commentSummaries) > commentLimit || (response.CommentsTruncated != nil && *response.CommentsTruncated)
-	if len(commentSummaries) > commentLimit {
+	truncated := len(commentSummaries) > commentLimit || offset > 0 || (response.CommentsTruncated != nil && *response.CommentsTruncated)
+	if packet != nil {
+		end := len(commentSummaries)
+		if offset >= end {
+			end = 0
+		} else {
+			end -= offset
+		}
+		start := max(0, end-commentLimit)
+		if start > 0 {
+			next := len(commentSummaries) - start
+			*nextOffset = &next
+		}
+		commentSummaries = commentSummaries[start:end]
+	} else if len(commentSummaries) > commentLimit {
 		kept := commentSummaries[len(commentSummaries)-commentLimit:]
 		if input.Thread != "" {
 			root, err := commentref.Parse(input.Thread)

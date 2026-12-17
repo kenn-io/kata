@@ -471,17 +471,21 @@ optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
 
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
-20) to get the `kata_show` result plus a `context` object for handoff. It
+20) and optional nonnegative `comment_offset` to get the `kata_show` result
+plus a `context` object for handoff. The offset skips that many newest
+comments; each window is ordered oldest to newest. Use `next_comment_offset`
+when present to retrieve the next older window. Offsets apply to the current
+authorized response, so new comments can shift windows between calls. It
 includes the parent body, blocker state and related titles within the
 connection's scope, root comment UIDs without a visible confirm, refute, or
 supersede reply among the returned comments,
 [reading lists](metadata.md#reading-lists), and completion guidance. The
 server leaves paths as supplied and never checks its own filesystem. These
 comment UIDs are reading hints, distinct from the verification verdict.
-Check `comments_truncated` for an incomplete window.
+Check `comments_truncated` for an incomplete window, including on older pages.
 The daemon redacts the reply link when its target is invisible to the caller,
-so the visible reply can appear as an open finding. Older daemons without reply
-annotations can also over-report findings.
+so the visible reply can appear as an open finding. `kata_brief` requires
+daemon API 0.28.0 or newer for comment-link annotations.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

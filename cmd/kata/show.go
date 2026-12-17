@@ -92,8 +92,12 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if opts.Selectors != (commentref.Options{}) {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionCommentLinks, "comment selectors"); err != nil {
+	if opts.Selectors != (commentref.Options{}) || agentOperation == "brief" {
+		feature := "comment selectors"
+		if agentOperation == "brief" {
+			feature = "brief"
+		}
+		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionCommentLinks, feature); err != nil {
 			return err
 		}
 	}

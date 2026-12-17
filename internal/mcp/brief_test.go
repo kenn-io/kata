@@ -16,6 +16,8 @@ func TestBriefReadingListShapes(t *testing.T) {
 			t.Run(fmt.Sprint(key, value), func(t *testing.T) {
 				client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
+					case "/api/v1/health":
+						writeJSON(w, map[string]any{"api_schema_version": "0.28.0"})
 					case "/api/v1/projects":
 						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 					default:
@@ -102,6 +104,8 @@ func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {
 	const excluded = "01HBBBBBBBBBBBBBBBBBBBBBBB"
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.28.0"})
 		case "/api/v1/projects":
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, allowed, "example-project")}})
 		case "/api/v1/projects/1/issues/aaaa":
@@ -117,6 +121,65 @@ func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, out.Issue.Comments[0].Reply)
 	require.Empty(t, out.Context.Findings)
+}
+
+func TestBriefCommentPagination(t *testing.T) {
+	const allowed = "01HAAAAAAAAAAAAAAAAAAAAAAA"
+	const excluded = "01HBBBBBBBBBBBBBBBBBBBBBBB"
+	comments := []any{map[string]any{"uid": "root", "author": "finder", "body": "finding", "created_at": "2030-01-01T00:00:00Z"}}
+	for i := range 22 {
+		comments = append(comments, map[string]any{"uid": fmt.Sprintf("reply-%02d", i), "author": "worker", "body": "answer", "created_at": "2030-01-02T00:00:00Z", "reply": map[string]any{"uid": "hidden", "kind": "reply", "project_uid": excluded}})
+	}
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.28.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, allowed, "example-project")}})
+		case "/api/v1/projects/1/issues/aaaa":
+			writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1}, "comments": comments})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: allowed, Name: "example-project"}})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+	input := BriefInput{Ref: "example-project#aaaa"}
+	_, first, err := h.brief(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.Len(t, first.Issue.Comments, 20)
+	require.Empty(t, first.Context.Findings)
+	require.Equal(t, 20, *first.NextCommentOffset)
+	require.True(t, first.CommentsTruncated)
+	for _, c := range first.Issue.Comments {
+		require.Nil(t, c.Reply)
+	}
+	input.CommentOffset = *first.NextCommentOffset
+	_, last, err := h.brief(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.Len(t, last.Issue.Comments, 3)
+	require.Equal(t, []string{"root"}, last.Context.Findings)
+	require.Nil(t, last.NextCommentOffset)
+	require.True(t, last.CommentsTruncated)
+	require.NotEqual(t, last.Issue.Comments[2].UID, first.Issue.Comments[0].UID)
+	input.CommentOffset = 3
+	_, exact, err := h.brief(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.Len(t, exact.Issue.Comments, 20)
+	require.Nil(t, exact.NextCommentOffset)
+	input.CommentOffset = 23
+	_, empty, err := h.brief(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.Empty(t, empty.Issue.Comments)
+	require.Nil(t, empty.NextCommentOffset)
+	input.CommentOffset = 999999
+	_, empty, err = h.brief(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.Empty(t, empty.Issue.Comments)
+	input.CommentOffset = -1
+	_, _, err = h.brief(t.Context(), nil, input)
+	require.ErrorContains(t, err, "comment_offset")
 }
 
 func TestBriefWarnsWhenFindingsMayBeIncomplete(t *testing.T) {
