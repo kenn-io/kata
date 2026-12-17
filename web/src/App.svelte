@@ -111,6 +111,7 @@
     projectUISnapshot,
     selectsInSameList,
     SnapshotController,
+    isOpenSubview,
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
@@ -623,10 +624,17 @@
       void startAuthority()
       return
     }
+    // The poll timer and focus refresh still keep the open list current.
+    const switchingOpenView =
+      snapshots.state.intent?.view === 'all-open' &&
+      !next.board &&
+      acceptedRoute?.view !== next.view &&
+      (isOpenSubview(next.view) || isOpenSubview(acceptedRoute?.view))
     acceptedRoute = next
     listFromLoadedSnapshot = next
     mode = 'ready'
-    if (authority?.snapshot?.capabilities.updates === 'poll') invalidations.refresh()
+    if (!switchingOpenView && authority?.snapshot?.capabilities.updates === 'poll')
+      invalidations.refresh()
   }
 
   function showsFromAcceptedSnapshot(next: AppRoute): boolean {
@@ -653,10 +661,12 @@
   }
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
-    const intent = snapshotRequestIntent(
-      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
-    )
-    return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
+    const intent = snapshotIntentForRoute(next, undefined, undefined, {
+      closedLimit: boardClosedLimit,
+    })
+    if (activeDaemonID) intent.daemonID = activeDaemonID
+    const accepted = snapshots.state
+    return snapshotRequestIntent(intent, accepted.stale ? undefined : accepted.intent)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {

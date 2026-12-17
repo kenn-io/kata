@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # Web UI
@@ -112,6 +112,11 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 
 To see tasks whose start date or deadline has arrived, open `?view=today`
 directly. **Today** has no separate sidebar entry.
+
+When the browser already has the full list of open tasks, you can switch
+between **Inbox**, **Delegated**, and **Today** without downloading the list
+again. Opening a direct link, filtering the list, or selecting a task still
+requests that view from the daemon.
 
 ### Needs attention
 

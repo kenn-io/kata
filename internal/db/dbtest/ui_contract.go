@@ -781,6 +781,17 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.Equal(t, []string{matching.UID}, uiIssueUIDs(snapshot.Issues))
+
+		for status, want := range map[string][]string{
+			"all":    {matching.UID, closed.UID},
+			"closed": {closed.UID},
+		} {
+			snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+				View: "delegated", Statuses: []string{status},
+			})
+			require.NoError(t, err)
+			require.ElementsMatch(t, want, uiIssueUIDs(snapshot.Issues), status)
+		}
 	})
 
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
@@ -867,6 +878,17 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Len(t, today.Issues, 1)
 		require.Equal(t, previousDay.UID, today.Issues[0].UID)
 		require.Equal(t, "2026-07-31", today.Issues[0].ScheduledOnDate)
+
+		openList, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "all-open", TimeZone: "America/Los_Angeles",
+		})
+		require.NoError(t, err)
+		dates := make(map[string]string)
+		for _, row := range openList.Issues {
+			dates[row.UID] = row.ScheduledOnDate
+		}
+		require.Equal(t, today.Issues[0].ScheduledOnDate, dates[previousDay.UID])
+		require.Equal(t, "2026-08-01", dates[nextDay.UID])
 
 		upcoming, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 			View: "upcoming", LocalDate: "2026-07-31", TimeZone: "America/Los_Angeles", Limit: 1,
