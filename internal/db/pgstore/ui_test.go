@@ -557,9 +557,11 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 
 	for _, view := range []string{"all-open", "logbook"} {
 		t.Run(view, func(t *testing.T) {
-			data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-				View: view, ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
-			})
+			query := db.UISnapshotQuery{View: view, ProjectUID: project.UID, ClosedLimit: 2}
+			if view == "all-open" {
+				query.Statuses = []string{"all"}
+			}
+			data, err := store.ReadUISnapshot(ctx, query)
 			require.NoError(t, err)
 			var got []string
 			for _, issue := range data.Issues {

@@ -1405,22 +1405,21 @@
 
   async function showMoreLogbook(): Promise<void> {
     const { intent, loading } = snapshots.state
-    const accepted = logbookLimit
-    if (
-      loading ||
-      accepted === 'all' ||
-      route.kind === 'route-error' ||
-      route.view !== 'logbook' ||
-      intent?.view !== 'logbook'
-    )
-      return
+    if (loading || route.kind === 'route-error' || route.view !== 'logbook') return
+    if (intent?.view !== 'logbook') return
+    // The accepted snapshot's page, not the requested limit, which a failed
+    // replacement of an earlier request can leave ahead of it.
+    const accepted = intent.closedLimit ?? 'all'
+    if (accepted === 'all') return
     // Set before refreshing so a refresh from any other source asks for the
     // same page instead of aborting this one.
     const nextLimit = accepted >= maxDoneLimit ? 'all' : accepted + logbookPageSize
     logbookLimit = nextLimit
     await refreshSnapshot(false)
-    // A failed page falls back to the accepted one; a superseded or reset one
-    // leaves the limit to whichever load replaced it.
+    // A refresh can replace this request, so wait for the newest one. A failed
+    // page falls back to the accepted one; a reset one leaves the limit to
+    // whichever load replaced it.
+    await snapshots.settled()
     if (snapshots.state.error && logbookLimit === nextLimit) logbookLimit = accepted
   }
 
