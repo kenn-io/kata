@@ -57,11 +57,15 @@ func TestReplayPendingStatusRequiresExactMappedMutation(t *testing.T) {
 	t.Run("status arriving from another source", func(t *testing.T) {
 		inbound := event
 		inbound.Type = "issue.updated"
-		inbound.Payload = []byte(`{"source":"github:example","external_id":"1","status":"closed"}`)
+		inbound.Payload = []byte(`{"status_sync_version":1,"source":"github:example","external_id":"1","status":"closed"}`)
 		require.NoError(t, db.ValidateImportRecords([]db.ImportRecord{issue, &mapping, &inbound}))
 		origin := mapping
 		origin.Source = "github:example"
 		require.Error(t, db.ValidateImportRecords([]db.ImportRecord{issue, &origin, &inbound}), "a change never becomes pending on the source it came from")
+		for _, payload := range []string{`{"source":"github:example","status":"closed"}`, `{"status_sync_version":2,"source":"github:example","status":"closed"}`, `{"status_sync_version":1`} {
+			inbound.Payload = []byte(payload)
+			require.Error(t, db.ValidateImportRecords([]db.ImportRecord{issue, &mapping, &inbound}))
+		}
 	})
 	for _, name := range []string{"missing", "wrong issue", "wrong local ID", "payload-only issue identity", "missing issue identity", "wrong project", "wrong mutation", "non-issue mapping"} {
 		t.Run(name, func(t *testing.T) {
@@ -100,8 +104,11 @@ func TestIssueStatusEventDesired(t *testing.T) {
 	}{
 		{"close", "issue.closed", `{}`, "closed", true},
 		{"reopen", "issue.reopened", `{}`, "open", true},
-		{"close from another source", "issue.updated", `{"source":"github:example","status":"closed"}`, "closed", true},
-		{"reopen from another source", "issue.updated", `{"source":"github:example","status":"open"}`, "open", true},
+		{"close from another source", "issue.updated", `{"status_sync_version":1,"source":"github:example","status":"closed"}`, "closed", true},
+		{"reopen from another source", "issue.updated", `{"status_sync_version":1,"source":"github:example","status":"open"}`, "open", true},
+		{"unmarked", "issue.updated", `{"source":"github:example","status":"closed"}`, "", false},
+		{"future version", "issue.updated", `{"status_sync_version":2,"source":"github:example","status":"closed"}`, "", false},
+		{"malformed", "issue.updated", `{"status_sync_version":1`, "", false},
 		{"no source", "issue.updated", `{"status":"closed"}`, "", false},
 		{"no status", "issue.updated", `{"source":"github:example","title":"Retitled"}`, "", false},
 		{"unknown status", "issue.updated", `{"source":"github:example","status":"done"}`, "", false},

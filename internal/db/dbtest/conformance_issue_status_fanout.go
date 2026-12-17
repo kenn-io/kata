@@ -158,6 +158,24 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	require.Equal(t, imported[0].UID, pending(sibling))
 	require.Equal(t, imported[0].UID, pending(paused))
 	require.Empty(t, pending(oneWay))
+	// A project attached as a spoke must not enqueue inbound tracker changes.
+	spokeProject, err := store.CreateProject(ctx, "example-spoke")
+	require.NoError(t, err)
+	spokeIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spokeProject.ID, Title: "Spoke task", Author: "worker"})
+	require.NoError(t, err)
+	spokeBinding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: spokeProject.ID, Provider: "github", SourceKey: "github:spoke", RemoteID: "spoke", DisplayName: "Spoke", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	spokeMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: spokeProject.ID, Source: spokeBinding.SourceKey, ExternalID: "item", ObjectType: "issue", IssueID: &spokeIssue.ID})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: spokeProject.ID, Source: "linear:spoke", ExternalID: "item", ObjectType: "issue", IssueID: &spokeIssue.ID})
+	require.NoError(t, err)
+	// Model a restored legacy spoke with an existing sync binding; current setup rejects it.
+	_, err = sqlWriter.ExecContext(ctx, `INSERT INTO federation_bindings(project_id,role,hub_url,hub_project_id,hub_project_uid,bound_actor,push_enabled) VALUES($1,'spoke','https://hub.example',$2,$3,'worker',1)`, spokeProject.ID, fixture.Project.ID, fixture.Project.UID)
+	require.NoError(t, err)
+	spokeAt := spokeIssue.UpdatedAt.Add(time.Minute)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: spokeProject.ID, Source: "linear:spoke", Actor: "worker", Items: []db.ImportItem{{ExternalID: "item", Title: spokeIssue.Title, Author: "worker", CreatedAt: spokeIssue.CreatedAt, UpdatedAt: spokeAt, Status: "closed", ClosedAt: &spokeAt}}})
+	require.NoError(t, err)
+	require.Empty(t, pending(target{mapping: spokeMapping}), "spokes do not enqueue inbound status delivery")
 	return nil
 }
 
@@ -224,6 +242,12 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	takeBack := importOwner()
 	require.Len(t, takeBack, 1)
 	require.Equal(t, takeBack[0].UID, pending(), "the take-back reaches the two-way link")
+	desired, ok := db.IssueStatusEventDesiredForSource(takeBack[0].Type, []byte(takeBack[0].Payload), link.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "open", desired)
+	ownerState, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, ownerGuard, ownerMapping.ID)
+	require.NoError(t, err)
+	require.Empty(t, ownerState.State.PendingEventUID, "the one-way origin receives no echo")
 
 	// GitHub's worker writes open and acknowledges it; from then on neither
 	// tracker's sweep changes anything.

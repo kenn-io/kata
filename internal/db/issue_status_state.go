@@ -129,6 +129,14 @@ type IssueStatusWriter interface {
 	ObserveIssueStatus(context.Context, IssueStatusObservationParams) (bool, []Event, error)
 }
 
+// MarkInboundIssueStatus adds the versioned delivery instruction to an issue update.
+// The ordinary scalar fields remain available to event folding and consumers.
+func MarkInboundIssueStatus(payload map[string]any, source, status string) {
+	payload["status_sync_version"] = 1
+	payload["source"] = source
+	payload["status"] = status
+}
+
 // IssueStatusEventDesired returns the provider status a pending status event
 // asks for. A local close or reopen asks for its own state. An issue.updated
 // event asks for one when its payload names the source the change arrived from
@@ -147,10 +155,11 @@ func IssueStatusEventDesiredForSource(eventType string, payload []byte, source s
 		return "open", true
 	case "issue.updated":
 		var change struct {
-			Source string `json:"source"`
-			Status string `json:"status"`
+			Version int    `json:"status_sync_version"`
+			Source  string `json:"source"`
+			Status  string `json:"status"`
 		}
-		if json.Unmarshal(payload, &change) != nil || change.Source == "" || change.Source == source || (change.Status != "open" && change.Status != "closed") {
+		if json.Unmarshal(payload, &change) != nil || change.Version != 1 || change.Source == "" || change.Source == source || (change.Status != "open" && change.Status != "closed") {
 			return "", false
 		}
 		return change.Status, true

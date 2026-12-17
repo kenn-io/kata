@@ -223,7 +223,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 		payload["priority"], payload["old_priority"] = optionalInt64Value(item.Priority), optionalInt64Value(existing.Priority)
 	}
 	if item.Status != existing.Status {
-		payload["status"] = item.Status
+		MarkInboundIssueStatus(payload, source, item.Status)
 	}
 	if !equalImportOptionalString(existing.ClosedReason, item.ClosedReason) {
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)

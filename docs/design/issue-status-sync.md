@@ -408,8 +408,11 @@ event, locator, and observation consistency at the storage boundary.
 
 `pending_event_uid` refers to an existing explicit close/reopen event, whose
 type provides the desired open/closed state, or to a status change from another
-binding, whose payload `status` provides it. Its existing HLC fields provide
-order.
+binding, whose payload carries `status_sync_version: 1`, its source, and the
+`status` it provides. Pending inbound updates with an absent or unsupported
+version, malformed payload, or matching origin are rejected during live reads
+and trusted replay. Ordinary updates without pending authority remain valid. Its
+existing HLC fields provide order.
 Existing mapping fields supply source/project/issue identity and deletion
 lifecycle. Generic mapping updates preserve all four private columns when
 identity is unchanged, and clear or reject them when retargeting. Public imports

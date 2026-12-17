@@ -104,6 +104,7 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 		return false, nil, err
 	}
 	payload := map[string]any{"status": p.Status, "closed_reason": reason, "closed_at": closedAt, "updated_at": issue.UpdatedAt.UTC().Format(time.RFC3339Nano), "source": binding.SourceKey, "external_id": p.ExternalID}
+	db.MarkInboundIssueStatus(payload, binding.SourceKey, p.Status)
 	if p.Status == "closed" {
 		payload["assignment_expires_on"] = nil
 	}
