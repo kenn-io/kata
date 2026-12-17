@@ -97,8 +97,7 @@ func TestActiveConnectionHeaderKeepsTruncatedTitleContext(t *testing.T) {
 	m.sseStatus = sseDisconnected
 	rows := strings.Split(stripANSI(m.viewContent()), "\n")
 	first, status := rows[0], rows[1]
-	brandVisible := strings.Contains(first, "kata カタ") || strings.Contains(first, "[kata カタ]")
-	if brandVisible {
+	if strings.Contains(first, "kata カタ") {
 		require.NotContains(t, status, "kata カタ")
 	} else {
 		require.Contains(t, status, "kata カタ")

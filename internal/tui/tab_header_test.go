@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -118,20 +119,27 @@ func TestSharedTabHeaderEveryView(t *testing.T) {
 	}
 }
 
-// Only the selected label is tinted: the row keeps the terminal background
-// from its first cell through the last, and the active tab is the sole pink.
+// Only the selected label is tinted: the whole row equals its plain text with
+// just the bracketed label styled once by an independent bold pink foreground,
+// so no background, extra tint, or other escape (in any encoding) can pass.
 func TestTabHeaderKeepsNormalBackground(t *testing.T) {
 	t.Cleanup(applyDefaultColorMode)
 	for _, mode := range []colorMode{colorDark, colorLight} {
+		pink := "125"
+		if mode == colorDark {
+			pink = "205"
+		}
+		want := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(pink))
 		applyColorMode(mode, mode == colorDark)
 		for tab := range cronTabNames {
 			row := renderTabHeader(80, tab, scope{projectName: "example-project"}, "v0.1.0", "")
-			require.NotContains(t, row, "\x1b[48", "mode %d tab %d", mode, tab)
-			label := cronTabNames[tab]
+			label := "[" + cronTabNames[tab]
 			if tab == cronKata {
 				label += " カタ"
 			}
-			require.Contains(t, row, tabActive.Render("["+label+"]"), "mode %d tab %d", mode, tab)
+			label += "]"
+			expected := strings.Replace(stripANSI(row), label, want.Render(label), 1)
+			require.Equal(t, expected, row, "mode %d tab %d", mode, tab)
 		}
 	}
 }

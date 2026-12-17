@@ -81,10 +81,8 @@ var markdownCodeBlockBg string
 // rendered cell visibly differs from the surrounding void (msgvault's
 // pattern; helps the chrome read as window furniture, not stray text).
 //
-// titleBarStyle: the top navigation row. Horizontal padding only, so the
-//
-//	row keeps the terminal background and just the selected tab is pink.
-//
+// titleBarStyle: the top navigation row. Horizontal padding only, so the row
+// keeps the terminal background and only the selected tab is tinted.
 // statsStyle: second header line + info line. Faint foreground.
 // tableHeaderStyle: column headers above the table body, with a
 // background in color modes.
@@ -208,10 +206,10 @@ func applyColorMode(m colorMode, isDark bool) {
 	markdownCodeBlockStyle = lipgloss.NewStyle().Background(lipgloss.Color(markdownCodeBlockBg))
 	panelActiveBorder = pick("125", "205")
 	panelInactiveBorder = pick("242", "246")
-	// M3.5 chrome — adaptive bgs lifted from msgvault. titleBar has no bg
-	// so the navigation row stays on the terminal background. cursorRow
-	// is brighter than altRow so the three-tier striping reads cleanly
-	// even in 256-color terminals.
+	// M3.5 chrome — adaptive bgs lifted from msgvault. titleBar has no
+	// background, so the navigation row stays on the terminal background.
+	// cursorRow is brighter than altRow so the three-tier striping reads
+	// cleanly even in 256-color terminals.
 	titleBarStyle = lipgloss.NewStyle().Padding(0, 1)
 	statsLineStyle = lipgloss.NewStyle().Padding(0, 1).
 		Foreground(pick("242", "246")).
