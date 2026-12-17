@@ -315,6 +315,11 @@ func TestNextClaim(t *testing.T) {
 	require.NotEmpty(t, expiry)
 	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice"+` title="first task"`,
 		runCLI(t, env, dir, "next", "--owner", "alice", "--agent"))
+	var preview struct {
+		Issue readyIssueForCLI `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "next", "--owner", "alice", "--json")), &preview))
+	assert.Equal(t, &expiry, preview.Issue.AssignmentExpiresOn)
 	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice assignment-expires-on="+expiry+` changed=false held=true title="first task"`,
 		runCLI(t, env, dir, append(args, "--agent")...))
 	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice until "+expiry+")")

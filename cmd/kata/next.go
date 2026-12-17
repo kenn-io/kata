@@ -66,9 +66,7 @@ same key and options. Work only when held=true.`,
 			if found && full {
 				return runShow(cmd, selected.ShortID, "next", showRunOptions{})
 			}
-			// Only claims include the expiry in compact agent output. JSON uses Raw.
-			selected.AssignmentExpiresOn = nil
-			return printNext(cmd, selected, found, nil)
+			return printNext(cmd, selected, found, nextPrintOptions{})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "select a ready issue across all non-archived projects")
@@ -145,7 +143,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	}
 	found := result.Issue.Kind() != 'n'
 	if !flags.Quiet || currentOutputMode() != outputHuman {
-		if err := printNext(cmd, issue, found, &result); err != nil {
+		if err := printNext(cmd, issue, found, nextPrintOptions{claim: &result, showExpiry: true}); err != nil {
 			return err
 		}
 	}
@@ -161,8 +159,18 @@ type nextClaimOutput struct {
 	Held    bool           `json:"held"`
 }
 
-func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim *nextClaimOutput) error {
+type nextPrintOptions struct {
+	claim      *nextClaimOutput
+	showExpiry bool
+}
+
+func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, opts nextPrintOptions) error {
 	out := cmd.OutOrStdout()
+	claim := opts.claim
+	var expiry *string
+	if opts.showExpiry {
+		expiry = selected.AssignmentExpiresOn
+	}
 	switch currentOutputMode() {
 	case outputJSON:
 		if claim != nil {
@@ -181,7 +189,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim 
 				agentRowField("issue", selected.ShortID),
 				agentRowIntField("priority", selected.Priority),
 				agentOptionalRowField("owner", selected.Owner),
-				agentOptionalRowField("assignment-expires-on", selected.AssignmentExpiresOn),
+				agentOptionalRowField("assignment-expires-on", expiry),
 			}
 		}
 		if claim != nil {
@@ -205,9 +213,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found bool, claim 
 		if selected.Owner != nil {
 			owner = *selected.Owner
 		}
-		if claim != nil {
-			owner += assignmentExpirySuffix(selected.AssignmentExpiresOn)
-		}
+		owner += assignmentExpirySuffix(expiry)
 		return newRowRenderer(out).renderRows(out, []issueRow{{
 			ID: selected.ShortID, Title: selected.Title, Owner: owner,
 			Priority: selected.Priority, Status: cmp.Or(selected.Status, "open"),

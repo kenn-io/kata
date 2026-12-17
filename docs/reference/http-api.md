@@ -899,17 +899,22 @@ return `federated_read_only`. Use an ordinary caller credential on this route.
 
 The project audit event `project.next_claim_resolved` records each new key.
 It stays out of public event polls, streams, hook delivery and relay queues.
-Direct federation pulls include it, so use opaque keys without secrets.
+Spokes keep receipts from direct pulls so the project can replay its keys
+after leaving federation. Use opaque keys without secrets.
 
 A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
 `events`, and the final assignment `event`. An empty queue returns HTTP 200
 with `issue: null`, `changed: false`, `held: false` and `events: []`.
+`held` describes the original assignment in the transaction that produced
+this reply. Another caller can reassign the issue before the reply arrives,
+in which case a retry returns `held: false`.
 
 If the assignment commits but the daemon cannot prepare scoped events or load issue details, it
 returns `500 internal` with `error.data.issue_uid` and a `kata show` command.
 Check the assignment before requesting more work.
 
-Send a fresh `Idempotency-Key` per selection. Retry with the same project,
+Send a fresh `Idempotency-Key` per selection. The daemon returns
+`400 validation` for keys longer than 256 characters. Retry with the same project,
 key, effective actor, holder and holder instance, duration and normalized
 label sets. Keys belong to the original project. A claim reserves its key
 indefinitely. An empty result reserves it for seven days, after which the same

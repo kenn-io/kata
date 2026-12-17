@@ -515,6 +515,7 @@ components:
             $ref: "#/components/schemas/Event"
           type: array
         held:
+          description: Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives.
           type: boolean
         issue:
           additionalProperties: true
@@ -16636,6 +16637,7 @@ paths:
         - in: header
           name: Idempotency-Key
           schema:
+            maxLength: 256
             type: string
       requestBody:
         content:

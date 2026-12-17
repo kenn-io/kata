@@ -444,6 +444,7 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 			require.NoError(t, err)
 			p := nextClaim(store, "worker")
 			p.Filter.DefaultTimezone = "Pacific/Kiritimati"
+			p.Filter.AllowedIssueIDs = []int64{f.Issue.ID}
 			// Check the SQL candidate boundary separately from the exact due
 			// instant. The cutoff first reaches the written date one second
 			// after the previous UTC midnight.
@@ -451,16 +452,23 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 			require.NoError(t, err)
 			for seconds := range 2 {
 				at := date.Add(-24*time.Hour + time.Duration(seconds)*time.Second)
-				query, args := b.ReadyQuery(ctx, f.Project.ID, p.ReadyFilter(at), at)
-				var count int
-				err := store.(db.Transaction).QueryRowContext(ctx, "SELECT count(*) FROM ("+query+") AS candidates", args...).Scan(&count)
-				require.NoError(t, err)
-				require.Equal(t, seconds, count)
+				checkCandidates := func(query string, args []any) {
+					t.Helper()
+					var count int
+					err := store.(db.Transaction).QueryRowContext(ctx, "SELECT count(*) FROM ("+query+") AS candidates", args...).Scan(&count)
+					require.NoError(t, err)
+					require.Equal(t, seconds, count)
+				}
+				checkCandidates(b.ReadyQuery(ctx, f.Project.ID, p.ReadyFilter(at), at))
+				checkCandidates(b.ReadyGlobalQuery(ctx, p.ReadyFilter(at), at))
 			}
 			for _, at := range []time.Time{tc.due.Add(-time.Millisecond), tc.due} {
 				p.Now = at
 				issues, err := store.ReadyIssues(ctx, f.Project.ID, 1, p.ReadyFilter(at))
 				require.NoError(t, err)
+				global, err := store.ReadyIssuesGlobal(ctx, 1, p.ReadyFilter(at))
+				require.NoError(t, err)
+				require.Equal(t, len(issues), len(global))
 				result, err := store.ClaimNextReady(ctx, f.Project.ID, p)
 				require.NoError(t, err)
 				if at.Before(tc.due) {
@@ -468,6 +476,7 @@ func checkClaimNextSchedule(t *testing.T, store db.Storage, b Backend) error {
 					require.Zero(t, result)
 				} else {
 					require.Len(t, issues, 1)
+					require.Equal(t, f.Issue.UID, global[0].UID)
 					require.Equal(t, f.Issue.UID, result.Issue.UID)
 				}
 			}

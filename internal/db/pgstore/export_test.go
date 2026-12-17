@@ -187,3 +187,4 @@ const ExpiredNextClaimsForTest = expiredNextClaims
 const NextClaimRewritesQueryForTest = nextClaimRewritesQuery
 
 var ReadyQueryForTest = buildReadyIssuesQuery
+var ReadyGlobalQueryForTest = buildReadyIssuesGlobalQuery

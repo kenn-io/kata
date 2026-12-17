@@ -72,6 +72,21 @@ func TestClaimNextReadyValidation(t *testing.T) {
 	}
 }
 
+func TestClaimNextReadyIdempotencyKeyLength(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	mkIssue(t, env, pid, "ready")
+	path := projectPath(pid) + "/ready/actions/claim"
+	body := map[string]any{"actor": "alice", "ttl_seconds": 300}
+	key := strings.Repeat("k", 256)
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"Idempotency-Key": key + "x"})
+	assertAPIError(t, resp.StatusCode, raw, 400, "validation")
+
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"Idempotency-Key": key})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"held":true`)
+}
+
 func TestClaimNextReadyInvalidLabels(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
@@ -153,6 +168,7 @@ func TestClaimNextReadyLostClaim(t *testing.T) {
 			body := map[string]any{"actor": "alice", "ttl_seconds": 300}
 			resp, raw := envDoRaw(t, env, http.MethodPost, path, body, headers)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
+			require.Contains(t, string(raw), `"held":true`)
 			var err error
 			switch state {
 			case "reassigned":

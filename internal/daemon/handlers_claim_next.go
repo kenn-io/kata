@@ -180,6 +180,7 @@ func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string,
 		slices.Sort(normalized)
 		return slices.Compact(normalized)
 	}
+	// Receipts persist absent labels as [] while pagination.Fingerprint encodes them as null.
 	encoded, err := json.Marshal(struct {
 		Version                                      int
 		ProjectUID, Actor, Holder, HolderInstanceUID string

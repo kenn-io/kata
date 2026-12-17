@@ -266,7 +266,11 @@ type PatchProjectMetadataHeaders struct {
 
 type ClaimNextReadyIssueHeaders struct {
 	Authorization  *string `json:"Authorization,omitempty"`
-	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty" validate:"omitempty,max=256"`
+}
+
+func (c ClaimNextReadyIssueHeaders) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
 type CreateRecurrenceHeaders struct {
