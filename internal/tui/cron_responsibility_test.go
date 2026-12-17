@@ -19,13 +19,14 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		width   int
 		headers []string
 		cells   []string
+		absent  []string
 	}{
-		{'2', 70, []string{"State", "Trigger", "Last run"}, []string{"enabled", "Daily 07:00", "succeeded"}},
-		{'2', 80, []string{"State", "Trigger", "Action", "Last run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}},
-		{'2', 160, []string{"State", "Trigger", "Action", "Last run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}},
-		{'3', 80, []string{"Status", "Job", "Actor", "Executor", "Summary"}, []string{"succeeded", "Daily summary", "runner", "executor-a", "Report ready"}},
-		{'3', 160, []string{"Occurrence", "Started", "Ended", "Actor", "Executor", "Summary"}, []string{"2026-05-01", "05-01 10:00", "05-01 11:00", "runner", "executor-a", "Report ready"}},
-		{'4', 80, []string{"Steps", "Used by", "Last loaded run", "Updated", "Author"}, []string{"1 job", "succeeded", "05-01 12:00", "flow-creator"}},
+		{'2', 70, []string{"State", "Trigger", "Last run"}, []string{"enabled", "Daily 07:00", "succeeded"}, []string{"Action"}},
+		{'2', 80, []string{"State", "Trigger", "Action", "Last run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}, nil},
+		{'2', 160, []string{"State", "Trigger", "Action", "Last run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}, nil},
+		{'3', 80, []string{"Status", "Job", "Actor", "Executor", "Summary"}, []string{"succeeded", "Daily summary", "runner", "executor-a", "Report ready"}, nil},
+		{'3', 160, []string{"Occurrence", "Started", "Ended", "Actor", "Executor", "Summary"}, []string{"2026-05-01", "05-01 10:00", "05-01 11:00", "runner", "executor-a", "Report ready"}, nil},
+		{'4', 80, []string{"Steps", "Used by", "Last loaded run", "Updated", "Author"}, []string{"1 job", "succeeded", "05-01 12:00", "flow-creator"}, nil},
 	} {
 		m := sendRune(cronFixture(t), tc.tab)
 		m.width = tc.width
@@ -33,14 +34,16 @@ func TestCronListsKeepExistingFields(t *testing.T) {
 		m.cron.data.workflows[0].Author = "flow-creator"
 		m.cron.data.runs[0].Actor = "runner"
 		m.cron.data.runs[0].OccurrenceKey = new("2026-05-01")
-		m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: m.cron.data.runs[0]}
+		if tc.tab == '2' {
+			m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: m.cron.data.runs[0]}
+		}
 		_, header, lines := cronScreen(m)
 		require.Len(t, lines, 1)
-		if tc.tab == '2' && tc.width == 70 {
-			require.NotContains(t, header, "Action")
-		}
 		for _, h := range tc.headers {
 			require.Contains(t, header, h, "tab %c width %d", tc.tab, tc.width)
+		}
+		for _, h := range tc.absent {
+			require.NotContains(t, header, h, "tab %c width %d", tc.tab, tc.width)
 		}
 		for _, cell := range tc.cells {
 			require.Contains(t, lines[0].text, cell, "tab %c width %d", tc.tab, tc.width)
@@ -52,6 +55,7 @@ func TestCronCompactJobsKeepState(t *testing.T) {
 	for width := 40; width < 70; width++ {
 		m := cronFixture(t)
 		m.width = width
+		m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: m.cron.data.runs[0]}
 		_, header, lines := cronScreen(m)
 		require.Contains(t, header, "State", "width %d", width)
 		require.Contains(t, lines[0].text, "enabled", "width %d", width)
