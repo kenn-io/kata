@@ -137,29 +137,31 @@ func runCLIAt(t *testing.T, base, dir string, args ...string) error {
 func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 	f := newGitHubSyncCLIFixture(t)
 	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
-	for _, args := range [][]string{
-		{"sync", "github", "link", "abc4", "42"},
-		{"sync", "github", "unlink", "abc4"},
-		{"sync", "github", "status", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "disable", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "once", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "publish", "abc4", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "enable", "--repo", "example-owner/example-repo", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "enable", "--repo", "example-owner/other", "--add-source"},
-		{"sync", "notion", "status", "--source-key", "notion:example"},
+	for _, tc := range []struct {
+		args    []string
+		feature string
+	}{
+		{[]string{"sync", "github", "link", "abc4", "42"}, "link"},
+		{[]string{"sync", "github", "unlink", "abc4"}, "unlink"},
+		{[]string{"sync", "github", "status", "--source-key", "github:R_exampleNode"}, "--source-key"},
+		{[]string{"sync", "github", "disable", "--source-key", "github:R_exampleNode"}, "--source-key"},
+		{[]string{"sync", "github", "once", "--source-key", "github:R_exampleNode"}, "--source-key"},
+		{[]string{"sync", "github", "publish", "abc4", "--source-key", "github:R_exampleNode"}, "--source-key"},
+		{[]string{"sync", "github", "enable", "--repo", "example-owner/example-repo", "--source-key", "github:R_exampleNode"}, "--source-key"},
+		{[]string{"sync", "github", "enable", "--repo", "example-owner/other", "--add-source"}, "--add-source"},
+		{[]string{"sync", "notion", "status", "--source-key", "notion:example"}, "--source-key"},
 	} {
-		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
+		t.Run(strings.Join(tc.args[1:], " "), func(t *testing.T) {
 			var log issueSyncRequestLog
 			base := newIssueSyncRequestProxy(t, f.env.URL, `{"api_schema_version":"0.79.0"}`, &log)
-			err := runCLIAt(t, base, f.dir, args...)
+			err := runCLIAt(t, base, f.dir, tc.args...)
 			ce := requireCLIError(t, err, ExitValidation)
 			assert.Equal(t, "daemon_api_too_old", ce.Code)
-			if args[len(args)-1] != "--add-source" {
-				assert.Contains(t, ce.Message, "--source-key")
-				assert.NotContains(t, ce.Message, "--add-source")
-			} else {
-				assert.Contains(t, ce.Message, "--add-source")
-				assert.NotContains(t, ce.Message, "--source-key")
+			assert.Contains(t, ce.Message, tc.feature+" requires daemon API")
+			for _, flag := range []string{"--source-key", "--add-source"} {
+				if tc.feature != flag {
+					assert.NotContains(t, ce.Message, flag)
+				}
 			}
 			assert.Equal(t, 1, log.probes)
 			assert.Empty(t, log.queries, "no sync request reaches an older daemon")
