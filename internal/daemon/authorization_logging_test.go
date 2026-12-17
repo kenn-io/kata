@@ -23,32 +23,32 @@ type authorizationFailureStore struct {
 	revisionReads int
 }
 
-var authorizationFailure = errors.New("synthetic storage failure")
+var errAuthorizationFailure = errors.New("synthetic storage failure")
 
 func (s *authorizationFailureStore) MaxEventID(context.Context) (int64, error) {
 	if s.fail == "cursor" {
-		return 0, authorizationFailure
+		return 0, errAuthorizationFailure
 	}
 	return 0, nil
 }
 func (s *authorizationFailureStore) ProjectAccessRevision(context.Context) (int64, error) {
 	s.revisionReads++
 	if s.fail == "revision" || (s.fail == "release" && s.revisionReads == 2) {
-		return 0, authorizationFailure
+		return 0, errAuthorizationFailure
 	}
 	return 1, nil
 }
 func (s *authorizationFailureStore) AnonymousAccessibleProjectUIDs(context.Context) ([]string, error) {
 	if s.fail == "projects" {
-		return nil, authorizationFailure
+		return nil, errAuthorizationFailure
 	}
 	return []string{}, nil
 }
 func (s *authorizationFailureStore) AnonymousProjectAccess(context.Context, int64) (string, bool, error) {
-	return "", false, authorizationFailure
+	return "", false, errAuthorizationFailure
 }
 func (s *authorizationFailureStore) ProjectByID(context.Context, int64) (db.Project, error) {
-	return db.Project{}, authorizationFailure
+	return db.Project{}, errAuthorizationFailure
 }
 
 func TestAuthorizationFailuresAreLogged(t *testing.T) {
@@ -84,8 +84,8 @@ func TestAuthorizationFailuresAreLogged(t *testing.T) {
 			handler.ServeHTTP(response, req)
 			require.Equal(t, http.StatusInternalServerError, response.Code)
 			require.Contains(t, response.Body.String(), `"message":"internal error"`)
-			require.NotContains(t, response.Body.String(), authorizationFailure.Error())
-			require.Contains(t, logs.String(), authorizationFailure.Error())
+			require.NotContains(t, response.Body.String(), errAuthorizationFailure.Error())
+			require.Contains(t, logs.String(), errAuthorizationFailure.Error())
 			require.Contains(t, logs.String(), http.MethodPost)
 			require.Contains(t, logs.String(), tc.path)
 			require.False(t, strings.Contains(logs.String(), "secret=hidden"))
@@ -101,12 +101,12 @@ func TestProjectAuthorizationBufferFailureIsLogged(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	store := &authorizationFailureStore{}
 	handler := withProjectAuthorization(slog.Default(), store, true, false, selfAuthenticatedRouteMatcher{}, noProjectDataRouteMatcher{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.(*bufferedScopedResponse).writeErr = authorizationFailure
+		w.(*bufferedScopedResponse).writeErr = errAuthorizationFailure
 	}))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/issues", nil))
 	require.Equal(t, http.StatusInternalServerError, response.Code)
-	require.Contains(t, logs.String(), authorizationFailure.Error())
+	require.Contains(t, logs.String(), errAuthorizationFailure.Error())
 	require.Contains(t, logs.String(), "GET")
 	require.Contains(t, logs.String(), "/api/v1/issues")
 }
@@ -119,20 +119,20 @@ type scopedLoggingStore struct {
 
 func (s *scopedLoggingStore) APITokenByID(ctx context.Context, id int64) (db.APIToken, error) {
 	if s.fail == "token" {
-		return db.APIToken{}, authorizationFailure
+		return db.APIToken{}, errAuthorizationFailure
 	}
 	return s.Storage.APITokenByID(ctx, id)
 }
 func (s *scopedLoggingStore) ProjectByUID(ctx context.Context, uid string) (db.Project, error) {
 	s.projects++
 	if s.fail == "project" && s.projects == 2 {
-		return db.Project{}, authorizationFailure
+		return db.Project{}, errAuthorizationFailure
 	}
 	return s.Storage.ProjectByUID(ctx, uid)
 }
 
 func (s scopedLoggingStore) IssueInScope(context.Context, db.APITokenScope, ...int64) (bool, error) {
-	return false, authorizationFailure
+	return false, errAuthorizationFailure
 }
 
 func TestScopedAuthorizationFailuresAreLogged(t *testing.T) {
@@ -151,9 +151,10 @@ func TestScopedAuthorizationFailuresAreLogged(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			logs.Reset()
 			handler := withScopedPrincipalRevalidation(slog.Default(), &scopedLoggingStore{Storage: store, fail: mode}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if mode == "buffer" {
-					w.(*bufferedScopedResponse).writeErr = authorizationFailure
-				} else if mode == "release" {
+				switch mode {
+				case "buffer":
+					w.(*bufferedScopedResponse).writeErr = errAuthorizationFailure
+				case "release":
 					db.RecordIssueScopeTarget(r.Context(), root.ID)
 				}
 			}))
@@ -163,9 +164,9 @@ func TestScopedAuthorizationFailuresAreLogged(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, response.Code)
 			if mode == "buffer" || mode == "release" {
 				require.Contains(t, response.Body.String(), `"message":"internal error"`)
-				require.NotContains(t, response.Body.String(), authorizationFailure.Error())
+				require.NotContains(t, response.Body.String(), errAuthorizationFailure.Error())
 			}
-			require.Contains(t, logs.String(), authorizationFailure.Error())
+			require.Contains(t, logs.String(), errAuthorizationFailure.Error())
 			require.Contains(t, logs.String(), "GET")
 			require.Contains(t, logs.String(), "/api/v1/issues")
 			require.NotContains(t, logs.String(), "secret=hidden")
@@ -177,15 +178,15 @@ func TestAuthorizationLoggerConfiguredAndCancellation(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeAuthorizationInternalError(logger, w, r, "test", authorizationFailure)
+		writeAuthorizationInternalError(logger, w, r, "test", errAuthorizationFailure)
 	})
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
-	require.Contains(t, logs.String(), authorizationFailure.Error())
+	require.Contains(t, logs.String(), errAuthorizationFailure.Error())
 	logs.Reset()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil))
-	require.Contains(t, logs.String(), authorizationFailure.Error())
+	require.Contains(t, logs.String(), errAuthorizationFailure.Error())
 	logs.Reset()
 	logAuthorizationError(logger, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil), "test", context.Canceled)
 	logAuthorizationError(logger, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil), "test", context.DeadlineExceeded)
