@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-17
 ---
 
 # Agent orchestration
@@ -246,8 +246,9 @@ can be a CI step, a daemon hook, a cron job, or the launcher. When opening a PR,
 record `open` alongside its URL, including for drafts and PRs in a merge queue.
 After verifying a merge, record `merged`; use `closed` for a PR closed without
 merging. The designated writer can refresh
-`work.pr_state` even after the issue closes. Find PRs to refresh with
-`kata list --status all --meta work.pr_state=open --limit 0`. Agents otherwise treat
+`work.pr_state` even after the issue closes. Find linked PRs to refresh with
+`kata list --status all --meta work.pr_url --limit 0`. This includes PRs with
+no recorded state and closed PRs that may have reopened. Agents otherwise treat
 `work.*` as read-only on closed issues.
 
 Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
