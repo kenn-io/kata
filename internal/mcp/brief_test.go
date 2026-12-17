@@ -76,3 +76,22 @@ func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {
 	require.Nil(t, out.Issue.Comments[0].Reply)
 	require.Empty(t, out.Context.Findings)
 }
+
+func TestBriefWarnsWhenFindingsMayBeIncomplete(t *testing.T) {
+	store, _, session, source, _, _, issue := mcpFixedScopeFixture(t)
+	older, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Older finding"})
+	require.NoError(t, err)
+	newer, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Newer finding"})
+	require.NoError(t, err)
+	args := map[string]any{"ref": source.Name + "#" + issue.ShortID, "comment_limit": 1}
+	packet := callWorkflowTool(t, session, "kata_brief", args)
+	require.Equal(t, true, packet["comments_truncated"])
+	context := packet["context"].(map[string]any)
+	require.Equal(t, []any{newer.UID}, context["findings"])
+	require.NotContains(t, context["findings"], older.UID)
+	require.Contains(t, context["guidance"], "findings may be incomplete")
+	args["comment_limit"] = 2
+	packet = callWorkflowTool(t, session, "kata_brief", args)
+	require.Equal(t, false, packet["comments_truncated"])
+	require.NotContains(t, packet["context"].(map[string]any)["guidance"], "findings may be incomplete")
+}

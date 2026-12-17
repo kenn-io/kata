@@ -369,6 +369,9 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if err != nil {
 		return nil, BriefOutput{}, err
 	}
+	if shown.CommentsTruncated {
+		packet.Guidance += "\nComments are truncated; findings may be incomplete."
+	}
 	for _, path := range briefStrings(shown.Issue.Metadata["context.paths"]) {
 		packet.Paths = append(packet.Paths, brief.Path{Path: path})
 	}
@@ -485,7 +488,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeResolver(ctx)
+	peerAllowed, err := h.linkPeerScopeResolver(ctx, packet != nil)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
@@ -1569,7 +1572,7 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
 func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
-	resolve, err := h.linkPeerScopeResolver(ctx)
+	resolve, err := h.linkPeerScopeResolver(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1579,8 +1582,8 @@ func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.L
 	}, nil
 }
 
-// linkPeerScopeResolver retains the authorized response for brief context.
-func (h toolHandlers) linkPeerScopeResolver(ctx context.Context) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
+// linkPeerScopeResolver caches authorization and, for briefs, the peer fields needed for context.
+func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
 	if h.options.Scope.Mode() == ScopeAll {
 		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
 	}
@@ -1601,20 +1604,15 @@ func (h toolHandlers) linkPeerScopeResolver(ctx context.Context) (func(generated
 		if cached, ok := resolved[peer.UID]; ok {
 			return cached.allowed, cached.response, nil
 		}
-		response, err := h.options.Client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: peer.UID}})
+		var response *generated.ShowIssueByUIDResponse
+		allowed, err := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs, func(full *generated.ShowIssueByUIDResponse) {
+			if includeBrief {
+				issue := full.Issue
+				response = &generated.ShowIssueByUIDResponse{Issue: generated.ShowIssueOut{Title: issue.Title, Status: issue.Status, Owner: issue.Owner, Body: issue.Body}}
+			}
+		})
 		if err != nil {
-			if ctx.Err() != nil {
-				return false, nil, ctx.Err()
-			}
-			if isHTTPStatus(err, http.StatusNotFound) {
-				resolved[peer.UID] = resolution{}
-				return false, nil, nil
-			}
-			return false, nil, errors.New("resolve scoped issue reference: daemon request failed")
-		}
-		_, allowed := activeProjectIDs[response.Issue.ProjectID]
-		if !allowed {
-			response = nil
+			return false, nil, err
 		}
 		resolved[peer.UID] = resolution{allowed: allowed, response: response}
 		return allowed, response, nil
