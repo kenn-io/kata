@@ -51,6 +51,59 @@ func retryAfterInError(err error) time.Duration {
 	return 0
 }
 
+func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+			syncRelayMatrixNode(t, relay)
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			later, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			old, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.Equal(t, old.KeyID, checkpoint.Manifest.KeyID)
+			public, private, err := ed25519.GenerateKey(nil)
+			require.NoError(t, err)
+			next := db.RootKeyPin{ProjectUID: old.ProjectUID, AuthorityUID: old.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			transition, err := db.SignRootKeyTransition(old, next, root.signer.PrivateKey)
+			require.NoError(t, err)
+			require.NoError(t, root.store.RotateRootAuthority(ctx, transition))
+			root.useRootKey(t, private)
+			active, err := root.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.Equal(t, next.KeyID, active.KeyID)
+			queued, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+			grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+			require.NoError(t, err)
+			require.Equal(t, later.Translation.Authority.Epoch, grant.RelayResetEpoch)
+			syncRelayMatrixNode(t, relay)
+			_, err = root.store.IssueByUID(ctx, queued.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
 // R3/A5: the ordinary enrolled connection forwards an unchanged signed key
 // transition from root through a personal hub to a leaf. Old proof stays valid.
 func TestRelaySignedKeyRotationPropagates(t *testing.T) {
