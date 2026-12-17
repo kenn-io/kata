@@ -1227,8 +1227,11 @@ type MutationOutput struct {
 	Reused        *bool           `json:"reused,omitempty"`
 	Event         *EventSummary   `json:"event,omitempty"`
 	PreviousOwner *string         `json:"previous_owner,omitempty"`
-	// OpenBlockerFindings lists unresolved blocker findings a warn-mode close
-	// left on the issue.
+}
+
+// CloseOutput includes warnings from a close.
+type CloseOutput struct {
+	MutationOutput
 	OpenBlockerFindings []string `json:"open_blocker_findings,omitempty"`
 }
 

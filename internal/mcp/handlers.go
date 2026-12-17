@@ -877,23 +877,23 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 	return h.mutationResult(ctx, project, response.Issue, response.Changed, nil, response.Event)
 }
 
-func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
+func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, CloseOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, CloseOutput{}, err
 	}
 	reason := generated.CloseActionRequestBodyReason(input.Reason)
 	if err := reason.Validate(); err != nil || reason == generated.CloseActionRequestBodyReasonEmpty {
-		return nil, MutationOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
+		return nil, CloseOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
 	}
 	if strings.TrimSpace(input.Message) == "" {
-		return nil, MutationOutput{}, errors.New("message must not be empty")
+		return nil, CloseOutput{}, errors.New("message must not be empty")
 	}
 	evidence := make([]generated.Evidence, 0, len(input.Evidence))
 	for index, item := range input.Evidence {
 		converted, err := h.convertEvidence(ctx, project, item)
 		if err != nil {
-			return nil, MutationOutput{}, fmt.Errorf("evidence %d: %w", index+1, err)
+			return nil, CloseOutput{}, fmt.Errorf("evidence %d: %w", index+1, err)
 		}
 		evidence = append(evidence, converted)
 	}
@@ -908,7 +908,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		}
 		if input.Revision != nil {
 			if *input.Revision < 0 {
-				return nil, MutationOutput{}, errors.New("revision must not be negative")
+				return nil, CloseOutput{}, errors.New("revision must not be negative")
 			}
 			ifMatch := `"rev-` + strconv.FormatInt(*input.Revision, 10) + `"`
 			headers.IfMatch = &ifMatch
@@ -927,7 +927,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		Header: headers,
 	})
 	if err != nil {
-		return nil, MutationOutput{}, h.scopedCloseError(err)
+		return nil, CloseOutput{}, h.scopedCloseError(err)
 	}
 	event := &response.Event
 	if response.OriginalEvent != nil {
@@ -935,13 +935,10 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	project, err = h.closeMutationProject(ctx, project, response.Issue)
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, CloseOutput{}, err
 	}
 	result, out, err := h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
-	if err == nil {
-		out.OpenBlockerFindings = response.OpenBlockerFindings
-	}
-	return result, out, err
+	return result, CloseOutput{MutationOutput: out, OpenBlockerFindings: response.OpenBlockerFindings}, err
 }
 
 // closeMutationProject keeps replayed close receipts inside the immutable MCP

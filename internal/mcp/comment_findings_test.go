@@ -90,3 +90,22 @@ func TestMCPShowFindingsAndCloseWarning(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"c:aaaaaa"}, closed.OpenBlockerFindings)
 }
+
+func TestMCPCloseWarningOutputSchema(t *testing.T) {
+	options := defaultCatalogOptions(inertTestClient(t))
+	options.Events = true
+	session := connectTestServerWithOptions(t, options)
+	result, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	foundClose := false
+	for _, tool := range result.Tools {
+		properties := schemaObject(t, tool.OutputSchema)["properties"].(map[string]any)
+		if tool.Name == "kata_close" {
+			foundClose = true
+			require.Contains(t, properties, "open_blocker_findings")
+		} else {
+			require.NotContains(t, properties, "open_blocker_findings", tool.Name)
+		}
+	}
+	require.True(t, foundClose)
+}
