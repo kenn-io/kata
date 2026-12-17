@@ -1000,3 +1000,20 @@ func TestForwardNextDetachedBeforePull(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, receipts)
 }
+
+func TestForwardNextKeyLength(t *testing.T) {
+	root, _, _, issue := newRelayClaimChain(t)
+	n := directNextSpoke(t, root, nil)
+	original := root.handler.Load()
+	var requests atomic.Int32
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		(*original).ServeHTTP(w, r)
+	}))
+	root.handler.Store(&h)
+	key := strings.Repeat("k", 256)
+	raw := requestNext(t, n, key+"x", http.StatusBadRequest)
+	require.Contains(t, string(raw), "validation")
+	require.Zero(t, requests.Load(), "an invalid key must not reach the hub")
+	require.Equal(t, issue.UID, nextHitWithKey(t, n, key, true))
+}

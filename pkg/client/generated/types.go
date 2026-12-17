@@ -710,11 +710,13 @@ func (c ClaimNextReadyIssueRequestBody) Validate() error {
 }
 
 type ClaimNextReadyIssueResponseBody struct {
-	Changed bool      `json:"changed"`
-	Event   *Event    `json:"event,omitempty"`
-	Events  []Event   `json:"events" validate:"required"`
-	Held    bool      `json:"held"`
-	Issue   *IssueOut `json:"issue"`
+	Changed bool    `json:"changed"`
+	Event   *Event  `json:"event,omitempty"`
+	Events  []Event `json:"events" validate:"required"`
+
+	// Held Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives.
+	Held  bool      `json:"held"`
+	Issue *IssueOut `json:"issue"`
 }
 
 func (c ClaimNextReadyIssueResponseBody) Validate() error {

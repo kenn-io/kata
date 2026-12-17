@@ -32,13 +32,17 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
         AND blocker.deleted_at IS NULL
         AND blocker_project.deleted_at IS NULL
    )`)
+	return finishReadyIssuesQuery(ctx, &query, args, filter, at)
+}
+
+func finishReadyIssuesQuery(ctx context.Context, query *strings.Builder, args []any, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
 	addArg := func(value any) string {
 		args = append(args, value)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	appendAllowedIssueIDsPostgresBuilder(&query, &args, filter.AllowedIssueIDs)
+	appendAllowedIssueIDsPostgresBuilder(query, &args, filter.AllowedIssueIDs)
 	query.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopePostgres(&query, &args, filter.IssueScope)
+	appendIssueScopePostgres(query, &args, filter.IssueScope)
 	query.WriteString(` AND COALESCE((i.metadata::jsonb ->> 'someday')::boolean, false) = false`)
 	// Every schedule starts with YYYY-MM-DD. Compare only that prefix:
 	// a date's inline zone starts with '[' which sorts after 'T'. Go checks the instant.
@@ -130,35 +134,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
         AND blocker.deleted_at IS NULL
         AND blocker_project.deleted_at IS NULL
    )`)
-	addArg := func(value any) string {
-		args = append(args, value)
-		return fmt.Sprintf("$%d", len(args))
-	}
-	appendAllowedIssueIDsPostgresBuilder(&query, &args, filter.AllowedIssueIDs)
-	query.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopePostgres(&query, &args, filter.IssueScope)
-	query.WriteString(` AND COALESCE((i.metadata::jsonb ->> 'someday')::boolean, false) = false`)
-	if filter.Unowned {
-		query.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ` + addArg(formatStoredTime(at)) + `)`)
-	} else if filter.Owner != "" {
-		query.WriteString(` AND i.owner = ` + addArg(filter.Owner) + ` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ` + addArg(formatStoredTime(at)) + `)`)
-	}
-	for _, label := range filter.Labels {
-		query.WriteString(` AND EXISTS (
-          SELECT 1 FROM issue_labels il
-           WHERE il.issue_id = i.id AND il.label = ` + addArg(strings.ToLower(label)) + `)`)
-	}
-	for _, label := range filter.ExcludeLabels {
-		query.WriteString(` AND NOT EXISTS (
-          SELECT 1 FROM issue_labels il
-           WHERE il.issue_id = i.id AND il.label = ` + addArg(strings.ToLower(label)) + `)`)
-	}
-	if filter.PriorityFirst {
-		query.WriteString(readyPriorityOrderBy)
-	} else {
-		query.WriteString(` ORDER BY i.updated_at DESC, i.id DESC`)
-	}
-	return query.String(), args
+	return finishReadyIssuesQuery(ctx, &query, args, filter, at)
 }
 
 // ReadyIssuesGlobal returns actionable ready issues from all active projects

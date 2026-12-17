@@ -1844,10 +1844,10 @@ Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
 `changed` and `held`. Agent mode includes both flags. Human output shows
 the current assignment expiry on claims and retries. Use `--quiet` to suppress it.
 
-Use a fresh, nonblank key for each job. Retry a lost reply with the same
-project, key and options. If the first call claimed an issue, the key has
-no time limit. A retry returns that issue in its current state with
-`changed=false` and never renews the lease.
+Use a fresh, nonblank key of at most 256 characters for each job.
+Retry a lost reply with the same project, key and options. If the first call
+claimed an issue, the key has no time limit. A retry returns that issue in
+its current state with `changed=false` and never renews the lease.
 
 Work only when `held=true`. Renewing the lease preserves it, but releasing
 and reclaiming the issue ends the original lease even for the same actor.

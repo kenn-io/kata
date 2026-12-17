@@ -1069,8 +1069,9 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
-			// Direct pulls retain selection receipts in the audit log. They
-			// change no projection and must never reach subscribers or hooks.
+			// Direct pulls keep the hub's receipts so the project can replay
+			// its keys after leaving federation. Receipts change no projection
+			// and must never reach subscribers or hooks.
 			if ev.Type == db.NextClaimResolved {
 				deliver[i] = false
 				continue

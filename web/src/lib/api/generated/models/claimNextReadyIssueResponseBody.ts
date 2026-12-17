@@ -8,6 +8,7 @@ export interface ClaimNextReadyIssueResponseBody {
   changed: boolean
   event?: Event
   events: Event[]
+  /** Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives. */
   held: boolean
   /** @nullable */
   issue: ClaimNextReadyIssueResponseBodyIssue

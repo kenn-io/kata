@@ -1362,7 +1362,7 @@ const NextClaimForwardAPIVersion = "0.136.0"
 type ClaimNextReadyIssueRequest struct {
 	ProjectID      int64  `path:"project_id" required:"true"`
 	Authorization  string `header:"Authorization"`
-	IdempotencyKey string `header:"Idempotency-Key"`
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"256"`
 	Body           ClaimNextReadyIssueRequestBody
 }
 
@@ -1397,7 +1397,7 @@ type ClaimNextAssignment struct {
 // ClaimNextReadyIssueResponseBody reports only events committed by this call.
 type ClaimNextReadyIssueResponseBody struct {
 	Assignment *ClaimNextAssignment `json:"assignment,omitempty" hidden:"true"`
-	Held       bool                 `json:"held"`
+	Held       bool                 `json:"held" doc:"Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives."`
 	Issue      *IssueOut            `json:"issue"`
 	Event      *db.Event            `json:"event,omitempty"`
 	Events     []db.Event           `json:"events"`

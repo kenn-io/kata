@@ -2606,9 +2606,13 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 		      AND blocker.status = 'open' AND blocker.deleted_at IS NULL
 		      AND bp.deleted_at IS NULL
 		  )`)
-	appendAllowedIssueIDsSQLite(&q, &args, filter.AllowedIssueIDs)
+	return finishReadyIssuesQuery(ctx, &q, args, filter, at)
+}
+
+func finishReadyIssuesQuery(ctx context.Context, q *strings.Builder, args []any, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
+	appendAllowedIssueIDsSQLite(q, &args, filter.AllowedIssueIDs)
 	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
+	appendIssueScopeSQLite(q, &args, filter.IssueScope)
 
 	// Every schedule starts with YYYY-MM-DD. Compare only that prefix:
 	// a date's inline zone starts with '[' which sorts after 'T'. Go checks the instant.
@@ -2712,37 +2716,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
 		      AND blocker.status = 'open' AND blocker.deleted_at IS NULL
 		      AND bp.deleted_at IS NULL
 		  )`)
-	appendAllowedIssueIDsSQLite(&q, &args, filter.AllowedIssueIDs)
-	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
-
-	// Apply owner filters (same semantics as ReadyIssues)
-	if filter.Unowned {
-		q.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ?)`)
-		args = append(args, at.UTC().Format(sqliteTimeFormat))
-	} else if filter.Owner != "" {
-		q.WriteString(` AND i.owner = ? AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ?)`)
-		args = append(args, filter.Owner, at.UTC().Format(sqliteTimeFormat))
-	}
-
-	// Apply label filters (must have ALL these labels)
-	for _, label := range filter.Labels {
-		q.WriteString(` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = ?)`)
-		args = append(args, strings.ToLower(label))
-	}
-
-	// Apply exclude label filters (must NOT have any of these labels)
-	for _, label := range filter.ExcludeLabels {
-		q.WriteString(` AND NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = ?)`)
-		args = append(args, strings.ToLower(label))
-	}
-
-	if filter.PriorityFirst {
-		q.WriteString(readyPriorityOrderBy)
-	} else {
-		q.WriteString(` ORDER BY i.updated_at DESC, i.id DESC`)
-	}
-	return q.String(), args
+	return finishReadyIssuesQuery(ctx, &q, args, filter, at)
 }
 
 // ReadyIssuesGlobal returns ready issues across every non-archived project,

@@ -8,6 +8,18 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func TestClaimNextFingerprintWithoutLabels(t *testing.T) {
+	p := db.ClaimNextReadyParams{
+		Actor: "alice", Principal: db.ClaimPrincipal{Holder: "alice"}, TTL: 5 * time.Minute,
+	}
+	for _, labels := range [][]string{nil, {}} {
+		p.Filter.Labels, p.Filter.ExcludeLabels = labels, labels
+		got, err := claimNextFingerprint("project", p, nil)
+		require.NoError(t, err)
+		require.Equal(t, "a000b163a3048c1baaee0dbbd1066ad97c3cb3d1bb8ed99603024534fb0624d0", got)
+	}
+}
+
 func TestClaimNextFingerprint(t *testing.T) {
 	p := db.ClaimNextReadyParams{
 		Actor: "alice", Principal: db.ClaimPrincipal{Holder: "worker", HolderInstanceUID: "instance"}, TTL: 5 * time.Minute,
