@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Web UI
@@ -102,10 +102,12 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
-- **Settings** contains **General** (theme, and default time zone on a local
-  daemon), **Search by meaning**, **Backups** (on a local daemon), and
-  **Access** (for administrators). It opens on **Search by meaning**. Sections
-  use `?view=settings&section=…`.
+- **Settings** shows category pills across the top for **General** (theme, and
+  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  local daemon), **Attachments** (on a local daemon, to
+  [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
+  (for administrators). It opens on **Search by meaning**. Sections use
+  `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
 
 To see tasks whose start date or deadline has arrived, open `?view=today`

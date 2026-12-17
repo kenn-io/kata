@@ -249,7 +249,6 @@ def check_public_site_file_inventory(site: pathlib.Path = SITE) -> None:
 
 
 def check_social_preview() -> None:
-    expected = []
     for route, width, height in OG_IMAGES:
         image = SITE / route.lstrip("/")
         header = image.read_bytes()[:24]
@@ -258,23 +257,24 @@ def check_social_preview() -> None:
         actual = struct.unpack(">II", header[16:24])
         if actual != (width, height):
             fail(f"{route} dimensions are {actual}, expected {width}x{height}")
-        expected.extend([
-            ("og:image", ORIGIN + route),
-            ("og:image:width", str(width)),
-            ("og:image:height", str(height)),
-            ("og:image:type", "image/png"),
-        ])
+    wide, width, height = OG_IMAGES[0]
+    expected = [
+        ("og:image", ORIGIN + wide),
+        ("og:image:width", str(width)),
+        ("og:image:height", str(height)),
+        ("og:image:type", "image/png"),
+    ]
 
     for name in ("index.html", "guide/index.html", "docs/index.html"):
         meta = parse_html(SITE / name).meta
         images = [(key, value) for key, value in meta if key.startswith("og:image") and key != "og:image:alt"]
         if images != expected:
-            fail(f"{name}: expected wide then square image metadata, got {images!r}")
+            fail(f"{name}: expected only the wide image metadata, got {images!r}")
         alts = [value.strip() for key, value in meta if key == "og:image:alt"]
-        if len(alts) != len(OG_IMAGES) or not all(alts):
+        if len(alts) != 1 or not alts[0]:
             fail(f"{name}: missing og:image:alt")
         twitter = [value for key, value in meta if key == "twitter:image"]
-        if twitter != [ORIGIN + OG_IMAGES[0][0]]:
+        if twitter != [ORIGIN + wide]:
             fail(f"{name}: twitter:image must use the wide image")
 
 
