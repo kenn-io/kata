@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-17
 ---
 
 # Backup and restore
@@ -359,13 +359,28 @@ applies, storing task timestamps at millisecond precision.
 
 The copy strips federation bindings, enrollments, root pins and signed
 provenance, root-key transitions, relay delivery and reset metadata, pending
-attribution state, sync status, quarantine, and live or pending claims. It also
-removes the API-token creation and revocation events that ordinary restore uses
-to rebuild token authority. Exporting the copy and restoring that export cannot
-bring back those source authorities or tokens. Task claim history
-remains, though old claims cannot lock work in the copy. As in an ordinary
-restore, issue-sync bindings stay disabled and external-root bindings stay
-paused.
+attribution state, sync status, quarantine, federation write leases, and pending
+lease requests. It also removes the API-token creation and revocation events
+that ordinary restore uses to rebuild token authority. Exporting the copy and
+restoring that export cannot bring back those source authorities or tokens.
+As in an ordinary restore, issue-sync bindings stay disabled and external-root
+bindings stay paused.
+
+The copy keeps assignment history and the owner recorded on each issue.
+A local `kata claim --ttl 2h` sets an assignment with an absolute deadline
+(`assignment_expires_on`). Until that original deadline, the issue stays out of
+`kata ready --unowned` and another worker's `kata claim --if-unowned` fails.
+
+To release the assignment early in the SQLite copy only, use the copy home
+printed above. Replace `sample#abc4` and `alice` with the issue and its expected
+owner. If the owner has changed, `--expect-owner` prevents clearing the new
+assignment.
+
+```sh
+copy_home=/absolute/path/to/copy
+(cd "$copy_home" && env -i PATH="$PATH" HOME="$HOME" KATA_HOME="$copy_home" \
+  KATA_DB="$copy_home/kata.db" kata unassign sample#abc4 --expect-owner alice)
+```
 
 Keep the new home separate. Do not copy the source's daemon configuration,
 credential files, or environment into it, because those live outside the JSONL
