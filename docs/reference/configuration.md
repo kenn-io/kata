@@ -1290,7 +1290,8 @@ sending 200 if necessary. Other failures, incomplete bodies and missing
 protocol headers report `unreachable`. Kata allows 15 seconds for a read and
 15 seconds total for all file captures in one close,
 computes size and any digest from the same complete read, and refuses to
-close on failure. This check provides no atomic snapshot guarantee. The
+close on failure. Local file operations cannot interrupt a blocked system call;
+an expired read is rejected when that operation returns. This check provides no atomic snapshot guarantee. The
 source controls retention. See [file evidence reads](http-api.md#file-evidence-endpoint)
 for verification results.
 

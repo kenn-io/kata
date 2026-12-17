@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,42 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
+
+type expiredAfterFirstCheck struct {
+	context.Context
+	checks int
+}
+
+func (c *expiredAfterFirstCheck) Err() error {
+	c.checks++
+	if c.checks > 1 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestFileEvidenceCaptureRejectsExpiredLocalRead(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report"), []byte("content"), 0o600))
+	cfg := config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"docs": {Root: root}}}
+	ctx := &expiredAfterFirstCheck{Context: t.Context()}
+	_, err := captureFileReference(ctx, cfg, db.FileEvidenceRef{Source: "docs", Path: "report"}, "origin", "project", db.MaxFileEvidenceBytes)
+	require.ErrorContains(t, err, "unreachable")
+}
+
+type fileEvidenceTestStorage struct{ db.Storage }
+
+func (fileEvidenceTestStorage) InstanceUID() string { return "origin" }
+
+func TestFileEvidenceCaptureRejectsInvalidEmbeddedConfig(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report"), []byte("content"), 0o600))
+	cfg := ServerConfig{DB: fileEvidenceTestStorage{}, FileEvidence: config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{
+		"docs": {Root: root}, "bad": {Root: "relative"},
+	}}}
+	evidence := []db.Evidence{{Type: "file", File: &db.FileEvidenceRef{Source: "docs", Path: "report"}}}
+	require.ErrorContains(t, captureFileEvidence(t.Context(), cfg, "project", evidence), "absolute root")
+}
 
 func TestFileEvidence_SecurityConfinementSizeCapAndForeignOrigin(t *testing.T) {
 	root := t.TempDir()

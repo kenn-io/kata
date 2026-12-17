@@ -864,7 +864,7 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
 	for _, item := range input.Evidence {
-		if item.Type == "file" {
+		if strings.TrimSpace(item.Type) == "file" {
 			h = h.withLongRunningClient()
 			break
 		}

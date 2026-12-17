@@ -33,43 +33,32 @@ type FileEvidenceConfig struct {
 
 // Validate checks source aliases and grants without touching the filesystem.
 func (c FileEvidenceConfig) Validate() error {
-	_, err := c.ValidateForSource("")
-	return err
-}
-
-// ValidateForSource validates the configuration and returns the selected canonical endpoint.
-func (c FileEvidenceConfig) ValidateForSource(selected string) (string, error) {
-	endpoint := ""
 	for alias, source := range c.Sources {
 		if !ValidFileEvidenceSourceAlias(alias) {
-			return "", errors.New("file_evidence requires a valid source alias")
+			return errors.New("file_evidence requires a valid source alias")
 		}
 		if source.ResolverURL == "" {
 			if !filepath.IsAbs(source.Root) || source.TokenFile != "" || source.ProjectUIDs != nil {
-				return "", errors.New("local file_evidence requires an absolute root without remote settings")
+				return errors.New("local file_evidence requires an absolute root without remote settings")
 			}
 			continue
 		}
 		if source.Root != "" || len(source.ProjectUIDs) == 0 {
-			return "", errors.New("remote file_evidence requires project_uids and no root")
+			return errors.New("remote file_evidence requires project_uids and no root")
 		}
 		for _, project := range source.ProjectUIDs {
 			if !uid.Valid(project) || project != strings.ToUpper(project) {
-				return "", errors.New("file_evidence project_uids must be full uppercase project UIDs")
+				return errors.New("file_evidence project_uids must be full uppercase project UIDs")
 			}
 		}
 		if source.TokenFile != "" && !filepath.IsAbs(source.TokenFile) {
-			return "", errors.New("file_evidence token_file must be absolute")
+			return errors.New("file_evidence token_file must be absolute")
 		}
-		canonical, err := source.ResolverEndpoint()
-		if err != nil {
-			return "", err
-		}
-		if alias == selected {
-			endpoint = canonical
+		if _, err := source.ResolverEndpoint(); err != nil {
+			return err
 		}
 	}
-	return endpoint, nil
+	return nil
 }
 
 // ResolverEndpoint pins validation and requests to the same canonical URL.

@@ -73,7 +73,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 		Message: "Completed task with confirmed claim and local file evidence.",
 		Evidence: []Evidence{
 			{Type: "confirmed", Comment: claim.UID},
-			{Type: "file", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt", CaptureSHA256: true}},
+			{Type: " file ", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt", CaptureSHA256: true}},
 		},
 	})
 	require.NoError(t, err)
