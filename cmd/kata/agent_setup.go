@@ -649,6 +649,28 @@ func agentSetupHomePath(path string) string {
 	return path
 }
 
+func validateAgentSetupMCPWorkspace(workspace string) error {
+	if flags.Workspace == "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	current, err := discoverAgentHookWorkspace(cwd)
+	if err != nil {
+		return err
+	}
+	selected, err := discoverAgentHookWorkspace(workspace)
+	if err != nil {
+		return err
+	}
+	if !sameAgentHookFile(current, selected) {
+		return fmt.Errorf("MCP setup requires the current directory and --workspace to resolve to the same workspace; run setup from the selected directory")
+	}
+	return nil
+}
+
 func newAgentSetupCmd() *cobra.Command {
 	var check, mcp bool
 	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
@@ -656,13 +678,9 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if mcp && flags.Workspace != "" {
-			cwd, err := os.Getwd()
-			if err != nil {
+		if mcp {
+			if err := validateAgentSetupMCPWorkspace(workspace); err != nil {
 				return err
-			}
-			if !sameAgentHookFile(workspace, cwd) {
-				return fmt.Errorf("MCP setup requires the current directory to match --workspace; run setup from the selected directory")
 			}
 		}
 		setup := "kata agent setup"
@@ -692,6 +710,9 @@ func newAgentSetupCmd() *cobra.Command {
 		})
 		if err != nil {
 			return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), "or pass --agent", "or name an agent"))
+		}
+		if mcp && !slices.ContainsFunc(report.Rows, func(row agentsetup.Row) bool { return row.Piece == "mcp kata" }) {
+			return fmt.Errorf("MCP setup requires Claude Code or Codex; install one or name a supported agent")
 		}
 		for _, warning := range warnings {
 			cmd.PrintErrln(warning)

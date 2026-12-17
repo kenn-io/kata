@@ -310,12 +310,12 @@ Claude Code and Codex. Use `--mcp --check` to include the server in the
 readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
-agents. Setup records the resolved Kata executable path, which must remain
+agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
 available. The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
 the current directory. When using `--mcp` with `--workspace`, run setup from
-that directory. Avoid editing the same configuration with other managers while
+the same discovered workspace. Avoid editing the same configuration with other managers while
 setup is writing it.
 
 ## Agent hook

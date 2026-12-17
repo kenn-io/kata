@@ -144,6 +144,37 @@ func TestAgentSetupMCPWorkspaceAndAgentNames(t *testing.T) {
 	require.Equal(t, "claude", report.Rows[0].Agent)
 }
 
+func TestAgentSetupMCPEquivalentWorkspace(t *testing.T) {
+	isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".kata.toml"), []byte("project = 'example'\n"), 0600))
+	sub := filepath.Join(root, "sub")
+	require.NoError(t, os.Mkdir(sub, 0700))
+	t.Chdir(sub)
+	for _, extra := range [][]string{{"--check"}, {}} {
+		args := append([]string{"--mcp", "--workspace", root, "claude"}, extra...)
+		report, _ := runAgentSetup(t, args...)
+		require.Len(t, report.Rows, 2)
+		require.Equal(t, "mcp kata", report.Rows[1].Piece)
+	}
+}
+
+func TestAgentSetupMCPAutomaticUnsupported(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("agy")), []byte("fixture"), 0700))
+	t.Setenv("PATH", dir)
+	_, err := runHookSetup(t, "install", "antigravity", "--executable", os.Args[0])
+	require.NoError(t, err)
+	for _, extra := range [][]string{{"--check"}, {}} {
+		args := append([]string{"agent", "setup", "--mcp"}, extra...)
+		_, stderr, err := executeAgentHook(t, unreadableHookInput{}, args...)
+		require.Error(t, err)
+		require.Contains(t, stderr+err.Error(), "MCP")
+	}
+}
+
 func TestAgentSetupMCPLock(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	path := filepath.Join(home, "claude", ".claude.json")
@@ -230,6 +261,11 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
 	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
+	t.Setenv("KATA_TEST_CODEX_AGENT", "mcp-failure")
+	report, err := runAgentSetup(t, "--check", "--mcp", "codex")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[1].State)
+	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
 }
 
 func TestAgentSetupKeepsLegacyOwnershipMarkers(t *testing.T) {
