@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -83,12 +84,22 @@ func TestWorkspaceRecordedRelayAuthority(t *testing.T) {
 	require.NoError(t, store.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 	_, err = store.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000003", UpstreamInstanceUID: upstream, AuthorityUID: root, HubPath: []string{root, upstream, store.InstanceUID()}, LocalActor: "member", ResetEpoch: 1})
 	require.NoError(t, err)
+	require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), project.ID, time.Now()))
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})
 	summary, err := workspaceFederationSummary(ctx, ServerConfig{DB: store}, api.ProjectOut{ID: project.ID, UID: project.UID, Name: project.Name})
 	require.NoError(t, err)
 	require.Equal(t, root, summary.RootAuthorityUID)
 	require.Equal(t, upstream, summary.Upstream.InstanceUID)
+
+	credentials := &unavailableWorkspaceCredentials{}
+	restricted := WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken})
+	summary, err = workspaceFederationSummary(restricted, ServerConfig{DB: store, FederationCredentials: credentials}, api.ProjectOut{ID: project.ID, UID: project.UID, Name: project.Name})
+	require.NoError(t, err)
+	require.Equal(t, api.ProjectFederationStateUnknown, summary.ConnectionState)
+	require.Empty(t, summary.RootAuthorityUID)
+	require.Empty(t, summary.Upstream.InstanceUID)
+	require.Zero(t, credentials.reads)
 }
 
 func TestWorkspaceRestrictedCallerSkipsCredentials(t *testing.T) {

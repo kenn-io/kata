@@ -20,7 +20,6 @@ type bridgeStateFacts struct {
 	Revoked         bool
 	Paused          bool
 	Failing         bool
-	Succeeded       bool
 	SigningRejected bool
 	Credential      *config.FederationCredentialMetadata
 }
@@ -54,7 +53,7 @@ func bridgeConnectionState(f bridgeStateFacts) string {
 		return api.ProjectFederationStateSigningRejected
 	case f.Failing || (f.Credential != nil && (!f.Credential.TokenPresent || f.Credential.LeavePending)):
 		return api.ProjectFederationStateOffline
-	case f.Credential == nil && !f.Succeeded:
+	case f.Credential == nil:
 		return api.ProjectFederationStateUnknown
 	default:
 		return api.ProjectFederationStateConnected
@@ -185,7 +184,6 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	if binding.RelayConfig != nil {
 		summary.ConnectionState = bridgeConnectionState(bridgeStateFacts{
 			Credential:      credential,
-			Succeeded:       lastSuccess != nil && !b.owner,
 			Revoked:         binding.RelayConfig.UpstreamRevoked,
 			Paused:          !binding.Enabled,
 			Failing:         failing || blocked,
