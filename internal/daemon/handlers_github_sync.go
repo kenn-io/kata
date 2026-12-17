@@ -681,7 +681,7 @@ func issueSyncStorageError(err error, provider string) error {
 		return issuePublicationPendingError(pending)
 	}
 	if errors.Is(err, db.ErrIssueSyncBindingChanged) {
-		return api.NewError(http.StatusConflict, "issue_sync_binding_changed", "issue sync binding changed during validation; retry enable", "", nil)
+		return api.NewError(http.StatusConflict, "issue_sync_binding_changed", "issue sync binding changed during validation; retry", "", nil)
 	}
 	if errors.Is(err, db.ErrNotFound) {
 		return api.NewError(http.StatusNotFound, "issue_sync_not_found", "issue sync binding not found", "", nil)

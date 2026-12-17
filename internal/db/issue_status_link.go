@@ -63,7 +63,7 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 				return fmt.Errorf("%w: issue already has a content mapping in this source", ErrIssueStatusConflict)
 			}
 		}
-		kind := "issue.status_linked"
+		kind := IssueStatusLinkedEventType
 		if in.Remote == nil {
 			if count == 0 {
 				return ErrNotFound
@@ -83,7 +83,7 @@ func (a IssuePublicationSQL) ChangeIssueStatusLink(ctx context.Context, in Issue
 			if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=NULL WHERE binding_id=$1 AND sync_started_at < $2`, b.ID, a.Time(in.StaleBefore)); err != nil {
 				return err
 			}
-			kind = "issue.status_unlinked"
+			kind = IssueStatusUnlinkedEventType
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1 AND status_only`, mapping.ID); err != nil {
 				return err
 			}

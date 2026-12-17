@@ -1935,6 +1935,8 @@ selected status link and any queued delivery for it. Both tasks remain.
 
 With `--import-mode linked`, the binding polls status without importing content.
 Existing imported issues stop receiving content updates while this mode is active.
+Polling covers all existing mappings, including previously imported issues; each
+may require a provider read, so consider rate limits before switching.
 One-way sync reads upstream status. Two-way sync also sends local changes.
 Omitting the mode preserves it on re-enable. Use `--import-mode all` to resume
 imports. A linked task still keeps its local content on subsequent imports.
@@ -1967,6 +1969,9 @@ The command attaches the remote identity to the original Kata UID and records
 an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
+On a linked-only binding, publish still creates and maps the remote object, but
+Kata retains its content and only status syncs until imports are resumed with
+`--import-mode all`.
 Publishing does not change the status-sync mode, add a binding, or enable later
 outbound title/body edits. Assignees, labels, comments,
 parents, dates, and custom fields are not copied.

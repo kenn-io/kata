@@ -123,6 +123,8 @@ type IssuePublicationStore interface {
 const (
 	IssuePublishedEventType           = "issue.published"
 	IssuePublicationResolvedEventType = "issue.publication_resolved"
+	IssueStatusLinkedEventType        = "issue.status_linked"
+	IssueStatusUnlinkedEventType      = "issue.status_unlinked"
 )
 
 // IssuePublishedPayload is the audit payload for IssuePublishedEventType. It
