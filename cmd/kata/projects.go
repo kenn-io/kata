@@ -499,7 +499,32 @@ func projectsShowCmd() *cobra.Command {
 			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			return printProjectDetails(cmd, response.Body)
+			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			if err != nil || emitted {
+				return err
+			}
+			var b struct {
+				Project struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				} `json:"project"`
+			}
+			if err := json.Unmarshal(bs, &b); err != nil {
+				return err
+			}
+			if currentOutputMode() == outputAgent {
+				out := cmd.OutOrStdout()
+				if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
+					return err
+				}
+				return writeAgentKVRow(out,
+					agentRowField("project", b.Project.Name),
+					agentRowField("id", fmt.Sprint(b.Project.ID)),
+				)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s\n",
+				b.Project.ID, textsafe.Line(b.Project.Name))
+			return err
 		},
 	}
 }
@@ -570,35 +595,6 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 		return writeAgentKVRow(out, agentRowField("project", project.Name), agentRowField("id", fmt.Sprint(project.ID)), agentRowField("uid", project.UID), agentRowField("role", string(project.Federation.Role)), agentRowField("root_authority_uid", authority))
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s uid=%s role=%s root_authority_uid=%s\n", project.ID, textsafe.Line(project.Name), textsafe.Line(project.UID), project.Federation.Role, textsafe.Line(authority))
-	return err
-}
-
-func printProjectDetails(cmd *cobra.Command, raw []byte) error {
-	bs, emitted, err := emitPassthrough(cmd, raw)
-	if err != nil || emitted {
-		return err
-	}
-	var b struct {
-		Project struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"project"`
-	}
-	if err := json.Unmarshal(bs, &b); err != nil {
-		return err
-	}
-	if currentOutputMode() == outputAgent {
-		out := cmd.OutOrStdout()
-		if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
-			return err
-		}
-		return writeAgentKVRow(out,
-			agentRowField("project", b.Project.Name),
-			agentRowField("id", fmt.Sprint(b.Project.ID)),
-		)
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s\n",
-		b.Project.ID, textsafe.Line(b.Project.Name))
 	return err
 }
 

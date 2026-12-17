@@ -95,23 +95,22 @@ func FederationTransportCredential(
 // FederationCredentialMetadata is the redacted credential information safe
 // to expose in daemon status responses.
 type FederationCredentialMetadata struct {
-	TokenPresent            bool
-	LeavePending            bool
-	ProviderLocalProjectUID string
-	ProviderEnrollment      bool
-	ProviderStatus          string
-	ExpiresAt               *time.Time
-	Status                  string
-	HubURL                  string
-	HubProjectID            int64
-	Capabilities            string
-	Actor                   string
-	AllowInsecure           bool
-	ManagedByConfig         bool
-	HubCatalog              string
-	HubProjectName          string
-	RequestedActor          string
-	SpokeProjectName        string
+	TokenPresent       bool
+	LeavePending       bool
+	ProviderEnrollment bool
+	ProviderStatus     string
+	ExpiresAt          *time.Time
+	Status             string
+	HubURL             string
+	HubProjectID       int64
+	Capabilities       string
+	Actor              string
+	AllowInsecure      bool
+	ManagedByConfig    bool
+	HubCatalog         string
+	HubProjectName     string
+	RequestedActor     string
+	SpokeProjectName   string
 }
 
 // FederationCredentialRekey describes one compare-and-rekey transition from a
@@ -373,7 +372,6 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	}
 	if p := c.Provider; p != nil {
 		if c.ManagedByConfig {
-			metadata.ProviderLocalProjectUID = p.LocalProjectUID
 			metadata.ProviderEnrollment = p.Status != federationprovider.StatusDenied && p.Status != federationprovider.StatusReleased
 		}
 		metadata.ProviderStatus = string(p.Status)

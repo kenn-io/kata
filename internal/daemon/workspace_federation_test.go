@@ -86,7 +86,7 @@ func TestWorkspaceUnavailableCredentialsFailClosed(t *testing.T) {
 	require.Zero(t, credentials.reads)
 }
 
-func TestWorkspaceCredentialSnapshotReservations(t *testing.T) {
+func TestWorkspaceCredentialReservations(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)

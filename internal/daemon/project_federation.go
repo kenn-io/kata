@@ -74,33 +74,28 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 	if builder.owner && (!bound || binding.Role != db.FederationRoleHub) {
 		store := cfg.federationCredentialStore()
 		builder.credentials = make(map[string]config.FederationCredentialMetadata)
-		if reader, ok := store.(config.FederationCredentialRecordReader); ok {
-			builder.credentials, err = reader.FederationCredentialRecords(ctx)
-			if err == nil && !bound {
-				builder.reservation, err = workspaceReservation(builder.credentials, project)
+		managed, canReserve := store.(config.FederationManagedCredentialStore)
+		if !bound && canReserve {
+			reservation, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+			if err != nil {
+				return nil, err
 			}
-		} else {
-			var credential config.FederationCredential
-			var found bool
-			credential, found, err = store.FederationCredential(ctx, project.UID)
-			if err == nil && found {
-				builder.credentials[project.UID] = credential.Metadata()
-			}
-			if err == nil && !bound {
-				if managed, ok := store.(config.FederationManagedCredentialStore); ok {
-					var reservation config.FederationManagedCredentialReservation
-					reservation, found, err = config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
-					if err == nil && found {
-						builder.reservation = reservation.ProjectUID
-						builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
-					}
-				} else if !found {
-					err = errors.ErrUnsupported
-				}
+			if found {
+				builder.reservation = reservation.ProjectUID
+				builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
 			}
 		}
-		if err != nil {
-			return nil, err
+		if builder.reservation == "" {
+			credential, found, err := store.FederationCredential(ctx, project.UID)
+			if err != nil {
+				return nil, err
+			}
+			if !found && !bound && !canReserve {
+				return nil, errors.ErrUnsupported
+			}
+			if found {
+				builder.credentials[project.UID] = credential.Metadata()
+			}
 		}
 	}
 	if !bound {
@@ -117,37 +112,6 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 	}
 	builder.syncStatus = status
 	return new(builder.bound(project, binding)), nil
-}
-
-// workspaceReservation mirrors managed reservation selection using one redacted snapshot.
-func workspaceReservation(records map[string]config.FederationCredentialMetadata, project db.Project) (string, error) {
-	var identity, named string
-	for uid, record := range records {
-		if !record.ManagedByConfig {
-			continue
-		}
-		if record.ProviderStatus != "" && (uid == project.UID || record.ProviderLocalProjectUID == project.UID) {
-			if identity != "" {
-				return "", config.ErrFederationCredentialConflict
-			}
-			identity = uid
-		}
-	}
-	if identity != "" {
-		return identity, nil
-	}
-	for uid, record := range records {
-		if record.ManagedByConfig && strings.TrimSpace(record.SpokeProjectName) == project.Name {
-			if named != "" {
-				return "", config.ErrFederationCredentialConflict
-			}
-			named = uid
-		}
-	}
-	if named != "" && records[named].ProviderStatus != "" {
-		return "", nil
-	}
-	return named, nil
 }
 
 type projectFederationBuilder struct {
