@@ -1413,9 +1413,9 @@
       !intent.closedLimit
     )
       return
-    // Advance from the accepted page so retrying a failed request cannot skip a page.
-    logbookLimit = intent.closedLimit >= maxDoneLimit ? 'all' : intent.closedLimit + logbookPageSize
-    void refreshSnapshot(false)
+    const nextLimit =
+      intent.closedLimit >= maxDoneLimit ? 'all' : intent.closedLimit + logbookPageSize
+    void refreshSnapshot(false, nextLimit)
   }
 
   function serializeFilters(value: AppRoute): string {
@@ -1785,7 +1785,7 @@
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
   }
 
-  async function refreshSnapshot(full: boolean): Promise<boolean> {
+  async function refreshSnapshot(full: boolean, pageLimit?: number | 'all'): Promise<boolean> {
     if (route.kind === 'route-error') return false
     if (route.link && !route.issueUID) {
       linkUpgradeRequired = false
@@ -1834,7 +1834,13 @@
     }
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute), { full })
+    const request = requestIntentForRoute(snapshotRoute)
+    if (pageLimit !== undefined) {
+      if (pageLimit === 'all') delete request.closedLimit
+      else request.closedLimit = pageLimit
+    }
+    const accepted = await snapshots.load(request, { full })
+    if (accepted && pageLimit !== undefined && route === snapshotRoute) logbookLimit = pageLimit
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false

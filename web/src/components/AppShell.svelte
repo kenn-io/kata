@@ -1650,19 +1650,20 @@
             ? noProjects
             : undefined}
       />
-      {#if viewName === 'logbook' && snapshot.closed_total !== undefined && onShowMoreLogbook}
+      {#if viewName === 'logbook' && onShowMoreLogbook}
         {@const loaded = snapshot.collection.filter((issue) => issue.status === 'closed').length}
-        {#if loaded < snapshot.closed_total}
-          <div class="logbook-page">
-            <span aria-live="polite">{loaded} of {snapshot.closed_total} closed tasks</span>
+        {@const total = snapshot.closed_total ?? loaded}
+        <div class="logbook-page">
+          <span aria-live="polite">{loaded} of {total} closed tasks</span>
+          {#if loaded < total}
             <Button
               size="sm"
               label={loaded >= maxDoneLimit ? 'Load all' : 'Show more'}
               disabled={loading}
               onclick={onShowMoreLogbook}
             />
-          </div>
-        {/if}
+          {/if}
+        </div>
       {/if}
     {/if}
   </div>

@@ -321,7 +321,8 @@ export function snapshotIntentForRoute(
 // keep the project: the daemon pages its closed issues, and another project's
 // word matches must not stop its meaning search.
 export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotIntent {
-  if (intent.closedLimit !== undefined || intent.text) return { ...intent }
+  if (intent.view === 'logbook' || intent.closedLimit !== undefined || intent.text)
+    return { ...intent }
   const request = { ...intent }
   delete request.projectUID
   return request

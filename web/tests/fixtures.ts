@@ -237,11 +237,15 @@ listen = "127.0.0.1:${port}"
           SELECT printf('%026d', n), ${project.id}, printf('%04d', n), printf('Completed %04d', n),
                  'closed', 'done', strftime('%Y-%m-%dT12:00:00Z', '2023-01-01', '+' || n || ' days'), 'user-a'
           FROM rows;
+          INSERT INTO issues(uid, project_id, short_id, title, status, closed_reason, closed_at, author)
+          SELECT '0000000000000000000000ABCD', id, 'abcd', 'Other project close',
+                 'closed', 'done', '2026-01-01T12:00:00Z', 'user-a'
+          FROM projects WHERE name='example-inbox';
           UPDATE issues SET closed_at=(SELECT closed_at FROM issues WHERE short_id='0902')
             WHERE short_id='0901' AND project_id=${project.id};
           INSERT INTO links(from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author)
             SELECT c.id,p.id,c.uid,p.uid,'parent','user-a' FROM issues c, issues p
-            WHERE c.short_id='0901' AND p.short_id='1001' AND c.project_id=${project.id} AND p.project_id=${project.id}`)
+            WHERE c.short_id='0901' AND p.short_id='0902' AND c.project_id=${project.id} AND p.project_id=${project.id}`)
       } finally {
         database.close()
       }

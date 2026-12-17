@@ -414,6 +414,15 @@ describe('snapshotRequestIntent', () => {
     expect(snapshotRequestIntent(board)).toEqual(board)
   })
 
+  it('keeps the project when loading all Logbook history', () => {
+    const route = parseRoute(
+      new URL('https://daemon.example/kata?view=logbook&scope=01J00000000000000000000002'),
+    )
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const intent = snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' })
+    expect(snapshotRequestIntent(intent)).toEqual(intent)
+  })
+
   it('keeps the project of a text search, so other projects cannot affect its matches', () => {
     const search = {
       view: 'all-open' as const,
