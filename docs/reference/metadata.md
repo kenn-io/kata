@@ -54,9 +54,9 @@ kata meta set abc4 context.urls '["https://example.com/spec"]' --json-value
 ```
 
 `kata brief` resolves local relative paths from the workspace containing
-`.kata.toml`, or from the starting directory if there is no binding. It
-reports whether each path exists. Paths outside that workspace and paths
-it cannot check have unknown existence. Neither client downloads URLs.
+`.kata.toml` when its project name matches the issue project. It reports
+whether each path exists. Paths for another project, paths outside that
+workspace, and paths it cannot check have unknown existence. Neither client downloads URLs.
 
 ## Reserved keys vs opaque pass-through
 

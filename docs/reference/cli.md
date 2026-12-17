@@ -852,7 +852,9 @@ marks failed lookups as `unavailable`. It never changes the issue.
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
 comments in the result without a visible confirm, refute, or supersede reply.
-A plain reply leaves a finding open.
+A plain reply leaves a finding open. These are reading hints, distinct from
+the verification verdict. They cover only the comments returned by `show`;
+check `comments_truncated` for an incomplete window.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the

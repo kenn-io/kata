@@ -19,6 +19,7 @@ type Context struct {
 	Guidance string   `json:"guidance"`
 }
 
+// Issue is a one-hop relationship included in a brief.
 type Issue struct {
 	Kind   string  `json:"kind"`
 	Ref    string  `json:"ref"`
@@ -28,32 +29,34 @@ type Issue struct {
 	Body   string  `json:"body,omitempty"`
 }
 
+// Path is a reading-list path and its optional local existence.
 type Path struct {
 	Path   string `json:"path"`
 	Exists *bool  `json:"exists,omitempty"`
 }
 
+// New returns a context with CLI handoff guidance.
 func New() Context {
 	return Context{Guidance: agentguide.HandoffRules + "\n" + agentguide.CloseRules}
 }
 
 // AddLink follows immutable UIDs so same-suffix issues in other projects
-// cannot be mistaken for one another. A nil allowlist means daemon scope.
-func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, allowed map[int64]bool) error {
+// cannot be mistaken for one another. An already authorized response is reused.
+func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, response *generated.ShowIssueByUIDResponse) error {
 	if kind != "parent" && kind != "blocked-by" && kind != "related" {
 		return nil
 	}
 	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}
-	response, err := client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
+	var err error
+	if response == nil {
+		response, err = client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	} else {
 		peer := response.Issue
-		if allowed != nil && !allowed[peer.ProjectID] {
-			return nil
-		}
 		item.Title, item.Status, item.Owner = peer.Title, peer.Status, peer.Owner
 		if kind == "parent" {
 			item.Body = peer.Body
@@ -63,6 +66,7 @@ func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, 
 	return nil
 }
 
+// AddComment adds root comments without a typed response to the reading queue.
 func (b *Context) AddComment(uid string, reply *commentref.Link, backlinks []commentref.Link) {
 	if reply != nil {
 		return

@@ -473,9 +473,12 @@ original close event in the mutation output.
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
 20) to get the `kata_show` result plus a `context` object for handoff. It
 includes the parent body, blocker state and related titles within the
-connection's scope, unresolved root comment UIDs among the returned comments,
+connection's scope, root comment UIDs without a visible confirm, refute, or
+supersede reply among the returned comments,
 [reading lists](metadata.md#reading-lists), and completion guidance. The
-server leaves paths as supplied and never checks its own filesystem.
+server leaves paths as supplied and never checks its own filesystem. These
+comment UIDs are reading hints, distinct from the verification verdict.
+Check `comments_truncated` for an incomplete window.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

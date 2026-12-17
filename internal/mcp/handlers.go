@@ -369,9 +369,6 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if err != nil {
 		return nil, BriefOutput{}, err
 	}
-	for _, comment := range shown.Issue.Comments {
-		packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
-	}
 	for _, path := range briefStrings(shown.Issue.Metadata["context.paths"]) {
 		packet.Paths = append(packet.Paths, brief.Path{Path: path})
 	}
@@ -423,21 +420,22 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		return nil, ShowOutput{}, err
 	}
 	allowedProjects := map[string]bool{}
-	var allowedIDs map[int64]bool
 	if h.options.Scope.Mode() != ScopeAll {
 		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 		if err != nil {
 			return nil, ShowOutput{}, err
 		}
-		allowedIDs = make(map[int64]bool, len(projects))
 		for _, p := range projects {
-			allowedIDs[p.ID] = true
 			allowedProjects[p.UID] = true
 		}
 	}
+	replies := make(map[string]bool)
 	commentSummaries := make([]CommentSummary, 0, len(response.Comments))
 	for _, comment := range response.Comments {
 		summary := commentReadSummary(comment)
+		if summary.Reply != nil || (comment.ReplyToUID != nil && *comment.ReplyToUID != "") {
+			replies[summary.UID] = true
+		}
 		summary.Handle = commentref.HandleForIssue(summary.Handle, summary.IssueUID, summary.IssueShortID, response.Issue.UID)
 		if h.options.Scope.Mode() != ScopeAll {
 			if summary.Reply != nil && !allowedProjects[summary.Reply.ProjectUID] {
@@ -476,18 +474,25 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 		}
 		commentSummaries = kept
 	}
+	if packet != nil {
+		for _, comment := range commentSummaries {
+			if !replies[comment.UID] {
+				packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
+			}
+		}
+	}
 	labels := make([]string, 0, len(response.Labels))
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeFilter(ctx)
+	peerAllowed, err := h.linkPeerScopeResolver(ctx)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
 	links := make([]LinkSummary, 0, len(response.Links))
 	for _, link := range response.Links {
 		peer, _ := linkPeerAndType(response.Issue.UID, link)
-		allowed, allowErr := peerAllowed(peer)
+		allowed, peerResponse, allowErr := peerAllowed(peer)
 		if allowErr != nil {
 			return nil, ShowOutput{}, allowErr
 		}
@@ -496,7 +501,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, packet *br
 			links = append(links, summary)
 			if packet != nil {
 				kind := strings.ReplaceAll(summary.Type, "_", "-")
-				if err := packet.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, allowedIDs); err != nil {
+				if err := packet.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, peerResponse); err != nil {
 					return nil, ShowOutput{}, err
 				}
 			}
@@ -1564,8 +1569,20 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
 func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
+	resolve, err := h.linkPeerScopeResolver(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(peer generated.LinkPeer) (bool, error) {
+		allowed, _, err := resolve(peer)
+		return allowed, err
+	}, nil
+}
+
+// linkPeerScopeResolver retains the authorized response for brief context.
+func (h toolHandlers) linkPeerScopeResolver(ctx context.Context) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
 	if h.options.Scope.Mode() == ScopeAll {
-		return func(generated.LinkPeer) (bool, error) { return true, nil }, nil
+		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
 	}
 	projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 	if err != nil {
@@ -1575,17 +1592,32 @@ func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.L
 	for _, project := range projects {
 		activeProjectIDs[project.ID] = struct{}{}
 	}
-	resolved := make(map[string]bool)
-	return func(peer generated.LinkPeer) (bool, error) {
+	type resolution struct {
+		allowed  bool
+		response *generated.ShowIssueByUIDResponse
+	}
+	resolved := make(map[string]resolution)
+	return func(peer generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) {
 		if cached, ok := resolved[peer.UID]; ok {
-			return cached, nil
+			return cached.allowed, cached.response, nil
 		}
-		inProject, resolveErr := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs)
-		if resolveErr != nil {
-			return false, resolveErr
+		response, err := h.options.Client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: peer.UID}})
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, nil, ctx.Err()
+			}
+			if isHTTPStatus(err, http.StatusNotFound) {
+				resolved[peer.UID] = resolution{}
+				return false, nil, nil
+			}
+			return false, nil, errors.New("resolve scoped issue reference: daemon request failed")
 		}
-		resolved[peer.UID] = inProject
-		return inProject, nil
+		_, allowed := activeProjectIDs[response.Issue.ProjectID]
+		if !allowed {
+			response = nil
+		}
+		resolved[peer.UID] = resolution{allowed: allowed, response: response}
+		return allowed, response, nil
 	}, nil
 }
 

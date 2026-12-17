@@ -687,9 +687,19 @@ func TestBriefReadingListAndFindings(t *testing.T) {
 	assert.Equal(t, new(false), result.Context.Paths[1].Exists)
 	assert.Nil(t, result.Context.Paths[2].Exists)
 	assert.Equal(t, []string{"https://example.com/spec"}, result.Context.URLs)
+	assert.Contains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "reading_url=https://example.com/spec")
 	require.Len(t, result.Comments, 1)
 	assert.Equal(t, []string{result.Comments[0].UID}, result.Context.Findings)
 	runCLI(t, env, dir, "comment", ref, "--confirm", result.Comments[0].UID, "--body", "Confirmed the described behavior using the supplied fixture.")
 	assert.NotContains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "open_finding=")
 	assert.NotContains(t, runCLI(t, env, dir, "show", ref, "--agent"), "Brief context:")
+}
+
+func TestBriefPathsRequireMatchingProject(t *testing.T) {
+	_, dir, _ := setupCLIWorkspace(t)
+	flags.Workspace = dir
+	paths := briefPaths([]string{".kata.toml", "missing"}, "other-project")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
+	require.Nil(t, paths[1].Exists)
 }

@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -8,11 +10,13 @@ import (
 )
 
 func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
-	store, _, session, source, target, excluded, issue := mcpFixedScopeFixture(t)
+	store, wrapped, session, source, target, excluded, issue := mcpFixedScopeFixture(t)
+	var peerUIDs []string
 	link := func(project db.Project, title, kind string, incoming bool) {
 		t.Helper()
 		peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: title + " body", Author: "worker"})
 		require.NoError(t, err)
+		peerUIDs = append(peerUIDs, peer.UID)
 		from, to := issue.ID, peer.ID
 		if incoming {
 			from, to = to, from
@@ -26,6 +30,18 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	link(excluded, "outside", "related", false)
 	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
 	packet := callWorkflowTool(t, session, "kata_brief", args)
+	wrapped.requestsMu.Lock()
+	requests := append([]string(nil), wrapped.requests...)
+	wrapped.requestsMu.Unlock()
+	for _, uid := range peerUIDs[:3] {
+		count := 0
+		for _, request := range requests {
+			if strings.Contains(request, uid) {
+				count++
+			}
+		}
+		require.Equal(t, 1, count, "peer should be resolved once: %s; requests: %v", uid, requests)
+	}
 	details := packet["context"].(map[string]any)
 	require.Len(t, details["issues"], 2)
 	raw := string(mustJSON(t, details))
@@ -37,4 +53,26 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	require.Contains(t, details["guidance"], "kata_close")
 	delete(packet, "context")
 	require.Equal(t, callWorkflowTool(t, session, "kata_show", args), packet)
+}
+
+func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {
+	const allowed = "01HAAAAAAAAAAAAAAAAAAAAAAA"
+	const excluded = "01HBBBBBBBBBBBBBBBBBBBBBBB"
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, allowed, "example-project")}})
+		case "/api/v1/projects/1/issues/aaaa":
+			writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1}, "comments": []any{map[string]any{"uid": "reply", "author": "worker", "body": "Answer", "created_at": "2030-01-01T00:00:00Z", "reply": map[string]any{"uid": "target", "kind": "reply", "project_uid": excluded}}}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: allowed, Name: "example-project"}})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+	_, out, err := h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
+	require.NoError(t, err)
+	require.Nil(t, out.Issue.Comments[0].Reply)
+	require.Empty(t, out.Context.Findings)
 }

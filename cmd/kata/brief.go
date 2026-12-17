@@ -51,21 +51,23 @@ func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, proj
 		packet.URLs = urls
 	}
 	if json.Unmarshal(b.Issue.Metadata["context.paths"], &paths) == nil && len(paths) > 0 {
-		packet.Paths = briefPaths(paths)
+		packet.Paths = briefPaths(paths, project)
 	}
 	return &packet, nil
 }
 
-func briefPaths(paths []string) []brief.Path {
+func briefPaths(paths []string, project string) []brief.Path {
 	start, err := resolveStartPath(flags.Workspace)
 	if err == nil {
-		if _, root, findErr := config.FindProjectConfig(start); findErr == nil && root != "" {
+		if cfg, root, findErr := config.FindProjectConfig(start); findErr == nil && root != "" && cfg.Project.Name == project {
 			start = root
+		} else {
+			start = ""
 		}
 	}
 	workspace, err := os.OpenRoot(start)
 	if err == nil {
-		defer workspace.Close()
+		defer func() { _ = workspace.Close() }()
 	}
 	entries := make([]brief.Path, 0, len(paths))
 	for _, path := range paths {
@@ -114,6 +116,11 @@ func printBrief(w io.Writer, packet *brief.Context) error {
 			exists = fmt.Sprint(*path.Exists)
 		}
 		if err := writeAgentKVRow(w, agentRowField("reading_path", path.Path), agentRowField("exists", exists)); err != nil {
+			return err
+		}
+	}
+	for _, url := range packet.URLs {
+		if err := writeAgentKVRow(w, agentRowField("reading_url", url)); err != nil {
 			return err
 		}
 	}
