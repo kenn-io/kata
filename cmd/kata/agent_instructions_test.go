@@ -365,6 +365,28 @@ func TestAgentInstructionsDryRunFlagsConflictBeforePlanning(t *testing.T) {
 	require.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
+func TestAgentInstructionsUninstallDryRunFlagsConflictPreservesFiles(t *testing.T) {
+	resetFlags(t)
+	home := t.TempDir()
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	require.NoError(t, applyInstructionArtifacts(artifacts))
+	before := make(map[string][]byte, len(artifacts))
+	for _, artifact := range artifacts {
+		before[artifact.Path], err = os.ReadFile(artifact.Path) //nolint:gosec // G304: artifact path under TempDir.
+		require.NoError(t, err)
+	}
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "uninstall", "muse", "--home", home, "--dry-run=false", "--dry=true")
+	require.Error(t, err)
+	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	require.Contains(t, stderr, "flag conflict")
+	for _, artifact := range artifacts {
+		after, err := os.ReadFile(artifact.Path) //nolint:gosec // G304: artifact path under TempDir.
+		require.NoError(t, err)
+		require.Equal(t, before[artifact.Path], after)
+	}
+}
+
 func TestAgentInstructionsRefusesForeignAndMalformedBeforeWriting(t *testing.T) {
 	resetFlags(t)
 	for _, content := range []string{"Unowned skill\n", "---\n# BEGIN KATA HOOKLESS MUSE\nunfinished"} {

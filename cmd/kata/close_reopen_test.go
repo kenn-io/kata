@@ -387,6 +387,18 @@ func TestCloseCmd_DryRunFlagsConflictBeforeResolution(t *testing.T) {
 	assert.Contains(t, show, `"status":"open"`)
 }
 
+func TestCloseCmd_DryRunRepeatedValuesConflict(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := runCLIWithErr(t, env, dir, "close", ref, "--done",
+		"--message", "Fixed the issue and recorded evidence.", "--commit", "abc1234",
+		"--dry-run", "--dry-run=false")
+	require.Error(t, err)
+	assert.Contains(t, stderr, "flag conflict")
+	assert.Contains(t, stderr, "--dry-run")
+	show := runCLI(t, env, dir, "show", ref, "--json")
+	assert.Contains(t, show, `"status":"open"`)
+}
+
 // TestCloseCmd_AlreadyClosedIsIdempotent pins that a second close on an
 // already-closed issue is a no-op: it returns successfully without
 // triggering 429 throttles or 409 parent-completeness refusals based on

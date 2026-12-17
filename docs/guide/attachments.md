@@ -291,8 +291,8 @@ kata close abc4 --done -m "Delivered the report and checked its final contents."
 The close checks the reference inside the same transaction and needs no Docbank
 connection. A successful keyed retry accepts the original full ID even after
 its reference is removed; resolve suffixes before removal. `--docbank` cannot
-combine with `--dry-run` (`--dry` on Kata 0.27.0), `--if-match`, or `--idempotency-key`, and is available
-only for `done`.
+combine with `--dry-run` (`--dry` on Kata 0.27.0), `--if-match`, or
+`--idempotency-key`, and is available only for `done`.
 
 `kata tui` offers the same citation in its close form. Press `V` on an issue in
 the list or detail view to open the form on any daemon. `x` closes at once and

@@ -60,6 +60,8 @@ func TestDryRunHelpBooleanValues(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, tc.cmd.Flags().FlagUsages(), "--dry-run[=true|false]")
+			require.NotContains(t, tc.cmd.Flags().FlagUsages(), "--dry ")
+			require.True(t, tc.cmd.Flags().Lookup("dry").Hidden)
 			require.NoError(t, tc.cmd.ParseFlags([]string{"--dry-run", "false"}))
 			require.Equal(t, []string{"false"}, tc.cmd.Flags().Args())
 		})

@@ -11,7 +11,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
-  before it makes changes.
+  before it makes changes. This restores the spelling removed in
+  [0.19.0](#0190).
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 
