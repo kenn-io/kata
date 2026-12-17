@@ -530,9 +530,15 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 				return
 			}
 			if scenario == "replacement fails after exec" {
-				output, err := f.restart(t, "--json", "--listen=127.0.0.1:bad")
+				// Kit validates port syntax during preflight. Hold a valid port so
+				// preflight succeeds and only the replacement's bind fails.
+				var lc net.ListenConfig
+				listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, listener.Close()) })
+				output, err := f.restart(t, "--json", "--listen="+listener.Addr().String())
 				require.Error(t, err)
-				assert.Contains(t, parseErrorEnvelope(t, []byte(output)).Error.Message, "unknown port")
+				assert.Contains(t, parseErrorEnvelope(t, []byte(output)).Error.Message, "bind")
 				assert.Zero(t, f.record().PID)
 				return
 			}
