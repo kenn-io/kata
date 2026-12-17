@@ -327,9 +327,11 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    or alice / codex automatically. Set KATA_TEAMMATE= to opt out. Inference
    never changes the accountable actor, reply routing or inbox address.
 
-   --teammate overrides KATA_TEAMMATE. An empty flag disables both the
-   default and inference. Only an explicit teammate sets the comment teammate
-   or metadata.teammate on a new issue. KATA_INBOX_USER only selects an inbox.
+   Comment creation stores the teammate in its dedicated field. New issue
+   creation stores metadata.teammate. The author remains the accountable
+   actor. --teammate overrides KATA_TEAMMATE, including an explicit empty
+   value that suppresses the inherited default. KATA_INBOX_USER only selects
+   an inbox; it does not set comment or create attribution.
 
    Inbox reads cover open issues in the selected project by default.
    For cross-project work, use kata inbox --for coordinator/teammate-1 --all

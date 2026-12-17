@@ -1242,16 +1242,17 @@ identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
-An explicit `--teammate` or `KATA_TEAMMATE` sets the teammate on a new comment.
-An invalid nonempty `KATA_TEAMMATE` causes CLI issue mutations to fail
-validation unless overridden. Reads remain available. A nonempty explicit
+`KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
+An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
+overrides it, and `--teammate=''` suppresses it for one command. A nonempty
 comment teammate requires daemon API 0.18.0 or newer and is stored separately
 from the accountable author. On `kata create`, the same default writes the string
 to the new issue's initial `metadata.teammate`. Commenting on an existing issue
 never changes that issue metadata.
 
-Native issue actions carry the explicit or inferred name as an optional
-request contribution. Older daemons may ignore this header without refusing
+Native issue actions also carry this selection, or the [inferred session name](#session-attribution), as optional request
+contribution in raw event history. It does not change the accountable actor
+or comment addressing. Older daemons may ignore this header without refusing
 the write. See [Request contribution](http-api.md#request-contribution).
 
 `kata comment edit` replaces the current comment body while keeping the comment
@@ -1260,9 +1261,9 @@ views show when a comment was edited and when its target changed after the reply
 was posted. Use `kata comment edit` for pre-federation content redaction; it
 does not rewrite historical events that have already been shared.
 
-Human views display attributed comments as `author / teammate`. JSON and
-agent output distinguish the display contributor (`attributed_teammate`)
-from the explicit reply identity (`teammate`).
+Human views display attributed comments as `author / teammate`, while JSON and
+agent output keep the two fields separate. Comments without a teammate keep the
+existing author-only shape.
 
 Close:
 
