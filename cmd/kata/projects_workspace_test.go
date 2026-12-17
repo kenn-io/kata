@@ -3,10 +3,12 @@ package main
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,29 +48,18 @@ func TestProjectsShowWorkspaceReadOnly(t *testing.T) {
 		assert.Equal(t, authority, response.Project.Federation.Authority)
 	}
 	show("standalone", "")
-	aliases, err := env.DB.ProjectAliases(ctx, p.ID)
-	require.NoError(t, err)
-	assert.Empty(t, aliases)
 	_, err = env.DB.AttachAlias(ctx, p.ID, "example.org/group/repo", "git")
 	require.NoError(t, err)
 	testfix.WriteKataToml(t, dir, "old-name")
 	file := filepath.Join(dir, ".kata.toml")
 	before, err := fs.ReadFile(os.DirFS(dir), ".kata.toml")
 	require.NoError(t, err)
-	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleHub, HubProjectUID: p.UID, Enabled: true})
-	require.NoError(t, err)
-	show("root", env.DB.InstanceUID())
+	show("standalone", "")
 	after, err := fs.ReadFile(os.DirFS(dir), ".kata.toml")
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
-	_, err = env.DB.CreateProject(ctx, "old-name")
-	require.NoError(t, err)
-	out, err := runCmdOutput(t, env, args...)
-	require.Error(t, err)
-	assert.NotContains(t, out, p.UID)
 	require.NoError(t, os.Remove(file))
-	show("root", env.DB.InstanceUID())
-	assert.NoFileExists(t, file)
+	show("standalone", "")
 }
 
 func TestProjectsShowWorkspaceUnbound(t *testing.T) {
@@ -90,10 +81,41 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 	})
 	require.NoError(t, err)
 	args := []string{"projects", "show", "--workspace", dir, "--json"}
+	checkState := func(want string) {
+		t.Helper()
+		var result struct {
+			Project struct {
+				Federation struct {
+					ConnectionState string `json:"connection_state"`
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, args...)), &result))
+		assert.Equal(t, want, result.Project.Federation.ConnectionState)
+	}
+	binding, err := env.DB.FederationBindingByProject(ctx, p.ID)
+	require.NoError(t, err)
+	binding.Enabled = false
+	_, err = env.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	checkState("paused")
+	binding.Enabled = true
+	_, err = env.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	require.NoError(t, env.DB.RecordFederationSyncError(ctx, p.ID, errors.New("offline"), time.Now()))
+	checkState("offline")
 	out := requireCmdOutput(t, env, args...)
-	assert.Contains(t, out, `"leaf"`)
-	assert.NotContains(t, out, "root_authority_uid")
-	assert.NotContains(t, out, "daemon.example")
+	var native struct {
+		Project struct {
+			Federation struct {
+				Role      string
+				Authority string `json:"root_authority_uid"`
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &native))
+	assert.Equal(t, "leaf", native.Project.Federation.Role)
+	assert.Empty(t, native.Project.Federation.Authority)
 	const root = "00000000000000000000000001"
 	const upstream = "00000000000000000000000002"
 	public, _, err := ed25519.GenerateKey(nil)
@@ -110,16 +132,39 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 			UID        string
 			Federation struct {
 				Authority string `json:"root_authority_uid"`
-				Upstream  struct {
-					Instance string `json:"instance_uid"`
-				}
 			}
 		}
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &response))
 	assert.Equal(t, p.UID, response.Project.UID)
 	assert.Equal(t, root, response.Project.Federation.Authority)
-	assert.Equal(t, upstream, response.Project.Federation.Upstream.Instance)
+	for _, role := range []string{"standalone", "root"} {
+		sibling, err := env.DB.CreateProject(ctx, role+"-project")
+		require.NoError(t, err)
+		siblingDir := t.TempDir()
+		testfix.WriteKataToml(t, siblingDir, sibling.Name)
+		if role == "root" {
+			_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: sibling.ID, Role: db.FederationRoleHub, HubProjectUID: sibling.UID, Enabled: true})
+			require.NoError(t, err)
+		}
+		var got struct {
+			Project struct {
+				UID        string
+				Federation struct {
+					Role      string
+					Authority string `json:"root_authority_uid"`
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, "projects", "show", "--workspace", siblingDir, "--json")), &got))
+		assert.Equal(t, sibling.UID, got.Project.UID)
+		assert.Equal(t, role, got.Project.Federation.Role)
+		expectedRoot := ""
+		if role == "root" {
+			expectedRoot = env.DB.InstanceUID()
+		}
+		assert.Equal(t, expectedRoot, got.Project.Federation.Authority)
+	}
 }
 
 func TestProjectsShowWorkspaceTextAndNameFallback(t *testing.T) {

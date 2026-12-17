@@ -72,30 +72,14 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 	}
 	builder := projectFederationBuilder{owner: projectDiagnosticOwnerAuthority(ctx) && !hostAccessGoverns(ctx), instanceUID: cfg.DB.InstanceUID()}
 	if builder.owner && (!bound || binding.Role != db.FederationRoleHub) {
-		store := cfg.federationCredentialStore()
-		builder.credentials = make(map[string]config.FederationCredentialMetadata)
-		managed, canReserve := store.(config.FederationManagedCredentialStore)
-		if !bound && canReserve {
-			reservation, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
-			if err != nil {
-				return nil, err
-			}
-			if found {
-				builder.reservation = reservation.ProjectUID
-				builder.credentials[reservation.ProjectUID] = reservation.Credential.Metadata()
-			}
+		credential, reservation, found, err := config.WorkspaceFederationCredential(ctx, cfg.federationCredentialStore(), project.UID, project.Name, bound)
+		if err != nil {
+			return nil, err
 		}
-		if builder.reservation == "" {
-			credential, found, err := store.FederationCredential(ctx, project.UID)
-			if err != nil {
-				return nil, err
-			}
-			if !found && !bound && !canReserve {
-				return nil, errors.ErrUnsupported
-			}
-			if found {
-				builder.credentials[project.UID] = credential.Metadata()
-			}
+		builder.reservation = reservation
+		if found {
+			metadata := credential.Metadata()
+			builder.credential = &metadata
 		}
 	}
 	if !bound {
@@ -117,7 +101,7 @@ func workspaceFederationSummary(ctx context.Context, cfg ServerConfig, selected 
 type projectFederationBuilder struct {
 	owner       bool
 	instanceUID string
-	credentials map[string]config.FederationCredentialMetadata
+	credential  *config.FederationCredentialMetadata
 	reservation string
 	syncStatus  db.FederationSyncStatus
 }
@@ -127,7 +111,10 @@ type projectFederationBuilder struct {
 func (b projectFederationBuilder) unbound(project db.Project) api.ProjectFederationSummaryOut {
 	summary := api.ProjectFederationSummaryOut{Role: api.ProjectFederationRoleStandalone, ConnectionState: api.ProjectFederationStateUnconfigured}
 	key, reserved := b.reservation, b.reservation != ""
-	credential := b.credentials[cmp.Or(key, project.UID)]
+	credential := config.FederationCredentialMetadata{}
+	if b.credential != nil {
+		credential = *b.credential
+	}
 	switch {
 	case credential.LeavePending:
 		summary.ConnectionState = api.ProjectFederationStateOffline
@@ -170,10 +157,9 @@ func (b projectFederationBuilder) bound(project db.Project, binding db.Federatio
 	var credential *config.FederationCredentialMetadata
 	if b.owner {
 		upstream.Catalog.Status = api.ProjectFederationCatalogUnknown
-		record, found := b.credentials[project.UID]
-		if found && matchesBinding(record, binding) {
-			credential = &record
-			upstream = recordedUpstream(record)
+		if b.credential != nil && matchesBinding(*b.credential, binding) {
+			credential = b.credential
+			upstream = recordedUpstream(*b.credential)
 		} else {
 			// A verified absence is different from a withheld read.
 			credential = &config.FederationCredentialMetadata{}

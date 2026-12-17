@@ -143,7 +143,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.ProjectAlias == "" && in.ProjectAliasKind == "" {
 			resolved, err = resolveByName(ctx, cfg.DB, name)
 		} else {
-			resolved, err = resolveByAliasInputWithOptions(ctx, cfg.DB, &api.AliasInput{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}, name, false, true)
+			resolved, err = resolveByAliasInputWithOptions(ctx, cfg.DB, &api.AliasInput{Identity: in.ProjectAlias, Kind: in.ProjectAliasKind}, name, false, workspaceLookup)
 		}
 		if err != nil {
 			return nil, hideMissingProject(ctx, err)
@@ -875,12 +875,19 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 // Resolve never creates projects: an unknown alias with an unknown (or
 // absent) name returns 404.
 func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen bool) (*api.ProjectResolveBody, error) {
-	return resolveByAliasInputWithOptions(ctx, store, in, name, attachFirstSeen, false)
+	return resolveByAliasInputWithOptions(ctx, store, in, name, attachFirstSeen, ordinaryLookup)
 }
 
-func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen, noInitName bool) (*api.ProjectResolveBody, error) {
+type aliasLookupMode bool
+
+const (
+	ordinaryLookup  aliasLookupMode = false
+	workspaceLookup aliasLookupMode = true
+)
+
+func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *api.AliasInput, name string, attachFirstSeen bool, mode aliasLookupMode) (*api.ProjectResolveBody, error) {
 	name = strings.TrimSpace(name)
-	if noInitName && name != "" {
+	if mode == workspaceLookup && name != "" {
 		if err := config.ValidateProjectName(name); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
@@ -900,9 +907,12 @@ func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *a
 			return nil, internalAPIError(err)
 		}
 		if project.DeletedAt != nil {
+			hint := `run "kata init" to bind this workspace to an active project`
+			if mode == workspaceLookup {
+				hint = ""
+			}
 			return nil, api.NewError(404, "project_not_initialized",
-				"alias "+info.Identity+" points at an archived project",
-				`run "kata init" to bind this workspace to an active project`, map[string]any{"alias": info.Identity})
+				"alias "+info.Identity+" points at an archived project", hint, map[string]any{"alias": info.Identity})
 		}
 		if err := authorizeIssueScopedProject(ctx, project); err != nil {
 			return nil, err
@@ -920,7 +930,7 @@ func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *a
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
-		if noInitName {
+		if mode == workspaceLookup {
 			return nil, api.NewError(http.StatusNotFound, "project_not_initialized", "workspace project not found", "", nil)
 		}
 		initName, err := derivedInitName(ctx, store, info, gitNameCandidates(info))
@@ -929,13 +939,16 @@ func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *a
 		}
 		return nil, projectNotInitialized(ctx, store, "alias "+info.Identity+" is not registered", initName, `run "kata init"`, map[string]any{"alias": info.Identity})
 	}
-	if !noInitName {
+	if mode == ordinaryLookup {
 		if err := config.ValidateProjectName(name); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 	}
 	project, err := store.ProjectByName(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {
+		if mode == workspaceLookup {
+			return nil, api.NewError(http.StatusNotFound, "project_not_initialized", "project "+name+" is not registered", "", nil)
+		}
 		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name), map[string]any{"project": name})
 	}
 	if err != nil {

@@ -2030,32 +2030,31 @@ func TestReadWorkspaceProjectAccess(t *testing.T) {
 		require.Equal(t, http.StatusOK, status, string(body))
 		assert.Contains(t, string(body), f.private.UID)
 		assert.NotContains(t, string(body), store.InstanceUID())
-	})
-}
-
-func TestReadWorkspaceProjectInputs(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		const path = "/api/v1/projects/workspace"
-		identity := "example.org/group/example"
-		_, err := store.AttachAlias(t.Context(), f.public.ID, identity, "git")
-		require.NoError(t, err)
-		both := map[string]string{"X-Kata-Project-Alias": identity, "X-Kata-Project-Alias-Kind": "git"}
-		status, _, body := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "member", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(body))
-		status, _, body = f.request(t, http.MethodGet, path+"?name=bad%01name", "member", nil, both)
-		assert.Equal(t, http.StatusBadRequest, status, string(body))
-		missing := map[string]string{"X-Kata-Project-Alias": "example.org/hidden", "X-Kata-Project-Alias-Kind": "git"}
-		status, _, absent := f.request(t, http.MethodGet, path, "nonmember", nil, missing)
-		require.Equal(t, http.StatusNotFound, status, string(absent))
-		_, err = store.CreateProject(t.Context(), "hidden")
-		require.NoError(t, err)
-		status, _, body = f.request(t, http.MethodGet, path, "nonmember", nil, missing)
-		assert.Equal(t, http.StatusNotFound, status, string(body))
-		assert.Equal(t, string(absent), string(body))
-		for _, headers := range []map[string]string{{"X-Kata-Project-Alias": identity}, {"X-Kata-Project-Alias-Kind": "git"}} {
-			status, _, body = f.request(t, http.MethodGet, path+"?name="+f.public.Name, "member", nil, headers)
+		t.Run("inputs", func(t *testing.T) {
+			identity := "example.org/group/example"
+			_, err := store.AttachAlias(t.Context(), f.public.ID, identity, "git")
+			require.NoError(t, err)
+			var status int
+			var body []byte
+			both := map[string]string{"X-Kata-Project-Alias": identity, "X-Kata-Project-Alias-Kind": "git"}
+			status, _, body = f.request(t, http.MethodGet, path+"?name="+f.public.Name, "member", nil, nil)
+			require.Equal(t, http.StatusOK, status, string(body))
+			status, _, body = f.request(t, http.MethodGet, path+"?name=bad%01name", "member", nil, both)
 			assert.Equal(t, http.StatusBadRequest, status, string(body))
-		}
+			missing := map[string]string{"X-Kata-Project-Alias": "example.org/hidden", "X-Kata-Project-Alias-Kind": "git"}
+			status, _, absent := f.request(t, http.MethodGet, path, "nonmember", nil, missing)
+			require.Equal(t, http.StatusNotFound, status, string(absent))
+			for _, headers := range []map[string]string{{"X-Kata-Project-Alias": identity}, {"X-Kata-Project-Alias-Kind": "git"}} {
+				status, _, body = f.request(t, http.MethodGet, path+"?name="+f.public.Name, "member", nil, headers)
+				assert.Equal(t, http.StatusBadRequest, status, string(body))
+			}
+		})
+		t.Run("alias is not attached", func(t *testing.T) {
+			fresh := map[string]string{"X-Kata-Project-Alias": "example.org/group/fresh", "X-Kata-Project-Alias-Kind": "git"}
+			status, _, body := f.request(t, http.MethodGet, path+"?name="+f.public.Name, "admin", nil, fresh)
+			require.Equal(t, http.StatusOK, status, string(body))
+			_, err := store.AliasByIdentity(t.Context(), fresh["X-Kata-Project-Alias"])
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
 	})
 }

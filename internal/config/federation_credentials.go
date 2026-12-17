@@ -212,6 +212,18 @@ func FindProjectManagedCredential(ctx context.Context, store FederationManagedCr
 	if err != nil {
 		return FederationManagedCredentialReservation{}, false, err
 	}
+	match, found, err := findProviderProjectCredential(reservations, projectUID)
+	if err != nil || found {
+		return match, found, err
+	}
+	match, found, err = store.FindManagedFederationCredential(ctx, projectName)
+	if err != nil || !found || match.Credential.Provider != nil {
+		return FederationManagedCredentialReservation{}, false, err
+	}
+	return match, true, nil
+}
+
+func findProviderProjectCredential(reservations []FederationManagedCredentialReservation, projectUID string) (FederationManagedCredentialReservation, bool, error) {
 	var match FederationManagedCredentialReservation
 	found := false
 	for _, saved := range reservations {
@@ -225,14 +237,64 @@ func FindProjectManagedCredential(ctx context.Context, store FederationManagedCr
 		}
 		match, found = saved, true
 	}
-	if found {
-		return match, true, nil
+	return match, found, nil
+}
+
+// WorkspaceFederationCredential selects the credential needed for a workspace
+// summary. The local store reads one snapshot; other stores keep their normal lookup behavior.
+func WorkspaceFederationCredential(ctx context.Context, store FederationCredentialStore, uid, name string, bound bool) (FederationCredential, string, bool, error) {
+	if local, ok := store.(homeFederationCredentialStore); ok {
+		return local.workspaceCredential(uid, name, bound)
 	}
-	match, found, err = store.FindManagedFederationCredential(ctx, projectName)
-	if err != nil || !found || match.Credential.Provider != nil {
-		return FederationManagedCredentialReservation{}, false, err
+	if managed, ok := store.(FederationManagedCredentialStore); !bound && ok {
+		reservation, found, err := FindProjectManagedCredential(ctx, managed, uid, name)
+		if err != nil {
+			return FederationCredential{}, "", false, err
+		}
+		if found {
+			return reservation.Credential, reservation.ProjectUID, true, nil
+		}
 	}
-	return match, true, nil
+	credential, found, err := store.FederationCredential(ctx, uid)
+	if !bound && !found && err == nil {
+		if _, ok := store.(FederationManagedCredentialStore); !ok {
+			return FederationCredential{}, "", false, errors.ErrUnsupported
+		}
+	}
+	return credential, "", found, err
+}
+
+func (homeFederationCredentialStore) workspaceCredential(uid, name string, bound bool) (FederationCredential, string, bool, error) {
+	creds, err := ReadFederationCredentials()
+	if err != nil {
+		return FederationCredential{}, "", false, err
+	}
+	if !bound {
+		var reservations []FederationManagedCredentialReservation
+		for key, credential := range creds.Projects {
+			if credential.ManagedByConfig {
+				reservations = append(reservations, FederationManagedCredentialReservation{ProjectUID: key, Credential: credential})
+			}
+		}
+		match, found, err := findProviderProjectCredential(reservations, uid)
+		if err != nil {
+			return FederationCredential{}, "", false, err
+		}
+		if !found {
+			match, found, err = findManagedCredential(creds, name)
+			if err != nil {
+				return FederationCredential{}, "", false, err
+			}
+			if found && match.Credential.Provider != nil {
+				found = false
+			}
+		}
+		if found {
+			return match.Credential, match.ProjectUID, true, nil
+		}
+	}
+	credential, found := creds.Projects[uid]
+	return credential, "", found, nil
 }
 
 func (homeFederationCredentialStore) FederationCredential(
@@ -492,16 +554,20 @@ func ReserveManagedFederationCredential(
 func FindManagedFederationCredential(
 	projectName string,
 ) (FederationManagedCredentialReservation, bool, error) {
+	if strings.TrimSpace(projectName) == "" {
+		return FederationManagedCredentialReservation{}, false, nil
+	}
+	creds, err := ReadFederationCredentials()
+	if err != nil {
+		return FederationManagedCredentialReservation{}, false, err
+	}
+	return findManagedCredential(creds, projectName)
+}
+
+func findManagedCredential(creds *FederationCredentials, projectName string) (FederationManagedCredentialReservation, bool, error) {
 	projectName = strings.TrimSpace(projectName)
 	if projectName == "" {
 		return FederationManagedCredentialReservation{}, false, nil
-	}
-	federationCredentialsMu.Lock()
-	defer federationCredentialsMu.Unlock()
-
-	creds, err := readFederationCredentials()
-	if err != nil {
-		return FederationManagedCredentialReservation{}, false, err
 	}
 	var match FederationManagedCredentialReservation
 	found := false
