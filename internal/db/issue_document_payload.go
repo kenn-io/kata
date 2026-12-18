@@ -59,13 +59,9 @@ func AdoptionSnapshotPayload(payload string) (string, error) {
 	if err := json.Unmarshal([]byte(payload), &document); err != nil {
 		return "", fmt.Errorf("decode adoption snapshot: %w", err)
 	}
-	count := len(document.Links)
 	document.Links = slices.DeleteFunc(document.Links, func(link IssueDocumentLink) bool {
 		return link.Incoming && link.Type == "parent"
 	})
-	if len(document.Links) == count {
-		return payload, nil
-	}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return "", fmt.Errorf("encode adoption snapshot: %w", err)
