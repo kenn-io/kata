@@ -9845,11 +9845,7 @@ components:
       type: object
 info:
   title: kata
-<<<<<<< HEAD
-  version: 0.146.0
-=======
   version: 0.149.0
->>>>>>> 006a26763 (feat(cron): report dispatch health and a daemon-wide dispatch log)
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
