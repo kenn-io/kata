@@ -594,12 +594,16 @@ func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue 
 		}
 		return writeMetaAgentRow(cmd, key, compact)
 	}
+	return printMetaTextValue(cmd, compact)
+}
+
+func printMetaTextValue(cmd *cobra.Command, value jsontext.Value) error {
 	var s string
-	if err := json.Unmarshal(compact, &s); err == nil {
+	if err := json.Unmarshal(value, &s); err == nil {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), textsafe.Line(s))
 		return err
 	}
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), textsafe.Line(string(compact)))
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), textsafe.Line(string(value)))
 	return err
 }
 

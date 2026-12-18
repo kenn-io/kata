@@ -2290,6 +2290,9 @@ pass individual values to `--actor`. Quote values containing spaces in a shell.
 kata projects list
 kata projects create <name>
 kata projects show <project>
+kata projects meta set <project> <key> <value> [--json-value] [--if-match REV]
+kata projects meta get <project> <key>
+kata projects meta unset <project> <key> [--if-match REV]
 kata projects rename <project> <name>
 kata projects merge <source> <target> [--rename-target NAME]
 kata projects remove <project> [--force]
