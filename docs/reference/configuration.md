@@ -169,18 +169,19 @@ lookup reports ambiguity; use the archive's canonical ID or a verified locator.
 Kata does not infer an import namespace.
 
 Unless a project entry sets `push`, Kata makes no AgentsView request during
-close. A generated URL is a locator, not an availability receipt. Offline hosting, delayed indexing, authentication,
-or a session excluded from the archive can prevent the link from opening, while
-the identifier remains useful for lookup once indexing catches up. When
-indexing lags, retry the AgentsView lookup rather than the close.
+close. A generated URL is a locator, not an availability receipt. Offline
+hosting, delayed indexing, authentication, or a session excluded from the
+archive can prevent the link from opening, while the identifier remains useful
+for lookup once indexing catches up. When indexing lags, retry the AgentsView
+lookup rather than the close.
 
 ### Push the closing session to a project's AgentsView
 
 When a project's AgentsView does not index the machine that closes its issues,
 set `push` on that project's entry. After a close records the session, Kata runs
 [`agentsview push`](https://github.com/kenn-io/agentsview) (AgentsView v0.51.0
-or newer) to upload that one session to the AgentsView its recorded link names,
-so the link opens there:
+or newer) to upload that one session to the entry's `agentsview_url`, so the
+recorded link opens there:
 
 ```toml
 [close.transcript.project.example-project]
@@ -212,8 +213,9 @@ AgentsView's reason.
 AgentsView keeps the first copy of a session it accepts. When one session
 closes several issues, the first close uploads the session as it stood then,
 and later closes report a conflict; their links open that first copy. A keyed
-retry pushes the original session to the AgentsView its recorded link names,
-even if `agentsview_url` changed since.
+retry pushes the original session again only while the entry's
+`agentsview_url` still builds the recorded link; otherwise it skips the push,
+so a changed entry's token never reaches the earlier AgentsView.
 
 A Kata daemon older than this release refuses to start with `push` or
 `push_token_file` in its `config.toml`.

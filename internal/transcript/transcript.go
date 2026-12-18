@@ -90,12 +90,6 @@ func (t Transcript) ArchiveID() string {
 	return strings.Replace(t.sessionPath(), "/", ":", 1)
 }
 
-// LinkBase returns the AgentsView base URL that Link built t.URL from, or
-// false when t.URL is not such a link.
-func (t Transcript) LinkBase() (string, bool) {
-	return strings.CutSuffix(t.URL, "/sessions/"+t.sessionPath())
-}
-
 func parseURL(value string) (*url.URL, error) {
 	u, err := url.Parse(value)
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {

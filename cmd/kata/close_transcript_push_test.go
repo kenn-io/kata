@@ -95,22 +95,35 @@ func TestCloseTranscriptPush_ClaudeArchiveID(t *testing.T) {
 	assert.Equal(t, []string{"push", transcriptSessionOne, "--agent", "claude", "--to", "https://team.example/archive"}, pushCalls(t, calls))
 }
 
-// A keyed retry returns the original event, so it pushes to the receiver its
-// recorded link names even after the project's URL changes.
-func TestCloseTranscriptPush_KeyedRetryUsesRecordedReceiver(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
-	calls := installFakeAgentsView(t, 0)
-	transcriptProjectConfig(t, pushProjectConfig)
-	args := []string{"--json", "close", ref, "--done", "--message", transcriptPushMessage, "--test", "go test ./internal/example", "--idempotency-key", "push-retry"}
-	_, _, err := runCLIWithErr(t, env, dir, args...)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(calls))
-	transcriptProjectConfig(t, strings.Replace(pushProjectConfig, "team.example/archive", "moved.example", 1))
+// A keyed retry returns the original event. When the project's URL and token
+// changed since, the original receiver must not get the new token.
+func TestCloseTranscriptPush_KeyedRetryAfterReceiverChange(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same receiver", true: "receiver changed"}[moved], func(t *testing.T) {
+			env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			calls := installFakeAgentsView(t, 0)
+			transcriptProjectConfig(t, pushProjectConfig)
+			args := []string{"--json", "close", ref, "--done", "--message", transcriptPushMessage, "--test", "go test ./internal/example", "--idempotency-key", "push-retry"}
+			_, _, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(calls))
+			config := pushProjectConfig + `push_token_file = "/secrets/moved-token"` + "\n"
+			if moved {
+				config = strings.Replace(config, "team.example/archive", "moved.example", 1)
+			}
+			transcriptProjectConfig(t, config)
 
-	out, _, err := runCLIWithErr(t, env, dir, args...)
-	require.NoError(t, err)
-	assert.Contains(t, out, `"reused":true`)
-	assert.Equal(t, []string{"push", "codex:" + transcriptSessionOne, "--agent", "codex", "--to", "https://team.example/archive"}, pushCalls(t, calls))
+			out, stderr, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err)
+			assert.Contains(t, out, `"reused":true`)
+			if moved {
+				assert.Nil(t, pushCalls(t, calls))
+				assert.Contains(t, stderr, "the recorded link names another AgentsView")
+			} else {
+				assert.Equal(t, []string{"push", "codex:" + transcriptSessionOne, "--agent", "codex", "--to", "https://team.example/archive", "--token-file", "/secrets/moved-token"}, pushCalls(t, calls))
+			}
+		})
+	}
 }
 
 func TestCloseTranscriptPush_FailureKeepsClose(t *testing.T) {

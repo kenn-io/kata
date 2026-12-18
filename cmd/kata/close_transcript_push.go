@@ -15,7 +15,7 @@ import (
 )
 
 // pushClosedTranscript uploads the session a successful close recorded with
-// `agentsview push`, to the AgentsView its recorded link points at. It reads
+// `agentsview push` to the project's AgentsView. It reads
 // the session from the close response, so a close that recorded none (a dry
 // run, a rejected close, missing context, or an older daemon) never uploads.
 // A failed push leaves the recorded link and never fails the close.
@@ -28,17 +28,19 @@ func pushClosedTranscript(ctx context.Context, cmd *cobra.Command, target *confi
 	if ref == nil {
 		return
 	}
-	receiver, ok := ref.LinkBase()
-	if !ok {
+	report := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
+	// A keyed retry replays the original link. Push only where that link
+	// points at this entry's AgentsView, so its token never reaches another.
+	if link, err := ref.Link(target.AgentsViewURL); err != nil || link != ref.URL {
+		report("AgentsView push skipped (the recorded link names another AgentsView); only the session link is recorded")
 		return
 	}
-	report := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	path, err := exec.LookPath("agentsview")
 	if err != nil {
 		report("AgentsView push skipped (agentsview is not on PATH); only the session link is recorded")
 		return
 	}
-	args := []string{"push", ref.ArchiveID(), "--agent", ref.Agent, "--to", receiver}
+	args := []string{"push", ref.ArchiveID(), "--agent", ref.Agent, "--to", target.AgentsViewURL}
 	if target.PushTokenFile != "" {
 		args = append(args, "--token-file", target.PushTokenFile)
 	}
