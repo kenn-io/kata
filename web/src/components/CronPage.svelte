@@ -209,7 +209,9 @@
         projectIDs.length > 0
           ? projects.filter((project) => projectIDs.includes(project.id))
           : projects
-      // At most 6 in flight: the browser's HTTP/1.1 per-host connection limit.
+      // At most 6 in flight. Browsers already cap HTTP/1.1 connections per host;
+      // this bounds the burst of reads the daemon (or a proxied remote daemon)
+      // receives, and applies over HTTP/2, where the browser sets no per-host cap.
       const settled = await settleLimited(targets, 6, (project) =>
         listCronWorkflows({ projectId: project.id }, undefined, { signal }),
       )
