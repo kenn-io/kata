@@ -229,6 +229,10 @@ func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolReques
 	// Validate a projection of known fields so unknown numeric values remain
 	// opaque, even when they exceed the range of the schema validator's floats.
 	schema := cronOutputSchema[generated.GetCronRunUsageResponse]("kata.cron_run_usage")
+	sessionsSchema := schema.Properties["sessions"]
+	if sessionsSchema == nil || sessionsSchema.Items == nil {
+		return nil, generated.GetCronRunUsageResponse{}, errors.New("invalid cron usage schema: missing sessions items")
+	}
 	for key := range object {
 		if schema.Properties[key] == nil {
 			delete(object, key)
@@ -239,7 +243,7 @@ func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolReques
 		if json.Unmarshal(rawSessions, &sessions) == nil && sessions != nil {
 			for _, session := range sessions {
 				for key := range session {
-					if schema.Properties["sessions"].Items.Properties[key] == nil {
+					if sessionsSchema.Items.Properties[key] == nil {
 						delete(session, key)
 					}
 				}
