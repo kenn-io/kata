@@ -1127,7 +1127,7 @@ func TestAgentSetupForeignDuplicateOfflineIgnoresMissingExecutable(t *testing.T)
 
 func TestOfflineSetupReportsForeignHookWhenExecutableMoved(t *testing.T) {
 	isolateAgentHookHomes(t)
-	executable := filepath.Join(t.TempDir(), "kata")
+	executable := filepath.Join(t.TempDir(), executableName("kata"))
 	require.NoError(t, os.Symlink(os.Args[0], executable))
 	_, err := runHookSetup(t, "install", "gemini", "--executable", executable)
 	require.NoError(t, err)

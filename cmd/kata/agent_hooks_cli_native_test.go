@@ -763,7 +763,7 @@ func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	dir := filepath.Join(t.TempDir(), "c#tools")
 	require.NoError(t, os.MkdirAll(dir, 0700))
-	exe := filepath.Join(dir, "kata")
+	exe := filepath.Join(dir, executableName("kata"))
 	require.NoError(t, os.WriteFile(exe, []byte("fixture"), 0700)) //nolint:gosec // executable fixture
 	for range 2 {
 		resetFlags(t)
