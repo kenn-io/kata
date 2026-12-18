@@ -179,8 +179,9 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 	assert.NotContains(t, body, "docbank_config")
 }
 
-// The cron health block and dispatch log name no job to public callers.
-func TestCronDispatchDiagnosticsAreHiddenFromPublicCallers(t *testing.T) {
+// The cron health block and dispatch log go only to owner callers, and the
+// log, which names jobs, only to unscoped ones.
+func TestCronDispatchDiagnosticsAreServedOnlyToUnscopedOwners(t *testing.T) {
 	d := openTestDB(t)
 	r := daemon.NewCronDispatchRecorder()
 	r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: "private-job"}, db.DispatchRecurringCronOut{Reason: cron.DispatchParentClosed}, nil, d.now)

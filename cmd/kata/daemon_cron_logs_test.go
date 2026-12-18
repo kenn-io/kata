@@ -11,23 +11,11 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
-func executeDaemonCronLogs(t *testing.T, base string, args ...string) (string, string, error) {
-	t.Helper()
-	resetFlags(t)
-	command := newRootCmd()
-	var out, diagnostic bytes.Buffer
-	command.SetOut(&out)
-	command.SetErr(&diagnostic)
-	command.SetContext(contextWithBaseURL(t.Context(), base))
-	command.SetArgs(append([]string{"daemon", "logs"}, args...))
-	err := command.Execute()
-	return out.String(), diagnostic.String(), err
-}
-
 func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 	apiVersion := api.CronDispatchLogAPIMinVersion
+	older := `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}}`
 	newest := `{"project_id":1,"job_uid":"job-b","decision":{"at":"2026-01-01T00:02:00Z","definition_event_uid":"01J00000000000000000000002","reason":"parent_closed","delivered":0,"more":false,"field_from_a_newer_daemon":1}}`
-	entries := `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}},` + newest
+	entries := older + "," + newest
 	logReads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -42,34 +30,46 @@ func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
+	ctx := contextWithBaseURL(t.Context(), server.URL)
 
-	out, _, err := executeDaemonCronLogs(t, server.URL, "--cron", "--limit", "1")
+	// --daemon is accepted: the log lives in the selected daemon, not KATA_HOME.
+	out, _, err := executeRootCapture(t, ctx, "--daemon", "work", "daemon", "logs", "--cron", "--limit", "1")
 	require.NoError(t, err)
 	require.Equal(t, newest+"\n", out, "--limit keeps the newest entries as the daemon sent them")
-
-	entries = ""
-	out, diagnostic, err := executeDaemonCronLogs(t, server.URL, "--cron")
+	out, _, err = executeRootCapture(t, ctx, "--agent", "daemon", "logs", "--cron", "--limit", "1")
 	require.NoError(t, err)
-	require.Empty(t, out)
-	require.Contains(t, diagnostic, "no cron dispatch changes since 2026-01-01T00:00:00Z")
+	require.Contains(t, out, "OK daemon_log ")
+	require.Contains(t, out, "job_uid=job-b")
 
 	resetFlags(t)
 	command := newRootCmd()
 	command.SetOut(failingWriter{})
 	command.SetErr(&bytes.Buffer{})
-	command.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	command.SetContext(ctx)
 	command.SetArgs([]string{"daemon", "logs", "--cron"})
-	entries = `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}}`
 	require.ErrorIs(t, command.Execute(), errDiskFull, "a lost write fails the command")
 
-	for _, args := range [][]string{{"--cron", "--hooks"}, {"--cron", "--tail"}, {"--cron", "--limit", "0"}, {"--cron", "job-a"}} {
-		_, _, err = executeDaemonCronLogs(t, server.URL, args...)
-		require.Error(t, err, args)
+	entries = ""
+	out, diagnostic, err := executeRootCapture(t, ctx, "daemon", "logs", "--cron")
+	require.NoError(t, err)
+	require.Empty(t, out)
+	require.Contains(t, diagnostic, "no cron dispatch changes since 2026-01-01T00:00:00Z")
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--cron", "--hooks"}, "select exactly one of --hooks or --cron"},
+		{[]string{"--cron", "--tail"}, "--tail applies only to --hooks"},
+		{[]string{"--cron", "job-a"}, "unknown command"},
+	} {
+		_, _, err = executeRootCapture(t, ctx, append([]string{"daemon", "logs"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want, tc.args)
 	}
 	apiVersion = "0.148.0"
-	_, _, err = executeDaemonCronLogs(t, server.URL, "--cron")
+	_, _, err = executeRootCapture(t, ctx, "daemon", "logs", "--cron")
 	require.ErrorContains(t, err, "daemon logs --cron")
-	require.Equal(t, 3, logReads, "refused invocations never read the log")
+	require.Equal(t, 4, logReads, "refused invocations never read the log")
 }
 
 var errDiskFull = errors.New("disk full")
