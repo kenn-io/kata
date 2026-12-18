@@ -4143,13 +4143,11 @@ components:
       properties:
         capture_sha256:
           type: boolean
-          writeOnly: true
         origin:
           type: string
         path:
           type: string
         resolver_id:
-          readOnly: true
           type: string
         sha256:
           type: string
@@ -4166,13 +4164,11 @@ components:
       properties:
         capture_sha256:
           type: boolean
-          writeOnly: true
         origin:
           type: string
         path:
           type: string
         resolver_id:
-          readOnly: true
           type: string
         sha256:
           type: string
