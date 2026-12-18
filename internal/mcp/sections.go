@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -93,18 +94,50 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 		}
 	}
 	var mutex sync.Mutex
+	state := options.cronUsageState
+	if options.RefreshCronUsage != nil {
+		state.refreshLocked = func(ctx context.Context) {
+			enabled := options.RefreshCronUsage(ctx)
+			mutex.Lock()
+			defer mutex.Unlock()
+			if enabled == state.enabled.Load() {
+				return
+			}
+			state.enabled.Store(enabled)
+			if loaded["cron"] {
+				if enabled {
+					registerCronUsageTool(server, handlers)
+				} else {
+					server.RemoveTools("kata_cron_run_usage")
+				}
+			}
+		}
+	}
 	for _, definition := range sections {
 		addTool(server, definition.loader, definition.title, definition.description,
 			toolHints(true, false, false),
-			func(_ context.Context, _ *sdkmcp.CallToolRequest, _ ToolSectionInput) (*sdkmcp.CallToolResult, ToolSectionOutput, error) {
+			func(ctx context.Context, _ *sdkmcp.CallToolRequest, _ ToolSectionInput) (*sdkmcp.CallToolResult, ToolSectionOutput, error) {
+				if definition.section == "cron" && options.RefreshCronUsage != nil {
+					state.refresh(ctx)
+				}
 				mutex.Lock()
 				defer mutex.Unlock()
+				if definition.section == "cron" {
+					handlers.options.CronUsage = state.enabled.Load()
+				}
 				load(definition)
 				if loaded[definition.section] {
 					options.LoadedSections.selectSection(definition.section)
 				}
-				tools := make([]string, len(definition.tools))
-				for i, name := range definition.tools {
+				names := definition.tools
+				if definition.section == "cron" && options.RefreshCronUsage != nil {
+					names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == "kata.cron_run_usage" })
+					if state.enabled.Load() {
+						names = append(names, "kata.cron_run_usage")
+					}
+				}
+				tools := make([]string, len(names))
+				for i, name := range names {
 					tools[i] = publicToolName(name)
 				}
 				return successResult(), ToolSectionOutput{

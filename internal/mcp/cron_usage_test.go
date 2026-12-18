@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func (transport usageDeadlineTransport) RoundTrip(request *http.Request) (*http.
 
 func TestCronRunUsageWireAndVersion(t *testing.T) {
 	const uid = "01HAAAAAAAAAAAAAAAAAAAAAAA"
-	const body = `{"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"partial","sessions":[{"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"},{"agent":"pi","session_id":"missing-session","state":"not_found"}],"sessions_incomplete":false,"estimated":true,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
+	const body = `{"future_field":{"count":9007199254740993},"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"partial","sessions":[{"future_nested":{"counter":9007199254740993},"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"},{"agent":"pi","session_id":"missing-session","state":"not_found"}],"sessions_incomplete":false,"estimated":true,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
 	version := CronUsageAPIFloor
 	requests := 0
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,4 +155,46 @@ func TestCronRunUsageCatalogs(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCronUsageRefreshCatalog(t *testing.T) {
+	var enabled atomic.Bool
+	options := defaultCatalogOptions(inertTestClient(t))
+	options.RefreshCronUsage = func(context.Context) bool { return enabled.Load() }
+	session := connectRawTestServerWithClientOptions(t, options, nil)
+	check := func(want bool) {
+		t.Helper()
+		loaded := cronOK(t, session, "load_cron", map[string]any{})
+		require.Equal(t, want, slices.Contains(loaded["tools"].([]any), any("kata_cron_run_usage")))
+		tools, err := session.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		require.Equal(t, want, slices.Contains(toolNames(tools.Tools), "kata_cron_run_usage"), "%v cursor %s", toolNames(tools.Tools), tools.NextCursor)
+		search := searchToolSession(t, session, "cron run usage", 10)
+		require.Equal(t, want, slices.ContainsFunc(search.Results, func(item discoveredTool) bool { return item.Name == "kata_cron_run_usage" }))
+	}
+	check(false)
+	enabled.Store(true)
+	check(true)
+	enabled.Store(false)
+	check(false)
+}
+
+func TestCronUsageRefreshNewSession(t *testing.T) {
+	var enabled atomic.Bool
+	options := defaultCatalogOptions(inertTestClient(t))
+	options.RefreshCronUsage = func(context.Context) bool { return enabled.Load() }
+	server, err := New(options)
+	require.NoError(t, err)
+	first := connectServerSession(t, server, nil, nil)
+	cronOK(t, first, "load_cron", map[string]any{})
+	enabled.Store(true)
+	second := connectServerSession(t, server, nil, nil)
+	tools, err := second.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Contains(t, toolNames(tools.Tools), "kata_cron_run_usage")
+	enabled.Store(false)
+	third := connectServerSession(t, server, nil, nil)
+	tools, err = third.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.NotContains(t, toolNames(tools.Tools), "kata_cron_run_usage")
 }

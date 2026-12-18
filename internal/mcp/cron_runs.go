@@ -99,10 +99,14 @@ func registerCronRunTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_run_stats", "Summarize cron runs", "Read bounded statistics for retained runs in a time window.", read, h.cronRunStats)
 	addCronTool(server, "kata.cron_runs", "List cron run evidence", "Read bounded run observations, filtered by job, status, reason, issue, executor label, teammate or recording time, with next_before_uid pagination. Omit project to read across the startup scope. Evidence does not prove or launch execution.", read, h.cronRuns)
 	if h.options.CronUsage {
-		addCronTool(server, "kata.cron_run_usage", "Read cron run usage", "Read the live AgentsView cost of a recorded cron run and each session it used.", toolHints(true, false, true), h.cronRunUsage)
+		registerCronUsageTool(server, h)
 	}
 	addCronTool(server, "kata.cron_run", "Read cron run evidence", "Read one independently attributed run observation; never launches work or claims issue ownership.", read, h.cronRun)
 	addCronTool(server, "kata.cron_run_observe", "Record cron run evidence", "Record evidence using a retained run UID and expected_revision (0 for new). Status skipped records that a decided occurrence was not run: it needs no issue_uid or started_at and requires ended_at; put the reason in summary.message as a first line reason: <code>. Each observation replaces the previous summary, and omitting sessions clears them. Identical retries are replayed. Does not launch work, claim ownership, or change linked issue status.", toolHints(false, true, false), h.cronRunObserve)
+}
+
+func registerCronUsageTool(server *sdkmcp.Server, h toolHandlers) {
+	addCronTool(server, "kata.cron_run_usage", "Read cron run usage", "Read the live AgentsView cost of a recorded cron run and each session it used.", toolHints(true, false, true), h.cronRunUsage)
 }
 
 // CronRunStatsOutput preserves nullable numbers from the daemon response.
@@ -214,5 +218,13 @@ func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolReques
 	h = h.withLongRunningClient()
 	ctx, cancel := context.WithTimeout(ctx, cronUsageTimeout)
 	defer cancel()
-	return cronResult(h.options.Client.GetCronRunUsage(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id}}))
+	response, err := h.options.Client.GetCronRunUsageWithResponse(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id}})
+	if err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, err
+	}
+	var object map[string]jsontext.Value
+	if response == nil || json.Unmarshal(response.Body, &object) != nil || object == nil {
+		return nil, generated.GetCronRunUsageResponse{}, errors.New("invalid cron usage response: expected an object")
+	}
+	return &sdkmcp.CallToolResult{StructuredContent: jsontext.Value(response.Body), Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(response.Body)}}}, *response.JSON200, nil
 }

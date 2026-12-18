@@ -295,6 +295,9 @@ func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description st
 		if err != nil {
 			return failure(err)
 		}
+		if result != nil && result.StructuredContent != nil {
+			return result, nil
+		}
 		var encoded []byte
 		if name == "kata.cron_job_inputs" {
 			// Generated optional scalar wrappers must retain an explicitly set empty string.

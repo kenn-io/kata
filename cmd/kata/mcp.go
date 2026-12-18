@@ -152,6 +152,14 @@ func newMCPServeCmd() *cobra.Command {
 			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			supportsUsage, _ := apiVersionAtLeast(health.APISchemaVersion, mcpserver.CronUsageAPIFloor)
 			cronUsage := supportsUsage && resolveMCPCronUsage(ctx, command.ErrOrStderr(), scope, apiClient)
+			refreshCronUsage := func(ctx context.Context) bool {
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				if _, err := requireDaemonAPIVersionHealth(ctx, httpClient, baseURL, mcpserver.CronUsageAPIFloor, "cron usage discovery"); err != nil {
+					return false
+				}
+				return resolveMCPCronUsage(ctx, command.ErrOrStderr(), scope, apiClient)
+			}
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -164,6 +172,7 @@ func newMCPServeCmd() *cobra.Command {
 					ServeStartup:      true,
 					Events:            events,
 					CronUsage:         cronUsage,
+					RefreshCronUsage:  refreshCronUsage,
 					Admission:         admission,
 					Client:            apiClient,
 					ObserveToolCall:   observe,
@@ -431,23 +440,30 @@ func resolveMCPRuntime(ctx context.Context, directory string) (client.ResolvedDa
 	return resolved, nil
 }
 
-// resolveMCPCronUsage discovers availability from the first scoped project.
+// resolveMCPCronUsage probes a bounded number of projects in the configured scope.
 func resolveMCPCronUsage(ctx context.Context, stderr io.Writer, scope *mcpserver.Scope, client *kataclient.Client) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	var catalogClient *kataclient.Client
 	if scope.Mode() == mcpserver.ScopeAll {
 		catalogClient = client
 	}
 	projects, err := scope.Projects(ctx, catalogClient, false)
+	if err == nil && len(projects) == 0 {
+		_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage unavailable: create a project, then load cron again")
+		return false
+	}
 	if err == nil {
-		if len(projects) == 0 {
-			return false
-		}
-		var capabilities *generated.GetCronCapabilitiesResponse
-		capabilities, err = client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: projects[0].ID}})
-		if err == nil {
-			return capabilities.Usage != nil && capabilities.Usage.Source == generated.CronUsageSourceAgentsView
+		for i, project := range projects {
+			if i == 5 || ctx.Err() != nil {
+				break
+			}
+			capabilities, callErr := client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}})
+			if callErr == nil {
+				return capabilities.Usage != nil && capabilities.Usage.Source == generated.CronUsageSourceAgentsView
+			}
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage discovery failed; restart to retry")
+	_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage discovery failed; load cron again to retry")
 	return false
 }
