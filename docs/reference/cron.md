@@ -1537,22 +1537,28 @@ Open **Cron** in the web sidebar to inspect cron on the selected daemon. It
 shows three tabs:
 
 - **Jobs** lists each job with the status and age of its latest run, or **Never ran**
-  when it has none, plus its project and schedule. A paused job says so. Select a job
-  to open its runs.
+  when it has none, plus its project and schedule. A running run the daemon judges stale
+  reads `running · stale`. A disabled job says so; a project-wide pause is not shown, so
+  read the project's jobs for it. Select a job to open its runs.
 - **Runs** lists recorded runs newest first, with the first line of each summary and a link to
   the run's issue. Select a run to read its full summary, reason, trigger, executor, and
   times in a drawer. **Load more** reads older runs.
 - **Workflows** lists each project's workflows with their step counts. If some projects
-  cannot be read, the tab says so and lists the rest.
+  cannot be read, the tab says so and lists the rest. It also says when a project holds
+  [legacy workflows](#held-legacy-workflows) that the list omits. This tab makes one
+  request per project, so it costs more with many projects; narrow it with the project
+  filter.
 
-Filter by project, and on Jobs and Runs by status. The address keeps the tab and filters,
-so a reload or a shared link returns to the same view. **Refresh** reloads the open tab.
+Filter by one project, and on Jobs and Runs by status. The address keeps the tab and
+filters, so a reload or a shared link returns to the same view. The page is a point-in-time
+read: it updates only when you press **Refresh** or change the tab or a filter.
 
 The page uses the [fleet reads](#read-cron-across-projects) and `GET
-/api/v1/projects/{project_id}/cron/workflows`, and these are the only cron routes a browser
-session can call. Every cron write, dispatch, pause, and per-project job and run read
-stays closed to browser sessions. Credentials limited to one issue subtree cannot read
-cron, so they do not see the page.
+/api/v1/projects/{project_id}/cron/workflows`. These three GETs are the only cron routes a
+local (owner-local) browser session can call; a browser session signed in with a token
+follows that token's grants. Every cron write, dispatch, pause, and per-project job and run
+read stays closed to local browser sessions. Credentials limited to one issue subtree
+cannot read cron, so they do not see the page.
 
 ## Native issue planning dates
 

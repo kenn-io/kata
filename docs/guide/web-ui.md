@@ -398,8 +398,9 @@ authentication, and proxy setup.
 ## Inspect cron
 
 Open **Cron** in the sidebar to read cron jobs, runs, and workflows from every
-project your session can read on the selected daemon. The page is read-only. See
-[Inspect cron in the web UI](../reference/cron.md#inspect-cron-in-the-web-ui)
+project your session can read on the selected daemon. The page is read-only and a
+point-in-time read: it updates only when you press **Refresh** or change the tab or
+a filter. See [Inspect cron in the web UI](../reference/cron.md#inspect-cron-in-the-web-ui)
 for the tabs, filters, and run details. Credentials limited to one issue subtree
 do not see the entry.
 
