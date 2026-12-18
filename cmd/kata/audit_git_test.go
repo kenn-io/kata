@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -25,9 +26,12 @@ func TestAuditGitBatchedHistory(t *testing.T) {
 	runGit(t, dir, "config", "user.name", "Test")
 	runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
 	var requests []string
+	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		mu.Lock()
 		requests = append(requests, q.Encode())
+		mu.Unlock()
 		after, err := strconv.Atoi(q.Get("after_id"))
 		assert.NoError(t, err)
 		w.Header().Set("Content-Type", "application/json")
@@ -46,6 +50,8 @@ func TestAuditGitBatchedHistory(t *testing.T) {
 	rows := `{"rows":[{"event_id":13,"issue":"bbbb","evidence_types":["reviewed-paths"]},{"event_id":1000,"issue":"cccc","evidence_types":["reviewed-paths"]},{"event_id":10,"issue":"aaaa","evidence_types":["reviewed-paths"]},{"event_id":11,"issue":"skip","evidence_types":["test"]}]}`
 	err = verifyAuditGit(t.Context(), cmd, client, 1, dir, "HEAD", []byte(rows))
 	require.Error(t, err)
+	mu.Lock()
+	defer mu.Unlock()
 	require.Len(t, requests, 2)
 	require.Contains(t, requests[0], "after_id=9")
 	require.Contains(t, requests[0], "limit=4")
@@ -60,9 +66,12 @@ func TestAuditGitBatchedReset(t *testing.T) {
 	runGit(t, dir, "config", "user.name", "Test")
 	runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
 	var requests []string
+	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		mu.Lock()
 		requests = append(requests, q.Encode())
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch q.Get("issue") {
 		case "":
@@ -82,8 +91,58 @@ func TestAuditGitBatchedReset(t *testing.T) {
 	rows := `{"rows":[{"event_id":12,"issue":"bbbb","evidence_types":["commit"]},{"event_id":10,"issue":"aaaa","evidence_types":["reviewed-paths"]}]}`
 	err = verifyAuditGit(t.Context(), cmd, client, 1, dir, "HEAD", []byte(rows))
 	require.Error(t, err)
-	require.Equal(t, []string{"after_id=9&limit=3", "after_id=11&issue=bbbb&limit=1", "after_id=9&issue=aaaa&limit=1"}, requests)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{"after_id=9&limit=3", "after_id=11&limit=1", "after_id=11&issue=bbbb&limit=1", "after_id=9&limit=1", "after_id=9&issue=aaaa&limit=1"}, requests)
 	require.Equal(t, "bbbb\n  evidence close event: history unavailable\naaaa\n  evidence first: missing path\n", out.String())
+}
+
+func TestAuditGitBatchRetryLaterClose(t *testing.T) {
+	for _, reset := range []bool{true, false} {
+		t.Run(strconv.FormatBool(reset), func(t *testing.T) {
+			dir := t.TempDir()
+			runGit(t, dir, "init", "-q")
+			runGit(t, dir, "config", "user.email", "test@example.com")
+			runGit(t, dir, "config", "user.name", "Test")
+			runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
+			var mu sync.Mutex
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				mu.Lock()
+				requests = append(requests, q.Encode())
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case q.Get("issue") != "":
+					w.WriteHeader(http.StatusNotFound)
+				case q.Get("after_id") == "9" && q.Get("limit") == "3":
+					if reset {
+						_, _ = w.Write([]byte(`{"reset_required":true,"events":[]}`))
+					} else {
+						_, _ = w.Write([]byte(`{"events":[{"event_id":10,"event_uid":"a","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["first"]}]}}]}`))
+					}
+				case q.Get("after_id") == "11":
+					_, _ = w.Write([]byte(`{"events":[{"event_id":12,"event_uid":"b","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["later"]}]}}]}`))
+				default:
+					_, _ = w.Write([]byte(`{"reset_required":true,"events":[]}`))
+				}
+			}))
+			t.Cleanup(server.Close)
+			client, err := kataclient.New(server.URL)
+			require.NoError(t, err)
+			cmd := &cobra.Command{}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			rows := `{"rows":[{"event_id":10,"issue":"aaaa","evidence_types":["reviewed-paths"]},{"event_id":12,"issue":"bbbb","evidence_types":["reviewed-paths"]}]}`
+			require.Error(t, verifyAuditGit(t.Context(), cmd, client, 1, dir, "HEAD", []byte(rows)))
+			require.Contains(t, out.String(), "bbbb\n  evidence later: missing path\n")
+			mu.Lock()
+			defer mu.Unlock()
+			require.Contains(t, requests, "after_id=11&limit=1")
+			require.NotContains(t, requests, "after_id=11&issue=bbbb&limit=1")
+		})
+	}
 }
 
 func TestAuditGitAgentOutput(t *testing.T) {

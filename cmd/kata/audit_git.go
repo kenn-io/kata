@@ -53,17 +53,15 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 	indexes := make(map[string]int)
 	count := 0
 	for _, row := range response.Rows {
-		if !slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) && !slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths)) {
+		if !auditGitRelevant(row) {
 			continue
 		}
-		events := history[row.EventID]
-		if events.ResetRequired {
-			events, err = auditGitIssueHistory(ctx, client, pid, row.EventID, row.Issue)
-			if err != nil {
-				return err
-			}
+		var items []auditGitDrift
+		if event, ok := history[row.EventID]; ok {
+			items, err = auditGitCloseEvents(ctx, &generated.PollEventsBody{Events: []generated.EventEnvelope{event}}, row.EventID, row.Issue, dir, base)
+		} else {
+			items, err = auditGitClose(ctx, client, pid, row.EventID, row.Issue, dir, base)
 		}
-		items, err := auditGitCloseEvents(ctx, events, row.EventID, row.Issue, dir, base)
 		if err != nil {
 			return err
 		}
@@ -88,19 +86,23 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 	return nil
 }
 
+func auditGitRelevant(row generated.AuditCloseRow) bool {
+	return slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) || slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths))
+}
+
 // A bounded ID span also bounds the number of events the server can return,
 // including unrelated events interleaved with the requested closes.
-func auditGitHistory(ctx context.Context, client *kataclient.Client, pid int64, rows []generated.AuditCloseRow) (map[int64]*generated.PollEventsBody, error) {
+func auditGitHistory(ctx context.Context, client *kataclient.Client, pid int64, rows []generated.AuditCloseRow) (map[int64]generated.EventEnvelope, error) {
 	const batchSpan int64 = 100
 	var ids []int64
 	for _, row := range rows {
-		if slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) || slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths)) {
+		if auditGitRelevant(row) {
 			ids = append(ids, row.EventID)
 		}
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	history := make(map[int64]*generated.PollEventsBody, len(ids))
+	history := make(map[int64]generated.EventEnvelope, len(ids))
 	for start := 0; start < len(ids); {
 		end := start + 1
 		for end < len(ids) && ids[end]-ids[start] < batchSpan {
@@ -114,8 +116,12 @@ func auditGitHistory(ctx context.Context, client *kataclient.Client, pid int64, 
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range ids[start:end] {
-			history[id] = events
+		if !events.ResetRequired {
+			for _, event := range events.Events {
+				if _, ok := slices.BinarySearch(ids[start:end], event.EventID); ok {
+					history[event.EventID] = event
+				}
+			}
 		}
 		start = end
 	}
