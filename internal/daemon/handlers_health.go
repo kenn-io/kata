@@ -136,22 +136,28 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 }
 
 func docbankHealth(client *docbank.Client) (*api.DocbankConfigHealth, *api.DocbankHealth) {
-	if client == nil {
-		return &api.DocbankConfigHealth{State: "unconfigured"}, nil
+	state := "unconfigured"
+	var checked bool
+	var err error
+	if client != nil {
+		checked, err = client.CheckKey()
+		state = "local"
+		if checked {
+			state = "remote"
+		}
 	}
-	checked, err := client.CheckKey()
+	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state}
 	if !checked {
-		return &api.DocbankConfigHealth{Configured: true, State: "local"}, nil
+		return cfg, nil
 	}
-	remote := &api.DocbankConfigHealth{Configured: true, State: "remote"}
 	if err == nil {
-		return remote, &api.DocbankHealth{Credential: "ok"}
+		return cfg, &api.DocbankHealth{Credential: "ok"}
 	}
 	h := &api.DocbankHealth{Credential: "missing", CredentialReason: err.Error()}
 	if e, ok := errors.AsType[*config.CredentialSourceError](err); ok {
 		h.CredentialSource, h.CredentialReason = e.Source, e.Reason
 	}
-	return remote, h
+	return cfg, h
 }
 
 const docbankProbeTimeout = 5 * time.Second

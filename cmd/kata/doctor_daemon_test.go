@@ -217,6 +217,34 @@ func TestDoctorDocbankCheckFollowsHealth(t *testing.T) {
 	}
 }
 
+func TestDoctorDocbankUnknownModePreservesCredentialHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name, credential, status, summary string
+	}{
+		{"missing key", `{"credential":"missing","credential_source":"file","credential_reason":"file is missing"}`, "warn", "cannot resolve its Docbank API key"},
+		{"working key", `{"credential":"ok"}`, "ok", "Docbank answered and accepted the daemon's API key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, workspace := doctorTestEnv(t)
+			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			health := `{"ok":true,"schema_version":28,"api_schema_version":"0.146.0","db_path":"/data/kata.db","docbank_config":{"configured":true,"state":"untrusted-future-mode"},"docbank":` + tc.credential + `}`
+			ctx := doctorServerContext(t, map[string]string{
+				"/api/v1/health":        health,
+				"/api/v1/docbank/probe": `{"reachable":true,"key_accepted":true}`,
+			}, nil)
+			finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
+			require.EqualValues(t, tc.status, finding.Status)
+			require.Contains(t, finding.Summary, tc.summary)
+			require.Contains(t, finding.Details, "Docbank configuration mode is unknown")
+			require.NotContains(t, fmt.Sprint(finding), "untrusted-future-mode")
+			if tc.name == "missing key" {
+				require.Contains(t, finding.Details, "source: file")
+				require.Contains(t, finding.Details, "reason: file is missing")
+			}
+		})
+	}
+}
+
 func TestDoctorDocbankProbeFollowsDaemonReport(t *testing.T) {
 	const prefix = `{"ok":true,"schema_version":28,"db_path":"/data/kata.db","docbank":{"credential":"ok"},`
 	const keyUnavailable = `{"status":503,"error":{"code":"docbank_key_unavailable","message":"Docbank API key unavailable","hint":"Run kata doctor on the daemon host to see which [docbank] key source failed."}}`

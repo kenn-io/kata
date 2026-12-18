@@ -219,7 +219,14 @@ func reportedAPIVersion(health *generated.HealthResponse) string {
 	return *health.APISchemaVersion
 }
 
-func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) diagnostics.Check {
+func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) (check diagnostics.Check) {
+	if cfg := health.DocbankConfig; cfg != nil {
+		switch cfg.State {
+		case generated.Local, generated.Remote, generated.Unconfigured:
+		default:
+			defer func() { check.Details = append(check.Details, "Docbank configuration mode is unknown") }()
+		}
+	}
 	h := health.Docbank
 	if cfg := health.DocbankConfig; h == nil && cfg != nil {
 		switch cfg.State {
