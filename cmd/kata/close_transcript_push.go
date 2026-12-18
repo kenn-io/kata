@@ -73,13 +73,13 @@ func recordedCloseTranscript(response []byte) *transcript.Transcript {
 	if event == nil {
 		event = receipt.Body.Event
 	}
-	if event == nil || event.Type != "issue.closed" {
+	if event == nil {
 		return nil
 	}
 	var payload struct {
 		Transcript *transcript.Transcript `json:"transcript"`
 	}
-	if json.Unmarshal([]byte(event.Payload), &payload) != nil || payload.Transcript == nil || payload.Transcript.Validate() != nil {
+	if json.Unmarshal([]byte(event.Payload), &payload) != nil || payload.Transcript == nil {
 		return nil
 	}
 	return payload.Transcript

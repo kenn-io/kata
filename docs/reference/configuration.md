@@ -195,12 +195,10 @@ push_token_file = "/path/to/example-project-push-token" # optional
 `enabled` is `false`, nothing is recorded or pushed, without a warning. `push`
 needs the entry's own `agentsview_url`, and `push_token_file` needs `push` and
 an absolute path. Otherwise `kata close` warns that the configuration is
-unavailable and skips attachment. The receiver
-must accept session pushes. The bearer token comes from `push_token_file`, or
-from `AGENTSVIEW_PUSH_TOKEN` when the file is omitted. Give each receiver its
-own token file so one receiver never sees another's token. Kata never reads the
-token. AgentsView reads the session from its local archive, which
-`AGENTSVIEW_DATA_DIR` selects, so the session must already be synced there.
+unavailable and skips attachment. The bearer token comes from
+`push_token_file`, or from `AGENTSVIEW_PUSH_TOKEN` when the file is omitted.
+Give each receiver its own token file so one receiver never sees another's
+token. Kata never reads the token.
 
 Kata pushes only the session stored on the close event, under its AgentsView
 ID: Claude Code IDs as is, others as `<agent>:<id>`. It never pushes on a dry
