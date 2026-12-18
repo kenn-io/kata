@@ -431,8 +431,9 @@ attention, the same requests `kata inbox` shows, and never clears them. It
 reads up to `limit` candidate issues per page and returns `next_cursor` when
 more candidate issues remain, with `truncated` indicating that more candidate
 issues remain. Pass `next_cursor` back as `cursor` and follow it until it is
-absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`. `kata_status` reports an issue's owner,
-hold, and lease along with the actor the server writes as. `kata_unassign`
+absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`.
+
+`kata_status` reports an issue's owner, hold, and lease along with the actor the server writes as. It also reports `timed_claim_actor` when the hub reports the actor it assigns to a timed claim. An absent field means status is not reporting one; the claim response gives the final owner. `kata_unassign`
 accepts `expected_owner` so a handoff clears ownership only while that actor
 still holds the issue. `kata_project_show` returns one project's metadata and
 workspace aliases.

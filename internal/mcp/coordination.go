@@ -68,6 +68,7 @@ type StatusInput struct {
 
 // StatusOutput reports who holds an issue and who this server writes as.
 type StatusOutput struct {
+	TimedClaimActor     string          `json:"timed_claim_actor,omitempty" jsonschema:"Actor the hub assigns to a timed claim when known; the claim response gives the final owner"`
 	Project             ProjectIdentity `json:"project"`
 	Ref                 string          `json:"ref"`
 	QualifiedRef        string          `json:"qualified_ref"`
@@ -210,6 +211,9 @@ func (h toolHandlers) status(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		PendingLeaseCount:   len(shown.PendingLeases),
 		Actor:               h.options.Actor, ActorSource: "startup",
 		AuthKind: instance.Auth.Kind, Instance: instance.InstanceUID,
+	}
+	if shown.TimedClaimActor != nil {
+		output.TimedClaimActor = *shown.TimedClaimActor
 	}
 	if instance.Auth.Actor != nil && *instance.Auth.Actor != "" {
 		output.Actor, output.ActorSource = *instance.Auth.Actor, "daemon"
