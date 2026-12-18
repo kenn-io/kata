@@ -2504,7 +2504,11 @@ func TestFederationMembershipDestinationFirstPreservesIncomingLink(t *testing.T)
 
 				enroll(secondProject, 42)
 				if kind == "parent" {
-					assertRowCount(ctx, t, d, 0, "parent snapshot does not claim the child's parent link",
+					want := 0
+					if mode == "hub enable" {
+						want = 1
+					}
+					assertRowCount(ctx, t, d, want, "incoming parent link in the destination snapshot",
 						`SELECT count(*) FROM events, json_each(events.payload, '$.links') AS link
 				  WHERE events.type = 'issue.snapshot' AND events.issue_uid = ?
 				    AND json_extract(link.value, '$.type') = 'parent'`, secondIssue.UID)

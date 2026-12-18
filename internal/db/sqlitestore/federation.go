@@ -1210,7 +1210,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 				return db.Event{}, err
 			}
 		}
-		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue, false)
+		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
 		}
@@ -1986,12 +1986,12 @@ func federationIssuesForSnapshot(ctx context.Context, tx *sql.Tx, projectID int6
 	return out, nil
 }
 
-func (d *Store) federationIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue, adopting bool) (string, error) {
+func (d *Store) federationIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
 	labels, err := federationIssueLabels(ctx, tx, issue.ID)
 	if err != nil {
 		return "", err
 	}
-	links, err := federationIssueLinks(ctx, tx, issue.ID, adopting)
+	links, err := federationIssueLinks(ctx, tx, issue.ID)
 	if err != nil {
 		return "", err
 	}
@@ -2050,10 +2050,7 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 	return out, rows.Err()
 }
 
-func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64, adopting bool) ([]db.IssueDocumentLink, error) {
-	// Adoption publishes parent links from the child, whose project grants
-	// authority to set its parent. Moves and checkpoints may carry the
-	// relationship before the recipient has the child project's history.
+func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
@@ -2066,9 +2063,8 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64, adopti
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
-		   AND (NOT ? OR l.type <> 'parent')
 		   AND peer.project_id <> (SELECT project_id FROM issues WHERE id = ?)
-		 ORDER BY type ASC, uid ASC, incoming ASC`, issueID, issueID, adopting, issueID)
+		 ORDER BY type ASC, uid ASC, incoming ASC`, issueID, issueID, issueID)
 	if err != nil {
 		return nil, fmt.Errorf("list federation snapshot links: %w", err)
 	}
@@ -3801,11 +3797,14 @@ func (d *Store) adoptProjectIntoFederation(
 	baselineCreatedAt := time.Now().UTC().Format(sqliteTimeFormat)
 	snapshotPayloads := make([]string, len(issues))
 	for i, issue := range issues {
-		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue, true)
+		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
-		snapshotPayloads[i] = payload
+		snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
 	}
 	// Old events were hashed with the local UID. Even an empty project's
 	// catalog events must be replaced when it takes the hub identity.

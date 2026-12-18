@@ -336,8 +336,8 @@ func DirectLinkPeers(event FoldEvent) (map[string]bool, error) {
 		}
 		for _, parent := range parents {
 			if parent.ToUID == event.IssueUID {
-				// Older snapshots can set a child's parent from the parent's
-				// project. That needs ordinary authority over the child,
+				// A snapshot with an incoming parent link sets the child's
+				// parent. That needs ordinary authority over the child,
 				// even when another link in the snapshot names the child.
 				delete(peers, parent.FromUID)
 			}

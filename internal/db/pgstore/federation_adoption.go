@@ -143,11 +143,14 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		snapshotPayloads := make([]string, len(issues))
 		for i, issue := range issues {
-			payload, err := federationIssueSnapshotPayload(ctx, tx, issue, true)
+			payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
 			if err != nil {
 				return err
 			}
-			snapshotPayloads[i] = payload
+			snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+			if err != nil {
+				return err
+			}
 		}
 		// Old catalog events also carry a hash made with the local UID.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1`, project.ID); err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 )
 
 // IssueDocumentPayload is the payload of an issue.created or issue.snapshot
@@ -49,6 +50,27 @@ type IssueDocumentLink struct {
 	Incoming   bool   `json:"incoming,omitzero"`
 	Author     string `json:"author,omitempty"`
 	CreatedAt  string `json:"created_at,omitempty"`
+}
+
+// AdoptionSnapshotPayload publishes parent links only from the child's
+// snapshot, since the child's project grants authority to set its parent.
+func AdoptionSnapshotPayload(payload string) (string, error) {
+	var document IssueDocumentPayload
+	if err := json.Unmarshal([]byte(payload), &document); err != nil {
+		return "", fmt.Errorf("decode adoption snapshot: %w", err)
+	}
+	count := len(document.Links)
+	document.Links = slices.DeleteFunc(document.Links, func(link IssueDocumentLink) bool {
+		return link.Incoming && link.Type == "parent"
+	})
+	if len(document.Links) == count {
+		return payload, nil
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return "", fmt.Errorf("encode adoption snapshot: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // IssueDocumentComment is one comment in an IssueDocumentPayload.
