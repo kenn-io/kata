@@ -764,7 +764,7 @@ func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "c#tools")
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	exe := filepath.Join(dir, "kata")
-	require.NoError(t, os.WriteFile(exe, []byte("fixture"), 0700))
+	require.NoError(t, os.WriteFile(exe, []byte("fixture"), 0700)) //nolint:gosec // executable fixture
 	for range 2 {
 		resetFlags(t)
 		_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "copilot", "--executable", exe)
