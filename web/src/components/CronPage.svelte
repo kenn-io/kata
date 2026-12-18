@@ -44,6 +44,7 @@
     job: CronJob
     last: CronRun | undefined
   }
+  type FleetProject = Props['projects'][number]
   interface Failure {
     code: string | number | undefined
     message: string | undefined
@@ -55,6 +56,8 @@
   let jobs = $state<JobRow[]>([])
   let runs = $state<CronRun[]>([])
   let nextBeforeUID = $state<string | undefined>()
+  // The projects the fleet reads answered with; the catalog omits some readable ones.
+  let fleetProjects = $state<readonly FleetProject[]>([])
   let workflows = $state<CronWorkflow[]>([])
   let partial = $state(false)
   let held = $state(false)
@@ -92,12 +95,15 @@
       'Selected job',
   )
 
+  // Jobs and Runs rows name their project from the fleet response; Workflows use the catalog.
+  const labelled = $derived(route.tab === 'workflows' ? projects : fleetProjects)
+
   function projectName(id: number): string {
-    return projects.find((project) => project.id === id)?.name ?? `Project ${id}`
+    return labelled.find((project) => project.id === id)?.name ?? `Project ${id}`
   }
 
   function projectUID(id: number): string | undefined {
-    return projects.find((project) => project.id === id)?.uid
+    return labelled.find((project) => project.id === id)?.uid
   }
 
   class ReadFailure extends Error {
@@ -139,6 +145,26 @@
     }
   }
 
+  async function settleLimited<T, R>(
+    items: readonly T[],
+    limit: number,
+    task: (item: T) => Promise<R>,
+  ): Promise<PromiseSettledResult<R>[]> {
+    const settled = new Array<PromiseSettledResult<R>>(items.length)
+    let next = 0
+    const worker = async () => {
+      while (next < items.length) {
+        const index = next++
+        settled[index] = await task(items[index]!).then(
+          (value) => ({ status: 'fulfilled', value }) as const,
+          (reason: unknown) => ({ status: 'rejected', reason }) as const,
+        )
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+    return settled
+  }
+
   async function read(current: number, signal: AbortSignal): Promise<void> {
     // A project in the address that this session cannot read selects nothing:
     // asking with no project ids would list every project instead.
@@ -160,22 +186,25 @@
       if (result.status !== 200) failRead(result)
       if (current !== generation) return
       const { data } = result
-      jobs = data.jobs.map((job) => ({ job, last: data.last_runs[job.uid] }))
+      // A daemon older than API 0.117 sends no last_runs.
+      const lastRuns = data.last_runs ?? {}
+      jobs = data.jobs.map((job) => ({ job, last: lastRuns[job.uid] }))
+      fleetProjects = data.projects
     } else if (route.tab === 'runs') {
       const result = await listAllCronRuns(runParams(), { signal })
       if (result.status !== 200) failRead(result)
       if (current !== generation) return
       runs = result.data.runs
+      fleetProjects = result.data.projects
       nextBeforeUID = result.data.next_before_uid
     } else {
       const targets =
         projectIDs.length > 0
           ? projects.filter((project) => projectIDs.includes(project.id))
           : projects
-      const settled = await Promise.allSettled(
-        targets.map((project) =>
-          listCronWorkflows({ projectId: project.id }, undefined, { signal }),
-        ),
+      // At most 6 in flight: the browser's HTTP/1.1 per-host connection limit.
+      const settled = await settleLimited(targets, 6, (project) =>
+        listCronWorkflows({ projectId: project.id }, undefined, { signal }),
       )
       if (current !== generation) return
       const found: CronWorkflow[] = []
@@ -210,6 +239,7 @@
       loading = true
       failure = undefined
       moreFailed = false
+      loadingMore = false
       partial = false
       held = false
       selected = undefined
@@ -240,6 +270,11 @@
       const seen = new Set(runs.map((run) => run.uid))
       runs = [...runs, ...result.data.runs.filter((run) => !seen.has(run.uid))]
       nextBeforeUID = result.data.next_before_uid
+      const known = new Set(fleetProjects.map((project) => project.id))
+      fleetProjects = [
+        ...fleetProjects,
+        ...result.data.projects.filter((project) => !known.has(project.id)),
+      ]
     } catch {
       if (current === generation) moreFailed = true
     } finally {
