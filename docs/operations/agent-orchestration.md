@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-08
+last_edited: 2026-12-17
 ---
 
 # Agent orchestration
@@ -24,6 +24,8 @@ Coordination uses the `work.*` metadata convention documented in the
 
 - `work.branch`: the git branch doing the work.
 - `work.pr_url`: the issue's PR URL, still valid after close.
+- `work.pr_state`: the last reported PR state,
+  `open | merged | closed`.
 - `work.attention`: `ok | needs-human | stuck`, the live signal about whether a
   human is wanted.
 - `work.attention_msg`: a one-line current-state message.
@@ -237,6 +239,35 @@ maintain its own cross-project view.
 The `issue.metadata_updated` events carry per-key before and after diffs, so a
 dashboard sees exactly when an attention level changes.
 
+## Record and check PR state
+
+Have one writer that already has forge credentials report the PR state. This
+can be a CI step, a daemon hook, a cron job, or the launcher. When opening a PR,
+record `open` alongside its URL, including for drafts and PRs in a merge queue.
+After verifying a merge, record `merged`; use `closed` for a PR closed without
+merging. The designated writer can refresh
+`work.pr_state` even after the issue closes. Find linked PRs to refresh with
+`kata list --status all --meta work.pr_url --limit 0`. This includes PRs with
+no recorded state and closed PRs that may have reopened. Agents otherwise treat
+`work.*` as read-only on closed issues.
+
+Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
+CLI commands, clear the state before replacing the URL so a failed update
+cannot leave the previous PR's state on the new link.
+
+Find closed issues whose PR was last reported open, or open issues whose PR
+merged or closed without merging. Each `--meta` filter matches one value, so
+run one command per state.
+
+```sh
+kata list --status closed --meta work.pr_state=open
+kata list --status open --meta work.pr_state=merged
+kata list --status open --meta work.pr_state=closed
+```
+
+Check for stale values before acting. Kata never polls the forge or closes
+an issue based on PR state.
+
 ## Merge: verify and close
 
 Merge automation reads `work.branch` to know what to integrate, verifies the
@@ -247,16 +278,15 @@ meta=$(kata meta get abc4 work.branch --json) || exit
 branch=$(printf '%s\n' "$meta" | jq -r '.value | select(. != null)')   # "agent/widget-export"
 [ -n "$branch" ] || { echo "abc4 has no work.branch" >&2; exit 1; }
 # ... merge and verify the branch ...
+kata meta set abc4 work.pr_state merged || exit
 kata close abc4 --done \
   --message "Merged widget export; export round-trips and unit tests pass." \
   --pr <url>
 ```
 
 Closing an issue does not reset metadata, so a closed issue may still carry
-`work.attention=needs-human` from before the merge. That is expected. Consumers
-ignore `work.*` on closed issues, because the close itself is the terminal
-signal, not the attention value. The exception is `work.pr_url`, which still
-links the issue's PR after close.
+`work.attention=needs-human` from before the merge. On closed issues, ignore
+`work.*` except `work.pr_url` and `work.pr_state`.
 
 ## Failure modes
 
@@ -308,6 +338,7 @@ recipe.
   `kata meta set <ref> work.branch <branch>` (or bind at creation:
   `kata create ... --meta work.branch=<branch> --idempotency-key <key>`).
 - When you open a PR, record it with `kata meta set <ref> work.pr_url <url>`.
+  Change the URL and `work.pr_state` in one patch or clear the state first.
   When closing completed work with a PR, attach it with `--pr <url>`.
 - Keep your live state truthful on the issue:
   `kata meta set <ref> work.attention stuck|needs-human|ok`, with a one-line
@@ -327,8 +358,9 @@ recipe.
   satisfaction. As coordinator you read `work.*`; you never write it on
   issues you delegated.
 
-**Always:** one writer per key; never write `work.*` on closed issues, and
-ignore it when reading them, except `work.pr_url`, which still links the PR.
+**Always:** Use one writer per key. As an agent, treat `work.*` as read-only
+on closed issues and ignore all except `work.pr_url` and `work.pr_state`.
+Leave PR state refreshes after close to the designated tool with forge access.
 ```
 
 Prompt instructions produce tendency, not contract, and an agent may still

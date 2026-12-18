@@ -815,6 +815,12 @@ issue; if you change those fields, it returns `idempotency_mismatch`. The
 look-alike check compares title and body text. Neither conflict means that
 generated issue ULIDs collided.
 
+Kata validates metadata before checking the idempotency key. After an upgrade,
+retrying a request with a value that is now invalid, such as
+`work.pr_state=approved`, fails validation even within seven days. Check for the
+original issue before trying again. Changing or removing the value changes
+the request and can cause `idempotency_mismatch`.
+
 List and inspect:
 
 ```sh
@@ -904,7 +910,7 @@ evidence keeps the newest 50 replies per kind, marks incomplete results with
 `backlinks_truncated` in JSON and agent output, and notes in human output that
 more replies may be available.
 
-`kata status` reports the issue status and revision, daemon identity, effective
+`kata status` reports the issue status and revision, daemon identity, local
 actor, issue owner, and federation lease. Its `hold` value is `active`,
 `expired`, `pending`, `assigned`, `unassigned`, or `closed`. A value of
 `assigned` means the open issue has an owner without a live or pending lease,
@@ -915,6 +921,8 @@ leases; the lease-status API returns authoritative lease state. For expiry
 behavior, see [Federation](../operations/federation.md#leases-and-write-gates).
 JSON output is a flat projection of these same fields; use `kata show` for the
 complete issue.
+
+On a push-enabled spoke, `kata status` reports `timed_claim_actor` when the hub provides the actor it assigns to `kata claim --ttl`. Hubs with an API version before `0.135.0` don't provide this field. An absent field means status is not reporting one. The claim response gives the final owner.
 
 The revision advances when ownership or open/closed status changes. A dispatcher
 can read `status --json` and pass that revision to `meta set --if-match` to
@@ -1557,7 +1565,10 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention` even when Kata no longer accepts that value. New occurrences of an older template omit an unsupported `work.attention`; the template keeps it. If the issue already belongs to a
+and labels, and never its owner or metadata. The issue keeps its `work.attention`
+and `work.pr_state` even when Kata no longer accepts those values. New occurrences
+omit unsupported values for these keys, but the template keeps them.
+If the issue already belongs to a
 recurrence, the same command changes its rule, start, and zone, printing the new
 rule, start, and zone and noting that the issue's own date and zone did not
 change, so its `timezone` can differ from the recurrence's. If the recurrence

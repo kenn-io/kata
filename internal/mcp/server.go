@@ -611,6 +611,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("for", 1, notification.RecipientMaxBytes)
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.notify":
+		if field := property("if_from"); field != nil {
+			field.Type, field.Types = "string", nil
+		}
 		setStringBounds("ref", 1, 256)
 		setStringBounds("to", 1, notification.RecipientMaxBytes)
 		setStringBounds("message", 0, notification.MessageMaxBytes)
