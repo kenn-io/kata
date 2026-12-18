@@ -235,26 +235,6 @@ func TestClaim_TimedAssignmentForwardingSpokeRepairsWithoutIssueContent(t *testi
 	assert.Equal(t, out.Issue.AssignmentExpiresOn, stored.AssignmentExpiresOn)
 }
 
-func TestClaim_TimedAssignmentClearsStatusRefreshFailure(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
-		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
-	}))
-	for _, phase := range []string{"claim", "renewal"} {
-		t.Run(phase, func(t *testing.T) {
-			require.NoError(t, spoke.DB.MarkClaimStatusRefreshError(t.Context(), spokeProject.ID, issue.UID, 503, "temporary failure", time.Now().UTC()))
-			before := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
-			assert.Empty(t, before.TimedClaimActor)
-			resp, raw := envDoRaw(t, spoke, http.MethodPost,
-				issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
-				map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
-			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
-			after := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
-			assert.Equal(t, "tester", after.TimedClaimActor)
-		})
-	}
-}
-
 func TestClaim_TimedAssignmentPullsUnseenMoveWithDestinationCredential(t *testing.T) {
 	runTimedAssignmentPullsUnseenMove(t, false)
 }

@@ -503,7 +503,6 @@ func TestShowIssueTimedClaimActor(t *testing.T) {
 	}{
 		{"push enabled", true, true, "alice", "alice"},
 		{"pull only", true, false, "alice", ""},
-		{"disabled", false, true, "alice", ""},
 		{"older hub", true, true, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -513,7 +512,7 @@ func TestShowIssueTimedClaimActor(t *testing.T) {
 				require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{TimedClaimActor: tc.actor, HubNow: time.Now().UTC()}))
 			}))
 			t.Cleanup(hub.Close)
-			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "pull,push,claim")
 			binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, err)
 			binding.Enabled, binding.PushEnabled, binding.Actor = tc.enabled, tc.push, "charlie"

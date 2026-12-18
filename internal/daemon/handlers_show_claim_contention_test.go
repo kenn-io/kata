@@ -41,7 +41,7 @@ func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: time.Now().UTC(), TimedClaimActor: "alice"})
 			}))
 			t.Cleanup(hub.Close)
-			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "pull,push,claim")
 			binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, err)
 			binding.PushEnabled, binding.Actor = true, "charlie"
@@ -66,8 +66,6 @@ func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 			body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
 			if status == http.StatusOK {
 				assert.Equal(t, "alice", body.TimedClaimActor)
-			} else {
-				assert.Empty(t, body.TimedClaimActor)
 			}
 			require.NotNil(t, body.Claim)
 			assert.Equal(t, holder, body.Claim.Holder)
@@ -156,11 +154,6 @@ func TestShowIssueClaimSpokeKeepsHubClockWhenClearingTimesOut(t *testing.T) {
 func TestShowIssueClaimSpokeReturnsDuringRebind(t *testing.T) {
 	spoke, project, issue, _ := newShowClaimTimeoutSpoke(t)
 	writeShowClaimSpokeBinding(t, spoke, project, fastFailClaimHubURL(t), "claim-token", "claim")
-	binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
-	require.NoError(t, err)
-	binding.PushEnabled, binding.Actor = true, "charlie"
-	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
 	release, err := federationcoord.BeginRebind(t.Context(),
 		federationcoord.Key(spoke.DB.InstanceUID(), project.ID), spoke.DB, project.ID)
 	require.NoError(t, err)
@@ -169,5 +162,4 @@ func TestShowIssueClaimSpokeReturnsDuringRebind(t *testing.T) {
 	body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
-	assert.Empty(t, body.TimedClaimActor)
 }

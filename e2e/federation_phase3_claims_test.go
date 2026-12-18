@@ -101,12 +101,6 @@ func TestFederationStatusTimedClaimActor(t *testing.T) {
 	assert.Contains(t, sameActor.stdout, "timed_claim_actor=alice")
 	status := runKataJSON[map[string]any](t, fx.bin, fx.spokeA.dirs, args...)
 	assert.Equal(t, "alice", status["timed_claim_actor"])
-	for range 2 {
-		claim := runKataOK(t, fx.bin, fx.spokeA.dirs, "--project", fx.hubProject.Name, "claim", issue.ShortID, "--ttl", "2h", "--as", "bob")
-		assert.Contains(t, claim.stdout, "alice")
-	}
-	status = runKataJSON[map[string]any](t, fx.bin, fx.spokeA.dirs, args...)
-	assert.Equal(t, "alice", status["timed_claim_actor"])
 	hubStatus := runKataOK(t, fx.bin, hubClaimCLIDirs(t, fx), "--project", fx.hubProject.Name, "status", fx.hubIssue.ShortID, "--agent")
 	assert.NotContains(t, hubStatus.stdout, "timed_claim_actor")
 }

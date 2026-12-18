@@ -97,7 +97,7 @@ func TestStatusReportsHubTimedClaimActor(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA", Actor: "charlie", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
-	credentials := statusTestCredentials{credential: config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "test-token", Capabilities: "claim"}}
+	credentials := statusTestCredentials{credential: config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "test-token", Capabilities: "pull,push,claim"}}
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())

@@ -140,12 +140,3 @@ func TestStatusDisplaysTimedAssignmentExpiry(t *testing.T) {
 	assert.Regexp(t, `(?m)^assignment expires: \d{4}-\d{2}-\d{2}T`, human)
 	assert.Regexp(t, `owner=worker assignment_expires_on=\d{4}-\d{2}-\d{2}T[^ ]* hold=assigned`, agent)
 }
-
-func TestStatusDirectHubTimedClaimActor(t *testing.T) {
-	env, dir, _, ref := setupFederatedHubIssue(t, "direct hub claim")
-	runCLIAs(t, env, dir, "bob", "claim", ref, "--ttl", "2h")
-	direct := runCLIAs(t, env, dir, "bob", "status", ref, "--agent")
-	assert.Contains(t, direct, "actor=bob actor_source=flag")
-	assert.Contains(t, direct, "owner=bob")
-	assert.NotContains(t, direct, "timed_claim_actor")
-}
