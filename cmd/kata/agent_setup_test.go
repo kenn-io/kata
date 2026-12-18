@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1121,4 +1123,47 @@ func TestAgentSetupForeignDuplicateOfflineIgnoresMissingExecutable(t *testing.T)
 	report, err := runAgentSetup(t, "--check", "gemini")
 	require.NoError(t, err, report.Rows)
 	require.Equal(t, "ok", report.Rows[0].State)
+}
+
+func TestOfflineSetupReportsForeignHookWhenExecutableMoved(t *testing.T) {
+	isolateAgentHookHomes(t)
+	executable := filepath.Join(t.TempDir(), "kata")
+	require.NoError(t, os.Symlink(os.Args[0], executable))
+	_, err := runHookSetup(t, "install", "gemini", "--executable", executable)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(executable))
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	groups := hooks["SessionStart"].([]any)
+	hooks["SessionStart"] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini start", "_managedBy": "other:hook"}}})
+	writeAgentHookConfig(t, path, doc)
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, _, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State)
+	require.Contains(t, status.NextStep, "--replace")
+}
+
+func TestOfflineSetupReportsForeignEndWhenStartMissing(t *testing.T) {
+	isolateAgentHookHomes(t)
+	_, err := runHookSetup(t, "install", "gemini")
+	require.NoError(t, err)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	hooks["SessionStart"] = slices.DeleteFunc(hooks["SessionStart"].([]any), func(group any) bool {
+		return strings.Contains(fmt.Sprint(group), "attention")
+	})
+	hooks["SessionEnd"] = append(hooks["SessionEnd"].([]any), map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini end", "_managedBy": "other:hook"}}})
+	writeAgentHookConfig(t, path, doc)
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, _, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State, status.Reason)
+	require.Contains(t, status.NextStep, "--replace")
 }

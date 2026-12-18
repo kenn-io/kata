@@ -446,12 +446,11 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}
 	needsAttention := slices.Contains(absent, attentionStartHook) || slices.Contains(absent, attentionEndHook)
 	repairCmd := offlineAgentInstallCommand(capability, wantContract, needsAttention)
-	for _, entry := range plan.Foreign {
-		if slices.Contains(absent, entry.ForeignKind) {
-			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: repairCmd + " --replace", ConfigPath: plan.Path, HookCount: hookCount}, true, nil
-		}
+	moved := agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability)
+	if entry, ok := offlineBlockingForeignHook(plan.Foreign, required, absent, moved || needsAttention); ok {
+		return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: repairCmd + " --replace", ConfigPath: plan.Path, HookCount: hookCount}, true, nil
 	}
-	if hookCount > 0 && agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability) {
+	if hookCount > 0 && moved {
 		return agentsetup.Status{
 			State:      agentsetup.StateOutdated,
 			Reason:     "Kata hooks need updating",
@@ -502,6 +501,17 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 		ConfigPath: plan.Path,
 		HookCount:  hookCount,
 	}, owned, nil
+}
+
+// offlineBlockingForeignHook returns another manager's hook that would stop the
+// advised repair. A full install writes every required hook, so any of them blocks it.
+func offlineBlockingForeignHook(foreign []agentHookEntry, required, absent []agentHookKind, fullInstall bool) (agentHookEntry, bool) {
+	for _, entry := range foreign {
+		if slices.Contains(absent, entry.ForeignKind) || (fullInstall && slices.Contains(required, entry.ForeignKind)) {
+			return entry, true
+		}
+	}
+	return agentHookEntry{}, false
 }
 
 func offlineAgentInstallCommand(capability agentHookCapability, wantContract, needsAttention bool) string {

@@ -414,3 +414,12 @@ func TestAgentHookReinstallReplacesPluralCommands(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, plural, 0o600))
 	assert.Equal(t, string(fresh), string(install()))
 }
+
+func TestForeignContractIsPresentInStatus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook contract claude", "_managedBy": "other:hook"}}}}}})
+	status, err := readAgentHookStatus(agenthook.AgentClaude, path, t.TempDir())
+	require.NoError(t, err)
+	require.True(t, status.Present)
+	require.Equal(t, "other", status.Entries[0].ManagedBy)
+}

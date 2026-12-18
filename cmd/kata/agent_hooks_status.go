@@ -73,13 +73,14 @@ func readAgentHookStatus(agent agenthook.Agent, path, workspace string) (agentHo
 	if err != nil {
 		return status, err
 	}
+	claimForeignAgentHooks(entries)
 	status.Present = hasAgentHookContract(agent, entries)
 	for _, entry := range entries {
-		if !entry.Contract && !entry.Attention && entry.ForeignKind == "" {
+		if !entry.Contract && !entry.Attention {
 			continue
 		}
 		kind := "attention"
-		if entry.Contract || entry.ForeignKind == contractHook {
+		if entry.Contract {
 			kind = "contract"
 		}
 		goos := runtime.GOOS

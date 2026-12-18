@@ -534,7 +534,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 	}
 	for key, value := range entry.Fields {
 		switch key {
-		case "type", "command", "commandWindows", "bash", "powershell", "timeout", "timeoutSec", "matcher":
+		case "type", "command", "commandWindows", "bash", "powershell", "timeout", "timeoutSec", "matcher", "_managedBy":
 		case "args":
 			// Contract classification already validated exec-form args.
 			if _, _, execForm, _ := agentHookExecForm(agent, entry.Fields); !execForm {
@@ -548,7 +548,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		}
 	}
 	for key := range entry.GroupFields {
-		if key != "matcher" && key != "hooks" {
+		if key != "matcher" && key != "hooks" && key != "_managedBy" {
 			return false
 		}
 	}

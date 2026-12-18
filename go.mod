@@ -56,7 +56,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hegel.dev/go/hegel v0.9.29
 	modernc.org/sqlite v1.64.0
-	mvdan.cc/sh/v3 v3.15.0
 	pgregory.net/rapid v1.3.0
 )
 
@@ -213,6 +212,7 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
+	mvdan.cc/sh/v3 v3.15.0 // indirect
 )
 
 tool (
