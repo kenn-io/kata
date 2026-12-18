@@ -15,6 +15,9 @@
   Message
   Report ready
 
+  Latest comment on #a1b2
+  No comments on this issue
+
   Issue transcript
   ↵ Open in AgentsView
   https://agentsview.example/sessions/0f3c1d2e-1111-4222-8333-444455556666
@@ -23,8 +26,5 @@
   Recorded with
   Job: Daily summary · current definition changed since this run
   Workflow: Summary flow
-
-
-
 
  j/k move▕ ↵/l follow▕ h/esc back▕ r refresh▕ 1-4 tabs▕ ? help▕ q quit
