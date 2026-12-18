@@ -18,6 +18,9 @@ type cronDispatchKey struct {
 type cronDispatchObservation struct {
 	decision api.CronDispatchDecision
 	nonIdle  *api.CronDispatchDecision
+	// unlisted marks a job the sweeper no longer enumerates; its decisions
+	// still explain it, but health stops counting it.
+	unlisted bool
 }
 
 // cronDispatchLogCap bounds the daemon-wide dispatch log in memory: about
@@ -83,10 +86,10 @@ func (r *CronDispatchRecorder) Record(ctx context.Context, c db.RecurringCronCan
 	}
 }
 
-// Prune forgets jobs the sweeper no longer enumerates, so health counts only
+// Unlist marks jobs the sweeper no longer enumerates, so health counts only
 // jobs it still evaluates. page is one successful listing of the job UIDs
 // after `after`; it covers up to its last UID, or to the end when final.
-func (r *CronDispatchRecorder) Prune(after string, page []db.RecurringCronCandidate, final bool) {
+func (r *CronDispatchRecorder) Unlist(after string, page []db.RecurringCronCandidate, final bool) {
 	listed := make(map[cronDispatchKey]bool, len(page))
 	upper := ""
 	for _, c := range page {
@@ -95,20 +98,24 @@ func (r *CronDispatchRecorder) Prune(after string, page []db.RecurringCronCandid
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for key := range r.last {
+	for key, obs := range r.last {
 		if key.jobUID > after && (final || key.jobUID <= upper) && !listed[key] {
-			delete(r.last, key)
+			obs.unlisted = true
+			r.last[key] = obs
 		}
 	}
 }
 
-// Health counts the jobs with a retained decision by its reason.
+// Health counts the listed jobs with a retained decision by its reason.
 func (r *CronDispatchRecorder) Health() *api.CronHealth {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := &api.CronHealth{ObservingSince: r.observingSince, Jobs: len(r.last), ByReason: map[string]int{}}
+	out := &api.CronHealth{ObservingSince: r.observingSince, ByReason: map[string]int{}}
 	for _, obs := range r.last {
-		out.ByReason[string(obs.decision.Reason)]++
+		if !obs.unlisted {
+			out.Jobs++
+			out.ByReason[string(obs.decision.Reason)]++
+		}
 	}
 	return out
 }

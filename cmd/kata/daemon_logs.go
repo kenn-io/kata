@@ -65,7 +65,7 @@ func daemonLogsCmd() *cobra.Command {
 						return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--" + name + " applies only to --hooks"}
 					}
 				}
-				return runCronDispatchLog(cmd.Context(), cmd.OutOrStdout(), limit)
+				return runCronDispatchLog(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), limit)
 			}
 			if hookIndex < -1 {
 				return &cliError{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: kindValidation, ExitCode: ExitValidation}
@@ -91,7 +91,7 @@ func daemonLogsCmd() *cobra.Command {
 // runCronDispatchLog prints the last limit retained dispatch changes as
 // JSONL, oldest first. It reads a running daemon rather than starting one,
 // since a new daemon has observed nothing.
-func runCronDispatchLog(ctx context.Context, stdout io.Writer, limit int) error {
+func runCronDispatchLog(ctx context.Context, stdout, stderr io.Writer, limit int) error {
 	a, err := discoverDaemonAPI(ctx)
 	if err != nil {
 		return err
@@ -110,18 +110,26 @@ func runCronDispatchLog(ctx context.Context, stdout io.Writer, limit int) error 
 	if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 		return err
 	}
-	var body struct {
-		Entries []jsontext.Value `json:"entries"`
-	}
-	if err := json.Unmarshal(resp.Body, &body); err != nil {
-		return fmt.Errorf("decode cron dispatch log: %w", err)
+	body := resp.JSON200
+	if body == nil {
+		return fmt.Errorf("decode cron dispatch log: empty response")
 	}
 	entries := body.Entries
+	if len(entries) == 0 {
+		// Name the start of recording so an empty log after a restart is not
+		// read as a quiet sweeper.
+		_, err := fmt.Fprintf(stderr, "kata: no cron dispatch changes since %s\n", body.ObservingSince.Format(time.RFC3339))
+		return err
+	}
 	if len(entries) > limit {
 		entries = entries[len(entries)-limit:]
 	}
 	for _, entry := range entries {
-		writeHookLogRecord(stdout, entry)
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		writeHookLogRecord(stdout, raw)
 	}
 	return nil
 }

@@ -129,7 +129,7 @@ func TestCronRecorderLogsDeliveriesSkipsAndReasonChanges(t *testing.T) {
 
 }
 
-func TestCronRecorderPruneForgetsJobsOutsideTheListing(t *testing.T) {
+func TestCronRecorderUnlistStopsCountingJobsOutsideTheListing(t *testing.T) {
 	r := daemon.NewCronDispatchRecorder()
 	now := time.Now()
 	for _, uid := range []string{"a", "b", "c", "d"} {
@@ -137,26 +137,27 @@ func TestCronRecorderPruneForgetsJobsOutsideTheListing(t *testing.T) {
 	}
 	r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: "c"}, db.DispatchRecurringCronOut{Reason: cron.DispatchParentClosed}, nil, now)
 
-	r.Prune("", []db.RecurringCronCandidate{{ProjectID: 1, JobUID: "a"}, {ProjectID: 1, JobUID: "c"}}, false)
+	r.Unlist("", []db.RecurringCronCandidate{{ProjectID: 1, JobUID: "a"}, {ProjectID: 1, JobUID: "c"}}, false)
 	health := r.Health()
-	require.Equal(t, 3, health.Jobs, "a partial page drops only the unlisted job inside its range")
+	require.Equal(t, 3, health.Jobs, "a partial page unlists only the missing job inside its range")
 	require.Equal(t, map[string]int{"idle": 2, "parent_closed": 1}, health.ByReason)
-	last, _ := r.Last(1, "d")
-	require.NotNil(t, last)
 
-	r.Prune("c", nil, true)
-	require.Equal(t, 2, r.Health().Jobs, "the final page drops every unlisted job after its cursor")
-	last, _ = r.Last(1, "d")
-	require.Nil(t, last)
+	r.Unlist("c", nil, true)
+	require.Equal(t, 2, r.Health().Jobs, "the final page unlists every missing job after its cursor")
+	last, _ := r.Last(1, "d")
+	require.NotNil(t, last, "an unlisted job keeps its decisions for --why")
+
+	r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: "d"}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, now)
+	require.Equal(t, 3, r.Health().Jobs, "a job evaluated again counts again")
 }
 
-func TestCronSweeperStopsCountingDeletedJobs(t *testing.T) {
+func TestCronSweeperStopsCountingDisabledJobs(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
 	p, err := env.DB.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	kept := nativeDispatchJob(t, env.DB, p.ID)
-	deleted := nativeDispatchJob(t, env.DB, p.ID)
+	disabled := nativeDispatchJob(t, env.DB, p.ID)
 
 	r := daemon.NewCronDispatchRecorder()
 	s := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), &captureHookSink{}), "UTC")
@@ -164,10 +165,14 @@ func TestCronSweeperStopsCountingDeletedJobs(t *testing.T) {
 	require.NoError(t, s.RunOnce(ctx, time.Now()))
 	require.Equal(t, 2, r.Health().Jobs)
 
-	_, _, err = env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, UID: deleted.UID, Name: deleted.Name, Actor: "operator", Definition: deleted.Definition, ExpectedEventUID: deleted.DefinitionEventUID, Deleted: true})
+	definition := disabled.Definition
+	definition.Enabled = false
+	_, _, err = env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, UID: disabled.UID, Name: disabled.Name, Actor: "operator", Definition: definition, ExpectedEventUID: disabled.DefinitionEventUID})
 	require.NoError(t, err)
 	require.NoError(t, s.RunOnce(ctx, time.Now()))
 	require.Equal(t, 1, r.Health().Jobs)
-	last, _ := r.Last(p.ID, kept.UID)
-	require.NotNil(t, last)
+	for _, uid := range []string{kept.UID, disabled.UID} {
+		last, _ := r.Last(p.ID, uid)
+		require.NotNil(t, last, uid)
+	}
 }

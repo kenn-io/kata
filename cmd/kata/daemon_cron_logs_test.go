@@ -2,29 +2,33 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 )
 
-func executeDaemonCronLogs(t *testing.T, base string, args ...string) (string, error) {
+func executeDaemonCronLogs(t *testing.T, base string, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
 	command := newRootCmd()
-	var out bytes.Buffer
+	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
-	command.SetErr(&bytes.Buffer{})
+	command.SetErr(&diagnostic)
 	command.SetContext(contextWithBaseURL(t.Context(), base))
 	command.SetArgs(append([]string{"daemon", "logs"}, args...))
 	err := command.Execute()
-	return out.String(), err
+	return out.String(), diagnostic.String(), err
 }
 
 func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 	apiVersion := api.CronDispatchLogAPIMinVersion
+	entries := `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}},` +
+		`{"project_id":1,"job_uid":"job-b","decision":{"at":"2026-01-01T00:02:00Z","definition_event_uid":"01J00000000000000000000002","reason":"parent_closed","delivered":0,"more":false}}`
 	logReads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -33,25 +37,34 @@ func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + apiVersion + `"}`))
 		case "/api/v1/cron/dispatch":
 			logReads++
-			_, _ = w.Write([]byte(`{"observing_since":"2026-01-01T00:00:00Z","entries":[` +
-				`{"project_id":1,"job_uid":"job-a","decision":{"reason":"delivered","delivered":1}},` +
-				`{"project_id":1,"job_uid":"job-b","decision":{"reason":"parent_closed","delivered":0}}]}`))
+			_, _ = w.Write([]byte(`{"observing_since":"2026-01-01T00:00:00Z","entries":[` + entries + `]}`))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(server.Close)
 
-	out, err := executeDaemonCronLogs(t, server.URL, "--cron", "--limit", "1")
+	out, _, err := executeDaemonCronLogs(t, server.URL, "--cron", "--limit", "1")
 	require.NoError(t, err)
-	require.Equal(t, `{"project_id":1,"job_uid":"job-b","decision":{"reason":"parent_closed","delivered":0}}`+"\n", out)
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	require.Len(t, lines, 1, "--limit keeps the newest entries")
+	var entry api.CronDispatchLogEntry
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
+	require.Equal(t, "job-b", entry.JobUID)
+	require.EqualValues(t, "parent_closed", entry.Decision.Reason)
+
+	entries = ""
+	out, diagnostic, err := executeDaemonCronLogs(t, server.URL, "--cron")
+	require.NoError(t, err)
+	require.Empty(t, out)
+	require.Contains(t, diagnostic, "no cron dispatch changes since 2026-01-01T00:00:00Z")
 
 	for _, args := range [][]string{{"--cron", "--hooks"}, {"--cron", "--tail"}, {"--cron", "--limit", "0"}} {
-		_, err = executeDaemonCronLogs(t, server.URL, args...)
+		_, _, err = executeDaemonCronLogs(t, server.URL, args...)
 		require.Error(t, err, args)
 	}
 	apiVersion = "0.148.0"
-	_, err = executeDaemonCronLogs(t, server.URL, "--cron")
+	_, _, err = executeDaemonCronLogs(t, server.URL, "--cron")
 	require.ErrorContains(t, err, "daemon logs --cron")
-	require.Equal(t, 1, logReads, "refused invocations never read the log")
+	require.Equal(t, 2, logReads, "refused invocations never read the log")
 }
