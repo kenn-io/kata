@@ -13,19 +13,21 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) (*transcript.Transcript, *api.TranscriptSelection, bool) {
+// prepareCloseTranscript also returns the project target to push the recorded
+// session to, or nil when the resolved project's entry does not opt in.
+func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) (*transcript.Transcript, *api.TranscriptSelection, bool, *config.CloseTranscriptTarget) {
 	cfg, err := config.ReadCloseTranscriptConfig()
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	if err != nil {
 		warn(fmt.Sprintf("configuration unavailable (%v); skipping attachment", err))
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	if !cfg.AnyEnabled() {
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	ref := closeTranscript(cmd, cfg)
 	if ref == nil {
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	target := cfg.Target(issue.ProjectName)
 	var selection *api.TranscriptSelection
@@ -39,7 +41,7 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 			} else {
 				warn("project unavailable; a new close will omit the transcript")
 			}
-			return ref, &api.TranscriptSelection{Record: record}, false
+			return ref, &api.TranscriptSelection{Record: record}, false, nil
 		}
 		_, configured := cfg.Project[hydrated.ProjectName]
 		unconfigured = !configured
@@ -54,7 +56,10 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 			ref.URL = link
 		}
 	}
-	return ref, selection, unconfigured
+	if selection != nil && selection.Record && !unconfigured && target.Push && ref.URL != "" {
+		return ref, selection, false, &target
+	}
+	return ref, selection, unconfigured, nil
 }
 
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {

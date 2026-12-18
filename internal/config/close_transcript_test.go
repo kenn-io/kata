@@ -134,6 +134,8 @@ agentsview_url = "https://global.example"
 [close.transcript.project.team]
 enabled = false
 agentsview_url = "https://team.example"
+push = true
+push_token_file = "/secrets/team-token"
 `), 0600))
 	for _, tc := range []struct {
 		override string
@@ -157,6 +159,9 @@ agentsview_url = "https://team.example"
 			if tc.override != "false" {
 				assert.Equal(t, "https://team.example", team.AgentsViewURL)
 				assert.Equal(t, "https://global.example", global.AgentsViewURL)
+				assert.True(t, team.Push)
+				assert.Equal(t, "/secrets/team-token", team.PushTokenFile)
+				assert.False(t, global.Push)
 			}
 		})
 	}
@@ -175,9 +180,22 @@ pi = "PI_SESSION_ID"
 [close.transcript.project.team]
 enabled = false
 agentsview_url = "https://team.example"
+push = true
+push_token_file = "/secrets/team-token"
 `), 0600))
 	_, err := ReadDaemonConfig()
 	require.NoError(t, err)
+}
+
+// A push needs a receiver; without one the entry would silently never upload.
+func TestReadCloseTranscriptConfig_PushNeedsURL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[close.transcript.project.team]\npush = true\n"), 0600))
+	_, err := ReadCloseTranscriptConfig()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "close.transcript.project.team.push")
 }
 
 func TestReadCloseTranscriptConfig_AutoInFile(t *testing.T) {

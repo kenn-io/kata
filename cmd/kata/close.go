@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -341,11 +342,12 @@ func runActionWithHeaders(
 	if err != nil {
 		return err
 	}
+	var push *config.CloseTranscriptTarget
 	if action == "close" {
 		unconfigured := false
 		if evidence, ok := body["evidence"].([]api.Evidence); ok && len(evidence) > 0 {
-			ref, selection, noEntry := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
-			unconfigured = noEntry
+			ref, selection, noEntry, pushTarget := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
+			unconfigured, push = noEntry, pushTarget
 			if ref != nil {
 				body["transcript"] = ref
 				if selection != nil {
@@ -414,6 +416,7 @@ func runActionWithHeaders(
 	if extra["dry_run"] == true {
 		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 	}
+	pushClosedTranscript(ctx, cmd, push, bs)
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
 		commentKey = "close-comment:" + key

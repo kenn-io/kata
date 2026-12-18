@@ -79,6 +79,15 @@ func (t Transcript) Link(base string) (string, error) {
 	return u.String(), nil
 }
 
+// ArchiveID is the session's canonical AgentsView archive ID, the ID Link's
+// route resolves to: Claude IDs are unprefixed, others are "<agent>:<id>".
+func (t Transcript) ArchiveID() string {
+	if t.Agent == "claude" {
+		return t.SessionID
+	}
+	return t.Agent + ":" + t.SessionID
+}
+
 func parseURL(value string) (*url.URL, error) {
 	u, err := url.Parse(value)
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
