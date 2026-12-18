@@ -39,8 +39,6 @@ func daemonLogsCmd() *cobra.Command {
 		Use:   "logs",
 		Args:  cobra.NoArgs,
 		Short: "read daemon logs (hook runs or cron dispatch changes)",
-		Long: "--hooks reads hook run logs from the current KATA_HOME.\n" +
-			"--cron reads the selected daemon's recent native recurring dispatch changes, kept in its memory since it started; it requires daemon API " + api.CronDispatchLogAPIMinVersion + ".",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The cron log lives in the selected daemon's memory, so only
 			// hook logs are bound to the current KATA_HOME.
