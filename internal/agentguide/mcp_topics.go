@@ -172,6 +172,9 @@ If kata_inbox is absent, load kata_load_coordination and refresh to read pending
 ` + call("kata_inbox", `{"for":"example-agent/worker-1","project":"spoke-project"}`) + `
 Inbox requests are separate from work.attention. Omitting project aggregates
 within the server's startup scope. Send or clear requests with kata_notify.
+Use no_replace on direct sends to preserve a held request. When clearing, use
+if_from with the exact sender actor: take from_address and remove the trailing
+/teammate when teammate is present. The displayed from may be shortened.
 Use kata_wait with until=attention to wait for closure or attention. Report
 timeout distinctly. Read delegated attention; never overwrite it.
 `, true

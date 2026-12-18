@@ -11,6 +11,14 @@ installed binary, run `kata <command> --help`. Running `kata --help` also shows
 the agent workflow, ref syntax, output modes, environment variables, and exit
 codes.
 
+## Preview changes
+
+On unreleased main, use `--dry-run` with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
+uses `--dry`, which still works on main. If you repeat a flag or use both
+spellings, all values must agree. For example, `--dry --dry-run=false` exits
+with code 2 before the command runs.
+
 ## Find a command
 
 To find the most relevant commands in your installed binary, describe your task:
@@ -122,7 +130,7 @@ When a command that changes data runs in a folder Kata hasn't linked yet, and
 you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
 on stderr. Answer `y` and Kata runs `kata init` for that folder, with the same
 `--workspace` limits and `--as` actor, then finishes the command. Kata doesn't
-ask for reading commands, previews such as `--dry`, `--json`, `--agent`,
+ask for reading commands, previews such as `--dry-run`, `--json`, `--agent`,
 `--quiet`, piped input, `--project`, or an ID qualified with another project.
 The new link stays even if the command then fails.
 
@@ -331,24 +339,25 @@ These commands are coding-agent hooks. Daemon event hooks configured in
 ### Hookless instructions
 
 `kata agent-hook instructions install muse --home <path> --actor <actor>
-[--dry]` generates consumer Muse's instruction block, skill, and scheduled poll
-specification. Both `--home` and `--actor` are required, and `--actor` may name
-an exact `actor/teammate` inbox address. If you pass `--dry --json`, the response
-includes the exact proposed file contents without creating any files or
+[--dry-run]` generates consumer Muse's instruction block, skill, and scheduled
+poll specification. Both `--home` and `--actor` are required, and `--actor` may
+name an exact `actor/teammate` inbox address. If you pass `--dry-run --json`,
+the response includes the exact proposed file contents without creating files or
 directories. The install response lists each artifact path and whether it would
 change.
 
-`instructions uninstall muse --home <path> [--dry]` removes only managed blocks,
-and `instructions status muse --home <path>` reads files without contacting a
-daemon. All three commands accept `--skills-dir <dir>`, a skills directory
-relative to `--home` that defaults to `workspace/custom-skills`. Unless it names
-`workspace/skills`, they also handle a managed copy left there by Kata 0.24.0
-and earlier: `status` reports it, `install` moves it, and `uninstall` removes its
-managed blocks. Custom text moves with a file when its destination is absent;
-if it already exists, install stops before writing and names both files for
-reconciliation. If the old file cannot be removed, install keeps the new copy
-and reports the old path. Status and uninstall skip unsafe selected paths while
-handling other managed files. All three commands support human, `--agent`, and `--json` output.
+`instructions uninstall muse --home <path> [--dry-run]` removes only managed
+blocks, and `instructions status muse --home <path>` reads files without
+contacting a daemon. All three commands accept `--skills-dir <dir>`, a skills
+directory relative to `--home` that defaults to `workspace/custom-skills`.
+Unless it names `workspace/skills`, they also handle a managed copy left there
+by Kata 0.24.0 and earlier: `status` reports it, `install` moves it, and
+`uninstall` removes its managed blocks. Custom text moves with a file when its
+destination is absent; if it already exists, install stops before writing and
+names both files for reconciliation. If the old file cannot be removed,
+install keeps the new copy and reports the old path. Status and uninstall skip
+unsafe selected paths while handling other managed files. All three commands
+support human, `--agent`, and `--json` output.
 `native_attention` is always false, and the presence of these files does not
 prove runtime loading. Native `install --all` selection does not include these
 instructions.
@@ -430,7 +439,7 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
-Pass `--dry` to preview install or uninstall without
+Pass `--dry-run` to preview install or uninstall without
 writing files or prompting. JSON reports each planned path and action without
 printing config contents. Install previews still run the bounded `opencode
 --version` probe when OpenCode is selected. A preview cannot guarantee later
@@ -1090,7 +1099,7 @@ peers.
 Move between projects:
 
 ```sh
-kata move <issue-ref> <project> [--single] [--dry] [--comment TEXT]
+kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
 ```
 
 `kata move` moves the issue and all active descendants in one transaction,
@@ -1111,7 +1120,7 @@ the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
 
-Pass `--dry` to ask the daemon to validate the same move restrictions without
+Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
 short ID only during the real move. Like a real move, a preview rejects
@@ -1125,14 +1134,14 @@ Because a preview is a move request, it requires the same write authority as a
 real move; read-only tokens and `--insecure-readonly` clients cannot preview.
 
 Subtree moves require daemon API 0.35.0 or newer. Against older daemons,
-`--single` preserves the legacy move request, and `--single --dry` requires
+`--single` preserves the legacy move request, and `--single --dry-run` requires
 daemon API 0.23.0 or newer. The CLI checks compatibility before sending new
 request fields.
 
 ### Move many issues
 
 Two or more refs, or `--refs-from`, move each issue alone, without its
-descendants; a single ref still moves the subtree. Batches reject `--dry`.
+descendants; a single ref still moves the subtree. Batches reject `--dry-run`.
 
 ```sh
 kata move source#abc4 source#def5 target-project --comment "routed"
@@ -1247,6 +1256,13 @@ views show when a comment was edited and when its target changed after the reply
 was posted. Use `kata comment edit` for pre-federation content redaction; it
 does not rewrite historical events that have already been shared.
 
+You can redact a confirmation or refutation. If the edited body has fewer
+than 40 Unicode characters after whitespace normalization, it no longer
+supports `--confirmed` or `--refuted`. A shortened rebuttal no longer resolves
+a dispute. A redacted objection still blocks `--confirmed` until someone
+resolves or supersedes it. Restoring at least 40 normalized characters
+lets an otherwise eligible reply count again.
+
 Human views display attributed comments as `author / teammate`, while JSON and
 agent output keep the two fields separate. Comments without a teammate keep the
 existing author-only shape.
@@ -1264,7 +1280,7 @@ kata close <ref> --done --message <text> \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
   [--if-match <revision>] \
-  [--dry]
+  [--dry-run]
 ```
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
@@ -1276,19 +1292,18 @@ Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
 attachment as done evidence and freeze its descriptor in history. Repeat
 `--docbank` with a Docbank node ID or absolute path to link current file
 versions and cite them in one close. Both forms require daemon API 0.39.0.
-`--docbank` is done-only and rejects `--dry`, `--if-match`, and
+`--docbank` is done-only and rejects `--dry-run`, `--if-match`, and
 `--idempotency-key`; link the files first for those workflows. Partial link
 failures leave the issue open and list the IDs already linked. For historical
 versions, offline closes, and stable retries, see
 [document close evidence](../guide/attachments.md#cite-a-document-when-closing-work).
 
-`--dry` validates the close without changing the issue, reports the close
+`--dry-run` validates the close without changing the issue, reports the close
 event it would record, and skips posting `--comment`, though an empty
-`--comment` is still rejected. Releases before 0.19.0 spelled this flag
-`--dry-run`.
+`--comment` is still rejected.
 
 `-m` is short for `--message`, and `--body` is accepted as an alias, matching
-`kata comment`. Without `--dry`, `--comment` posts a separate follow-up comment.
+`kata comment`. Without `--dry-run`, `--comment` posts a separate follow-up comment.
 
 Pass `--idempotency-key` to make a close safe to retry after a lost response.
 For seven days, an exact retry returns the original `issue.closed` event through
