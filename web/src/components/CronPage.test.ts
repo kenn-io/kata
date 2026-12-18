@@ -80,7 +80,8 @@ it('shows each job with its latest run status, or Never ran', async () => {
   expect(within(failed).getByText('0 9 * * *')).toBeTruthy()
   const never = screen.getByRole('button', { name: 'Weekly digest' }).closest('tr')!
   expect(within(never).getByText('Never ran')).toBeTruthy()
-  expect(within(never).getByText('Paused')).toBeTruthy()
+  expect(within(never).getByText('Disabled')).toBeTruthy()
+  expect(within(never).queryByText('Paused')).toBeNull()
 })
 
 it('sends the selected projects and a repeated status filter', async () => {
@@ -106,6 +107,21 @@ it('opens a job’s runs from the Jobs tab', async () => {
   )
   const onRoute = vi.fn()
   renderPage({ onRoute })
+  await fireEvent.click(await screen.findByRole('button', { name: 'Nightly check' }))
+  expect(onRoute).toHaveBeenCalledWith({
+    tab: 'runs',
+    projectUIDs: [],
+    statuses: [],
+    jobUID: 'job-a',
+  })
+})
+
+it('drops the status filter when a job opens its runs', async () => {
+  vi.mocked(listAllCronJobs).mockResolvedValue(
+    ok({ jobs: [job('job-a', 'Nightly check', 1)], last_runs: {}, projects: [alpha] }),
+  )
+  const onRoute = vi.fn()
+  renderPage({ route: { ...jobsRoute, statuses: ['failed', 'never_ran'] }, onRoute })
   await fireEvent.click(await screen.findByRole('button', { name: 'Nightly check' }))
   expect(onRoute).toHaveBeenCalledWith({
     tab: 'runs',
@@ -209,7 +225,7 @@ it('ignores a read that finishes after a newer one started', async () => {
     )
   const view = renderPage()
   await waitFor(() => expect(listAllCronJobs).toHaveBeenCalledTimes(1))
-  await view.rerender({ refreshKey: 1 })
+  await view.rerender({ route: { ...jobsRoute, statuses: ['failed'] } })
   expect(await screen.findByRole('button', { name: 'Fresh job' })).toBeTruthy()
   finishOld(ok({ jobs: [job('job-a', 'Stale job', 1)], last_runs: {}, projects: [alpha] }))
   await new Promise((resolve) => setTimeout(resolve))
@@ -225,4 +241,126 @@ it('aborts the read when the page closes', async () => {
   expect(signal.aborted).toBe(false)
   view.unmount()
   expect(signal.aborted).toBe(true)
+})
+
+it('reads nothing for a project the session cannot read', async () => {
+  for (const route of [jobsRoute, runsRoute, workflowsRoute]) {
+    renderPage({ route: { ...route, projectUIDs: ['01HZNQ7VFPK1XGD8R5MABCD4EC'] } })
+    expect(await screen.findByText(`No cron ${route.tab} match these filters`)).toBeTruthy()
+    cleanup()
+  }
+  expect(listAllCronJobs).not.toHaveBeenCalled()
+  expect(listAllCronRuns).not.toHaveBeenCalled()
+  expect(listCronWorkflows).not.toHaveBeenCalled()
+})
+
+it('says a running run is stale on Jobs, Runs and in the drawer', async () => {
+  const stale = {
+    staleness: { basis: 'default', stale: true, stale_at: '2026-12-18T09:00:00Z' },
+  }
+  vi.mocked(listAllCronJobs).mockResolvedValue(
+    ok({
+      jobs: [job('job-a', 'Nightly check', 1)],
+      last_runs: { 'job-a': run('run-1', 1, 'running', stale) },
+      projects: [alpha],
+    }),
+  )
+  vi.mocked(listAllCronRuns).mockResolvedValue(
+    ok({ runs: [run('run-1', 1, 'running', stale)], projects: [alpha] }),
+  )
+  const jobs = renderPage()
+  const last = (await screen.findByRole('button', { name: 'Nightly check' })).closest('tr')!
+  expect(within(last).getByText('running · stale')).toBeTruthy()
+  jobs.unmount()
+
+  renderPage({ route: runsRoute })
+  const row = (await screen.findByRole('button', { name: /Nightly check/ })).closest('tr')!
+  expect(within(row).getByText('running · stale')).toBeTruthy()
+  await fireEvent.click(within(row).getByRole('button', { name: /Nightly check/ }))
+  const drawer = await screen.findByRole('dialog')
+  expect(within(drawer).getByText('running · stale')).toBeTruthy()
+})
+
+it('shows a running run that is not stale as running', async () => {
+  vi.mocked(listAllCronRuns).mockResolvedValue(
+    ok({ runs: [run('run-1', 1, 'running')], projects: [alpha] }),
+  )
+  renderPage({ route: runsRoute })
+  const row = (await screen.findByRole('button', { name: /Nightly check/ })).closest('tr')!
+  expect(within(row).getByText('running')).toBeTruthy()
+  expect(within(row).queryByText(/stale/)).toBeNull()
+})
+
+it('names the job in the Runs chip by the name known, never by its UID', async () => {
+  vi.mocked(listAllCronRuns).mockResolvedValue(ok({ runs: [], projects: [] }))
+  renderPage({ route: { ...runsRoute, jobUID: '01HZNQ7VFPK1XGD8R5MABCD4EY' } })
+  expect(await screen.findByText('Job: Selected job')).toBeTruthy()
+  expect(screen.queryByText(/01HZNQ7VFPK1XGD8R5MABCD4EY/)).toBeNull()
+})
+
+it('keeps the job name from the Jobs list when its runs open with none loaded', async () => {
+  vi.mocked(listAllCronJobs).mockResolvedValue(
+    ok({ jobs: [job('job-a', 'Nightly check', 1)], last_runs: {}, projects: [alpha] }),
+  )
+  vi.mocked(listAllCronRuns).mockResolvedValue(ok({ runs: [], projects: [] }))
+  const view = renderPage()
+  await screen.findByRole('button', { name: 'Nightly check' })
+  await view.rerender({ route: { ...runsRoute, jobUID: 'job-a' } })
+  expect(await screen.findByText('Job: Nightly check')).toBeTruthy()
+})
+
+it('does not reread Jobs or Runs when only the catalog changes', async () => {
+  vi.mocked(listAllCronJobs).mockResolvedValue(ok({ jobs: [], last_runs: {}, projects: [] }))
+  const view = renderPage()
+  await screen.findByText('No cron jobs in readable projects')
+  await view.rerender({ projects: [...projects, { id: 3, uid: 'u3', name: 'example-gamma' }] })
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(listAllCronJobs).toHaveBeenCalledTimes(1)
+})
+
+it('rereads Workflows when the catalog changes', async () => {
+  vi.mocked(listCronWorkflows).mockResolvedValue(ok({ workflows: [] }))
+  const view = renderPage({ route: workflowsRoute })
+  await waitFor(() => expect(listCronWorkflows).toHaveBeenCalledTimes(2))
+  await view.rerender({ projects: [...projects, { id: 3, uid: 'u3', name: 'example-gamma' }] })
+  await waitFor(() => expect(listCronWorkflows).toHaveBeenCalledTimes(5))
+})
+
+it('notes workflows the daemon holds back', async () => {
+  vi.mocked(listCronWorkflows).mockImplementation(async ({ projectId }) =>
+    ok({
+      workflows: [
+        {
+          uid: `wf-${projectId}`,
+          name: `Workflow ${projectId}`,
+          project_id: projectId,
+          updated_at: '2026-12-17T08:00:00Z',
+          definition: { version: 1, steps: [{}] },
+        },
+      ],
+      ...(projectId === 2 ? { held_workflow_uids: ['wf-held'] } : {}),
+    }),
+  )
+  renderPage({ route: workflowsRoute })
+  await screen.findByText('Workflow 1')
+  expect(screen.getByText(/Some workflows are held and not listed/)).toBeTruthy()
+})
+
+it('shows run times as dates, not raw timestamps', async () => {
+  vi.mocked(listAllCronRuns).mockResolvedValue(
+    ok({
+      runs: [
+        run('run-1', 1, 'failed', {
+          started_at: '2026-12-18T09:00:00Z',
+          ended_at: '2026-12-18T09:01:00Z',
+        }),
+      ],
+      projects: [alpha],
+    }),
+  )
+  renderPage({ route: runsRoute })
+  await fireEvent.click(await screen.findByRole('button', { name: /Nightly check/ }))
+  const drawer = await screen.findByRole('dialog')
+  expect(within(drawer).queryByText(/2026-12-18T/)).toBeNull()
+  expect(within(drawer).getAllByText(/^Dec 1[78], \d{1,2}:\d{2}/)).toHaveLength(3)
 })

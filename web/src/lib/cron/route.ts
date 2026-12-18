@@ -1,21 +1,24 @@
+import { ListAllCronJobsStatusItem, ListAllCronRunsStatusItem } from '../api/generated/models'
 import { validUID } from '../router'
 
 export const cronTabs = ['jobs', 'runs', 'workflows'] as const
 export type CronTab = (typeof cronTabs)[number]
-export const cronRunStatuses = [
-  'running',
-  'succeeded',
-  'failed',
-  'unknown',
-  'cancelled',
-  'skipped',
-] as const
+/** A status the Jobs tab filters by: a run status, or `never_ran`. */
+export type CronStatus = ListAllCronJobsStatusItem
+
+const jobStatuses: CronStatus[] = Object.values(ListAllCronJobsStatusItem)
+const runStatuses: CronStatus[] = Object.values(ListAllCronRunsStatusItem)
+
+/** Narrows a Jobs status to one a run can have, as the Runs read requires. */
+export function isRunStatus(status: CronStatus): status is ListAllCronRunsStatusItem {
+  return runStatuses.includes(status)
+}
 
 /** The Cron page's address state: which tab, and what it is filtered to. */
 export interface CronRouteState {
   tab: CronTab
   projectUIDs: string[]
-  statuses: string[]
+  statuses: CronStatus[]
   /** Runs only: the one job whose runs are listed. */
   jobUID?: string
 }
@@ -25,8 +28,8 @@ export function defaultCronRoute(): CronRouteState {
 }
 
 /** Statuses a tab can filter by; only Jobs has runs that never happened. */
-export function cronStatusesFor(tab: CronTab): string[] {
-  return tab === 'jobs' ? [...cronRunStatuses, 'never_ran'] : [...cronRunStatuses]
+export function cronStatusesFor(tab: CronTab): CronStatus[] {
+  return [...(tab === 'jobs' ? jobStatuses : runStatuses)]
 }
 
 function unique(values: string[]): string[] {
@@ -39,12 +42,20 @@ export function parseCronRoute(query: URLSearchParams): CronRouteState {
     ...defaultCronRoute(),
     tab: tab === 'runs' || tab === 'workflows' ? tab : 'jobs',
   }
-  state.projectUIDs = unique(query.getAll('cron_project')).filter(validUID)
+  // The project dropdown holds one project, so only the first valid one applies
+  // and the control always shows the filter the page is reading with.
+  const project = query
+    .getAll('cron_project')
+    .map((value) => value.trim())
+    .find(validUID)
+  state.projectUIDs = project ? [project] : []
   const allowed = cronStatusesFor(state.tab)
   state.statuses =
     state.tab === 'workflows'
       ? []
-      : unique(query.getAll('cron_status')).filter((s) => allowed.includes(s))
+      : unique(query.getAll('cron_status')).filter((s): s is CronStatus =>
+          (allowed as string[]).includes(s),
+        )
   const job = query.get('cron_job')
   if (state.tab === 'runs' && job && validUID(job)) state.jobUID = job
   return state

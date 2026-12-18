@@ -19,29 +19,26 @@
     listAllCronRuns,
     listCronWorkflows,
   } from '../lib/api/generated/default/default'
-  import type {
-    CronFleetProject,
-    CronJob,
-    CronRun,
-    CronWorkflow,
-    ListAllCronJobsStatusItem,
-    ListAllCronRunsStatusItem,
-  } from '../lib/api/generated'
-  import { scheduleText, statusDot } from '../lib/cron/format'
-  import { cronStatusesFor, type CronRouteState, type CronTab } from '../lib/cron/route'
-  import { relativeTime } from '../lib/kata/dates'
+  import type { CronFleetProject, CronJob, CronRun, CronWorkflow } from '../lib/api/generated'
+  import { runStatus, scheduleText } from '../lib/cron/format'
+  import {
+    cronStatusesFor,
+    isRunStatus,
+    type CronRouteState,
+    type CronStatus,
+    type CronTab,
+  } from '../lib/cron/route'
+  import { formatDateTime, relativeTime } from '../lib/kata/dates'
 
   interface Props {
     route: CronRouteState
     /** The projects this session can read. */
     projects: readonly { id: number; uid: string; name: string }[]
-    /** Changing it reloads the open tab. */
-    refreshKey?: number | string
     onRoute: (next: CronRouteState) => void
     onOpenIssue: (projectUID: string, issueUID: string) => void
   }
 
-  let { route, projects, refreshKey = 0, onRoute, onOpenIssue }: Props = $props()
+  let { route, projects, onRoute, onOpenIssue }: Props = $props()
 
   interface JobRow {
     job: CronJob
@@ -61,6 +58,7 @@
   let workflows = $state<CronWorkflow[]>([])
   let fleetProjects = $state<CronFleetProject[]>([])
   let partial = $state(false)
+  let held = $state(false)
   let loading = $state(true)
   let loadingMore = $state(false)
   let moreFailed = $state(false)
@@ -77,20 +75,24 @@
   )
   // The reads depend on this key rather than on the arrays behind it, so a
   // snapshot refresh that leaves the filters alone does not reload the page.
+  // Only Workflows reads once per project, so only it follows the catalog.
   const readKey = $derived(
     JSON.stringify([
       route.tab,
       projectIDs,
       route.statuses,
       route.jobUID ?? '',
-      projects.map((project) => project.id),
+      route.tab === 'workflows' ? projects.map((project) => project.id) : [],
     ]),
   )
   const filtered = $derived(
     route.projectUIDs.length > 0 || route.statuses.length > 0 || route.jobUID !== undefined,
   )
+  // Never the job's UID: a reload into the filter has neither list loaded.
   const jobName = $derived(
-    runs.find((run) => run.job_uid === route.jobUID)?.job_name ?? route.jobUID ?? '',
+    runs.find((run) => run.job_uid === route.jobUID)?.job_name ??
+      jobs.find((row) => row.job.uid === route.jobUID)?.job.name ??
+      'Selected job',
   )
 
   function projectName(id: number): string {
@@ -128,22 +130,27 @@
     return {
       limit: pageSize,
       ...(projectIDs.length > 0 ? { project_ids: projectIDs } : {}),
-      ...(route.statuses.length > 0
-        ? { status: route.statuses as ListAllCronRunsStatusItem[] }
-        : {}),
+      ...(route.statuses.length > 0 ? { status: route.statuses.filter(isRunStatus) } : {}),
       ...(route.jobUID ? { job_uid: route.jobUID } : {}),
       ...(before ? { before_uid: before } : {}),
     }
   }
 
   async function read(current: number, signal: AbortSignal): Promise<void> {
+    // A project in the address that this session cannot read selects nothing:
+    // asking with no project ids would list every project instead.
+    if (route.projectUIDs.length > 0 && projectIDs.length === 0) {
+      jobs = []
+      runs = []
+      workflows = []
+      nextBeforeUID = undefined
+      return
+    }
     if (route.tab === 'jobs') {
       const result = await listAllCronJobs(
         {
           ...(projectIDs.length > 0 ? { project_ids: projectIDs } : {}),
-          ...(route.statuses.length > 0
-            ? { status: route.statuses as ListAllCronJobsStatusItem[] }
-            : {}),
+          ...(route.statuses.length > 0 ? { status: route.statuses } : {}),
         },
         { signal },
       )
@@ -173,9 +180,11 @@
       const found: CronWorkflow[] = []
       let failed: unknown
       let failures = 0
+      let anyHeld = false
       for (const outcome of settled) {
         if (outcome.status === 'fulfilled' && outcome.value.status === 200) {
           found.push(...outcome.value.data.workflows)
+          anyHeld ||= (outcome.value.data.held_workflow_uids?.length ?? 0) > 0
           continue
         }
         failures++
@@ -187,12 +196,12 @@
       if (failures > 0 && failures === settled.length) throw failed
       workflows = found
       partial = failures > 0
+      held = anyHeld
     }
   }
 
   $effect(() => {
     void readKey
-    void refreshKey
     void reloads
     const controller = new AbortController()
     const current = ++generation
@@ -201,6 +210,7 @@
       failure = undefined
       moreFailed = false
       partial = false
+      held = false
       selected = undefined
       read(current, controller.signal)
         .catch((error: unknown) => {
@@ -250,7 +260,7 @@
     onRoute({ ...route, projectUIDs: uid ? [uid] : [] })
   }
 
-  function toggleStatus(status: string): void {
+  function toggleStatus(status: CronStatus): void {
     onRoute({
       ...route,
       statuses: route.statuses.includes(status)
@@ -263,7 +273,9 @@
     onRoute({
       tab: 'runs',
       projectUIDs: route.projectUIDs,
-      statuses: route.statuses.filter((status) => cronStatusesFor('runs').includes(status)),
+      // Status filters a job by its latest run on Jobs, but a run by itself on
+      // Runs, so it does not carry over.
+      statuses: [],
       jobUID: job.uid,
     })
   }
@@ -274,6 +286,10 @@
 
   function firstLine(run: CronRun): string {
     return run.summary.message?.split('\n', 1)[0] ?? ''
+  }
+
+  function moment(iso: string | undefined): string {
+    return iso ? formatDateTime(iso) : '-'
   }
 
   function when(run: CronRun | undefined): string {
@@ -361,8 +377,9 @@
               <tr>
                 <td>
                   {#if last}
-                    <StatusDot status={statusDot(last.status)} label={last.status} />
-                    <span class="gap">{last.status}</span>
+                    {@const status = runStatus(last)}
+                    <StatusDot status={status.dot} label={status.label} />
+                    <span class="gap">{status.label}</span>
                     <span class="muted gap" title={last.ended_at ?? last.created_at}
                       >{when(last)}</span
                     >
@@ -374,7 +391,7 @@
                   <button type="button" class="link" onclick={() => openJobRuns(job)}
                     >{job.name}</button
                   >
-                  {#if !job.definition.enabled}<span class="muted gap">Paused</span>{/if}
+                  {#if !job.definition.enabled}<span class="muted gap">Disabled</span>{/if}
                 </td>
                 <td>{projectName(job.project_id)}</td>
                 <td>{scheduleText(job.definition.trigger)}</td>
@@ -393,10 +410,11 @@
           </thead>
           <tbody>
             {#each runs as run (run.uid)}
+              {@const status = runStatus(run)}
               <tr>
                 <td>
-                  <StatusDot status={statusDot(run.status)} label={run.status} />
-                  <span class="gap">{run.status}</span>
+                  <StatusDot status={status.dot} label={status.label} />
+                  <span class="gap">{status.label}</span>
                 </td>
                 <td>
                   <button type="button" class="link" onclick={() => (selected = run)}
@@ -445,6 +463,11 @@
         Some projects couldn't be read, so their workflows are not listed.
       </p>
     {/if}
+    {#if held}
+      <p class="note" role="status">
+        Some workflows are held and not listed. Read them with the CLI.
+      </p>
+    {/if}
     {#if route.tab === 'runs' && nextBeforeUID}
       <div class="more">
         <Button
@@ -460,12 +483,11 @@
 
   {#if selected}
     {@const run = selected}
+    {@const status = runStatus(run)}
     <DetailDrawer title="Run detail" ariaLabel="Run detail" onclose={() => (selected = undefined)}>
       <div class="run-detail">
         <p class="status">
-          <StatusDot status={statusDot(run.status)} label={run.status} /><strong
-            >{run.status}</strong
-          >
+          <StatusDot status={status.dot} label={status.label} /><strong>{status.label}</strong>
         </p>
         <p class="message">{run.summary.message ?? 'No run summary was recorded.'}</p>
         <dl>
@@ -480,11 +502,11 @@
           {#if run.executor_label}<dt>Executor</dt>
             <dd>{run.executor_label}</dd>{/if}
           <dt>Started</dt>
-          <dd>{run.started_at ?? '-'}</dd>
+          <dd>{moment(run.started_at)}</dd>
           <dt>Ended</dt>
-          <dd>{run.ended_at ?? '-'}</dd>
+          <dd>{moment(run.ended_at)}</dd>
           <dt>Recorded</dt>
-          <dd>{run.created_at}</dd>
+          <dd>{moment(run.created_at)}</dd>
         </dl>
         {#if run.issue_uid && projectUID(run.project_id)}
           <Button

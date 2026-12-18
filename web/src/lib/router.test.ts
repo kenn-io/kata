@@ -119,6 +119,17 @@ describe('canonical Kata routes', () => {
     expect(serializeRoute(route)).toBe(`/kata?${query}`)
   })
 
+  it('keeps only the first valid Cron project, which the single-select shows', () => {
+    const other = '01HZNQ7VFPK1XGD8R5MABCD4EZ'
+    const route = parseRoute(
+      new URL(
+        `https://daemon.example/kata?view=cron&cron_project=nope&cron_project=${other}&cron_project=${issueUID}`,
+      ),
+    )
+    expect(route).toMatchObject({ view: 'cron', cron: { projectUIDs: [other] } })
+    expect(serializeRoute(route)).toBe(`/kata?view=cron&cron_project=${other}`)
+  })
+
   it('drops invalid Cron UIDs and statuses, and never-ran outside Jobs', () => {
     const jobs = parseRoute(
       new URL('https://daemon.example/kata?view=cron&cron_status=never_ran&cron_status=bogus'),

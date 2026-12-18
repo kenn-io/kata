@@ -1,30 +1,33 @@
 import type { StatusDotStatus } from '@kenn-io/kit-ui'
 
-/** The dot a run status shows; skipped and unknown runs read as stale. */
-export function statusDot(status: string): StatusDotStatus {
-  switch (status) {
+import type { CronRun, TriggerResponse } from '../api/generated/models'
+
+/**
+ * What a run's status reads as: its label and dot. A running run the daemon
+ * judges stale says so, as the terminal view does. Failed keeps the error
+ * tone; skipped, cancelled and unknown carry no signal of their own, so their
+ * dot stays quiet and the label names them.
+ */
+export function runStatus(run: Pick<CronRun, 'status' | 'staleness'>): {
+  label: string
+  dot: StatusDotStatus
+} {
+  switch (run.status) {
     case 'running':
-      return 'working'
+      return run.staleness?.stale
+        ? { label: 'running · stale', dot: 'stale' }
+        : { label: 'running', dot: 'working' }
     case 'succeeded':
-      return 'idle'
+      return { label: run.status, dot: 'idle' }
     case 'failed':
-      return 'unclean'
-    case 'cancelled':
-      return 'quiet'
+      return { label: run.status, dot: 'unclean' }
     default:
-      return 'stale'
+      return { label: run.status, dot: 'quiet' }
   }
 }
 
-interface Trigger {
-  kind: string
-  cron?: string
-  interval_seconds?: number
-  at?: string
-}
-
 /** One line naming when a job fires. */
-export function scheduleText(trigger: Trigger): string {
+export function scheduleText(trigger: TriggerResponse): string {
   switch (trigger.kind) {
     case 'cron':
       return trigger.cron ?? 'Cron'

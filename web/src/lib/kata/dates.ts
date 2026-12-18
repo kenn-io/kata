@@ -87,3 +87,11 @@ export function formatDay(value: string): string {
     year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
   })
 }
+
+/** A day and the local time on it, for a moment recorded to the minute. */
+export function formatDateTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return `${formatDay(value)}, ${time}`
+}

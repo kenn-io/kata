@@ -373,7 +373,9 @@ describe('App', () => {
     )
     render(App)
     await screen.findByRole('button', { name: /Example issue/ })
-    await waitFor(() => expect(shellReads.some((path) => path.endsWith('/ui/references'))).toBe(true))
+    await waitFor(() =>
+      expect(shellReads.some((path) => path.endsWith('/ui/references'))).toBe(true),
+    )
     const loaded = [...shellReads]
 
     await fireEvent.click(screen.getByRole('button', { name: 'Cron' }))
