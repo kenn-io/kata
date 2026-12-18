@@ -928,6 +928,14 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m.cronStatsLoaded(msg), nil, true
 	case cronRuntimesMsg:
 		return m.cronRuntimesLoaded(msg), nil, true
+	case cronTranscriptMsg:
+		return m.cronTranscriptLoaded(msg), nil, true
+	case cronTranscriptOpenedMsg:
+		if msg.err == nil {
+			return m, nil, true
+		}
+		next, cmd := m.undoNotice("Could not open AgentsView: "+msg.err.Error(), toastError)
+		return next, cmd, true
 	case workflowOpenedMsg:
 		next, cmd := m.workflowOpened(msg)
 		return next, cmd, true
@@ -2962,6 +2970,10 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // it doesn't replace or short-circuit the list/detail refetch above.
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(msg)
+	switch msg.eventType {
+	case "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved":
+		m = m.cronIssueCloseChanged(msg.issueUID)
+	}
 	cmds := []tea.Cmd{m.waitForSSE()}
 	if m.eventAffectsView(msg) {
 		// Count cron events even before the first load lands, so a change
@@ -3285,6 +3297,7 @@ func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
 	m.cron.runEvents++
 	m.cron.events++
+	m.cron.closeEvents++
 	m.invalidateCronParentCache()
 	m.cache.drop()
 	m.pendingRefetch = false
