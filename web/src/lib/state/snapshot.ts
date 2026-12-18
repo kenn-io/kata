@@ -315,6 +315,10 @@ export function snapshotIntentForRoute(
   return intent
 }
 
+export function isOpenSubview(view: string | undefined): boolean {
+  return view === 'delegated' || view === 'today'
+}
+
 // The daemon's list for one project is its list for every project filtered to
 // that project, so the browser requests every project and filters locally.
 // Moving between projects then needs no request. Paged views and text searches
@@ -325,6 +329,30 @@ export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotInten
     return { ...intent }
   const request = { ...intent }
   delete request.projectUID
+  return request
+}
+
+export function reuseOpenSnapshotIntent(
+  request: UISnapshotIntent,
+  loaded?: UISnapshotIntent,
+): UISnapshotIntent {
+  // Only the default open rows have the same membership in the browser and
+  // on the server. Keep the smaller server view on cold entry.
+  if (
+    loaded?.view === 'all-open' &&
+    isOpenSubview(request.view) &&
+    !request.selectedIssueUID &&
+    !request.text &&
+    request.closedLimit === undefined &&
+    !request.statuses.length &&
+    !request.owners.length &&
+    !request.labels.length &&
+    !request.relationships.length
+  ) {
+    const open = { ...request, view: 'all-open' }
+    delete open.localDate
+    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
+  }
   return request
 }
 

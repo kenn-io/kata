@@ -112,6 +112,8 @@
     projectUISnapshot,
     selectsInSameList,
     SnapshotController,
+    isOpenSubview,
+    reuseOpenSnapshotIntent,
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
@@ -629,27 +631,42 @@
       void startAuthority()
       return
     }
+    // Skip warm switches both into and out of Delegated or Today within a
+    // project; project changes, the poll timer, and focus still refresh.
+    const switchingOpenView =
+      snapshots.state.intent?.view === 'all-open' &&
+      !next.board &&
+      acceptedRoute?.projectUID === next.projectUID &&
+      acceptedRoute?.view !== next.view &&
+      (isOpenSubview(next.view) || isOpenSubview(acceptedRoute?.view))
     acceptedRoute = next
     listFromLoadedSnapshot = next
     mode = 'ready'
-    if (authority?.snapshot?.capabilities.updates === 'poll') invalidations.refresh()
+    if (!switchingOpenView && authority?.snapshot?.capabilities.updates === 'poll')
+      invalidations.refresh()
   }
 
   function showsFromAcceptedSnapshot(next: AppRoute): boolean {
-    const accepted = snapshots.state
+    const accepted = usableAcceptedIntent()
     return (
       next.issueUID === undefined &&
       !next.link &&
       !isDaemonView(next.view) &&
-      accepted.snapshot !== undefined &&
-      accepted.intent !== undefined &&
+      accepted !== undefined &&
+      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next))
+    )
+  }
+
+  function usableAcceptedIntent(): UISnapshotIntent | undefined {
+    const accepted = snapshots.state
+    return accepted.snapshot !== undefined &&
       !accepted.loading &&
       !accepted.stale &&
       !accepted.authenticationRequired &&
       !daemonSwitching &&
-      daemonError === undefined &&
-      collectionIntentKey(accepted.intent) === collectionIntentKey(requestIntentForRoute(next))
-    )
+      daemonError === undefined
+      ? accepted.intent
+      : undefined
   }
 
   // Reads the route afresh after an await; TypeScript would keep a narrowing
@@ -665,7 +682,8 @@
         logbookLimit,
       }),
     )
-    return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
+    const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
+    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {

@@ -4,6 +4,7 @@ import { parseRoute } from '../router'
 import {
   createUISnapshotRequest,
   projectUISnapshot,
+  reuseOpenSnapshotIntent,
   selectsInSameList,
   SnapshotController,
   snapshotIntentForRoute,
@@ -373,6 +374,45 @@ describe('snapshotIntentForRoute', () => {
 })
 
 describe('snapshotRequestIntent', () => {
+  it.each(['delegated', 'today'])('only reuses a compatible default open list for %s', (view) => {
+    const request = (query: string) => {
+      const route = parseRoute(new URL('https://daemon.example/kata?view=' + query))
+      if (route.kind === 'route-error') throw new Error('expected a Kata route')
+      return snapshotIntentForRoute(route)
+    }
+    const open = request('inbox')
+    const target = request(view)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target))).toEqual(target)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target), open)).toEqual(open)
+    const scoped = snapshotRequestIntent({ ...target, projectUID: '01J00000000000000000000002' })
+    expect(reuseOpenSnapshotIntent(scoped, open)).toEqual(open)
+    for (const overrides of [
+      { statuses: ['open'] },
+      { statuses: ['closed'] },
+      { statuses: ['all'] },
+      { owners: ['user-a'] },
+      { labels: ['ready'] },
+      { relationships: ['parent'] },
+      { text: 'search' },
+      { selectedIssueUID: '01J00000000000000000000002', includeHistory: true },
+    ]) {
+      const filtered = { ...target, ...overrides }
+      expect(
+        reuseOpenSnapshotIntent(snapshotRequestIntent(filtered), { ...open, ...overrides }),
+      ).toEqual(filtered)
+    }
+    for (const changes of [
+      { daemonID: 'other' },
+      { timeZone: 'Other/Zone' },
+      { statuses: ['closed'] },
+      { closedLimit: 30 },
+    ]) {
+      expect(reuseOpenSnapshotIntent(target, { ...open, ...changes })).toEqual(target)
+    }
+    const remote = { ...open, daemonID: 'remote' }
+    expect(reuseOpenSnapshotIntent({ ...target, daemonID: 'remote' }, remote)).toEqual(remote)
+  })
+
   it('requests every project, since the project list is filtered from it', () => {
     expect(
       snapshotRequestIntent({

@@ -2,7 +2,9 @@ package dbtest
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"runtime"
 	"slices"
@@ -744,6 +746,9 @@ func RunUISnapshotReadyAssignmentExpiryContract(t *testing.T, open func(*testing
 	require.NotNil(t, byUID[active.UID].AssignmentExpiresOn)
 }
 
+//go:embed testdata/ui_view_parity.json
+var uiViewParityFixture []byte
+
 // RunUISnapshotViewScopeContract verifies that database-side view predicates
 // run before the collection limit and that detail recurrences stay scoped to
 // the selected issue's project.
@@ -781,6 +786,71 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.Equal(t, []string{matching.UID}, uiIssueUIDs(snapshot.Issues))
+	})
+
+	t.Run("browser view parity", func(t *testing.T) {
+		var fixture struct {
+			Rows []struct {
+				Title           string                    `json:"title"`
+				Metadata        map[string]jsontext.Value `json:"metadata"`
+				ScheduledOnDate string                    `json:"scheduled_on_date"`
+				DeadlineOnDate  string                    `json:"deadline_on_date"`
+				Closed          bool                      `json:"closed"`
+			} `json:"rows"`
+			Cases []struct {
+				View   string   `json:"view"`
+				Date   string   `json:"date"`
+				Open   []string `json:"open"`
+				All    []string `json:"all"`
+				Closed []string `json:"closed"`
+			} `json:"cases"`
+		}
+		require.NoError(t, json.Unmarshal(uiViewParityFixture, &fixture))
+		store := open(t)
+		uiStore := store.(db.UIStore)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		for _, row := range fixture.Rows {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: row.Title, Author: "user-a", Metadata: row.Metadata,
+			})
+			require.NoError(t, err)
+			if row.Closed {
+				_, _, changed, err := store.CloseIssue(ctx, issue.ID, "done", "user-a", "Completed", nil)
+				require.NoError(t, err)
+				require.True(t, changed)
+			}
+		}
+		for _, tc := range fixture.Cases {
+			for status, want := range map[string][]string{"": tc.Open, "all": tc.All, "closed": tc.Closed} {
+				query := db.UISnapshotQuery{View: tc.View, LocalDate: tc.Date, TimeZone: "America/Los_Angeles"}
+				if status != "" {
+					query.Statuses = []string{status}
+				}
+				snapshot, err := uiStore.ReadUISnapshot(ctx, query)
+				require.NoError(t, err)
+				titles := []string{}
+				for _, row := range snapshot.Issues {
+					titles = append(titles, row.Title)
+				}
+				require.ElementsMatch(t, want, titles, "%s %s %s", tc.View, tc.Date, status)
+			}
+		}
+		snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", TimeZone: "America/Los_Angeles"})
+		require.NoError(t, err)
+		byTitle := make(map[string]db.UIIssue, len(snapshot.Issues))
+		for _, issue := range snapshot.Issues {
+			byTitle[issue.Title] = issue
+		}
+		for _, row := range fixture.Rows {
+			if row.Closed {
+				continue
+			}
+			issue, found := byTitle[row.Title]
+			require.True(t, found, row.Title)
+			require.Equal(t, row.ScheduledOnDate, issue.ScheduledOnDate)
+			require.Equal(t, row.DeadlineOnDate, issue.DeadlineOnDate)
+		}
 	})
 
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
@@ -867,6 +937,17 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Len(t, today.Issues, 1)
 		require.Equal(t, previousDay.UID, today.Issues[0].UID)
 		require.Equal(t, "2026-07-31", today.Issues[0].ScheduledOnDate)
+
+		openList, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "all-open", TimeZone: "America/Los_Angeles",
+		})
+		require.NoError(t, err)
+		dates := make(map[string]string)
+		for _, row := range openList.Issues {
+			dates[row.UID] = row.ScheduledOnDate
+		}
+		require.Equal(t, today.Issues[0].ScheduledOnDate, dates[previousDay.UID])
+		require.Equal(t, "2026-08-01", dates[nextDay.UID])
 
 		upcoming, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 			View: "upcoming", LocalDate: "2026-07-31", TimeZone: "America/Los_Angeles", Limit: 1,

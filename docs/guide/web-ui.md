@@ -118,6 +118,11 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 To see tasks whose start date or deadline has arrived, open `?view=today`
 directly. **Today** has no separate sidebar entry.
 
+When the browser already has the full list of open tasks, you can switch
+between **Inbox**, **Delegated**, and **Today** without downloading the list
+again. Opening a direct link, filtering the list, or selecting a task still
+requests that view from the daemon.
+
 ### Needs attention
 
 **Needs attention** shows open tasks that someone is waiting on a human for,
