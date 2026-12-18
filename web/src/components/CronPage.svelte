@@ -290,16 +290,18 @@
     <h2>Cron</h2>
     <Button label="Refresh" disabled={loading} onclick={() => reloads++} />
   </header>
-  <SegmentedControl
-    ariaLabel="Cron views"
-    options={[
-      { value: 'jobs', label: 'Jobs' },
-      { value: 'runs', label: 'Runs' },
-      { value: 'workflows', label: 'Workflows' },
-    ]}
-    value={route.tab}
-    onchange={(value) => changeTab(value as CronTab)}
-  />
+  <div class="tabs">
+    <SegmentedControl
+      ariaLabel="Cron views"
+      options={[
+        { value: 'jobs', label: 'Jobs' },
+        { value: 'runs', label: 'Runs' },
+        { value: 'workflows', label: 'Workflows' },
+      ]}
+      value={route.tab}
+      onchange={(value) => changeTab(value as CronTab)}
+    />
+  </div>
   <div class="filters">
     <SelectDropdown
       title="Project"
@@ -357,7 +359,7 @@
           <tbody>
             {#each jobs as { job, last } (job.uid)}
               <tr>
-                <td class="nowrap">
+                <td>
                   {#if last}
                     <StatusDot status={statusDot(last.status)} label={last.status} />
                     <span class="gap">{last.status}</span>
@@ -375,7 +377,7 @@
                   {#if !job.definition.enabled}<span class="muted gap">Paused</span>{/if}
                 </td>
                 <td>{projectName(job.project_id)}</td>
-                <td class="nowrap">{scheduleText(job.definition.trigger)}</td>
+                <td>{scheduleText(job.definition.trigger)}</td>
               </tr>
             {/each}
           </tbody>
@@ -392,7 +394,7 @@
           <tbody>
             {#each runs as run (run.uid)}
               <tr>
-                <td class="nowrap">
+                <td>
                   <StatusDot status={statusDot(run.status)} label={run.status} />
                   <span class="gap">{run.status}</span>
                 </td>
@@ -402,7 +404,7 @@
                   >
                 </td>
                 <td>{projectName(run.project_id)}</td>
-                <td class="nowrap muted" title={run.created_at}>{relativeTime(run.created_at)}</td>
+                <td class="muted" title={run.created_at}>{relativeTime(run.created_at)}</td>
                 <td class="summary">{firstLine(run)}</td>
                 <td>
                   {#if run.issue_uid && projectUID(run.project_id)}
@@ -429,7 +431,7 @@
                 <td>{workflow.name}</td>
                 <td>{projectName(workflow.project_id)}</td>
                 <td>{workflow.definition.steps.length}</td>
-                <td class="nowrap muted" title={workflow.updated_at}
+                <td class="muted" title={workflow.updated_at}
                   >{relativeTime(workflow.updated_at)}</td
                 >
               </tr>
@@ -514,6 +516,10 @@
   h2 {
     margin: 0;
   }
+  .tabs {
+    align-self: flex-start;
+    max-width: 100%;
+  }
   .filters {
     display: flex;
     flex-wrap: wrap;
@@ -538,13 +544,11 @@
     padding: var(--space-3);
     border-bottom: 1px solid var(--border-muted);
     text-align: left;
+    white-space: nowrap;
   }
   th {
     color: var(--text-muted);
     font-weight: 500;
-  }
-  .nowrap {
-    white-space: nowrap;
   }
   .muted,
   .note {
