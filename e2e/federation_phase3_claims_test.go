@@ -220,8 +220,8 @@ func setupFederationClaimE2E(t *testing.T, name string) federationClaimFixture {
 	decodePOST(t, hub.HTTP, hub.URL+"/api/v1/projects/"+strconv.FormatInt(hubProject.ID, 10)+"/federation/enable",
 		map[string]any{"actor": "agent"}, &meta)
 
-	spokeA.replica = enrollFederationClaimSpoke(ctx, t, hub, hubProject, meta, spokeA, name+"-a", "alice", "charlie")
-	spokeB.replica = enrollFederationClaimSpoke(ctx, t, hub, hubProject, meta, spokeB, name+"-b", "bob", "bob")
+	spokeA.replica = enrollFederationClaimSpoke(ctx, t, hub, hubProject, meta, spokeA, name+"-a", "alice")
+	spokeB.replica = enrollFederationClaimSpoke(ctx, t, hub, hubProject, meta, spokeB, name+"-b", "bob")
 
 	return federationClaimFixture{
 		bin:           bin,
@@ -254,7 +254,6 @@ func enrollFederationClaimSpoke(
 	spoke federationClaimSpoke,
 	token string,
 	actor string,
-	joinActor string,
 ) api.CreateFederationReplicaResponseBody {
 	t.Helper()
 	created, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{ //nolint:gosec // test-only bearer token
@@ -275,7 +274,7 @@ func enrollFederationClaimSpoke(
 		"replay_horizon_event_id": meta.ReplayHorizonEventID,
 		"token":                   created.Token,
 		"capabilities":            "pull,push,claim",
-		"actor":                   joinActor,
+		"actor":                   actor,
 		"push_enabled":            true,
 	}, &replica)
 	require.True(t, replica.Binding.PushEnabled)

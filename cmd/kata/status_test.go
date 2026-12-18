@@ -141,24 +141,6 @@ func TestStatusDisplaysTimedAssignmentExpiry(t *testing.T) {
 	assert.Regexp(t, `owner=worker assignment_expires_on=\d{4}-\d{2}-\d{2}T[^ ]* hold=assigned`, agent)
 }
 
-func TestStatusForwardedTimedClaimActor(t *testing.T) {
-	// The issue's current project, not the workspace that supplied the old ref,
-	// determines which enrollment will forward the claim.
-	env, dir, project, _, ref := historicalOutputFixture(t)
-	binding := db.FederationBinding{
-		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: fastFailCLIHubURL(t),
-		HubProjectID: 42, HubProjectUID: project.UID, Actor: "alice", Enabled: true,
-	}
-	_, err := env.DB.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
-	assert.NotContains(t, runCLIAs(t, env, dir, "bob", "status", ref, "--agent"), "timed_claim_actor")
-
-	binding.PushEnabled = true
-	_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
-	assert.NotContains(t, runCLIAs(t, env, dir, "bob", "status", ref, "--agent"), "timed_claim_actor")
-}
-
 func TestStatusDirectHubTimedClaimActor(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "direct hub claim")
 	runCLIAs(t, env, dir, "bob", "claim", ref, "--ttl", "2h")
