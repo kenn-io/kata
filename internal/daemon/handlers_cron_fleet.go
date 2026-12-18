@@ -41,8 +41,9 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		OperationID: "listCronDispatchLog", Method: http.MethodGet, Path: "/api/v1/cron/dispatch",
 		Summary: "Read this daemon's recent native recurring dispatch changes", Errors: []int{404},
 	}, func(ctx context.Context, _ *struct{}) (*api.CronDispatchLogResponse, error) {
-		// Same callers as health's diagnostics blocks: the log spans every project.
-		if !projectDiagnosticOwnerAuthority(ctx) || cfg.CronRecorder == nil {
+		// Same callers as health's diagnostics blocks, and only unscoped ones:
+		// the log names jobs in every project.
+		if !projectDiagnosticOwnerAuthority(ctx) || restrictedProjectLookup(ctx) || cfg.CronRecorder == nil {
 			return nil, projectAccessDenied()
 		}
 		out := &api.CronDispatchLogResponse{}

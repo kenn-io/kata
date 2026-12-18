@@ -194,6 +194,10 @@ func TestCronDispatchDiagnosticsAreHiddenFromPublicCallers(t *testing.T) {
 	assert.NotContains(t, publicHealth, "cron")
 	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/cron/dispatch", nil, public)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode, string(bs))
+	project, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/cron/dispatch", nil, map[string]string{"X-Kata-Project-Scope": `["` + project.UID + `"]`})
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "a project-scoped caller cannot read every project's log: %s", bs)
 
 	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))

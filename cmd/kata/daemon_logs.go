@@ -37,6 +37,7 @@ func daemonLogsCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "logs",
+		Args:  cobra.NoArgs,
 		Short: "read daemon logs (hook runs or cron dispatch changes)",
 		Long: "--hooks reads hook run logs from the current KATA_HOME.\n" +
 			"--cron reads the selected daemon's recent native recurring dispatch changes, kept in its memory since it started; it requires daemon API " + api.CronDispatchLogAPIMinVersion + ".",
@@ -129,7 +130,9 @@ func runCronDispatchLog(ctx context.Context, stdout, stderr io.Writer, limit int
 		if err != nil {
 			return err
 		}
-		writeHookLogRecord(stdout, raw)
+		if err := writeHookLogRecord(stdout, raw); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -224,7 +227,9 @@ func runHookLogOnce(stdout, stderr io.Writer, limit int, f *hookLogFilter) (acti
 		start = len(matches) - limit
 	}
 	for _, m := range matches[start:] {
-		writeHookLogRecord(stdout, []byte(m))
+		if err := writeHookLogRecord(stdout, []byte(m)); err != nil {
+			return mark, err
+		}
 	}
 	return mark, nil
 }
@@ -233,21 +238,20 @@ func runHookLogOnce(stdout, stderr io.Writer, limit int, f *hookLogFilter) (acti
 // through io.Writer.Write rather than fmt.Fprintln so gosec's XSS
 // taint analyzer (G705) doesn't flag file-tainted bytes traveling
 // through fmt formatting verbs.
-func writeLine(w io.Writer, s string) {
-	_, _ = w.Write([]byte(s))
-	_, _ = w.Write([]byte{'\n'})
+func writeLine(w io.Writer, s string) error {
+	_, err := w.Write([]byte(s + "\n"))
+	return err
 }
 
-func writeHookLogRecord(w io.Writer, raw []byte) {
+func writeHookLogRecord(w io.Writer, raw []byte) error {
 	if currentOutputMode() != outputAgent {
-		writeLine(w, string(raw))
-		return
+		return writeLine(w, string(raw))
 	}
 	var rec map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return
+		return nil
 	}
-	writeLine(w, formatAgentHookLogRecord(rec))
+	return writeLine(w, formatAgentHookLogRecord(rec))
 }
 
 func formatAgentHookLogRecord(rec map[string]jsontext.Value) string {
@@ -456,7 +460,9 @@ func emitNewLines(path string, from int64, stdout, stderr io.Writer, f *hookLogF
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			read += int64(len(line))
 			lineNo++
-			emitOne(line[:len(line)-1], lineNo, path, stdout, stderr, f)
+			if err := emitOne(line[:len(line)-1], lineNo, path, stdout, stderr, f); err != nil {
+				return read, err
+			}
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
@@ -469,18 +475,18 @@ func emitNewLines(path string, from int64, stdout, stderr io.Writer, f *hookLogF
 
 // emitOne is the per-record body shared by tail emission paths: skip
 // blank lines, warn-and-skip malformed JSON, otherwise print matches.
-func emitOne(content []byte, lineNo int, path string, stdout, stderr io.Writer, f *hookLogFilter) {
+func emitOne(content []byte, lineNo int, path string, stdout, stderr io.Writer, f *hookLogFilter) error {
 	if len(bytes.TrimSpace(content)) == 0 {
-		return
+		return nil
 	}
 	rec, ok := f.accept(append([]byte(nil), content...))
 	if !ok {
 		if !jsontext.Value(content).IsValid() {
 			_, _ = fmt.Fprintf(stderr, "kata: skipping malformed line %d in %s\n", lineNo, path)
 		}
-		return
+		return nil
 	}
-	writeHookLogRecord(stdout, rec)
+	return writeHookLogRecord(stdout, rec)
 }
 
 // hookRunsRoot returns $KATA_HOME/hooks/<dbhash> for the active DSN.

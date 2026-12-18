@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,12 +60,27 @@ func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 	require.Empty(t, out)
 	require.Contains(t, diagnostic, "no cron dispatch changes since 2026-01-01T00:00:00Z")
 
-	for _, args := range [][]string{{"--cron", "--hooks"}, {"--cron", "--tail"}, {"--cron", "--limit", "0"}} {
+	resetFlags(t)
+	command := newRootCmd()
+	command.SetOut(failingWriter{})
+	command.SetErr(&bytes.Buffer{})
+	command.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	command.SetArgs([]string{"daemon", "logs", "--cron"})
+	entries = `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}}`
+	require.ErrorIs(t, command.Execute(), errDiskFull, "a lost write fails the command")
+
+	for _, args := range [][]string{{"--cron", "--hooks"}, {"--cron", "--tail"}, {"--cron", "--limit", "0"}, {"--cron", "job-a"}} {
 		_, _, err = executeDaemonCronLogs(t, server.URL, args...)
 		require.Error(t, err, args)
 	}
 	apiVersion = "0.148.0"
 	_, _, err = executeDaemonCronLogs(t, server.URL, "--cron")
 	require.ErrorContains(t, err, "daemon logs --cron")
-	require.Equal(t, 2, logReads, "refused invocations never read the log")
+	require.Equal(t, 3, logReads, "refused invocations never read the log")
 }
+
+var errDiskFull = errors.New("disk full")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errDiskFull }
