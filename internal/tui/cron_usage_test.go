@@ -499,11 +499,11 @@ func TestSnapshot_CronRunCost(t *testing.T) {
 func TestCronRunUsageEmptyLocal(t *testing.T) {
 	for _, incomplete := range []bool{false, true} {
 		t.Run(fmt.Sprint(incomplete), func(t *testing.T) {
-			m, a, cmd := cronUsageModel(t, generated.RunUsage{})
+			m, a, _ := cronUsageModel(t, generated.RunUsage{})
 			m.cron.data.runs[0].Summary.Sessions = nil
 			m.cron.data.runs[0].Summary.SessionsIncomplete = new(incomplete)
 			m.cron.usage = cronUsage{}
-			m, cmd = m.cronSyncUsage()
+			m, cmd := m.cronSyncUsage()
 			require.Empty(t, cronUsageRead(cmd))
 			require.Empty(t, a.usageReads)
 			want := "no sessions"
