@@ -563,6 +563,7 @@ type showIssueBody struct {
 // IssueDetail is the hydrated detail payload used by the TUI detail view.
 type IssueDetail struct {
 	Issue    *Issue
+	Comments []CommentEntry
 	Parent   *IssueRef
 	Children []Issue
 	Lease    *api.IssueClaimOut

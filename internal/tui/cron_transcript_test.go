@@ -28,6 +28,13 @@ type cronTranscriptTestAPI struct {
 	reads []string
 }
 
+func (a *cronTranscriptTestAPI) readIssue(_ context.Context, projectID int64, ref string) (*IssueDetail, error) {
+	return &IssueDetail{
+		Issue:    &Issue{UID: ref, ProjectID: projectID},
+		Comments: []CommentEntry{{Body: "Run investigated", CreatedAt: snapshotFixedNow}},
+	}, nil
+}
+
 func (a *cronTranscriptTestAPI) CronIssueTranscript(_ context.Context, projectID int64, issueUID string) (string, error) {
 	if projectID != 7 {
 		return "", errors.New("unexpected project")
@@ -63,7 +70,9 @@ func TestCronTranscriptOpensRecordedSession(t *testing.T) {
 	m = openRunDetail(m)
 	require.Equal(t, []string{transcriptIssueUID}, api.reads)
 	text := cronDetailText(m)
-	require.Less(t, strings.Index(text, "Message"), strings.Index(text, "Issue transcript"))
+	require.Contains(t, text, "Run investigated")
+	require.Less(t, strings.Index(text, "Message"), strings.Index(text, "Latest comment on #a1b2"))
+	require.Less(t, strings.Index(text, "Latest comment on #a1b2"), strings.Index(text, "Issue transcript"))
 	require.Less(t, strings.Index(text, "Issue transcript"), strings.Index(text, "Recorded with"))
 
 	_, _, lines := cronScreen(m)

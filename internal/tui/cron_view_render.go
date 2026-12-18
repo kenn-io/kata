@@ -463,6 +463,9 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			cronSummaryDetails(&d, r.Summary)
 			d.section("Message")
 			d.text(cronSummaryMessage(r.Summary), cronRef{})
+			if n := len(m.cron.stack); n > 0 && deref(r.IssueUID) != "" {
+				cronRunCommentSection(&d, r, m.cron.stack[n-1].comment)
+			}
 			cronTranscriptSection(&d, m, deref(r.IssueUID), cronRunIssue(r))
 			d.section("Recorded with")
 			cronDefinitionLink(&d, p, deref(r.JobUID), deref(r.JobName), deref(r.DefinitionEventUID), false)

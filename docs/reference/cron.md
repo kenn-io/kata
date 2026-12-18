@@ -1299,6 +1299,11 @@ occurrence key, with `(derived)` on values inferred from older run evidence.
 Unknown triggers stay hidden. The three shared drop reasons show
 `(not launched)` after the selected reason code.
 
+When a run links to an issue, its TUI detail shows the latest comment below
+**Message** and before **Recorded with**, or tells you if the issue has no
+comments, is no longer in this project (deleted or moved), or could not be
+read. Matching issue changes refresh the comment. Press `r` to retry.
+
 ### Reason codes
 
 Use `summary.reason` for a machine-readable outcome. Any status may carry one.
