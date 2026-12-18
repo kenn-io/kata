@@ -458,16 +458,6 @@
         </Table>
       {/if}
     </div>
-    {#if partial}
-      <p class="note" role="status">
-        Some projects couldn't be read, so their workflows are not listed.
-      </p>
-    {/if}
-    {#if held}
-      <p class="note" role="status">
-        Some workflows are held and not listed. Read them with the CLI.
-      </p>
-    {/if}
     {#if route.tab === 'runs' && nextBeforeUID}
       <div class="more">
         <Button
@@ -479,6 +469,16 @@
         {#if moreFailed}<span class="note" role="status">Couldn't load more runs.</span>{/if}
       </div>
     {/if}
+  {/if}
+  {#if partial}
+    <p class="note" role="status">
+      Some projects couldn't be read, so their workflows are not listed.
+    </p>
+  {/if}
+  {#if held}
+    <p class="note" role="status">
+      Some workflows are held and not listed. Read them with the CLI.
+    </p>
   {/if}
 
   {#if selected}

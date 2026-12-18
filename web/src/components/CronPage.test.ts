@@ -201,6 +201,24 @@ it('notes the projects whose workflows could not be read', async () => {
   expect(vi.mocked(listCronWorkflows).mock.calls.map(([path]) => path.projectId)).toEqual([1, 2])
 })
 
+it('notes unreadable projects even when the readable ones have no workflows', async () => {
+  vi.mocked(listCronWorkflows).mockImplementation(async ({ projectId }) =>
+    projectId === 1
+      ? ok({ workflows: [] })
+      : ({ status: 403, headers: new Headers(), data: { error: { message: 'no' } } } as never),
+  )
+  renderPage({ route: workflowsRoute })
+  expect(await screen.findByText(/Some projects couldn.t be read/)).toBeTruthy()
+})
+
+it('notes held workflows even when no project lists any', async () => {
+  vi.mocked(listCronWorkflows).mockImplementation(async ({ projectId }) =>
+    ok({ workflows: [], ...(projectId === 2 ? { held_workflow_uids: ['wf-held'] } : {}) }),
+  )
+  renderPage({ route: workflowsRoute })
+  expect(await screen.findByText(/Some workflows are held and not listed/)).toBeTruthy()
+})
+
 it('offers a retry when the read fails', async () => {
   vi.mocked(listAllCronJobs)
     .mockResolvedValueOnce({
