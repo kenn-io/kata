@@ -179,21 +179,24 @@ indexing lags, retry the AgentsView lookup rather than the close.
 When a project's AgentsView does not index the machine that closes its issues,
 set `push` on that project's entry. After a close records the session, Kata runs
 [`agentsview push`](https://github.com/kenn-io/agentsview) (AgentsView v0.51.0
-or newer) to upload that one session to the entry's `agentsview_url`, so the
-recorded link opens there:
+or newer) to upload that one session to the AgentsView its recorded link names,
+so the link opens there:
 
 ```toml
 [close.transcript.project.example-project]
+enabled = true
 agentsview_url = "https://archive.example"
 push = true
 push_token_file = "/path/to/example-project-push-token" # optional
 ```
 
-`push` needs the entry's own `agentsview_url`; without it, `kata close` warns
-that the configuration is unavailable and skips attachment. The receiver must
-accept session pushes. The bearer token comes from `push_token_file`, or from
-`AGENTSVIEW_PUSH_TOKEN` when the file is omitted. Give each receiver its own
-token file so one receiver never sees another's token. Kata never reads the
+`push` uploads only what the entry records, so the entry's effective `enabled`
+must record a session. `push` needs the entry's own `agentsview_url`, and
+`push_token_file` needs `push` and an absolute path. Otherwise `kata close`
+warns that the configuration is unavailable and skips attachment. The receiver
+must accept session pushes. The bearer token comes from `push_token_file`, or
+from `AGENTSVIEW_PUSH_TOKEN` when the file is omitted. Give each receiver its
+own token file so one receiver never sees another's token. Kata never reads the
 token. AgentsView reads the session from its local archive, which
 `AGENTSVIEW_DATA_DIR` selects, so the session must already be synced there.
 
@@ -201,10 +204,19 @@ Kata pushes only the session stored on the close event, under its AgentsView
 ID: Claude Code IDs as is, others as `<agent>:<id>`. It never pushes on a dry
 run, a rejected close, a close of an already closed issue, a close with no
 session, a project without `push`, or a daemon that did not record the
-transcript. If `agentsview` is not on `PATH` or the push fails, the close still
+transcript. The upload runs after Kata prints the close and posts any follow-up
+comment. If `agentsview` is not on `PATH` or the push fails, the close still
 succeeds and stderr says that only the session link is recorded, with
-AgentsView's reason. A keyed retry pushes the original session again, which
-AgentsView accepts while the transcript is unchanged.
+AgentsView's reason.
+
+AgentsView keeps the first copy of a session it accepts. When one session
+closes several issues, the first close uploads the session as it stood then,
+and later closes report a conflict; their links open that first copy. A keyed
+retry pushes the original session to the AgentsView its recorded link names,
+even if `agentsview_url` changed since.
+
+A Kata daemon older than this release refuses to start with `push` or
+`push_token_file` in its `config.toml`.
 
 An unkeyed close of an already closed issue adds no event and cannot replace
 its provenance. Reopening and reclosing records a new session on a new close

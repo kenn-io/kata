@@ -11,7 +11,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Set `push = true` on a `[close.transcript.project.<name>]` entry to upload
   the session a close records to that project's AgentsView with `agentsview
   push`, so its link opens there. A failed push keeps the close and the link.
-  See [Push the closing session](reference/configuration.md#push-the-closing-session-to-a-projects-agentsview).
+  Older daemons refuse to start with the new keys in `config.toml`. See
+  [Push the closing session](reference/configuration.md#push-the-closing-session-to-a-projects-agentsview).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command

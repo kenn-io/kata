@@ -83,6 +83,36 @@ func TestCloseTranscriptPush_SendsRecordedSession(t *testing.T) {
 	assert.Contains(t, stderr, "pushed the session to AgentsView")
 }
 
+// Claude Code archive IDs carry no agent prefix.
+func TestCloseTranscriptPush_ClaudeArchiveID(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+	calls := installFakeAgentsView(t, 0)
+	transcriptProjectConfig(t, pushProjectConfig)
+	t.Setenv("KATA_TRANSCRIPT_AGENT", "claude")
+
+	_, _, err := runCLIWithErr(t, env, dir, "close", ref, "--done", "--message", transcriptPushMessage, "--test", "go test ./internal/example")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"push", transcriptSessionOne, "--agent", "claude", "--to", "https://team.example/archive"}, pushCalls(t, calls))
+}
+
+// A keyed retry returns the original event, so it pushes to the receiver its
+// recorded link names even after the project's URL changes.
+func TestCloseTranscriptPush_KeyedRetryUsesRecordedReceiver(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+	calls := installFakeAgentsView(t, 0)
+	transcriptProjectConfig(t, pushProjectConfig)
+	args := []string{"--json", "close", ref, "--done", "--message", transcriptPushMessage, "--test", "go test ./internal/example", "--idempotency-key", "push-retry"}
+	_, _, err := runCLIWithErr(t, env, dir, args...)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(calls))
+	transcriptProjectConfig(t, strings.Replace(pushProjectConfig, "team.example/archive", "moved.example", 1))
+
+	out, _, err := runCLIWithErr(t, env, dir, args...)
+	require.NoError(t, err)
+	assert.Contains(t, out, `"reused":true`)
+	assert.Equal(t, []string{"push", "codex:" + transcriptSessionOne, "--agent", "codex", "--to", "https://team.example/archive"}, pushCalls(t, calls))
+}
+
 func TestCloseTranscriptPush_FailureKeepsClose(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

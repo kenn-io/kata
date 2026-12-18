@@ -416,7 +416,9 @@ func runActionWithHeaders(
 	if extra["dry_run"] == true {
 		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 	}
-	pushClosedTranscript(ctx, cmd, push, bs)
+	// The close committed, so upload last on every path, after the receipt and
+	// the follow-up comment.
+	defer pushClosedTranscript(ctx, cmd, push, bs)
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
 		commentKey = "close-comment:" + key

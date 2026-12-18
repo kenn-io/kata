@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -170,6 +171,9 @@ func readCloseTranscriptFile() (CloseTranscriptConfig, error) {
 		}
 		if target.Push && target.AgentsViewURL == "" {
 			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push needs that entry's agentsview_url", path, name)
+		}
+		if target.PushTokenFile != "" && (!target.Push || !filepath.IsAbs(target.PushTokenFile)) {
+			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push_token_file needs push = true and an absolute path", path, name)
 		}
 		if cfg.Project == nil {
 			cfg.Project = map[string]CloseTranscriptTarget{}

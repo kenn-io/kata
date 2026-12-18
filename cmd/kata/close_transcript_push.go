@@ -14,11 +14,12 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-// pushClosedTranscript uploads the session a successful close recorded to the
-// project's AgentsView with `agentsview push`. It reads the session from the
-// close response, so a close that recorded none (a dry run, a rejected close,
-// missing context, or an older daemon) never uploads. A failed push leaves the
-// recorded link and never fails the close.
+// pushClosedTranscript uploads the session a successful close recorded with
+// `agentsview push`, to the AgentsView its recorded link points at. It reads
+// the session from the close response, so a close that recorded none (a dry
+// run, a rejected close, missing context, or an older daemon) never uploads.
+// A failed push leaves the recorded link and never fails the close.
+// AgentsView bounds the upload itself.
 func pushClosedTranscript(ctx context.Context, cmd *cobra.Command, target *config.CloseTranscriptTarget, response []byte) {
 	if target == nil {
 		return
@@ -27,13 +28,17 @@ func pushClosedTranscript(ctx context.Context, cmd *cobra.Command, target *confi
 	if ref == nil {
 		return
 	}
-	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
-	path, err := exec.LookPath("agentsview")
-	if err != nil {
-		warn("AgentsView push skipped (agentsview is not on PATH); only the session link is recorded")
+	receiver, ok := ref.LinkBase()
+	if !ok {
 		return
 	}
-	args := []string{"push", ref.ArchiveID(), "--agent", ref.Agent, "--to", target.AgentsViewURL}
+	report := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
+	path, err := exec.LookPath("agentsview")
+	if err != nil {
+		report("AgentsView push skipped (agentsview is not on PATH); only the session link is recorded")
+		return
+	}
+	args := []string{"push", ref.ArchiveID(), "--agent", ref.Agent, "--to", receiver}
 	if target.PushTokenFile != "" {
 		args = append(args, "--token-file", target.PushTokenFile)
 	}
@@ -45,10 +50,10 @@ func pushClosedTranscript(ctx context.Context, cmd *cobra.Command, target *confi
 		if reason == "" {
 			reason = err.Error()
 		}
-		warn(fmt.Sprintf("AgentsView push failed (%s); only the session link is recorded", reason))
+		report(fmt.Sprintf("AgentsView push failed (%s); only the session link is recorded", reason))
 		return
 	}
-	warn("pushed the session to AgentsView")
+	report("pushed the session to AgentsView")
 }
 
 // recordedCloseTranscript reads the transcript stored on the close event; a
