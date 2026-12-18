@@ -101,6 +101,17 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	return required, nil
 }
 
+// relayReleaseFeatures names the features that end a relay release at the
+// first event an older peer cannot read, so it still gets the events before
+// it. Other relay features, such as Docbank origins, reject the whole batch.
+func relayReleaseFeatures(kind, payload string) (string, error) {
+	sessions, err := runSessionFeature(kind, payload)
+	if err != nil {
+		return "", err
+	}
+	return MergeEventFeatures(sessions, fileEvidenceResolverFeature(kind, payload)), nil
+}
+
 func fileEvidenceResolverFeature(kind, payload string) string {
 	if kind != "issue.closed" {
 		return ""
