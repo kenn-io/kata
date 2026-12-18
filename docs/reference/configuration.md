@@ -1333,6 +1333,7 @@ Kata refuses usage from other API versions until their contracts are supported.
 [agentsview]
 url = "https://agentsview.example/archive"
 browser_url = "https://agentsview.example" # optional; defaults to url
+former_urls = ["https://old.example/archive"] # optional
 token_file = "/etc/kata/agentsview-token"   # optional
 token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
@@ -1342,19 +1343,26 @@ AgentsView for those sessions. A different valid agent reports an agent mismatch
 check the recorded agent. An invalid producer identity reports usage as
 unavailable.
 
-An empty `url` turns usage off, even when other keys are set; Kata does not
+An empty `url` turns usage off, even when other keys are set. Kata does not
 resolve the token in that case. The URL may contain a base path, but no
 credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
 private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
+Set `former_urls` to previous AgentsView base URLs to rebuild matching close
+history links against `browser_url` from the recorded agent and session ID.
+Other recorded URLs remain unchanged, and stored events are never modified.
+List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
+You must set `browser_url` in that case.
+
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential for the same API and browser URLs. Changing
-either URL or turning the source on or off requires a daemon restart; reload
-keeps the running source. Startup logs the source state and origin host, never
-the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
+credential for the same API and browser URLs. Changing either URL, the former
+URLs, or turning the source on or off requires a daemon restart. Reload keeps the running source. Startup logs the source state and
+origin host, never the token. [Doctor](../operations/doctor.md) probes the
+selected daemon's source.
 
 ## Semantic search
 
