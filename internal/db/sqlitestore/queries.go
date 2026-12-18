@@ -1407,6 +1407,14 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		return db.Comment{}, db.Event{}, fmt.Errorf("generate comment uid: %w", err)
 	}
 	if err := validateLocalCommentReplyTx(ctx, tx, commentUID, p, issue); err != nil {
+		if duplicate, ok := errors.AsType[*db.DuplicateFindingError](err); ok && p.IdempotencyKey != "" {
+			if saveErr := db.SaveCommentReuseReceipt(ctx, tx, issue.UID, p.IdempotencyKey, p.IdempotencyFingerprint, duplicate.Comment.UID, time.Now()); saveErr != nil {
+				return db.Comment{}, db.Event{}, saveErr
+			}
+			if commitErr := tx.Commit(); commitErr != nil {
+				return db.Comment{}, db.Event{}, commitErr
+			}
+		}
 		return db.Comment{}, db.Event{}, err
 	}
 	commentAt := time.Now().UTC()

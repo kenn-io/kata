@@ -77,6 +77,10 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		if opts.ProjectID > 0 && record.Key == "project_access_revision" {
 			continue
 		}
+		// Retry receipts are installation-local and may name another project's issue.
+		if opts.ProjectID > 0 && strings.HasPrefix(record.Key, db.CommentReceiptPrefix) {
+			continue
+		}
 		// The key check travels with the subscription rows: full backups only.
 		if opts.ProjectID > 0 && record.Key == db.MetaKeyMCPEventsKeyCheck {
 			continue

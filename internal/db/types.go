@@ -617,7 +617,7 @@ type IdempotencyMatch struct {
 }
 
 // CommentIdempotencyMatch is a previously committed comment creation matched
-// through its issue.commented event payload.
+// through its issue.commented event or a reused-finding receipt.
 type CommentIdempotencyMatch struct {
 	Comment     Comment
 	IssueUID    string

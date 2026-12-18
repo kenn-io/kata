@@ -201,6 +201,7 @@ var storageScenarios = []scenario{
 	{name: "comment replies", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "EditComment", "CommentsByIssue"}, run: checkCommentReplies},
 	{name: "blocker only close fence", methods: []string{"CloseIssueGuarded", "HasBlockerFindings"}, run: checkBlockerOnlyCloseFence},
 	{name: "comment finding persistence", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CommentsByIssue", "ExportComments"}, run: checkCommentFindingPersistence},
+	{name: "comment finding reuse receipt", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "LookupCommentIdempotency", "CommentsByIssue", "ExportEvents", "MoveIssueProject", "PurgeIssue", "RemoveProject", "PurgeProject", "ExportMeta"}, runWithBackend: checkCommentFindingReuseReceipt},
 	{name: "creation pagination precision", methods: []string{"ListIssues", "ListAllIssues", "SearchFTS"}, run: checkCreationPaginationPrecision},
 	{name: "list exact title", methods: []string{"ListIssues"}, run: checkListExactTitle},
 	{name: "list pagination", methods: []string{"ListIssues", "ListAllIssues", "CountIssues", "CountAllIssues"}, run: checkListPagination},

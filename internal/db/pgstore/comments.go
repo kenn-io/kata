@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
@@ -32,8 +33,10 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 	var comment db.Comment
 	var event db.Event
 	var committedEvents []db.Event
+	var duplicateFinding *db.DuplicateFindingError
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		comment, event, committedEvents = db.Comment{}, db.Event{}, nil
+		duplicateFinding = nil
 		projectUID, err := issueProjectUIDTx(ctx, tx, params.IssueID)
 		if err != nil {
 			return err
@@ -59,6 +62,13 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 		localParams := params
 		localParams.Author = effectiveActor
 		if err := validateLocalCommentReplyTx(ctx, tx, commentUID, localParams, issue); err != nil {
+			if duplicate, ok := errors.AsType[*db.DuplicateFindingError](err); ok && params.IdempotencyKey != "" {
+				if err := db.SaveCommentReuseReceipt(ctx, tx, issue.UID, params.IdempotencyKey, params.IdempotencyFingerprint, duplicate.Comment.UID, time.Now()); err != nil {
+					return err
+				}
+				duplicateFinding = duplicate
+				return nil
+			}
 			return err
 		}
 		createdAt := nowStoredTimestamp()
@@ -145,6 +155,9 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 	})
 	if err == nil {
 		db.RetainCommentEvents(ctx, committedEvents...)
+		if duplicateFinding != nil {
+			return db.Comment{}, db.Event{}, duplicateFinding
+		}
 	}
 	return comment, event, err
 }

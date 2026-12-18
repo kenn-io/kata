@@ -1,13 +1,112 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
+
+func checkCommentFindingReuseReceipt(t *testing.T, store db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-source")
+	require.NoError(t, err)
+	destination, err := store.CreateProject(ctx, "example-destination")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "reviewer", Title: "Review"})
+	require.NoError(t, err)
+	params := db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding", FindingSeverity: "major", FindingKey: "finding-one", ValidateReply: true}
+	finding, _, err := store.CreateComment(ctx, params)
+	require.NoError(t, err)
+	params.Body = "Reposted finding"
+	params.IdempotencyKey, params.IdempotencyFingerprint = "retry", "request-fingerprint"
+	_, _, err = store.CreateComment(ctx, params)
+	duplicate, ok := errors.AsType[*db.DuplicateFindingError](err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, finding.UID, duplicate.Comment.UID)
+	match, err := store.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.NotNil(t, match)
+	require.Equal(t, finding.UID, match.Comment.UID)
+	require.Equal(t, "request-fingerprint", match.Fingerprint)
+	if backend.OpenSame != nil {
+		other := backend.OpenSame(t, store)
+		reopened, err := other.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(-db.IdempotencyWindow))
+		require.NoError(t, err)
+		require.NotNil(t, reopened)
+		require.Equal(t, match.Fingerprint, reopened.Fingerprint)
+	}
+	expired, err := store.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(time.Minute))
+	require.NoError(t, err)
+	require.Nil(t, expired)
+	// Seed a receipt older than the replay window, then reuse that key. The
+	// successful repost must replace the expired receipt with its new request.
+	beginner := store.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	})
+	tx, err := beginner.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.SaveCommentReuseReceipt(ctx, tx, issue.UID, "expired-key", "old-fingerprint", finding.UID, time.Now().Add(-8*24*time.Hour)))
+	require.NoError(t, tx.Commit())
+	expired, err = store.LookupCommentIdempotency(ctx, issue.UID, "expired-key", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.Nil(t, expired)
+	params.IdempotencyKey, params.IdempotencyFingerprint = "expired-key", "new-fingerprint"
+	_, _, err = store.CreateComment(ctx, params)
+	require.ErrorAs(t, err, &duplicate)
+	refreshed, err := store.LookupCommentIdempotency(ctx, issue.UID, "expired-key", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.NotNil(t, refreshed)
+	require.Equal(t, "new-fingerprint", refreshed.Fingerprint)
+	comments, err := store.CommentsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	var commentEvents int
+	for event, err := range store.ExportEvents(ctx, db.ExportFilter{}) {
+		require.NoError(t, err)
+		if event.Type == "issue.commented" {
+			commentEvents++
+		}
+	}
+	require.Equal(t, 1, commentEvents)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: project.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "reviewer"})
+	require.NoError(t, err)
+	match, err = store.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.NotNil(t, match)
+	require.Equal(t, finding.UID, match.Comment.UID)
+	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "reviewer", Title: "Other review"})
+	require.NoError(t, err)
+	otherParams := db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "Finding", FindingSeverity: "major", FindingKey: "finding", ValidateReply: true}
+	_, _, err = store.CreateComment(ctx, otherParams)
+	require.NoError(t, err)
+	otherParams.IdempotencyKey, otherParams.IdempotencyFingerprint = "retry", "other-fingerprint"
+	_, _, err = store.CreateComment(ctx, otherParams)
+	require.ErrorAs(t, err, &duplicate)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "reviewer", Force: true})
+	require.NoError(t, err)
+	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "reviewer"})
+	require.NoError(t, err)
+	match, err = store.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.NotNil(t, match, "purging the source project keeps the moved issue's receipt")
+	for record, err := range store.ExportMeta(ctx) {
+		require.NoError(t, err)
+		require.NotContains(t, record.Key, db.CommentReceiptPrefix+other.UID+".")
+	}
+	_, err = store.PurgeIssue(ctx, issue.ID, "reviewer", nil)
+	require.NoError(t, err)
+	for record, err := range store.ExportMeta(ctx) {
+		require.NoError(t, err)
+		require.NotContains(t, record.Key, db.CommentReceiptPrefix+issue.UID+".")
+	}
+	return nil
+}
 
 func checkCommentFindingPersistence(t *testing.T, store db.Storage) error {
 	ctx := t.Context()

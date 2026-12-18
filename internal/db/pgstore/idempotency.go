@@ -110,6 +110,24 @@ func (s *Store) LookupCommentIdempotency(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	receipt, err := db.LookupCommentReuseReceipt(ctx, tx, issueUID, key, since)
+	if err != nil {
+		return nil, err
+	}
+	if receipt != nil {
+		comment, err := scanComment(tx.QueryRowContext(ctx,
+			commentSelect+` WHERE uid = $1 AND issue_id = (SELECT id FROM issues WHERE uid = $2)`, receipt.CommentUID, issueUID))
+		if err != nil {
+			return nil, fmt.Errorf("comment reuse receipt comment: %w", err)
+		}
+		if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return &db.CommentIdempotencyMatch{Comment: comment, IssueUID: issueUID, Fingerprint: receipt.Fingerprint}, nil
+	}
 	query := eventSelect + ` WHERE e.type = 'issue.commented'
       AND e.issue_uid = $1
       AND e.payload::jsonb ->> 'idempotency_key' = $2

@@ -58,6 +58,88 @@ func TestCommentFindingWriteAndKeyReuse(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 }
 
+func TestCommentFindingReuseIdempotency(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	ctx := t.Context()
+	issue, _, err := h.DB().CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Author: "reviewer", Title: "Review"})
+	require.NoError(t, err)
+	path := issuePathRef(pid, issue.ShortID, "comments")
+	body := map[string]any{"actor": "reviewer", "body": "Original finding", "finding_severity": "major", "finding_key": "finding-one"}
+	first := postWithHeader(t, ts, path, nil, body)
+	requireOK(t, first)
+	var original struct{ Comment db.Comment }
+	require.NoError(t, json.Unmarshal(first.body, &original))
+	body["body"] = "Reposted finding"
+	headers := map[string]string{"Idempotency-Key": "retry-key"}
+	for range 2 {
+		resp := postWithHeader(t, ts, path, headers, body)
+		requireOK(t, resp)
+		var result struct {
+			Comment db.Comment
+			Changed bool
+		}
+		require.NoError(t, json.Unmarshal(resp.body, &result))
+		require.Equal(t, original.Comment.UID, result.Comment.UID)
+		require.False(t, result.Changed)
+	}
+	body["body"] = "Changed body"
+	resp := postWithHeader(t, ts, path, headers, body)
+	if resp.status != 409 {
+		t.Errorf("changed body: expected 409, got %d: %s", resp.status, resp.body)
+	} else {
+		require.Contains(t, string(resp.body), "idempotency_mismatch")
+	}
+	body["body"] = "Reposted finding"
+	body["finding_key"] = "finding-two"
+	resp = postWithHeader(t, ts, path, headers, body)
+	if resp.status != 409 {
+		t.Errorf("changed finding key: expected 409, got %d: %s", resp.status, resp.body)
+	} else {
+		require.Contains(t, string(resp.body), "idempotency_mismatch")
+	}
+	comments, err := h.DB().CommentsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	if len(comments) != 1 {
+		t.Errorf("expected one comment, got %d", len(comments))
+	}
+	var commentEvents int
+	for event, err := range h.DB().ExportEvents(ctx, db.ExportFilter{ProjectID: &pid}) {
+		require.NoError(t, err)
+		if event.Type == "issue.commented" {
+			commentEvents++
+		}
+	}
+	require.Equal(t, 1, commentEvents)
+}
+
+func TestCommentFindingReuseReceiptAfterMoveAndDelete(t *testing.T) {
+	h, ts, source, issueID := bootstrapProjectWithIssue(t)
+	ctx := t.Context()
+	issue, err := h.DB().IssueByID(ctx, issueID)
+	require.NoError(t, err)
+	path := issueURL(source, issueID, "comments")
+	body := map[string]any{"actor": "reviewer", "body": "Finding", "finding_severity": "major", "finding_key": "finding-one"}
+	requireOK(t, postWithHeader(t, ts, path, nil, body))
+	body["body"] = "Reposted finding"
+	headers := map[string]string{"Idempotency-Key": "move-retry"}
+	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	destination, err := h.DB().CreateProject(ctx, "example-destination")
+	require.NoError(t, err)
+	_, err = h.DB().MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "reviewer"})
+	require.NoError(t, err)
+	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	body["body"] = "Changed finding"
+	resp := postWithHeader(t, ts, issueURLRef(destination.ID, issue.UID, "comments"), headers, body)
+	require.Equal(t, 409, resp.status, string(resp.body))
+	require.Contains(t, string(resp.body), "idempotency_mismatch")
+	body["body"] = "Reposted finding"
+	_, _, _, err = h.DB().SoftDeleteIssue(ctx, issue.ID, "reviewer", "")
+	require.NoError(t, err)
+	resp = postWithHeader(t, ts, issueURLRef(destination.ID, issue.UID, "comments"), headers, body)
+	require.Equal(t, 404, resp.status, string(resp.body))
+}
+
 func TestCommentFindingAmbiguousKeyConflict(t *testing.T) {
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
