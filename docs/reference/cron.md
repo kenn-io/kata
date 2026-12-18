@@ -1538,8 +1538,9 @@ shows three tabs:
 
 - **Jobs** lists each job with the status and age of its latest run, or **Never ran**
   when it has none, plus its project and schedule. A running run the daemon judges stale
-  reads `running · stale`. A disabled job says so; a project-wide pause is not shown, so
-  read the project's jobs for it. Select a job to open its runs.
+  reads `running · stale`. **Paused** marks a job paused on its own (`kata cron job pause`).
+  A project-wide pause (`kata cron pause`) is not shown here; `kata cron job next` reports it
+  as `project_paused`. Select a job to open its runs.
 - **Runs** lists recorded runs newest first, with the first line of each summary and a link to
   the run's issue. Select a run to read its full summary, reason, trigger, executor, and
   times in a drawer. **Load more** reads older runs.
