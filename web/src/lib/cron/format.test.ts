@@ -47,7 +47,7 @@ it('says how long before its due date an issue-deadline job fires', () => {
   )
 })
 
-it('shows a once time in its own zone, falling back to UTC', () => {
+it('shows a once time in its own zone, falling back to the raw time for an unknown zone', () => {
   const at = '2026-12-18T16:30:00Z'
   expect(scheduleText({ kind: 'once', at, timezone: 'America/Denver' })).toBe(
     'Once at 2026-12-18 09:30 (America/Denver)',
@@ -55,7 +55,7 @@ it('shows a once time in its own zone, falling back to UTC', () => {
   expect(scheduleText({ kind: 'once', at })).toBe('Once at 2026-12-18 16:30')
   expect(scheduleText({ kind: 'once', at, timezone: 'UTC' })).toBe('Once at 2026-12-18 16:30')
   expect(scheduleText({ kind: 'once', at, timezone: 'Not/AZone' })).toBe(
-    'Once at 2026-12-18 16:30 (Not/AZone)',
+    'Once at 2026-12-18T16:30:00Z (Not/AZone)',
   )
   expect(scheduleText({ kind: 'once', at: 'next tuesday' })).toBe('Once at next tuesday')
   expect(scheduleText({ kind: 'once' })).toBe('Once')

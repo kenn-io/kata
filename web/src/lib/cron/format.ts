@@ -41,7 +41,7 @@ function leadText(seconds: number): string {
   return `${count} ${unit.name}${count === 1 ? '' : 's'}`
 }
 
-/** A once time as `YYYY-MM-DD HH:mm` in its zone, or the raw text when it does not parse. */
+/** A once time as `YYYY-MM-DD HH:mm` in its zone, or the raw text when it does not parse or its zone cannot be loaded. */
 function onceText(at: string, timezone: string | undefined): string {
   const time = new Date(at)
   if (Number.isNaN(time.getTime())) return at
@@ -61,7 +61,8 @@ function onceText(at: string, timezone: string | undefined): string {
   try {
     p = parts(timezone)
   } catch {
-    p = parts('UTC')
+    // Intl cannot load this zone: show the time as stored rather than a UTC time under its label.
+    return at
   }
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
 }
