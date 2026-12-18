@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 )
 
@@ -139,10 +141,10 @@ func healthyAgentSetupDuplicates(opts nativeAgentHookOptions, entries []agentHoo
 }
 
 func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
-	return agentSetupItemsWithWarnings(name, workspace, nil)
+	return agentSetupItemsWithWarnings(name, workspace, false, nil)
 }
 
-func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]agentsetup.Item, error) {
+func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(string)) ([]agentsetup.Item, error) {
 	item := agentsetup.Item{Name: "hooks"}
 	if name != "claude" && name != "codex" {
 		capability, err := lookupAgentHookCapability(name)
@@ -211,7 +213,25 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 	item.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		return checkAgentSetupWithOptions(ctx, name, workspace, opts, kinds)
 	}
-	return []agentsetup.Item{item}, nil
+	items := []agentsetup.Item{item}
+	if mcp {
+		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		install := mcpItem.Install
+		mcpItem.Install = func(ctx context.Context) (err error) {
+			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))
+			if err != nil {
+				return err
+			}
+			lock, err := lockNativeAgentFile(path)
+			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, lock.Unlock()) }()
+			return install(ctx)
+		}
+		items = append(items, mcpItem)
+	}
+	return items, nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
@@ -629,18 +649,54 @@ func agentSetupHomePath(path string) string {
 	return path
 }
 
+func validateAgentSetupMCPWorkspace(workspace string) error {
+	if flags.Workspace == "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	current, err := discoverAgentHookWorkspace(cwd)
+	if err != nil {
+		return err
+	}
+	selected, err := discoverAgentHookWorkspace(workspace)
+	if err != nil {
+		return err
+	}
+	if !sameAgentHookFile(current, selected) {
+		return fmt.Errorf("MCP setup requires the current directory and --workspace to resolve to the same workspace; run setup from the selected directory")
+	}
+	return nil
+}
+
 func newAgentSetupCmd() *cobra.Command {
-	var check bool
-	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks", RunE: func(cmd *cobra.Command, args []string) error {
+	var check, mcp bool
+	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err
 		}
+		if mcp {
+			if err := validateAgentSetupMCPWorkspace(workspace); err != nil {
+				return err
+			}
+		}
+		setup := "kata agent setup"
+		repair := setup
+		if mcp {
+			setup += " --mcp"
+			repair = "" // Let Kit include the selected agents in the MCP repair command.
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: args, CheckOnly: check, SetupCommand: setup, RepairCommand: repair,
 			Items: func(name string) ([]agentsetup.Item, error) {
-				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
+				if mcp && len(args) > 0 && name != "claude" && name != "codex" {
+					return nil, fmt.Errorf("MCP setup is only supported for claude and codex; %s is unsupported", name)
+				}
+				items, err := agentSetupItemsWithWarnings(name, workspace, mcp, func(warning string) {
 					warnings = append(warnings, warning)
 				})
 				if err != nil || !check {
@@ -655,6 +711,15 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), "or pass --agent", "or name an agent"))
 		}
+		if mcp && !slices.ContainsFunc(report.Rows, func(row agentsetup.Row) bool { return row.Piece == "mcp kata" }) {
+			agent := report.Rows[0]
+			report.Rows = append(report.Rows, agentsetup.Row{
+				Agent: agent.Agent, AgentName: agent.AgentName, Piece: "mcp kata",
+				State:    agentsetup.StateMissing,
+				Reason:   "MCP setup requires Claude Code or Codex",
+				NextStep: "Install Claude Code or Codex, or name a supported agent",
+			})
+		}
 		for _, warning := range warnings {
 			cmd.PrintErrln(warning)
 		}
@@ -662,14 +727,25 @@ func newAgentSetupCmd() *cobra.Command {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
-			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
-				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
+			if mcp && row.NextStep == "kata agent setup" {
+				report.Rows[i].NextStep = setup
+				if len(args) > 0 {
+					report.Rows[i].NextStep += " " + strings.Join(args, " ")
+				}
+			}
+			if prefix, names, ok := strings.Cut(report.Rows[i].NextStep, setup+" --agent "); ok {
+				report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
+				report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
 			}
 		}
 		if currentOutputMode() == outputJSON {
 			err = emitJSON(cmd.OutOrStdout(), report)
 		} else {
-			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, "kata agent setup --check")
+			checkCommand := setup + " --check"
+			if mcp && len(args) > 0 {
+				checkCommand += " " + strings.Join(args, " ")
+			}
+			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, checkCommand)
 		}
 		if err != nil {
 			return err
@@ -679,7 +755,8 @@ func newAgentSetupCmd() *cobra.Command {
 		}
 		return nil
 	}}
-	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing hooks")
+	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing anything")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex")
 	return cmd
 }
 

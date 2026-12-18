@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-09
+last_edited: 2026-12-18
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -1299,6 +1299,11 @@ occurrence key, with `(derived)` on values inferred from older run evidence.
 Unknown triggers stay hidden. The three shared drop reasons show
 `(not launched)` after the selected reason code.
 
+When a run links to an issue, its TUI detail shows the latest comment below
+**Message** and before **Recorded with**, or tells you if the issue has no
+comments, is no longer in this project (deleted or moved), or could not be
+read. Matching issue changes refresh the comment. Press `r` to retry.
+
 ### Reason codes
 
 Use `summary.reason` for a machine-readable outcome. Any status may carry one.
@@ -1473,6 +1478,19 @@ are counted once.
 
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
+
+### Issue transcript in the TUI
+
+When the serving daemon has [AgentsView usage](configuration.md#agentsview-usage)
+configured and a run's linked issue is closed with a recorded transcript URL,
+the `kata tui` run detail shows an **Issue transcript** section. Press Enter on
+**Open in AgentsView** to open that URL in your browser; the URL is shown
+below it. The link is the URL recorded on the issue's current close, as
+written; the web history's `former_urls` rewrite does not apply here. It is the
+session that closed the issue, not proof of what the run did, and its cost is
+not counted against the run. The section follows the issue as it closes,
+reopens, is deleted or restored, or moves; a failed read says so, and `r`
+retries.
 
 ## Runtime observations
 

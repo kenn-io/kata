@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+const explicitExportExample = "KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl"
+
 func newExportCmd() *cobra.Command {
 	var output string
 	var projectID int64
@@ -26,9 +29,17 @@ func newExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "export the kata database as JSONL",
+		Long: `Export host-local storage as JSONL. With an active local profile, select
+the database explicitly with KATA_DSN or the legacy KATA_DB. Export uses
+the caller's KATA_HOME configuration. With an active local profile and
+PostgreSQL, set KATA_POSTGRES_SCHEMA even for the default schema (kata).
+
+Export refuses --daemon, workspace profiles, and remote daemon targets.`,
+		Example: explicitExportExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			if err := requireHostLocalExport(ctx); err != nil {
+			profileHome, err := inspectHostLocalStorage(ctx, true)
+			if err != nil {
 				return err
 			}
 			// Only an omitted ID may use the exporter's zero value for all projects.
@@ -36,7 +47,7 @@ func newExportCmd() *cobra.Command {
 				return exportProjectIDNotFound(projectID)
 			}
 			if !allowRunningDaemon {
-				if err := refuseRunningDaemon(ctx); err != nil {
+				if err := refuseRunningDaemon(ctx, profileHome); err != nil {
 					return err
 				}
 			}
@@ -86,33 +97,54 @@ func newExportCmd() *cobra.Command {
 	return cmd
 }
 
-func requireHostLocalExport(ctx context.Context) error {
+func inspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error) {
 	if flags.Daemon != "" {
-		return &cliError{
-			Message:  "export is a host-local storage operation and does not accept --daemon; run it on the daemon host with that daemon's storage configuration",
+		message := "export is a host-local storage operation and does not accept --daemon"
+		if cliExport {
+			message += "; on the daemon host, omit --daemon and run " + explicitExportExample
+		}
+		return "", &cliError{
+			Message:  message,
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
 	}
-	selection, err := client.InspectSelection(ctx, workspaceStartForRemote(), "")
+	source, profileHome, err := client.InspectStorageSelection(ctx, workspaceStartForRemote())
 	if err != nil {
-		return err
+		return "", err
 	}
-	if selection.Profile != nil {
-		return &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
+	if source == client.DaemonSourceLocalRuntime {
+		return "", nil
 	}
-	_, remote, err := client.ResolveRemote(ctx, workspaceStartForRemote())
-	if err != nil && !errors.Is(err, client.ErrRemoteUnavailable) {
-		return err
-	}
-	if remote || errors.Is(err, client.ErrRemoteUnavailable) {
-		return &cliError{
+	if profileHome == "" {
+		return "", &cliError{
 			Message:  "export is a host-local storage operation and does not read from a remote daemon; run it on the daemon host after removing the remote server selection",
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
 	}
-	return nil
+	if !cliExport || source != client.DaemonSourceActiveDaemon {
+		return "", &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
+	}
+	dsn, err := config.ExplicitKataDSN()
+	if err != nil {
+		return "", err
+	}
+	if dsn == "" {
+		return "", &cliError{Message: "export is a host-local storage operation; with an active local profile, select the intended KATA_HOME and run " + explicitExportExample, Kind: kindValidation, ExitCode: ExitValidation}
+	}
+	backend, err := storeopen.BackendForDSN(dsn)
+	if err != nil {
+		return "", err
+	}
+	if backend == storeopen.BackendPostgres && strings.TrimSpace(os.Getenv("KATA_POSTGRES_SCHEMA")) == "" {
+		return "", &cliError{
+			Message:  "with an active local profile, set KATA_POSTGRES_SCHEMA explicitly for PostgreSQL export, including KATA_POSTGRES_SCHEMA=kata for the default schema",
+			Kind:     kindValidation,
+			ExitCode: ExitValidation,
+		}
+	}
+	return profileHome, nil
 }
 
 func writeExportOutput(ctx context.Context, d db.Storage, output string, opts jsonl.ExportOptions) error {
@@ -180,9 +212,27 @@ func resolveExportProject(ctx context.Context, d db.Storage, projectID int64) (i
 	return p.ID, nil
 }
 
-func refuseRunningDaemon(ctx context.Context) error {
-	return refuseRunningDaemonWithMessage(ctx,
-		"daemon is running for this database; stop it or pass --allow-running-daemon")
+func refuseRunningDaemon(ctx context.Context, profileHome string) error {
+	const message = "daemon is running for this database; stop it or pass --allow-running-daemon"
+	ns, err := daemonruntime.NewNamespace()
+	if err != nil {
+		return err
+	}
+	if err := refuseRunningDaemonIn(ctx, ns.DataDir, message); err != nil || profileHome == "" {
+		return err
+	}
+	// A running daemon may still serve this database after the profile's
+	// configured DSN changes. Look up the requested hash in the profile home.
+	profileNS, err := daemonruntime.NewNamespaceForHome(profileHome, ns.DBHash)
+	if err != nil {
+		return err
+	}
+	if profileNS.DataDir == ns.DataDir {
+		return nil
+	}
+	// Probing another home must not create or repair its runtime metadata.
+	_, running, err := client.DiscoverResolvedReadOnly(ctx, profileNS.DataDir)
+	return runningDaemonError(running, err, message)
 }
 
 func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
@@ -190,11 +240,19 @@ func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
 	if err != nil {
 		return err
 	}
-	_, ok, err := client.Discover(ctx, ns.DataDir)
+	return refuseRunningDaemonIn(ctx, ns.DataDir, message)
+}
+
+func refuseRunningDaemonIn(ctx context.Context, dataDir, message string) error {
+	_, running, err := client.Discover(ctx, dataDir)
+	return runningDaemonError(running, err, message)
+}
+
+func runningDaemonError(running bool, err error, message string) error {
 	if err != nil {
 		return cliDaemonTargetError(err)
 	}
-	if ok {
+	if running {
 		return &cliError{
 			Message:  message,
 			Kind:     kindValidation,

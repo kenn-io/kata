@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-17
+last_edited: 2026-12-18
 ---
 
 # CLI reference
@@ -304,6 +304,19 @@ and reports `ok` with `contract supplied elsewhere` when they are current. Under
 the default selection, absent hooks are named individually (for example, a
 missing contract hook recommends `kata agent-hook install <agent> --contract-only`).
 The command exits with code 1 when a selected agent needs attention.
+
+Add `--mcp` to register `kata mcp serve` as the user-level `kata` server for
+Claude Code and Codex. Use `--mcp --check` to include the server in the
+readiness report. If another manager owns a conflicting `kata` entry, setup
+reports `foreign` and leaves the entry in place. Explicitly naming another
+agent with `--mcp` is an error. Automatic selection still checks other hook
+agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
+available. The user-level server uses the session's Kata workspace and fails to
+start outside a workspace. For another scope, configure a separate custom MCP
+client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
+the current directory. When using `--mcp` with `--workspace`, run setup from
+the same discovered workspace. Avoid editing the same configuration with other managers while
+setup is writing it.
 
 ## Agent hook
 
@@ -836,11 +849,29 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
+
+Use `kata brief abc4 --agent` to hand an issue to someone without the
+conversation history. It adds the parent specification, blocker status and
+owners, related titles, a [reading list](metadata.md#reading-lists), and
+close and handoff guidance to the issue. It follows links one level and
+marks failed lookups as `unavailable`. It never changes the issue.
+
+With `--json`, the usual `show` fields stay at the top level. The extra
+`context` object identifies open findings by comment UID. These are root
+comments in the result without a visible confirm, refute, or supersede reply.
+A plain reply leaves a finding open. These are reading hints, distinct from
+the verification verdict. They cover only the comments returned by `show`;
+check `comments_truncated` for an incomplete window.
+The daemon redacts the reply link when its target is invisible to the caller,
+so the visible reply can appear as an open finding. `kata brief` requires
+daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
+does not have this requirement.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the
@@ -3089,10 +3120,17 @@ kata import --merge --input PATH --target PATH_OR_POSTGRES_DSN
 kata import --source-format beads
 ```
 
-`kata export` reads host-local storage directly. Rather than silently exporting
-an unrelated local database, it refuses `--daemon` and configured remote server
-targets. Run `kata export` on the daemon host with the intended storage
-configuration.
+Run `kata export` on the daemon host. It reads storage directly and refuses
+`--daemon`, workspace profile selections, and remote daemon targets.
+
+If `active_daemon` selects a local profile, specify the database with
+`KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
+`KATA_HOME` configuration. With an active local profile, PostgreSQL exports
+also require `KATA_POSTGRES_SCHEMA`, even for the default schema (`kata`).
+
+```sh
+KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl
+```
 
 Without `--merge`, the kata-format `import` creates a fresh SQLite database at
 a target path or a fresh Postgres `kata` schema at a Postgres DSN. An
