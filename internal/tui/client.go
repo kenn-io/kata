@@ -1263,6 +1263,9 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 		for _, e := range resp.Events {
 			if e.IssueUID == subjectUID {
 				out = append(out, e)
+				if effectiveClose && e.UID == closeUID {
+					return out, closeUID, nil
+				}
 			}
 		}
 		if len(resp.Events) == 0 || resp.NextAfterID <= afterID {

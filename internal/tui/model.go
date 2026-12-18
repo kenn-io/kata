@@ -2970,7 +2970,8 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // it doesn't replace or short-circuit the list/detail refetch above.
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(msg)
-	if msg.eventType == "issue.closed" || msg.eventType == "issue.reopened" {
+	switch msg.eventType {
+	case "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved":
 		m = m.cronIssueCloseChanged(msg.issueUID)
 	}
 	cmds := []tea.Cmd{m.waitForSSE()}

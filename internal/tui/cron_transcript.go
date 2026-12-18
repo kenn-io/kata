@@ -97,9 +97,9 @@ func (m Model) cronTranscriptLoaded(msg cronTranscriptMsg) Model {
 }
 
 // cronIssueCloseChanged makes a run detail on the stack reread its link when
-// its issue closed or reopened, or when the event names no issue.
+// an event changed its issue's effective close or whether it can be read.
 func (m Model) cronIssueCloseChanged(issueUID string) Model {
-	if issueUID == "" || slices.ContainsFunc(m.cron.stack, func(f cronFrame) bool {
+	if slices.ContainsFunc(m.cron.stack, func(f cronFrame) bool {
 		return f.transcript != nil && f.transcript.issueUID == issueUID
 	}) {
 		m.cron.closeEvents++
@@ -134,9 +134,6 @@ func cronTranscriptSection(d *cronDoc, m Model, issueUID, issueLabel string) {
 }
 
 func cronOpenURL(open func(context.Context, string) error, url string) tea.Cmd {
-	if open == nil {
-		return nil
-	}
 	return func() tea.Msg {
 		// Bubble Tea commands carry no caller context.
 		return cronTranscriptOpenedMsg{err: open(context.Background(), url)}

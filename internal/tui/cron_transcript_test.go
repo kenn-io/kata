@@ -138,6 +138,7 @@ func TestCronTranscriptRereads(t *testing.T) {
 	}{
 		{"refresh key", keyRune('r')},
 		{"issue closed", eventReceivedMsg{eventType: "issue.closed", projectID: 7, issueUID: transcriptIssueUID}},
+		{"issue restored", eventReceivedMsg{eventType: "issue.restored", projectID: 7, issueUID: transcriptIssueUID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api, _ := transcriptFixture(t)

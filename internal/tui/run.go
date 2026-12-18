@@ -95,7 +95,7 @@ type Options struct {
 	InitialIssueRef  string    // optional issue ref to open directly
 	ProjectName      string    // optional explicit project selector
 	Workspace        string    // optional workspace path for project and daemon resolution
-	// OpenURL opens a URL in the platform browser; nil makes browser actions no-ops.
+	// OpenURL opens a URL in the platform browser.
 	OpenURL func(context.Context, string) error
 }
 

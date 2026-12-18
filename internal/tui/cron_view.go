@@ -92,7 +92,7 @@ type cronState struct {
 	runEvents            uint64
 	historySeq           uint64
 	transcriptSeq        uint64
-	// closeEvents counts issue closes and reopens, stream resets, and `r`;
+	// closeEvents counts close-changing issue events, stream resets, and `r`;
 	// an open run detail rereads its issue transcript link when it changes.
 	closeEvents     uint64
 	runtimesEvents  uint64
