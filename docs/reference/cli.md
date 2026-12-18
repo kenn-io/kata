@@ -2771,13 +2771,6 @@ run from these pages shows that loaded observation, and going back keeps the
 pages. Leaving the job detail drops them, so reopening it reads the newest page.
 Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
-When AgentsView pricing is enabled, a run detail shows live cost for its
-recorded sessions. An incomplete session list can make the total a lower bound.
-Press `r` to reload the observation and its cost; if a cost refresh fails, the
-last known amount is marked stale with the error. A history observation stays
-pinned: if its sessions no longer match, return to the job, refresh its history,
-and reopen the run. Runs with no recorded sessions need no pricing request.
-
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
 duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and

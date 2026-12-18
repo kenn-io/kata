@@ -32,6 +32,8 @@ func TestValidateResponse(t *testing.T) {
 	u.State = "future"
 	require.EqualError(t, Validate(u), "unsupported cron usage state")
 	u.State = generated.RunUsageStateUnknown
+	u.RunUID = "fixture"
 	u.Sessions = []generated.RunSession{{Agent: "fixture", SessionID: "fixture", State: "future"}}
+	require.Error(t, u.Validate())
 	require.EqualError(t, Validate(u), "unsupported cron session usage state")
 }

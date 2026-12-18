@@ -38,6 +38,9 @@ func usageAmount(value int64, estimated bool, mode usageAmountMode) string {
 
 // Validate rejects states the client cannot describe.
 func Validate(usage generated.RunUsage) error {
+	if err := usage.Validate(); err == nil {
+		return nil
+	}
 	if err := usage.State.Validate(); err != nil {
 		return errors.New("unsupported cron usage state")
 	}
@@ -46,10 +49,7 @@ func Validate(usage generated.RunUsage) error {
 			return errors.New("unsupported cron session usage state")
 		}
 	}
-	if err := usage.Validate(); err != nil {
-		return errors.New("invalid cron usage response")
-	}
-	return nil
+	return errors.New("invalid cron usage response")
 }
 
 // Total keeps partial totals at or below the amount known so far.

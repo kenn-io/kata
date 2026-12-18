@@ -462,6 +462,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			d.fields("Sessions", sessions)
 			switch {
 			case p.projectErr != nil:
+				// The existing project policy error already explains the unavailable state.
 			case p.project.usage != nil && p.project.usage.Source != generated.CronUsageSourceAgentsView && p.project.usage.Source != generated.CronUsageSourceNone:
 				cronUsageField(&d, cronUsage{err: errors.New("unsupported cron usage source")})
 			case m.cron.usage.uid == r.UID:
