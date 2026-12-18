@@ -1272,9 +1272,9 @@ type eventsPageResp struct {
 	IssueUID               string          `json:"-"`
 	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
 	Events                 []EventLogEntry `json:"events"`
-	NextAfterID   int64           `json:"next_after_id"`
-	ResetRequired bool            `json:"reset_required"`
-	ResetAfterID  int64           `json:"reset_after_id,omitzero"`
+	NextAfterID            int64           `json:"next_after_id"`
+	ResetRequired          bool            `json:"reset_required"`
+	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
 }
 
 func (c *Client) listEventsPage(ctx context.Context, projectID, afterID int64, ref string, effectiveClose bool) (eventsPageResp, error) {

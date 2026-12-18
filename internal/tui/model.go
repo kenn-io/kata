@@ -2970,6 +2970,9 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // it doesn't replace or short-circuit the list/detail refetch above.
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(msg)
+	if msg.eventType == "issue.closed" || msg.eventType == "issue.reopened" {
+		m = m.markCronTranscriptStale(msg.issueUID)
+	}
 	cmds := []tea.Cmd{m.waitForSSE()}
 	if m.eventAffectsView(msg) {
 		// Count cron events even before the first load lands, so a change

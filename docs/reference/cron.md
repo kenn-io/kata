@@ -1480,11 +1480,14 @@ When the serving daemon has [AgentsView usage](configuration.md#agentsview-usage
 configured and a run's linked issue is closed with a recorded transcript URL,
 the `kata tui` run detail shows an **Issue transcript** section. Press Enter on
 **Open in AgentsView** to open that URL in your browser; the URL is shown too,
-so you can copy it when the TUI runs on another machine. The link comes from
-the issue's current close, as recorded, and it is the session that closed the
-issue, not proof of what the run did; its cost is not counted against the run.
-A reopened issue, a close without a URL, or a daemon without AgentsView shows no
-section, and `r` reads the link again.
+so you can copy it when the TUI runs on another machine. The link is the URL
+recorded on the issue's current close, as written; the web history's
+`former_urls` rewrite does not apply here. It is the session that closed the
+issue, not proof of what the run did, and its cost is not counted against the
+run.
+The section follows the issue as it closes or reopens. A reopened issue, a
+close without a URL, or a daemon without AgentsView shows no section; a failed
+read says so, and `r` retries.
 
 ## Runtime observations
 

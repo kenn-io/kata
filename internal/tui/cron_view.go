@@ -486,9 +486,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
-		if n := len(m.cron.stack); n > 0 {
-			m.cron.stack[n-1].transcript = nil
-		}
+		m = m.markCronTranscriptStale("")
 		if m.cronOpenJob() != "" {
 			m, cmd = m.cronReadHistory("")
 		}

@@ -90,10 +90,9 @@ func TestCronTranscriptHidden(t *testing.T) {
 		reads int
 	}{
 		{"agentsview off", func(m *Model, _ *cronTranscriptTestAPI) { m.cron.data.project.agentsView = false }, 0},
-		{"no browser opener", func(m *Model, _ *cronTranscriptTestAPI) { m.opts.OpenURL = nil }, 0},
 		{"run without issue", func(m *Model, _ *cronTranscriptTestAPI) { m.cron.data.runs[0].IssueUID = nil }, 0},
 		{"no recorded link", func(_ *Model, a *cronTranscriptTestAPI) { a.url = "" }, 1},
-		{"read failed", func(_ *Model, a *cronTranscriptTestAPI) { a.err = errors.New("daemon unavailable") }, 1},
+		{"issue not found", func(_ *Model, a *cronTranscriptTestAPI) { a.err = &APIError{Status: 404, Code: "issue_not_found"} }, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api, _ := transcriptFixture(t)
@@ -105,26 +104,55 @@ func TestCronTranscriptHidden(t *testing.T) {
 	}
 }
 
-func TestCronTranscriptRefreshRereads(t *testing.T) {
+func TestCronTranscriptReadFailure(t *testing.T) {
 	m, api, _ := transcriptFixture(t)
-	api.url = ""
+	api.err = errors.New("daemon unavailable")
 	m = openRunDetail(m)
-	require.NotContains(t, cronDetailText(m), "Issue transcript")
+	require.Contains(t, cronDetailText(m), "Issue transcript\nLink unavailable: daemon unavailable · r retries")
+	require.NotContains(t, cronDetailText(m), "Open in AgentsView")
+}
 
-	// The issue closes later; `r` reads again, and a reply to the first read
-	// that arrives late is dropped.
-	stale := cronTranscriptMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.stack[0].transcript.seq}
-	api.url = transcriptURL
-	m, cmd := updateModel(m, keyRune('r'))
-	msgs := runCmdTree(cmd)
-	m, _ = updateModel(m, stale)
-	require.NotContains(t, cronDetailText(m), "Issue transcript")
-	for _, msg := range msgs {
-		if reply, ok := msg.(cronTranscriptMsg); ok {
-			m, _ = updateModel(m, reply)
-		}
+func TestCronTranscriptRereads(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger tea.Msg
+	}{
+		{"refresh key", keyRune('r')},
+		{"issue closed", eventReceivedMsg{eventType: "issue.closed", projectID: 7, issueUID: transcriptIssueUID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, api, _ := transcriptFixture(t)
+			m.sseCh = nil // the event path re-arms the SSE wait
+			api.url = ""
+			m = openRunDetail(m)
+			require.NotContains(t, cronDetailText(m), "Issue transcript")
+
+			// The issue closes later and the trigger reads again; a reply to
+			// the first read that arrives late is dropped.
+			stale := cronTranscriptMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.stack[0].transcript.seq}
+			api.url = transcriptURL
+			m, cmd := updateModel(m, tc.trigger)
+			msgs := runCmdTree(cmd)
+			m, _ = updateModel(m, stale)
+			require.NotContains(t, cronDetailText(m), "Issue transcript")
+			for _, msg := range msgs {
+				if reply, ok := msg.(cronTranscriptMsg); ok {
+					m, _ = updateModel(m, reply)
+				}
+			}
+			require.Len(t, api.reads, 2)
+			require.Contains(t, cronDetailText(m), transcriptURL)
+		})
 	}
-	require.Len(t, api.reads, 2)
+}
+
+func TestCronTranscriptIgnoresOtherIssues(t *testing.T) {
+	m, api, _ := transcriptFixture(t)
+	m.sseCh = nil
+	m = openRunDetail(m)
+	m, cmd := updateModel(m, eventReceivedMsg{eventType: "issue.reopened", projectID: 7, issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FC9"})
+	m = deliverCron(m, cmd)
+	require.Len(t, api.reads, 1)
 	require.Contains(t, cronDetailText(m), transcriptURL)
 }
 
