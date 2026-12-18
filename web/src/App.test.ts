@@ -338,6 +338,56 @@ describe('App', () => {
     expect(snapshotRequests[1]!.headers.get('If-None-Match')).toBe('"snapshot-1"')
   })
 
+  it('moves between Cron tabs without reloading the shell snapshot', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    history.replaceState(null, '', '/kata?view=all-open')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const shellReads: string[] = []
+    const cronReads: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const target = new URL(requestOf(input, init).url)
+        if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (target.pathname.endsWith('/api/v1/cron/jobs')) {
+          cronReads.push('jobs')
+          return Response.json({ jobs: [], last_runs: {}, projects: [] })
+        }
+        if (target.pathname.endsWith('/api/v1/cron/runs')) {
+          cronReads.push('runs')
+          return Response.json({ runs: [], projects: [] })
+        }
+        shellReads.push(target.pathname)
+        if (target.pathname === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (target.pathname.endsWith('/api/v1/ui/references')) {
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        }
+        if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
+        }
+        return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+      }),
+    )
+    render(App)
+    await screen.findByRole('button', { name: /Example issue/ })
+    await waitFor(() => expect(shellReads.some((path) => path.endsWith('/ui/references'))).toBe(true))
+    const loaded = [...shellReads]
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Cron' }))
+    await screen.findByText('No cron jobs in readable projects')
+    await fireEvent.click(screen.getByRole('radio', { name: 'Runs' }))
+    await screen.findByText('No cron runs in readable projects')
+    await fireEvent.click(screen.getByRole('radio', { name: 'Jobs' }))
+    await screen.findByText('No cron jobs in readable projects')
+
+    expect(window.location.search).toBe('?view=cron')
+    expect(cronReads).toEqual(['jobs', 'runs', 'jobs'])
+    expect(shellReads).toEqual(loaded)
+  })
+
   it('keeps New task available while a clicked task loads its snapshot', async () => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     history.replaceState(null, '', '/kata?view=all-open')

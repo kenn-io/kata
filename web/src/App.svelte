@@ -1926,7 +1926,7 @@
   }
 
   function isDaemonView(view: AppRoute['view']): boolean {
-    return view === 'settings' || view === 'cron'
+    return view === 'settings'
   }
 </script>
 
