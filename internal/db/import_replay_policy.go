@@ -73,6 +73,23 @@ func ValidateImportRecords(records []ImportRecord) error {
 			return fmt.Errorf("import record %d: %w", i, err)
 		}
 	}
+	// Mapping sources are project-scoped and do not contain a provider.
+	owners := make(map[struct {
+		project int64
+		source  string
+	}]string)
+	for _, record := range records {
+		if binding, ok := record.(*IssueSyncBindingExport); ok {
+			key := struct {
+				project int64
+				source  string
+			}{binding.ProjectID, binding.SourceKey}
+			if owner, exists := owners[key]; exists && owner != binding.Provider {
+				return fmt.Errorf("issue sync source %q in project %d belongs to multiple providers", binding.SourceKey, binding.ProjectID)
+			}
+			owners[key] = binding.Provider
+		}
+	}
 	if err := validateSpokeNameReplay(records); err != nil {
 		return err
 	}
@@ -157,8 +174,10 @@ func validateReplayStatusIntent(records []ImportRecord) error {
 		event := events[*normalized.PendingEventUID]
 		if issue == nil || event == nil || issue.ProjectID != mapping.ProjectID || event.ProjectID != mapping.ProjectID ||
 			(event.IssueID != nil && *event.IssueID != issue.ID) ||
-			EventIssueUID(event.IssueUID) != issue.UID ||
-			(event.Type != "issue.closed" && event.Type != "issue.reopened") {
+			EventIssueUID(event.IssueUID) != issue.UID {
+			return invalidIssueStatusState()
+		}
+		if _, ok := IssueStatusEventDesiredForSource(event.Type, event.Payload, mapping.Source); !ok {
 			return invalidIssueStatusState()
 		}
 	}

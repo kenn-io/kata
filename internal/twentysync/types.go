@@ -1,10 +1,15 @@
 // Package twentysync maps Twenty workspace tasks to native Kata issues.
 package twentysync
 
-import "time"
+import (
+	"time"
+
+	"go.kenn.io/kata/internal/db"
+)
 
 // Config is the nonsecret binding identity, content policy and status mapping.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	APIOrigin    string   `json:"api_origin"`
 	WebOrigin    string   `json:"web_origin"`
 	WorkspaceID  string   `json:"workspace_id"`

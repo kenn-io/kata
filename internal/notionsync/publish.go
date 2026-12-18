@@ -130,7 +130,7 @@ func (s *notionPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	var zero db.IssuePublicationRemote
 	id, err := canonicalID(strings.TrimPrefix(identity.ExternalID, "page:"))
 	if err != nil {
-		return zero, fmt.Errorf("notion adoption requires a page ID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	cfg, schema, err := s.session.statusSchema(ctx, s.config)
 	if err != nil {
@@ -151,7 +151,7 @@ func notionPublicationObservation(cfg Config, schema StatusSchema, wire wirePage
 	source, sourceErr := canonicalID(wire.Parent.DataSourceID)
 	database, databaseErr := canonicalID(wire.Parent.DatabaseID)
 	if wire.Parent.Type != "data_source_id" || sourceErr != nil || databaseErr != nil || source != cfg.DataSourceID || database != cfg.DatabaseID {
-		return remote, fmt.Errorf("notion publication page belongs to a different source")
+		return remote, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	remote.ExternalID = "page:" + id
 	remote.Locator = id

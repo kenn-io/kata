@@ -56,6 +56,7 @@ type IssuePublicationRemote struct {
 type IssuePublicationClaimParams struct {
 	ProjectID, IssueID int64
 	Provider           string
+	SourceKey          string
 	Now, StaleBefore   time.Time
 	Recovery           bool
 }
@@ -122,6 +123,8 @@ type IssuePublicationStore interface {
 const (
 	IssuePublishedEventType           = "issue.published"
 	IssuePublicationResolvedEventType = "issue.publication_resolved"
+	IssueStatusLinkedEventType        = "issue.status_linked"
+	IssueStatusUnlinkedEventType      = "issue.status_unlinked"
 )
 
 // IssuePublishedPayload is the audit payload for IssuePublishedEventType. It
@@ -145,6 +148,7 @@ const IssuePublicationMetaPrefix = "issue_publish.pending.v1:"
 type IssuePublicationPendingError struct {
 	AttemptUID string
 	Provider   string
+	SourceKey  string
 	IssueUID   string
 	IssueRef   string
 	Phase      string
@@ -155,5 +159,9 @@ func (e *IssuePublicationPendingError) Error() string {
 	if issueRef == "" {
 		issueRef = e.IssueUID
 	}
-	return fmt.Sprintf("unresolved publication (%s); recover with kata sync %s publish %s --adopt <remote-id> or --resolve-not-created --attempt %s --message '<inspection evidence>'", e.Phase, e.Provider, issueRef, e.AttemptUID)
+	sourceKey := ""
+	if e.SourceKey != "" {
+		sourceKey = " --source-key " + e.SourceKey
+	}
+	return fmt.Sprintf("unresolved publication (%s); recover with kata sync %s publish %s%s --adopt <remote-id> or --resolve-not-created --attempt %s --message '<inspection evidence>'", e.Phase, e.Provider, issueRef, sourceKey, e.AttemptUID)
 }

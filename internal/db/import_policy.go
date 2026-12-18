@@ -167,11 +167,23 @@ func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
 	return item
 }
 
+// StatusOnlyImportPolicy decides whether a linked import may advance status and its source clock.
+func StatusOnlyImportPolicy(mapping ImportMapping, item ImportItem, existing Issue, hasStatusObservation bool) (skip, applyStatus, advanceSource bool) {
+	if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt) {
+		return true, false, false
+	}
+	sourceNew := mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
+	return false, existing.Status != item.Status && (hasStatusObservation || sourceNew || (mapping.SourceUpdatedAt == nil && item.UpdatedAt.After(existing.UpdatedAt))), mapping.SourceUpdatedAt == nil || sourceNew
+}
+
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
 // workflow schema changes without advancing its item version.
 func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {
 	item.Title, item.Body, item.Owner, item.Priority = existing.Title, existing.Body, existing.Owner, existing.Priority
 	item.Author, item.CreatedAt, item.UpdatedAt = existing.Author, existing.CreatedAt, existing.UpdatedAt
+	if item.Status == "closed" && item.ClosedAt != nil && item.ClosedAt.Before(existing.CreatedAt) {
+		item.ClosedAt = &item.CreatedAt
+	}
 	return item
 }
 
@@ -223,7 +235,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 		payload["priority"], payload["old_priority"] = optionalInt64Value(item.Priority), optionalInt64Value(existing.Priority)
 	}
 	if item.Status != existing.Status {
-		payload["status"] = item.Status
+		MarkInboundIssueStatus(payload, source, item.Status)
 	}
 	if !equalImportOptionalString(existing.ClosedReason, item.ClosedReason) {
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)

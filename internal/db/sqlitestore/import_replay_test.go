@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -59,7 +60,7 @@ func TestImportReplayInsertsGitHubSyncState(t *testing.T) {
 	}
 	require.NoError(t, target.ImportReplay(ctx, recs, db.ImportOptions{}))
 
-	binding, err := target.IssueSyncBindingByProject(ctx, 1)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), binding.ID)
 	assert.Equal(t, "github", binding.Provider)
@@ -71,7 +72,7 @@ func TestImportReplayInsertsGitHubSyncState(t *testing.T) {
 	require.NotNil(t, binding.LastCursorAt)
 	assert.Equal(t, "2026-06-01T10:00:00.000Z", binding.LastCursorAt.UTC().Format("2006-01-02T15:04:05.000Z"))
 
-	status, err := target.IssueSyncStatusByProject(ctx, 1)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), status.BindingID)
 	assert.Equal(t, "rate limited", status.LastError)
@@ -112,7 +113,7 @@ func TestImportReplayCanPreserveIssueSyncBindingEnabledForTrustedCutover(t *test
 	}
 	require.NoError(t, target.ImportReplay(ctx, recs, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
 
-	binding, err := target.IssueSyncBindingByProject(ctx, 1)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, target, 1)
 	require.NoError(t, err)
 	assert.True(t, binding.Enabled)
 }
@@ -142,6 +143,35 @@ func TestImportReplayInsertsEveryEntity(t *testing.T) {
 
 	for _, table := range []string{"projects", "issues", "comments", "issue_labels", "links", "events"} {
 		require.Equalf(t, tableCount(t, ctx, src, table), tableCount(t, ctx, dst, table), "%s row count", table)
+	}
+}
+
+func TestImportReplayRoundTripsImportMappings(t *testing.T) {
+	t.Parallel()
+	src, ctx, p, issue := setupTestIssue(t)
+	comment, _, err := src.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "a", Body: "note"})
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{Source: "example", ExternalID: "task", ObjectType: "issue", ProjectID: p.ID, IssueID: &issue.ID})
+	require.NoError(t, err)
+	_, err = src.ExecContext(ctx, `UPDATE import_mappings SET status_only=1 WHERE external_id='task'`)
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{Source: "example", ExternalID: "comment", ObjectType: "comment", ProjectID: p.ID, IssueID: &issue.ID, CommentID: &comment.ID})
+	require.NoError(t, err)
+	dst := openTestDB(t)
+	require.NoError(t, dst.ImportReplay(ctx, collectImportRecords(t, ctx, src), db.ImportOptions{}))
+	got := collectExport(t, dst.ExportImportMappings(ctx, db.ExportFilter{ProjectID: &p.ID}))
+	require.Len(t, got, 2)
+	for _, m := range got {
+		switch m.ExternalID {
+		case "task":
+			require.True(t, m.StatusOnly)
+			require.Equal(t, issue.ID, *m.IssueID)
+		case "comment":
+			require.False(t, m.StatusOnly)
+			require.Equal(t, comment.ID, *m.CommentID)
+		default:
+			t.Fatalf("unexpected mapping %q", m.ExternalID)
+		}
 	}
 }
 

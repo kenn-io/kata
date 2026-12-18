@@ -4,11 +4,14 @@ package notionsync
 import (
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Config contains stable source and mapping identities and presentation choices.
 // Property and option IDs are opaque: preserve their returned encoding.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	DataSourceID       string   `json:"data_source_id"`
 	DatabaseID         string   `json:"database_id"`
 	TitlePropertyID    string   `json:"title_property_id"`

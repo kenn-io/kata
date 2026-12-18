@@ -5,14 +5,19 @@ import (
 	"encoding/json/v2"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/db"
 )
 
 // EnableIssueSyncRequest enables durable external issue sync for one project.
 type EnableIssueSyncRequest struct {
-	ProjectID int64  `path:"project_id"`
-	Provider  string `path:"provider"`
-	Body      EnableIssueSyncRequestBody
+	ProjectID  int64  `path:"project_id"`
+	Provider   string `path:"provider"`
+	SourceKey  string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
+	ImportMode string `query:"import_mode" enum:"all,linked" doc:"Use linked to poll statuses without importing content. Omit to retain the saved setting."`
+	AddSource  bool   `query:"add_source" doc:"Bind the requested source as another source of this provider. Fails if that source is already bound; cannot be combined with source_key."`
+	Body       EnableIssueSyncRequestBody
 }
 
 // EnableIssueSyncRequestBody carries provider-specific config and shared
@@ -46,6 +51,7 @@ func (b *EnableIssueSyncRequestBody) UnmarshalJSON(data []byte) error {
 type DisableIssueSyncRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      DisableIssueSyncRequestBody
 }
 
@@ -56,12 +62,14 @@ type DisableIssueSyncRequestBody struct{}
 type IssueSyncStatusRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 }
 
 // RunIssueSyncOnceRequest runs one immediate daemon-side issue sync.
 type RunIssueSyncOnceRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      RunIssueSyncOnceRequestBody
 }
 
@@ -152,4 +160,79 @@ type IssueSyncProgressOut struct {
 	Total     int       `json:"total"`
 	StartedAt time.Time `json:"started_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// validateSourceKeyQuery rejects explicit empty and repeated selectors before
+// Huma's query binding can treat them as omitted or discard values.
+func validateSourceKeyQuery(ctx huma.Context) []error {
+	u := ctx.URL()
+	values, present := u.Query()["source_key"]
+	if present && (len(values) != 1 || values[0] == "") {
+		return []error{NewError(400, "validation", "source_key must be specified once and must not be empty", "", nil)}
+	}
+	return nil
+}
+
+// Resolve validates the source key query parameters.
+func (*EnableIssueSyncRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
+func (*DisableIssueSyncRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
+func (*IssueSyncStatusRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
+func (*RunIssueSyncOnceRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// LinkIssueStatusRequest links an existing local issue to an existing remote object.
+type LinkIssueStatusRequest struct {
+	ProjectID int64  `path:"project_id"`
+	Provider  string `path:"provider"`
+	Ref       string `path:"ref"`
+	SourceKey string `query:"source_key"`
+	Body      LinkIssueStatusRequestBody
+}
+
+// LinkIssueStatusRequestBody identifies the actor and remote task.
+type LinkIssueStatusRequestBody struct {
+	Actor    string `json:"actor,omitempty"`
+	RemoteID string `json:"remote_id" minLength:"1"`
+}
+
+// UnlinkIssueStatusRequest removes a status-only mapping from a local issue.
+type UnlinkIssueStatusRequest struct {
+	ProjectID int64  `path:"project_id"`
+	Provider  string `path:"provider"`
+	Ref       string `path:"ref"`
+	SourceKey string `query:"source_key"`
+	Body      struct {
+		Actor string `json:"actor,omitempty"`
+	}
+}
+
+// LinkIssueStatusResponse contains the affected status mapping.
+type LinkIssueStatusResponse struct {
+	Body LinkIssueStatusResponseBody
+}
+
+// LinkIssueStatusResponseBody describes the affected mapping.
+type LinkIssueStatusResponseBody struct {
+	Mapping ImportMappingStatusOut `json:"mapping"`
+}
+
+// ImportMappingStatusOut identifies the status mapping and its status.
+type ImportMappingStatusOut struct {
+	ID         int64  `json:"id"`
+	Source     string `json:"source"`
+	ExternalID string `json:"external_id"`
+	Status     string `json:"status"`
+}
+
+// Resolve validates the source key query parameters.
+func (*LinkIssueStatusRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }
+
+// Resolve validates the source key query parameters.
+func (*UnlinkIssueStatusRequest) Resolve(ctx huma.Context) []error {
+	return validateSourceKeyQuery(ctx)
 }

@@ -1822,7 +1822,7 @@ ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
   imported_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE import_mappings.issue_id=excluded.issue_id
   AND import_mappings.comment_id=excluded.comment_id
-RETURNING id, source, external_id, object_type, project_id,
+RETURNING id, source, external_id, object_type, status_only, project_id,
           issue_id, comment_id, link_id, label, source_updated_at, imported_at`,
 		mapping.Source, mapping.ExternalID, mapping.ObjectType, mapping.ProjectID,
 		mapping.IssueID, mapping.CommentID, mapping.LinkID, mapping.Label, sourceUpdatedAt))

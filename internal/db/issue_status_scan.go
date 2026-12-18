@@ -274,6 +274,9 @@ func IssueSyncConfigForRestore(config jsontext.Value) (jsontext.Value, error) {
 // Normal metadata refresh and enable preserve private state rather than accept it.
 func RefreshIssueSyncConfig(previous IssueSyncBinding, p IssueSyncBindingUpdateParams) (jsontext.Value, error) {
 	merged, err := PreserveIssueStatusScanConfig(previous.Config, p.Config)
+	if err == nil && previous.LinkOnly() {
+		merged, err = WithLinkOnly(merged)
+	}
 	if err != nil || !p.ReplaceProviderCheckpoint {
 		return merged, err
 	}
@@ -292,5 +295,38 @@ func RefreshIssueSyncConfig(previous IssueSyncBinding, p IssueSyncBindingUpdateP
 		return nil, invalidIssueStatusState()
 	}
 	fields[IssueSyncProviderCheckpointKey] = raw
+	return json.Marshal(fields, json.Deterministic(true))
+}
+
+// LinkOnly reports whether this binding polls statuses without importing content.
+func (b IssueSyncBinding) LinkOnly() bool {
+	var c struct {
+		LinkOnly bool `json:"link_only"`
+	}
+	return json.Unmarshal(b.Config, &c) == nil && c.LinkOnly
+}
+
+// IssueSyncLinkOnlyConfig is the shared binding setting retained by provider configs.
+type IssueSyncLinkOnlyConfig struct {
+	LinkOnly bool `json:"link_only,omitzero"`
+}
+
+// WithLinkOnly preserves a provider's source identity and validation options.
+func WithLinkOnly(config jsontext.Value) (jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(config, &fields); err != nil || fields == nil {
+		return nil, invalidIssueStatusState()
+	}
+	fields["link_only"] = jsontext.Value("true")
+	return json.Marshal(fields, json.Deterministic(true))
+}
+
+// WithoutLinkOnly resumes content imports for a binding.
+func WithoutLinkOnly(config jsontext.Value) (jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(config, &fields); err != nil || fields == nil {
+		return nil, invalidIssueStatusState()
+	}
+	delete(fields, "link_only")
 	return json.Marshal(fields, json.Deterministic(true))
 }

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // knownEventTypes is the persisted-events set per master spec §3.3. New
@@ -23,6 +25,8 @@ var knownEventTypes = map[string]struct{}{
 	"issue.links_changed":             {},
 	"issue.publication_resolved":      {},
 	"issue.published":                 {},
+	db.IssueStatusLinkedEventType:     {},
+	db.IssueStatusUnlinkedEventType:   {},
 	"issue.metadata_updated":          {},
 	"issue.scheduled_reached":         {},
 	"issue.external_root_bound":       {},

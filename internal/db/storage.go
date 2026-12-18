@@ -400,10 +400,11 @@ type Storage interface {
 
 	// GitHub sync
 	UpsertIssueSyncBinding(ctx context.Context, p UpsertIssueSyncBindingParams) (IssueSyncBinding, error)
-	DisableIssueSyncBinding(ctx context.Context, projectID int64) (IssueSyncBinding, error)
-	IssueSyncBindingByProject(ctx context.Context, projectID int64) (IssueSyncBinding, error)
+	IssueSyncBindingsByProjectProvider(ctx context.Context, projectID int64, provider string) ([]IssueSyncBinding, error)
+	ChangeIssueStatusLink(context.Context, IssueStatusLink) (ImportMapping, []Event, error)
+	IssueSyncStatusByBinding(ctx context.Context, bindingID int64) (IssueSyncStatus, error)
+	DisableIssueSyncBindingByID(ctx context.Context, bindingID int64) (IssueSyncBinding, error)
 	IssueSyncBindingByID(ctx context.Context, bindingID int64) (IssueSyncBinding, error)
-	IssueSyncStatusByProject(ctx context.Context, projectID int64) (IssueSyncStatus, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)
 	RecordIssueSyncSuccess(ctx context.Context, p IssueSyncSuccessParams) (IssueSyncStatus, error)

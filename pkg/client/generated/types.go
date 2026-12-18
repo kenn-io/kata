@@ -4891,6 +4891,17 @@ func (i ImportLinkInput) Validate() error {
 	return errors
 }
 
+type ImportMappingStatusOut struct {
+	ExternalID string `json:"external_id" validate:"required"`
+	ID         int64  `json:"id"`
+	Source     string `json:"source" validate:"required"`
+	Status     string `json:"status" validate:"required"`
+}
+
+func (i ImportMappingStatusOut) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type ImportRequestBody struct {
 	Actor  string             `json:"actor" validate:"required"`
 	Items  []ImportIssueInput `json:"items" validate:"required"`
@@ -5657,6 +5668,32 @@ func (l LinkChanges) Validate() error {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("RelatedRemoved[%d]", i), err)
 			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type LinkIssueStatusRequestBody struct {
+	Actor    *string `json:"actor,omitempty"`
+	RemoteID string  `json:"remote_id" validate:"required,min=1"`
+}
+
+func (l LinkIssueStatusRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
+type LinkIssueStatusResponseBody struct {
+	Mapping ImportMappingStatusOut `json:"mapping"`
+}
+
+func (l LinkIssueStatusResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(l.Mapping).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Mapping", err)
 		}
 	}
 	if len(errors) == 0 {
@@ -6891,6 +6928,7 @@ type PendingIssuePublicationOut struct {
 	IssueUID   string `json:"issue_uid" validate:"required"`
 	Phase      string `json:"phase" validate:"required"`
 	Provider   string `json:"provider" validate:"required"`
+	SourceKey  string `json:"source_key" validate:"required"`
 }
 
 func (p PendingIssuePublicationOut) Validate() error {
@@ -10501,6 +10539,10 @@ func (u UISnapshotResponseBody) Validate() error {
 type UnassignRequestBody struct {
 	Actor         *string `json:"actor,omitempty"`
 	ExpectedOwner *string `json:"expected_owner,omitempty"`
+}
+
+type UnlinkIssueStatusRequestBody struct {
+	Actor *string `json:"actor,omitempty"`
 }
 
 type UpdateLabelsRequestBody struct {

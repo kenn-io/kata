@@ -1236,6 +1236,24 @@ func (s SearchFederationProjectQueryStatus) Validate() error {
 	}
 }
 
+// EnableIssueSyncQueryImportMode Use linked to poll statuses without importing content. Omit to retain the saved setting.
+type EnableIssueSyncQueryImportMode string
+
+const (
+	EnableIssueSyncQueryImportModeAll EnableIssueSyncQueryImportMode = "all"
+	Linked                            EnableIssueSyncQueryImportMode = "linked"
+)
+
+// Validate checks if the EnableIssueSyncQueryImportMode value is valid
+func (e EnableIssueSyncQueryImportMode) Validate() error {
+	switch e {
+	case EnableIssueSyncQueryImportModeAll, Linked:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid EnableIssueSyncQueryImportMode value, got: %v", e))
+	}
+}
+
 type ListIssuesQueryStatus string
 
 const (

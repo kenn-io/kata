@@ -21,12 +21,12 @@ func githubSyncPrintAgentDetails(w io.Writer, status githubSyncStatusOut, bindin
 		return err
 	}
 	if pending := status.PendingPublication; pending != nil {
-		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase)); err != nil {
+		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s publication_provider=%s publication_source_key=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase), agentValue(pending.Provider), agentValue(pending.SourceKey)); err != nil {
 			return err
 		}
 	}
 	if binding != nil {
-		if _, err := fmt.Fprintf(w, " interval_seconds=%d title_prefix=%t", binding.IntervalSeconds, githubSyncConfigTitlePrefix(binding.Config)); err != nil {
+		if _, err := fmt.Fprintf(w, " interval_seconds=%d title_prefix=%t import_mode=%s", binding.IntervalSeconds, githubSyncConfigTitlePrefix(binding.Config), issueSyncImportMode(binding.Config)); err != nil {
 			return err
 		}
 		if since := githubSyncConfigString(binding.Config, "since"); since != "" {
@@ -60,12 +60,12 @@ func githubSyncPrintHumanDetails(w io.Writer, body githubSyncBindingBody) error 
 		return err
 	}
 	if pending := body.Status.PendingPublication; pending != nil {
-		if _, err := fmt.Fprintf(w, "Pending publication: %s (%s), issue %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID)); err != nil {
+		if _, err := fmt.Fprintf(w, "Pending publication: %s (%s), issue %s, provider %s, source key %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID), textsafe.Line(pending.Provider), textsafe.Line(pending.SourceKey)); err != nil {
 			return err
 		}
 	}
 	if body.Binding != nil {
-		if _, err := fmt.Fprintf(w, "Repository: %s\nInterval: %ds\nTitle prefix: %t\n", textsafe.Line(githubSyncRepoLabel(body.Binding)), body.Binding.IntervalSeconds, githubSyncConfigTitlePrefix(body.Binding.Config)); err != nil {
+		if _, err := fmt.Fprintf(w, "Repository: %s\nSource key: %s\nInterval: %ds\nTitle prefix: %t\nImport mode: %s\n", textsafe.Line(githubSyncRepoLabel(body.Binding)), textsafe.Line(body.Binding.SourceKey), body.Binding.IntervalSeconds, githubSyncConfigTitlePrefix(body.Binding.Config), issueSyncImportMode(body.Binding.Config)); err != nil {
 			return err
 		}
 		if since := githubSyncConfigString(body.Binding.Config, "since"); since != "" {

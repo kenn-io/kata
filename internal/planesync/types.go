@@ -1,10 +1,15 @@
 // Package planesync maps read-only Plane project observations to native issues.
 package planesync
 
-import "time"
+import (
+	"time"
+
+	"go.kenn.io/kata/internal/db"
+)
 
 // Config is the canonical non-secret binding identity and presentation policy.
 type Config struct {
+	db.IssueSyncLinkOnlyConfig
 	APIOrigin     string `json:"api_origin"`
 	WebOrigin     string `json:"web_origin"`
 	Workspace     string `json:"workspace"`

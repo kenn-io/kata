@@ -1,0 +1,1 @@
+Mark status-only issue mappings so imports preserve local content.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -362,7 +363,7 @@ func TestNotionCursorAndFailure(t *testing.T) {
 				require.Equal(t, 64, completed, "serialized item metadata makes 64 one-MiB bodies exceed the aggregate bound")
 			}
 			if mode == "claim theft" {
-				status, readErr := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+				status, readErr := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 				require.NoError(t, readErr)
 				require.Equal(t, at.Add(31*time.Minute), *status.SyncStartedAt)
 			}

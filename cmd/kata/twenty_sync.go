@@ -11,11 +11,12 @@ import (
 
 func newTwentySyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "twenty", Short: "mirror Twenty tasks into this project"}
-	cmd.AddCommand(newTwentySyncEnableCmd(), newIssueSyncDisableCmd("twenty"), newIssueSyncStatusCmd("twenty"), newIssueSyncOnceCmd("twenty"), newIssuePublishCmd("twenty"))
+	cmd.AddCommand(newTwentySyncEnableCmd(), newIssueSyncDisableCmd("twenty"), newIssueSyncStatusCmd("twenty"), newIssueSyncOnceCmd("twenty"), newIssuePublishCmd("twenty"), newIssueSyncLinkCmd("twenty"), newIssueSyncUnlinkCmd("twenty"))
 	return cmd
 }
 
 func newTwentySyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var interval, since, statusSync, closedStatus, openStatus string
 	var openStatuses []string
 	var titlePrefix bool
@@ -98,6 +99,9 @@ Status flags take API option values, not display labels. Defaults:
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if statusFlagsChanged {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -111,7 +115,7 @@ Status flags take API option values, not display labels. Defaults:
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "twenty"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "twenty"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -127,5 +131,7 @@ Status flags take API option values, not display labels. Defaults:
 	cmd.Flags().StringVar(&closedStatus, "closed-status", "", "closed API status value (initial default: DONE; omitted preserves saved mapping)")
 	cmd.Flags().StringVar(&openStatus, "open-status", "", "reopen API status value, classified open (initial default: TODO)")
 	cmd.Flags().StringSliceVar(&openStatuses, "open-statuses", nil, "comma-separated API statuses classified open (initial defaults: TODO,IN_PROGRESS)")
+	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }

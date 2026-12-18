@@ -95,7 +95,7 @@ func (s *githubPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 		var err error
 		expectedID, err = strconv.ParseInt(strings.TrimPrefix(identity.ExternalID, "issue-id:"), 10, 64)
 		if err != nil || expectedID <= 0 || identity.ExternalID != "issue-id:"+strconv.FormatInt(expectedID, 10) {
-			return zero, fmt.Errorf("invalid GitHub issue identity")
+			return zero, issuesync.NewPublicationValidationError(issuesync.PublicationGitHubAdoptionInvalid)
 		}
 		numberText = identity.Locator
 	}

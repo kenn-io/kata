@@ -17,6 +17,22 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
   using `kata list --status closed --meta work.pr_state=open`. See
   [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
+- Sync more than one source of the same provider into one project, such as two
+  GitHub repositories. Add a source with
+  `kata sync <provider> enable --add-source`, and pick one with `--source-key`
+  on `status`, `disable`, `once`, `publish`, and `enable`. The status shows each
+  source's key. With one source per provider nothing changes. The flags require
+  daemon API `0.142.0`, and the CLI refuses older daemons. Older CLIs get a
+  `409 issue_sync_source_ambiguous` error naming the sources once a project has
+  two. See [several sources of one provider](reference/cli.md#several-sources-of-one-provider).
+
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. Ambiguous restored binding configurations are refused.
+- Schema 63 rebuilds SQLite's issue sync bindings in place at startup. For
+  PostgreSQL, run `kata storage postgres migrate` before starting the new
+  binary. See [schema 63](development/postgres-migrations.md#schema-63-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.

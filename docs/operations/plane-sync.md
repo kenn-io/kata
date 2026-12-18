@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # Plane sync
@@ -9,7 +9,9 @@ last_edited: 2026-12-10
 Plane sync mirrors one Plane project into one Kata project. By default, the
 daemon reads Plane and imports native issues every five minutes, while local
 issue edits stay in Kata. To send explicit Kata close and reopen actions back to
-Plane, enable `--status-sync=two-way`; other fields remain incoming-only.
+Plane, enable `--status-sync=two-way`; other fields remain incoming-only. A
+close or reopen that reaches the issue from another tracker it syncs with is
+sent too, never back to the tracker it came from.
 
 ## Publish a native issue
 
@@ -120,9 +122,9 @@ cutoff locally, so workflow schema changes and items missed during concurrent
 pagination can arrive on a later pass. This is eventual polling rather than an
 atomic Plane snapshot.
 
-Each native project has at most one external issue-sync binding. GitHub, Notion,
-and Plane bindings cannot replace one another, even after you disable them. A
-Plane binding's API origin, workspace, and project identity stay fixed. Changing
+Plane can sync alongside GitHub and Notion, and one native project can sync
+more than one Plane project; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`. A Plane binding's API origin, workspace, and project identity
+stay fixed, even after you disable it. Changing
 the daemon's API origin causes existing bindings to fail before credentials are
 resolved; use a separate Kata project for another source. Re-enabling can
 refresh the binding's web origin for links. Federation spokes receive imports
@@ -186,15 +188,15 @@ closed state, Kata leaves the current Plane substate intact, including `started`
 and `cancelled`. Renaming or reordering workflows needs no mapping rebuild,
 while missing or moved overrides block writes until you correct them.
 
-Only explicit close and reopen events accepted while two-way mode is configured
-queue outbound writes; initial opt-in sends no bulk changes. Pending local
-intent wins until verified readback acknowledges that exact event. In two-way
-mode, status polling checks existing mappings independently of `--since` and
-content conversion, so a content failure cannot suppress a status transition.
-One-way mode takes status from content imports. Incoming cancellation closes
-with `wontfix`, and completion closes with `done`. Same-state observations
-preserve native closure evidence. Unavailable, archived, deleted, and moved
-items stay local.
+Only explicit close and reopen events, and status changes arriving from another
+synced tracker, accepted while two-way mode is configured queue outbound writes;
+initial opt-in sends no bulk changes. Pending outbound intent wins until verified
+readback acknowledges that exact event. In two-way mode, status polling checks
+existing mappings independently of `--since` and content conversion, so a
+content failure cannot suppress a status transition. One-way mode takes status
+from content imports. Incoming cancellation closes with `wontfix`, and
+completion closes with `done`. Same-state observations preserve native closure
+evidence. Unavailable, archived, deleted, and moved items stay local.
 
 Status output shows the saved mode, pending count, and latest sanitized run
 error, and `once` reports incoming status updates separately from content

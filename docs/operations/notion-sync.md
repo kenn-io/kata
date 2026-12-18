@@ -1,7 +1,7 @@
 ---
 title: Notion sync
 description: Mirror a Notion task data source into Kata with workflow groups, optional two-way status, and bounded polling.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # Notion sync
@@ -10,7 +10,9 @@ Notion sync mirrors one Notion task data source into one Kata project. The
 daemon reads Notion and imports native issues on a five-minute polling interval
 by default. Status sync defaults to one-way, and you can opt into two-way status
 to send your explicit Kata close and reopen actions back to the Notion task.
-Other local edits stay in Kata.
+Other local edits stay in Kata. A close or reopen that reaches the issue from
+another tracker it syncs with is sent too, never back to the tracker it came
+from.
 
 ## Publish a native issue
 
@@ -127,8 +129,8 @@ UUIDs stays reliable if Notion changes its URL formats.
 
 ## Saved mappings and cutoffs
 
-Each Kata project holds at most one external issue-sync binding, so GitHub and
-Notion cannot own the same project at the same time. Once bound, the Notion
+Notion and GitHub can sync the same project, and one project can sync more
+than one Notion data source; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`. Once bound, the Notion
 source, title, status, and people property IDs, selected workflow group IDs, and
 legacy completed option IDs stay fixed, even after you disable the binding.
 Omitting selectors on re-enable keeps those saved IDs. Renaming a property or
@@ -226,7 +228,8 @@ import or send upstream native due dates, comments, upstream labels, or
 relations.
 
 Two-way mode manages status independently of content timestamps and preserves
-pending explicit local close and reopen actions until delivery. The `notion`
+pending outbound close and reopen intent until delivery, including changes
+from another tracker. The `notion`
 presentation label is the only source-managed label. It can refresh at the
 latest observed source timestamp even after local scalar edits, while older
 replays leave it alone. If you remove a source-managed `notion` label by hand,

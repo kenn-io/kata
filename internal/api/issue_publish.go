@@ -1,9 +1,12 @@
 package api
 
+import "github.com/danielgtaylor/huma/v2"
+
 // PublishIssueRequest authorizes one foreground publication or recovery.
 type PublishIssueRequest struct {
 	ProjectID int64  `path:"project_id"`
 	Provider  string `path:"provider"`
+	SourceKey string `query:"source_key" doc:"Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider."`
 	Body      PublishIssueRequestBody
 }
 
@@ -35,6 +38,10 @@ type PublishIssueResponseBody struct {
 type PendingIssuePublicationOut struct {
 	AttemptUID string `json:"attempt_uid"`
 	Provider   string `json:"provider"`
+	SourceKey  string `json:"source_key"`
 	IssueUID   string `json:"issue_uid"`
 	Phase      string `json:"phase"`
 }
+
+// Resolve validates the source key query parameters.
+func (*PublishIssueRequest) Resolve(ctx huma.Context) []error { return validateSourceKeyQuery(ctx) }

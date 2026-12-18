@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -61,7 +62,7 @@ func TestStatusRunnerFailedScanUpdateReleasesClaim(t *testing.T) {
 	}}, run: run}
 	_, err := NewRunner(RunnerConfig{Store: &failingScanStore{Store: s}, Adapter: a, Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.ErrorIs(t, err, db.ErrIssueSyncBindingChanged)
-	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt, "the run must release its claim")
 	require.NotNil(t, status.LastError)
@@ -160,4 +161,30 @@ func TestStatusRunnerSummarizesManyBlockedItems(t *testing.T) {
 	require.Error(t, err)
 	require.LessOrEqual(t, strings.Count(result.Status.LastError, "status read blocked"), 3)
 	require.Contains(t, result.Status.LastError, "17 more")
+}
+
+func TestStatusRunnerLinkOnlySkipsContent(t *testing.T) {
+	for _, mode := range []string{"one-way", "two-way"} {
+		t.Run(mode, func(t *testing.T) {
+			s, b, _, at := statusFixture(t, 1)
+			b, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"` + mode + `","link_only":true}`), IntervalSeconds: 300})
+			require.NoError(t, err)
+			issue, _, err := s.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
+			require.NoError(t, err)
+			_, _, err = s.ChangeIssueStatusLink(t.Context(), db.IssueStatusLink{Binding: b, Issue: issue, Actor: "worker", Remote: &db.IssuePublicationRemote{ExternalID: "linked", Status: "open"}})
+			require.NoError(t, err)
+			a := statusAdapter(b, &statusTestRun{read: func(_ context.Context, _ db.IssueStatusMapping) (StatusObservation, error) {
+				return observed("closed", at.Add(time.Minute)), nil
+			}})
+			a.prepare = func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {
+				t.Fatal("link-only binding fetched content")
+				return Prepared{}, nil
+			}
+			_, err = NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
+			require.NoError(t, err)
+			result, err := s.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, "closed", result.Status)
+		})
+	}
 }

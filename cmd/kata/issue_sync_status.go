@@ -61,16 +61,16 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if pending := status.PendingPublication; pending != nil {
 		if agent {
-			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase))
+			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s publication_provider=%s publication_source_key=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase), agentValue(pending.Provider), agentValue(pending.SourceKey))
 		} else {
-			fmt.Fprintf(&out, "Pending publication: %s (%s), issue %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID))
+			fmt.Fprintf(&out, "Pending publication: %s (%s), issue %s, provider %s, source key %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID), textsafe.Line(pending.Provider), textsafe.Line(pending.SourceKey))
 		}
 	}
 	if binding != nil {
 		if agent {
-			fmt.Fprintf(&out, " source=%s interval_seconds=%d", agentValue(binding.DisplayName), binding.IntervalSeconds)
+			fmt.Fprintf(&out, " source=%s source_key=%s interval_seconds=%d import_mode=%s", agentValue(binding.DisplayName), agentValue(binding.SourceKey), binding.IntervalSeconds, issueSyncImportMode(binding.Config))
 		} else {
-			fmt.Fprintf(&out, "Source: %s\nInterval: %ds\n", textsafe.Line(binding.DisplayName), binding.IntervalSeconds)
+			fmt.Fprintf(&out, "Source: %s\nSource key: %s\nInterval: %ds\nImport mode: %s\n", textsafe.Line(binding.DisplayName), textsafe.Line(binding.SourceKey), binding.IntervalSeconds, issueSyncImportMode(binding.Config))
 		}
 		fields := []struct{ key, label string }{{"data_source_id", "Data source"}, {"database_id", "Database"}, {"title_property_id", "Title property"}, {"status_property_id", "Status property"}, {"assignee_property_id", "Assignee property"}, {"done_status_ids", "Completed options"}, {"complete_group_id", "Complete group"}, {"todo_group_id", "To-do group"}, {"closed_status_id", "Closed target"}, {"open_status_id", "Open target"}, {"since", "Since"}, {"title_prefix", "Title prefix"}}
 		if provider == "plane" {
@@ -183,4 +183,11 @@ func issueSyncConfigValue(config map[string]any, key string) string {
 		return strings.Join(labels, ",")
 	}
 	return ""
+}
+
+func issueSyncImportMode(config map[string]any) string {
+	if linked, _ := config["link_only"].(bool); linked {
+		return "linked"
+	}
+	return "all"
 }

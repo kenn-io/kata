@@ -18,33 +18,46 @@ type adapter struct{ config RunnerConfig }
 func (*adapter) Provider() string     { return "github" }
 func (*adapter) InitialPhase() string { return "repository" }
 
-func (r *adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time) (issuesync.Prepared, error) {
+func (r *adapter) PrepareLinkOnly(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time) (issuesync.Prepared, error) {
+	binding, _, _, _, err := r.prepareRepository(ctx, binding, startedAt)
+	return issuesync.Prepared{Binding: binding}, err
+}
+
+func (r *adapter) prepareRepository(ctx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time) (db.IssueSyncBinding, Config, Fetcher, Binding, error) {
 	if binding.Provider != "github" {
 		err := fmt.Errorf("github sync runner cannot run provider %q", binding.Provider)
-		return issuesync.Prepared{Binding: binding}, err
+		return binding, Config{}, nil, Binding{}, err
 	}
 	ghConfig, err := DecodeConfig(binding.Config)
+	if err != nil {
+		return binding, Config{}, nil, Binding{}, err
+	}
+	activeBinding := ghConfig.Binding()
+	fetcher, err := r.fetcherForBinding(ctx, activeBinding)
+	if err != nil {
+		return binding, Config{}, nil, Binding{}, err
+	}
+	repo, err := fetcher.Repository(ctx, ghConfig.Host, ghConfig.Owner, ghConfig.Repo)
+	if err != nil {
+		return binding, Config{}, nil, Binding{}, err
+	}
+	if strings.TrimSpace(repo.NodeID) != binding.RemoteID {
+		err := fmt.Errorf("github sync repository node mismatch: binding has %q, fetch returned %q", binding.RemoteID, repo.NodeID)
+		return binding, Config{}, nil, Binding{}, err
+	}
+	binding, ghConfig, err = r.refreshRepository(ctx, binding, ghConfig, repo, syncStartedAt)
+	if err != nil {
+		return binding, Config{}, nil, Binding{}, err
+	}
+	return binding, ghConfig, fetcher, activeBinding, nil
+}
+
+func (r *adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, syncStartedAt time.Time) (issuesync.Prepared, error) {
+	binding, ghConfig, fetcher, activeBinding, err := r.prepareRepository(ctx, binding, syncStartedAt)
 	if err != nil {
 		return issuesync.Prepared{Binding: binding}, err
 	}
 	reconcileLegacyTitles := ghConfig.TitlePrefix == nil
-	activeBinding := ghConfig.Binding()
-	fetcher, err := r.fetcherForBinding(ctx, activeBinding)
-	if err != nil {
-		return issuesync.Prepared{Binding: binding}, err
-	}
-	repo, err := fetcher.Repository(ctx, ghConfig.Host, ghConfig.Owner, ghConfig.Repo)
-	if err != nil {
-		return issuesync.Prepared{Binding: binding}, err
-	}
-	if strings.TrimSpace(repo.NodeID) != binding.RemoteID {
-		err := fmt.Errorf("github sync repository node mismatch: binding has %q, fetch returned %q", binding.RemoteID, repo.NodeID)
-		return issuesync.Prepared{Binding: binding}, err
-	}
-	binding, ghConfig, err = r.refreshRepository(ctx, binding, ghConfig, repo, syncStartedAt)
-	if err != nil {
-		return issuesync.Prepared{Binding: binding}, err
-	}
 	if refreshedBinding := ghConfig.Binding(); refreshedBinding != activeBinding {
 		fetcher, err = r.fetcherForBinding(ctx, refreshedBinding)
 		if err != nil {
@@ -223,6 +236,10 @@ func (r *adapter) refreshRepository(ctx context.Context, binding db.IssueSyncBin
 		ParentLinksVersion: ghConfig.ParentLinksVersion,
 	}
 	configJSON, err := EncodeConfig(refreshedConfig)
+	if err != nil {
+		return binding, ghConfig, err
+	}
+	configJSON, err = db.RefreshIssueSyncConfig(binding, db.IssueSyncBindingUpdateParams{Config: configJSON})
 	if err != nil {
 		return binding, ghConfig, err
 	}

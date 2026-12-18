@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -118,7 +119,7 @@ func TestRunnerPartialMultiBatchFailureDeliversEarlierEventsAndLeavesCursorUncha
 	require.Len(t, h.sinkCalls, 1)
 	assert.NotEmpty(t, h.sinkCalls[0].events)
 	assertCursorNil(h.ctx, t, h.db, h.binding.ID)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -137,7 +138,7 @@ func TestRunnerParentDataFailureRecordsErrorAndLeavesExistingState(t *testing.T)
 
 	assert.Empty(t, h.store.importItemCounts)
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -359,7 +360,7 @@ func TestRunnerBackfillConfigPersistFailureRecordsErrorAndClearsInFlight(t *test
 
 	assert.Equal(t, 2, result.Import.Created)
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -407,7 +408,7 @@ func TestRunnerParentTargetLookupErrorRecordsFailureAndSkipsImport(t *testing.T)
 
 	assert.Empty(t, h.store.importItemCounts)
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -489,7 +490,7 @@ func TestRunnerEventSinkErrorIsNonFatal(t *testing.T) {
 	assert.Equal(t, 1, result.Import.Created)
 	require.Len(t, h.sinkCalls, 1)
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, h.now)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.LastErrorAt)
 	assert.Empty(t, status.LastError)
@@ -534,7 +535,7 @@ func TestRunnerSuccessCleanupRetainsTransactionFenceAfterCancellation(t *testing
 
 	require.ErrorIs(t, err, fenceErr)
 	assertCursorNil(h.ctx, t, h.db, h.binding.ID)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.NotNil(t, status.SyncStartedAt)
 	assert.Nil(t, status.LastSuccessAt)
@@ -676,6 +677,29 @@ func TestRunnerRepositoryMetadataRefreshUpdatesMutableFieldsWhenNodeMatches(t *t
 	assert.Equal(t, int64(2020), refreshedConfig.RepoID)
 }
 
+func TestRunnerLinkOnlyRefreshesRepositoryWithoutContent(t *testing.T) {
+	h := newRunnerHarness(t)
+	cfg, err := DecodeConfig(h.binding.Config)
+	require.NoError(t, err)
+	cfg.StatusSync = "one-way"
+	raw, err := EncodeConfig(cfg)
+	require.NoError(t, err)
+	raw, err = db.WithLinkOnly(raw)
+	require.NoError(t, err)
+	b, err := h.db.UpsertIssueSyncBinding(h.ctx, db.UpsertIssueSyncBindingParams{ProjectID: h.binding.ProjectID, Provider: "github", SourceKey: h.binding.SourceKey, RemoteID: h.binding.RemoteID, DisplayName: h.binding.DisplayName, Config: raw, IntervalSeconds: 300})
+	require.NoError(t, err)
+	h.fetcher.repo = Repository{NodeID: b.RemoteID, ID: 2020, FullName: "example-owner/renamed-repo"}
+	h.runner.config.Fetcher = &statusRunnerFetcher{fakeRunnerFetcher: h.fetcher}
+	h.runner.config.Store = h.db
+	result, err := h.runner.RunOnce(h.ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "example-owner/renamed-repo", result.Binding.DisplayName)
+	require.True(t, result.Binding.LinkOnly())
+	require.Empty(t, h.fetcher.issueCalls)
+	require.Empty(t, h.fetcher.parentRequests)
+	require.Empty(t, h.fetcher.commentCalls)
+}
+
 func TestRunnerRepositoryNodeMismatchRecordsErrorAndImportsNothing(t *testing.T) {
 	h := newRunnerHarness(t)
 	h.fetcher.repo = Repository{NodeID: "R_other_repo", ID: 2020, FullName: "example-owner/example-repo"}
@@ -687,7 +711,7 @@ func TestRunnerRepositoryNodeMismatchRecordsErrorAndImportsNothing(t *testing.T)
 	assert.Empty(t, h.fetcher.issueCalls)
 	assert.Empty(t, h.store.importItemCounts)
 	assertCursorNil(h.ctx, t, h.db, h.binding.ID)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -704,7 +728,7 @@ func TestRunnerFetchFailureClearsInFlightAndLeavesCursorUnchanged(t *testing.T) 
 	require.ErrorContains(t, err, "github unavailable")
 
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -724,7 +748,7 @@ func TestRunnerErrorCleanupIgnoresCallerCancellation(t *testing.T) {
 	require.ErrorContains(t, err, "github unavailable")
 	assert.NoError(t, h.store.errorCtxErr)
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -752,7 +776,7 @@ func TestRunnerErrorCleanupRetainsTransactionFenceAfterCancellation(t *testing.T
 
 	require.ErrorIs(t, err, fenceErr)
 	assertCursorNil(h.ctx, t, h.db, h.binding.ID)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.NotNil(t, status.SyncStartedAt)
 	assert.Nil(t, status.LastErrorAt)
@@ -771,7 +795,7 @@ func TestRunnerImportFailureClearsInFlightAndLeavesCursorUnchanged(t *testing.T)
 	require.ErrorContains(t, err, "import unavailable")
 
 	assertCursorAt(h.ctx, t, h.db, h.binding.ID, lastCursor)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	require.NotNil(t, status.LastErrorAt)
@@ -867,7 +891,7 @@ func TestRunnerRunAttemptsLaterDueBindingsAfterBindingFailure(t *testing.T) {
 	assert.Equal(t, []string{"example-repo", "second-repo"}, h.fetcher.repoCallsSnapshot())
 	assertCursorNil(h.ctx, t, h.db, h.binding.ID)
 	assertCursorAt(h.ctx, t, h.db, secondBinding.ID, h.now)
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	assert.Contains(t, status.LastError, "github unavailable")
@@ -1778,7 +1802,7 @@ func TestRunnerProgressMatchesStoredClaimAndSurvivesRejectedOverlap(t *testing.T
 	done := make(chan error, 1)
 	go func() { _, err := h.runner.RunOnce(h.ctx, h.binding.ID); done <- err }()
 	<-h.fetcher.blockRepository
-	status, err := h.db.IssueSyncStatusByProject(h.ctx, h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.SyncStartedAt)
 	got := tracker.Snapshot(h.binding.ID, *status.SyncStartedAt)

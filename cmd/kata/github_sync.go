@@ -95,12 +95,13 @@ func newGitHubSyncCmd() *cobra.Command {
 		newGitHubSyncEnableCmd(),
 		newIssueSyncDisableCmd("github"),
 		newIssueSyncStatusCmd("github"),
-		newIssueSyncOnceCmd("github"), newIssuePublishCmd("github"),
+		newIssueSyncOnceCmd("github"), newIssuePublishCmd("github"), newIssueSyncLinkCmd("github"), newIssueSyncUnlinkCmd("github"),
 	)
 	return cmd
 }
 
 func newGitHubSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var opts githubSyncOptions
 	cmd := &cobra.Command{
 		Use:   "enable",
@@ -110,7 +111,8 @@ owner/repo; --host for GitHub Enterprise) and start daemon-side polling.
 --since limits the import to issues updated after a date; omit it to keep
 the saved cutoff, or pass --since= to clear it. Re-enable also keeps an
 omitted --status-sync and --title-prefix, but an omitted --interval resets to
-5m and an omitted --repo is inferred from the project's GitHub git alias.
+5m. An omitted --repo is inferred from the project's GitHub git alias,
+or keeps the selected source when --source-key is supplied.
 --status-sync two-way also sends close and reopen back to GitHub.`,
 		Example: `  kata sync github enable --repo example-org/example-repo --agent
   kata sync github enable --since 2026-09-01 --status-sync two-way --agent`,
@@ -132,18 +134,29 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if err != nil {
 				return err
 			}
+			if err := source.check(cmd, a); err != nil {
+				return err
+			}
 			if mode != nil {
 				if err := requireIssueStatusSync(a); err != nil {
 					return err
 				}
 			}
-			binding, err := githubSyncResolveBinding(a, projectID, opts)
-			if err != nil {
-				return err
+			if source.addSource && strings.TrimSpace(opts.repo) == "" {
+				return &cliError{Message: "--add-source requires --repo", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			body := &generated.EnableIssueSyncBody{StatusSync: mode, Config: map[string]any{
-				"host": binding.Host, "owner": binding.Owner, "repo": binding.Repo,
-			}}
+			body := &generated.EnableIssueSyncBody{StatusSync: mode, Config: map[string]any{}}
+			if source.key != "" && strings.TrimSpace(opts.repo) == "" {
+				if strings.TrimSpace(opts.host) != "" {
+					body.Config["host"] = opts.host
+				}
+			} else {
+				binding, err := githubSyncResolveBinding(a, projectID, opts)
+				if err != nil {
+					return err
+				}
+				body.Config["host"], body.Config["owner"], body.Config["repo"] = binding.Host, binding.Owner, binding.Repo
+			}
 			if cmd.Flags().Changed("title-prefix") {
 				body.Config["title_prefix"] = opts.titlePrefix
 			}
@@ -159,7 +172,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})
+			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Query: source.enableQuery(), Body: body})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
@@ -176,6 +189,8 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 	cmd.Flags().StringVar(&opts.interval, "interval", "", "sync interval duration, such as 5m")
 	cmd.Flags().StringVar(&opts.since, "since", "", "only import issues updated after YYYY-MM-DD (UTC) or RFC3339 with whole seconds; omit to keep the cutoff, use --since= to clear it")
 	cmd.Flags().BoolVar(&opts.titlePrefix, "title-prefix", true, "prefix titles with [GitHub #N]; false keeps source titles and adds the github label (omitted preserves saved choice)")
+	source.register(cmd, true)
+	source.registerImportMode(cmd)
 	return cmd
 }
 
@@ -351,7 +366,7 @@ func githubSyncPrintAgent(w io.Writer, action string, status githubSyncStatusOut
 		return err
 	}
 	if binding != nil {
-		if _, err := fmt.Fprintf(w, " repo=%s", agentValue(githubSyncRepoLabel(binding))); err != nil {
+		if _, err := fmt.Fprintf(w, " repo=%s source_key=%s", agentValue(githubSyncRepoLabel(binding)), agentValue(binding.SourceKey)); err != nil {
 			return err
 		}
 	}
@@ -388,7 +403,7 @@ func githubSyncPrintHumanBinding(w io.Writer, action string, body githubSyncBind
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(w); err != nil {
+		if _, err := fmt.Fprintf(w, "\nSource key: %s\n", textsafe.Line(body.Binding.SourceKey)); err != nil {
 			return err
 		}
 	case "disabled":

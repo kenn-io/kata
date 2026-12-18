@@ -15,8 +15,8 @@ var _ db.IssuePublicationStore = (*Store)(nil)
 var publications = db.IssuePublicationSQL{
 	Postgres: true,
 	Time:     func(t time.Time) any { return storedTime(t) },
-	Binding: func(ctx context.Context, tx db.Transaction, projectID int64) (db.IssueSyncBinding, error) {
-		return scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1`, projectID))
+	Binding: func(ctx context.Context, tx db.Transaction, bindingID int64) (db.IssueSyncBinding, error) {
+		return scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id=$1`, bindingID))
 	},
 	Issue: func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (db.Issue, error) {
 		return scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1 AND i.project_id=$2 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, issueID, projectID))
@@ -91,4 +91,9 @@ func (s *Store) ResolveIssuePublication(ctx context.Context, in db.IssuePublicat
 // ReleaseIssuePublication returns the guard's sync claim.
 func (s *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicationGuard) error {
 	return s.publicationSQL().ReleaseIssuePublication(ctx, g)
+}
+
+// ChangeIssueStatusLink updates an existing issue's status-only mapping.
+func (s *Store) ChangeIssueStatusLink(ctx context.Context, in db.IssueStatusLink) (db.ImportMapping, []db.Event, error) {
+	return s.publicationSQL().ChangeIssueStatusLink(ctx, in)
 }

@@ -42,7 +42,7 @@ func TestPublishRoundTrip(t *testing.T) {
 	_, err = publisher.Publish(t.Context(), request)
 	require.NoError(t, err)
 	require.Equal(t, 1, creates)
-	saved, err := store.IssueSyncBindingByProject(t.Context(), b.ProjectID)
+	saved, err := store.IssueSyncBindingByID(t.Context(), b.ID)
 	require.NoError(t, err)
 	publicConfig, err := db.PublicIssueSyncConfig(saved.Config)
 	require.NoError(t, err)

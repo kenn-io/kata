@@ -17,6 +17,8 @@ const (
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
 	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
+	// PublicationRemoteInvalid means a remote identity is invalid or outside the source.
+	PublicationRemoteInvalid PublicationValidation = "publication_remote_invalid"
 	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
 	// PublicationDestinationUnavailable means the destination is unavailable or mismatched.
@@ -60,7 +62,9 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 	case PublicationTwentyRequiredField:
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
 	case PublicationGitHubAdoptionInvalid:
-		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
+		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then retry.", true
+	case PublicationRemoteInvalid:
+		return "The remote task ID is invalid or outside the selected source.", "Check the task ID and selected source, then retry.", true
 	case PublicationContentInvalid:
 		message = "Publication content is invalid or exceeds its limits."
 		switch provider {
@@ -110,3 +114,16 @@ type DefinitiveCreateError struct{ Cause error }
 
 func (e *DefinitiveCreateError) Error() string { return e.Cause.Error() }
 func (e *DefinitiveCreateError) Unwrap() error { return e.Cause }
+
+// PublicationValidationError returns an allowlisted validation error, if present.
+func PublicationValidationError(err error, provider string) *PublishError {
+	code := publicationValidationCode(err, "")
+	if publication, ok := errors.AsType[*PublishError](err); ok {
+		code = publication.Code
+	}
+	result := &PublishError{Code: code, Provider: provider}
+	if _, _, ok := result.ValidationDetails(); ok {
+		return result
+	}
+	return nil
+}

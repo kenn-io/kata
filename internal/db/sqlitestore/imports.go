@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	statusOnly          bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -114,7 +115,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		// lookup always hits, but nilaway can't infer that — skip
 		// rather than deref a nil *importIssueState if the invariant
 		// ever drifts.
-		if state == nil {
+		if state == nil || state.statusOnly {
 			continue
 		}
 		commentEvents, n, err := d.importComments(ctx, tx, p, state.issue, item, projectName)
@@ -156,7 +157,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 	var linkPlans []plannedLinks
 	for _, item := range p.Items {
 		state := states[item.ExternalID]
-		if state == nil {
+		if state == nil || state.statusOnly {
 			continue
 		}
 		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
@@ -326,6 +327,29 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
+func (d *Store) importStatusOnlyIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, mapping db.ImportMapping, hasStatusObservation bool, projectName string) (*importIssueState, *db.Event, error) {
+	state := &importIssueState{issue: existing, item: item, statusOnly: true}
+	skip, applyStatus, advanceSource := db.StatusOnlyImportPolicy(mapping, item, existing, hasStatusObservation)
+	if skip {
+		return state, nil, nil
+	}
+	if advanceSource {
+		_, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &item.UpdatedAt})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if !applyStatus {
+		return state, nil, nil
+	}
+	updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
+	if err != nil {
+		return nil, nil, err
+	}
+	state.issue, state.presentationUpdated, state.revisionBumped = updated, true, updated.Revision != existing.Revision
+	return state, &evt, nil
+}
+
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMapping(ctx, tx, p.ProjectID, p.Source, "issue", item.ExternalID, item.LegacyExternalIDs)
 	if err != nil {
@@ -367,6 +391,9 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
+	}
+	if mapping.StatusOnly {
+		return d.importStatusOnlyIssue(ctx, tx, p, item, existing, mapping, hasStatusObservation, projectName)
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
@@ -565,6 +592,17 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	evt, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectName: projectName, IssueID: &existing.ID, Type: "issue.updated", Actor: p.Actor, Payload: payload})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
+	}
+	// A status change arriving from this source queues a write on the issue's
+	// other two-way mappings.
+	if item.Status != existing.Status {
+		// The accepted source status supersedes an older write to that source.
+		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE issue_id=$1 AND project_id=$2 AND source=$3 AND object_type='issue'`, existing.ID, p.ProjectID, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
+		if err := enqueueIssueStatusIntentTx(ctx, tx, evt, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
 	}
 	updated, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, existing.ID))
 	if err != nil {

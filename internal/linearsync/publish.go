@@ -95,7 +95,7 @@ func (s *linearPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	var zero db.IssuePublicationRemote
 	id, err := CanonicalID(strings.TrimPrefix(identity.ExternalID, "issue:"))
 	if err != nil {
-		return zero, fmt.Errorf("linear adoption requires an issue UUID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	schema, err := s.session.statusSchema(ctx, s.config)
 	if err != nil {
@@ -122,10 +122,10 @@ func linearPublicationObservation(cfg Config, schema statusSchema, raw jsontext.
 	}
 	id, err := CanonicalID(row.ID)
 	if err != nil || (expected != "" && id != expected) || row.Team.ID != cfg.TeamID {
-		return remote, fmt.Errorf("linear publication identity or team changed")
+		return remote, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	if _, ok := fields["project"]; !ok || cfg.ProjectID != "" && (row.Project == nil || row.Project.ID != cfg.ProjectID) {
-		return remote, fmt.Errorf("linear publication project changed")
+		return remote, issuesync.NewPublicationValidationError(issuesync.PublicationRemoteInvalid)
 	}
 	remote.ExternalID = "issue:" + id
 	issue, err := decodeIssue(raw, cfg, false)

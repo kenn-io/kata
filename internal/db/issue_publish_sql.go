@@ -21,8 +21,8 @@ type IssuePublicationSQL struct {
 	Transact func(ctx context.Context, projectID int64, run func(*sql.Tx) error) error
 	// Time encodes a timestamp the way the backend stores sync claim times.
 	Time func(time.Time) any
-	// Binding returns the project's issue sync binding or ErrNotFound.
-	Binding func(ctx context.Context, tx Transaction, projectID int64) (IssueSyncBinding, error)
+	// Binding returns one issue sync binding or ErrNotFound.
+	Binding func(ctx context.Context, tx Transaction, bindingID int64) (IssueSyncBinding, error)
 	// Issue returns a live issue in a live project.
 	Issue           func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (Issue, error)
 	RejectSpoke     func(ctx context.Context, tx *sql.Tx, projectID int64) error
@@ -96,7 +96,7 @@ func (a IssuePublicationSQL) pendingError(ctx context.Context, tx Transaction, p
 	if projectName != "" && shortID != "" {
 		issueRef = projectName + "#" + shortID
 	}
-	return &IssuePublicationPendingError{AttemptUID: p.AttemptUID, Provider: p.Provider, IssueUID: p.IssueUID, IssueRef: issueRef, Phase: p.Phase}
+	return &IssuePublicationPendingError{AttemptUID: p.AttemptUID, Provider: p.Provider, SourceKey: p.SourceKey, IssueUID: p.IssueUID, IssueRef: issueRef, Phase: p.Phase}
 }
 
 // PendingIssuePublication reads the project's recovery record.
@@ -115,26 +115,25 @@ func (a IssuePublicationSQL) PendingIssuePublication(ctx context.Context, query 
 // owner returns the issue's mapping in source, and rejects an issue owned by
 // an external root or another source.
 func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, issueID int64, source string) (*ImportMapping, error) {
-	var roots int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_root_bindings WHERE issue_id=$1 AND active=1`, issueID).Scan(&roots); err != nil {
+	if err := rejectPublicationRoot(ctx, tx, issueID); err != nil {
 		return nil, err
 	}
-	if roots != 0 {
-		return nil, ErrExternalRootIssueSyncConflict
-	}
 	var id sql.NullInt64
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue'`, projectID, issueID).Scan(&id, &count); err != nil {
+	var count, linked int
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*), COUNT(CASE WHEN source=$3 AND status_only=TRUE THEN 1 END) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue' AND (source=$3 OR status_only=FALSE)`, projectID, issueID, source).Scan(&id, &count, &linked); err != nil {
 		return nil, err
 	}
 	if count == 0 {
 		return nil, nil
 	}
+	if linked > 0 {
+		return nil, fmt.Errorf("%w: issue already linked in this source", ErrImportValidation)
+	}
 	m, err := a.MappingByID(ctx, tx, id.Int64)
 	if err != nil {
 		return nil, err
 	}
-	if count > 1 || m.Source != source {
+	if count > 1 || m.Source != source || m.StatusOnly {
 		return nil, fmt.Errorf("%w: issue already has another source owner", ErrImportValidation)
 	}
 	return &m, nil
@@ -154,11 +153,11 @@ func (a IssuePublicationSQL) claimHeld(ctx context.Context, tx *sql.Tx, g IssueP
 // claimedBinding returns the binding only while it is the version the guard
 // claimed and the guard still holds its sync claim.
 func (a IssuePublicationSQL) claimedBinding(ctx context.Context, tx *sql.Tx, g IssuePublicationGuard) (IssueSyncBinding, error) {
-	b, err := a.Binding(ctx, tx, g.ProjectID)
+	b, err := a.Binding(ctx, tx, g.BindingID)
 	if err != nil {
 		return b, err
 	}
-	if b.ID != g.BindingID || !b.UpdatedAt.Equal(g.BindingUpdatedAt) {
+	if b.ProjectID != g.ProjectID || !b.UpdatedAt.Equal(g.BindingUpdatedAt) {
 		return b, ErrIssueSyncBindingChanged
 	}
 	return b, a.claimHeld(ctx, tx, g)
@@ -181,12 +180,24 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 	var out IssuePublicationClaim
 	err := a.Transact(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		out = IssuePublicationClaim{}
-		b, err := a.Binding(ctx, tx, in.ProjectID)
+		// An empty key is supported for direct publisher and recovery callers;
+		// refuse ambiguity before acquiring a lease.
+		var bindingID sql.NullInt64
+		var matches int
+		err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM issue_sync_bindings
+ WHERE project_id=$1 AND provider=$2 AND ($3='' OR source_key=$3)`, in.ProjectID, in.Provider, in.SourceKey).Scan(&bindingID, &matches)
 		if err != nil {
 			return err
 		}
-		if b.Provider != in.Provider {
+		if matches == 0 {
+			return ErrNotFound
+		}
+		if matches > 1 {
 			return ErrIssueSyncProjectAlreadyBound
+		}
+		b, err := a.Binding(ctx, tx, bindingID.Int64)
+		if err != nil {
+			return err
 		}
 		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID)
 		if err != nil {
@@ -207,7 +218,7 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 			out = IssuePublicationClaim{Binding: b, Issue: issue, Mapping: owned}
 			return nil
 		}
-		if pending != nil && pending.IssueUID != issue.UID {
+		if pending != nil && (pending.IssueUID != issue.UID || pending.BindingID != b.ID) {
 			return a.pendingError(ctx, tx, pending)
 		}
 		recovery := in.Recovery || pending != nil
@@ -507,6 +518,19 @@ func (a IssuePublicationSQL) ReleaseIssuePublication(ctx context.Context, g Issu
 	})
 }
 
+// BindingConflict reports a pending attempt when the conflicting binding
+// needs recovery. A zero binding ID means a provider-only retarget.
+func (a IssuePublicationSQL) BindingConflict(ctx context.Context, tx Transaction, projectID int64, provider string, bindingID int64) error {
+	p, err := a.Pending(ctx, tx, projectID, true)
+	if err != nil {
+		return err
+	}
+	if p != nil && p.Provider == provider && (bindingID == 0 || p.BindingID == bindingID) {
+		return a.pendingError(ctx, tx, p)
+	}
+	return ErrIssueSyncProjectAlreadyBound
+}
+
 // EnsureNoPending rejects a change that would strand an unfinished
 // publication. issueID zero protects the whole project; otherwise only the
 // pending issue is protected and other issues stay writable.
@@ -590,6 +614,23 @@ func (a IssuePublicationSQL) EnsureProjection(ctx context.Context, tx Transactio
 	return a.pendingError(ctx, tx, p)
 }
 
+// PendingTwoWay returns an attempt only if its own binding accepts outbound changes.
+func (a IssuePublicationSQL) PendingTwoWay(ctx context.Context, tx Transaction, projectID int64) (*IssuePublication, error) {
+	p, err := a.Pending(ctx, tx, projectID, false)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	b, err := a.Binding(ctx, tx, p.BindingID)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := IssueStatusMode(b.Config)
+	if err != nil || mode != "two-way" {
+		return nil, err
+	}
+	return p, nil
+}
+
 // RecordStatusIntent keeps a two-way status change made to the pending issue.
 // It has no mapping yet, so the attempt carries the intent until attachment.
 func (a IssuePublicationSQL) RecordStatusIntent(ctx context.Context, tx Transaction, event Event) error {
@@ -597,13 +638,16 @@ func (a IssuePublicationSQL) RecordStatusIntent(ctx context.Context, tx Transact
 	if err != nil || p == nil || event.IssueUID == nil || p.IssueUID != *event.IssueUID {
 		return err
 	}
-	b, err := a.Binding(ctx, tx, event.ProjectID)
+	b, err := a.Binding(ctx, tx, p.BindingID)
 	if err != nil {
 		return err
 	}
 	mode, err := IssueStatusMode(b.Config)
 	if err != nil || mode != "two-way" {
 		return err
+	}
+	if _, ok := IssueStatusEventDesiredForSource(event.Type, []byte(event.Payload), p.SourceKey); !ok {
+		return nil
 	}
 	p.PendingEventUID = event.UID
 	return a.Save(ctx, tx, p)
@@ -624,20 +668,27 @@ func (a IssuePublicationSQL) ClearStatusIntent(ctx context.Context, tx Transacti
 // identity the target project has reserved for recovery, or away from a
 // source binding that still holds its published content revision.
 func (a IssuePublicationSQL) EnsureMoveAllowed(ctx context.Context, tx *sql.Tx, issueID, sourceProjectID, targetProjectID int64) error {
-	binding, err := a.Binding(ctx, tx, sourceProjectID)
-	bound := err == nil
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT source, external_id FROM import_mappings WHERE issue_id=$1 AND project_id=$2 AND object_type='issue'`, issueID, sourceProjectID)
+	rows, err := tx.QueryContext(ctx, `SELECT m.source, m.external_id, b.config_json FROM import_mappings m
+ LEFT JOIN issue_sync_bindings b ON b.project_id=m.project_id AND b.source_key=m.source
+ WHERE m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue'`, issueID, sourceProjectID)
 	if err != nil {
 		return err
 	}
 	var mappings []ImportMappingParams
 	for rows.Next() {
 		m := ImportMappingParams{ProjectID: targetProjectID, ObjectType: "issue", IssueID: &issueID}
-		if err := rows.Scan(&m.Source, &m.ExternalID); err != nil {
+		var config []byte
+		if err := rows.Scan(&m.Source, &m.ExternalID, &config); err != nil {
 			return errors.Join(err, rows.Close())
+		}
+		if config != nil {
+			unimported, err := HasIssueSyncPublishedRevision(config, m.ExternalID)
+			if err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			if unimported {
+				return errors.Join(fmt.Errorf("%w: a published issue must complete its first import before it can move", ErrImportValidation), rows.Close())
+			}
 		}
 		mappings = append(mappings, m)
 	}
@@ -645,18 +696,20 @@ func (a IssuePublicationSQL) EnsureMoveAllowed(ctx context.Context, tx *sql.Tx, 
 		return err
 	}
 	for _, m := range mappings {
-		if bound && binding.SourceKey == m.Source {
-			unimported, err := HasIssueSyncPublishedRevision(binding.Config, m.ExternalID)
-			if err != nil {
-				return err
-			}
-			if unimported {
-				return fmt.Errorf("%w: a published issue must complete its first import before it can move", ErrImportValidation)
-			}
-		}
 		if err := a.EnsureMappingAllowed(ctx, tx, m); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func rejectPublicationRoot(ctx context.Context, tx *sql.Tx, issueID int64) error {
+	var roots int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_root_bindings WHERE issue_id=$1 AND active=1`, issueID).Scan(&roots); err != nil {
+		return err
+	}
+	if roots != 0 {
+		return ErrExternalRootIssueSyncConflict
 	}
 	return nil
 }

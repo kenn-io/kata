@@ -7,5 +7,6 @@ export interface PendingIssuePublicationOut {
   issue_uid: string
   phase: string
   provider: string
+  source_key: string
   [key: string]: unknown
 }

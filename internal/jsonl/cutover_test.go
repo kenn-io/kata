@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
@@ -475,10 +476,10 @@ func TestAutoCutoverUpgradesLegacyV17GitHubStatus(t *testing.T) {
 
 	project, err := upgraded.ProjectByName(ctx, "legacy-github")
 	require.NoError(t, err)
-	binding, err := upgraded.IssueSyncBindingByProject(ctx, project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, upgraded, project.ID)
 	require.NoError(t, err)
 	assert.True(t, binding.Enabled, "trusted local cutover must preserve enabled sync bindings")
-	status, err := upgraded.IssueSyncStatusByProject(ctx, project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, upgraded, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "rate limited", status.LastError)
 	assert.Equal(t, 5, status.LastComments, "legacy last_comment_count survives cutover")

@@ -22,7 +22,7 @@ func gitlabSyncValidation(message string) error {
 
 // gitlabSyncEnableParams resolves the project path to its numeric identity
 // through daemon-owned credentials. Omitted options keep the saved binding.
-func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	for key, value := range in.Body.Config {
 		switch key {
@@ -47,15 +47,8 @@ func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	resolved := gitlabsync.Config{Host: host, ProjectPath: path}
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderGitLab)
-	}
 	var previous *gitlabsync.Config
-	if err == nil {
-		if existing.Provider != issueSyncProviderGitLab {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderGitLab)
-		}
+	if existingErr == nil {
 		decoded, err := gitlabsync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, gitlabSyncValidation("stored GitLab config is invalid")
@@ -88,6 +81,7 @@ func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	if value, ok := in.Body.Config["title_prefix"].(bool); ok {
 		resolved.TitlePrefix = new(value)
 	}
+	var err error
 	if resolved.StatusSync, err = issueSyncMode(in.Body.StatusSync, resolved.StatusSync); err != nil {
 		return empty, err
 	}
@@ -130,7 +124,7 @@ func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return empty, gitlabSyncValidation(err.Error())
 	}
 	if previous != nil && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, gitlabSyncValidation("GitLab source identity is immutable; use another Kata project")
+		return empty, gitlabSyncValidation("GitLab source identity is immutable")
 	}
 	return db.UpsertIssueSyncBindingParams{
 		ProjectID: in.ProjectID, Provider: issueSyncProviderGitLab, SourceKey: resolved.SourceKey(), RemoteID: resolved.RemoteID(),

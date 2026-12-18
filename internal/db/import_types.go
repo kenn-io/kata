@@ -224,6 +224,7 @@ type ImportItemResult struct {
 
 // ImportMapping mirrors a row in import_mappings.
 type ImportMapping struct {
+	StatusOnly      bool       `json:"status_only,omitempty"`
 	ID              int64      `json:"id"`
 	Source          string     `json:"source"`
 	ExternalID      string     `json:"external_id"`
