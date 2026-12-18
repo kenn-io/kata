@@ -242,7 +242,7 @@ func TestSectionLoaderActivatesOnlyItsTypedToolsAndIsIdempotent(t *testing.T) {
 			require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
 			require.Equal(t, ToolSectionOutput{
 				Section: "issue_discovery", Available: true, Loaded: true,
-				Tools: []string{"kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
+				Tools: []string{"kata_brief", "kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
 			}, output)
 		}
 		after, err := session.ListTools(t.Context(), nil)
@@ -438,6 +438,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_set_label",
 		"kata_set_metadata",
 		"kata_set_schedule",
+		"kata_brief",
 		"kata_show",
 		"kata_status",
 		"kata_sync_once",
@@ -565,6 +566,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_recurrences":       true,
 		"kata_search":            true,
 		"kata_search_docs":       true,
+		"kata_brief":             true,
 		"kata_show":              true,
 		"kata_status":            true,
 		"kata_sync_status":       true,
@@ -855,7 +857,10 @@ func discoveryHealth(w http.ResponseWriter, r *http.Request) bool {
 func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	requests := make(chan capturedRequest, 20)
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if discoveryHealth(writer, request) {
+		if request.URL.Path == "/api/v1/health" {
+			requests <- capturedRequest{Method: request.Method, Path: request.URL.Path, Query: request.URL.RawQuery}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"ok":true,"api_schema_version":"0.28.0"}`))
 			return
 		}
 		body, err := io.ReadAll(request.Body)
@@ -888,6 +893,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	}{
 		{name: "search", tool: "kata_search", arguments: map[string]any{"query": "callback race", "limit": 3, "labels": []string{"bug"}}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/search", wantQuery: []string{"q=callback+race", "limit=3", "label=bug"}, wantMatch: "abc1"},
 		{name: "list", tool: "kata_list", arguments: map[string]any{"status": "open", "limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues", wantQuery: []string{"status=open", "limit=3", "unowned=true", "sort=created"}, wantMatch: "abc1"},
+		{name: "brief", tool: "kata_brief", arguments: map[string]any{"ref": "abc1"}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "show", tool: "kata_show", arguments: map[string]any{"ref": "abc1", "comment_limit": 1}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "ready", tool: "kata_ready", arguments: map[string]any{"limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/ready", wantQuery: []string{"limit=4", "unowned=true"}, wantMatch: "abc1"},
 		{name: "labels", tool: "kata_labels", arguments: map[string]any{}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/labels", wantMatch: "bug"},
@@ -925,6 +931,12 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 			require.Equal(t, "spoke-project", project["name"])
 			require.Contains(t, string(mustJSON(t, structured)), tt.wantMatch)
 			assertSummaryHydration(t, tt.tool, structured)
+			if tt.tool == "kata_brief" || tt.tool == "kata_search" || tt.tool == "kata_list" {
+				probe := <-requests
+				require.Equal(t, http.MethodGet, probe.Method)
+				require.Equal(t, "/api/v1/health", probe.Path)
+				require.Empty(t, probe.Query)
+			}
 			if tt.tool == "kata_edit" {
 				require.Len(t, structured["events"], 2)
 				changes := structured["changes"].(map[string]any)
@@ -972,6 +984,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 				require.Equal(t, http.MethodGet, scopeRequest.Method)
 				require.Equal(t, "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAW", scopeRequest.Path)
 			}
+			require.Empty(t, requests, "unexpected additional daemon requests")
 		})
 	}
 }
@@ -1145,7 +1158,7 @@ func assertSummaryHydration(t *testing.T, tool string, structured map[string]any
 		issue := structured["results"].([]any)[0].(map[string]any)["issue"].(map[string]any)
 		require.NotContains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")
-	case "kata_show":
+	case "kata_show", "kata_brief":
 		issue := structured["issue"].(map[string]any)
 		require.Contains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")

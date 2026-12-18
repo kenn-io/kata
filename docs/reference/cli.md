@@ -849,11 +849,29 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
+
+Use `kata brief abc4 --agent` to hand an issue to someone without the
+conversation history. It adds the parent specification, blocker status and
+owners, related titles, a [reading list](metadata.md#reading-lists), and
+close and handoff guidance to the issue. It follows links one level and
+marks failed lookups as `unavailable`. It never changes the issue.
+
+With `--json`, the usual `show` fields stay at the top level. The extra
+`context` object identifies open findings by comment UID. These are root
+comments in the result without a visible confirm, refute, or supersede reply.
+A plain reply leaves a finding open. These are reading hints, distinct from
+the verification verdict. They cover only the comments returned by `show`;
+check `comments_truncated` for an incomplete window.
+The daemon redacts the reply link when its target is invisible to the caller,
+so the visible reply can appear as an open finding. `kata brief` requires
+daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
+does not have this requirement.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the
