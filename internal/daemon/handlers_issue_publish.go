@@ -47,12 +47,16 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		binding, err := resolveIssueSyncBinding(ctx, cfg.DB, in.ProjectID, provider, in.SourceKey)
+		if err != nil {
+			return nil, issueSyncStorageError(err, provider)
+		}
 		publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: cfg.DB, Adapter: issuePublishAdapter(cfg, provider), EventSink: githubSyncEventSink(cfg)})
 		adopt := ""
 		if b.Adopt != nil {
 			adopt = *b.Adopt
 		}
-		result, err := publisher.Publish(ctx, issuesync.PublishRequest{ProjectID: in.ProjectID, IssueID: issue.ID, Provider: provider, Actor: actor, Adopt: adopt, ResolveNotCreated: b.ResolveNotCreated, AttemptUID: b.Attempt, Message: b.Message})
+		result, err := publisher.Publish(ctx, issuesync.PublishRequest{ProjectID: in.ProjectID, IssueID: issue.ID, Provider: provider, SourceKey: binding.SourceKey, Actor: actor, Adopt: adopt, ResolveNotCreated: b.ResolveNotCreated, AttemptUID: b.Attempt, Message: b.Message})
 		if err != nil {
 			return nil, issuePublishError(err, provider, b.Attempt)
 		}
@@ -60,6 +64,9 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAdapter {
+	if cfg.IssuePublishAdapter != nil {
+		return cfg.IssuePublishAdapter
+	}
 	switch provider {
 	case "github":
 		return githubsync.NewPublishAdapter(githubSyncFetcher(cfg))
@@ -114,9 +121,9 @@ func issuePublicationAttemptMismatchError(attempt string, p *db.IssuePublication
 	return api.NewError(http.StatusConflict, "publication_attempt_mismatch",
 		fmt.Sprintf("Attempt %s is not the pending publication (%s, %s).", attempt, p.AttemptUID, p.Phase),
 		"Inspect the provider for the pending attempt before resolving it; evidence about an earlier attempt does not cover it.",
-		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
+		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "source_key": p.SourceKey, "issue_uid": p.IssueUID, "phase": p.Phase})
 }
 
 func issuePublicationPendingError(p *db.IssuePublicationPendingError) error {
-	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
+	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "source_key": p.SourceKey, "issue_uid": p.IssueUID, "phase": p.Phase})
 }

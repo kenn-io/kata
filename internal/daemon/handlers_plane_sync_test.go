@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/planesync"
 )
 
@@ -110,7 +111,7 @@ func TestPlaneSyncLifecycle(t *testing.T) {
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 }
 func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
-	for _, kind := range []string{"federation", "foreign provider", "bad origin", "unknown config"} {
+	for _, kind := range []string{"federation", "bad origin", "unknown config"} {
 		t.Run(kind, func(t *testing.T) {
 			d := openTestDB(t)
 			ctx := t.Context()
@@ -126,9 +127,6 @@ func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
 				_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
 				require.NoError(t, err)
 				want = 409
-			case "foreign provider":
-				_, err = d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
-				require.NoError(t, err)
 			case "bad origin":
 				cfg.PlaneSyncConfig = config.PlaneSyncConfig{APIOrigin: "http://daemon.example"}
 			case "unknown config":
@@ -144,6 +142,35 @@ func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+func TestPlaneEnableWithExistingNotionBinding(t *testing.T) {
+	d := openTestDB(t)
+	ctx := t.Context()
+	p, err := d.db.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	notion, err := d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
+	require.NoError(t, err)
+	f := newLifecyclePlaneFetcher()
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f})
+	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var out issueSyncResponseBody
+	decodeJSON(t, raw, &out)
+	require.True(t, out.Binding.Enabled)
+	require.Equal(t, "plane", out.Binding.Provider)
+	require.Equal(t, "plane:https://api.plane.so/example-workspace/"+planeProjectID, out.Binding.SourceKey)
+	require.NotEqual(t, notion.ID, out.Binding.ID)
+	require.Equal(t, out.Binding.ID, out.Status.BindingID)
+	require.Equal(t, int32(1), f.calls.Load())
+	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "plane", "status"))
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var status issueSyncResponseBody
+	decodeJSON(t, raw, &status)
+	require.Equal(t, out.Binding.ID, status.Status.BindingID)
+	still, err := d.db.IssueSyncBindingByID(ctx, notion.ID)
+	require.NoError(t, err)
+	require.Equal(t, notion, still)
+	require.True(t, still.Enabled)
 }
 func TestPlaneEnableRemoteFailureAndIdentity(t *testing.T) {
 	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
@@ -168,7 +195,7 @@ func TestPlaneEnableRemoteFailureAndIdentity(t *testing.T) {
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
-			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			_, err = syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}

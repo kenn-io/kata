@@ -27,7 +27,8 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 62 it drops the schema
+// stampSchemaVersion marks schema as at version. Below 63 it restores project-only
+// issue sync uniqueness. Below 62 it drops the schema
 // 62 close idempotency index, below 61 the cron access tables, below 60 the
 // schema 60 cron summary indexes, and below 59 it returns cron_runs to its shape
 // before schema 59 (the status constraint a fresh schema no longer has, and no
@@ -36,6 +37,9 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // cron_runs step is skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 63 {
+		restoreIssueSyncBindingsBefore63(ctx, t, admin, schema)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 62 {
 		dropSchema62CloseIdempotencyIndex(ctx, t, admin, schema)
 	}
@@ -49,6 +53,14 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema
 		restoreCronRunsBefore59(ctx, t, admin, schema)
 	}
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`UPDATE %s.meta SET value=$1 WHERE key='schema_version'`, schema), version) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+}
+
+// restoreIssueSyncBindingsBefore63 replaces the binding identity index with
+// the project-only uniqueness constraint schema 62 declared inline.
+func restoreIssueSyncBindingsBefore63(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+	t.Helper()
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_issue_sync_bindings_identity; ALTER TABLE %[1]s.issue_sync_bindings DROP CONSTRAINT IF EXISTS issue_sync_bindings_project_id_key; ALTER TABLE %[1]s.issue_sync_bindings ADD CONSTRAINT issue_sync_bindings_project_id_key UNIQUE (project_id)`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 
@@ -164,4 +176,52 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	migrated := issueMetadataIndex(ctx, t, admin, schema)
 	assert.Equal(t, issueMetadataIndex(ctx, t, admin, "issue_metadata_index_fresh"), migrated, "migrated and fresh schemas must agree")
 	assert.Equal(t, "CREATE INDEX idx_issues_metadata ON issues USING gin (((metadata)::jsonb))", migrated)
+}
+
+// Schema 62's project-only constraint is replaced while retaining existing bindings.
+func TestIssueSyncBindingMigrationUpgradesVersion62(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	const schema = "issue_sync_binding_upgrade"
+	config := pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap}
+	store, err := pgstore.OpenWithConfig(ctx, dsn, config)
+	require.NoError(t, err)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{}`), IntervalSeconds: 60}
+	first, err := store.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
+	// Schema 62 declared the uniqueness inline without a constraint name;
+	// PostgreSQL names it issue_sync_bindings_project_id_key, which migration 63 drops.
+	stampSchemaVersion(ctx, t, admin, schema, "62")
+	var constraint string
+	err = admin.QueryRowContext(ctx, `SELECT conname FROM pg_constraint WHERE conrelid='issue_sync_binding_upgrade.issue_sync_bindings'::regclass AND contype='u'`).Scan(&constraint)
+	require.NoError(t, err)
+	require.Equal(t, "issue_sync_bindings_project_id_key", constraint)
+	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, config)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	var projectOnlyConstraints int
+	err = admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint
+WHERE conrelid='issue_sync_binding_upgrade.issue_sync_bindings'::regclass
+  AND contype='u' AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+    WHERE attrelid=conrelid AND attname='project_id')]::smallint[]`).Scan(&projectOnlyConstraints)
+	require.NoError(t, err)
+	require.Zero(t, projectOnlyConstraints)
+	retained, err := upgraded.IssueSyncBindingByID(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.SourceKey, retained.SourceKey)
+	params.Provider, params.SourceKey = "todoist", "todoist:example"
+	second, err := upgraded.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
 }

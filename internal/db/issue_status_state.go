@@ -2,11 +2,16 @@ package db
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"time"
 
 	"go.kenn.io/kata/internal/uid"
 )
+
+// IssueStatusProviderPredicate selects providers that support status sync.
+// Queries using it must alias issue_sync_bindings as b.
+const IssueStatusProviderPredicate = "b.provider IN ('notion','github','plane','linear','twenty','todoist','ticktick','gitlab')"
 
 // IssueStatusState is private to an import identity. Desired status and order
 // are obtained from the referenced event, never copied into this checkpoint.
@@ -124,6 +129,44 @@ type IssueStatusWriter interface {
 	ObserveIssueStatus(context.Context, IssueStatusObservationParams) (bool, []Event, error)
 }
 
+// MarkInboundIssueStatus adds the versioned delivery instruction to an issue update.
+// The ordinary scalar fields remain available to event folding and consumers.
+func MarkInboundIssueStatus(payload map[string]any, source, status string) {
+	payload["status_sync_version"] = 1
+	payload["source"] = source
+	payload["status"] = status
+}
+
+// IssueStatusEventDesired returns the provider status a pending status event
+// asks for. A local close or reopen asks for its own state. An issue.updated
+// event asks for one when its payload names the source the change arrived from
+// and the open or closed status it set there, which is how a status change from
+// one binding reaches the issue's other bindings.
+func IssueStatusEventDesired(eventType string, payload []byte) (string, bool) {
+	return IssueStatusEventDesiredForSource(eventType, payload, "")
+}
+
+// IssueStatusEventDesiredForSource also rejects an inbound event at its origin.
+func IssueStatusEventDesiredForSource(eventType string, payload []byte, source string) (string, bool) {
+	switch eventType {
+	case "issue.closed":
+		return "closed", true
+	case "issue.reopened":
+		return "open", true
+	case "issue.updated":
+		var change struct {
+			Version int    `json:"status_sync_version"`
+			Source  string `json:"source"`
+			Status  string `json:"status"`
+		}
+		if json.Unmarshal(payload, &change) != nil || change.Version != 1 || change.Source == "" || change.Source == source || (change.Status != "open" && change.Status != "closed") {
+			return "", false
+		}
+		return change.Status, true
+	}
+	return "", false
+}
+
 // PlanIssueStatusObservation separates provider timestamp authority from local
 // content clocks. Only an exact pending event can be acknowledged; older
 // acknowledgements never become inward status writes after cancellation.
@@ -135,7 +178,10 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 		return false, false, nil
 	}
 	if p.ServicedEventUID != "" && p.ServicedEventUID == current.State.PendingEventUID {
-		if current.PendingEvent == nil || (current.PendingEvent.Type == "issue.closed" && p.Status != "closed") || (current.PendingEvent.Type == "issue.reopened" && p.Status != "open") {
+		if current.PendingEvent == nil {
+			return false, false, invalidIssueStatusState()
+		}
+		if desired, ok := IssueStatusEventDesiredForSource(current.PendingEvent.Type, []byte(current.PendingEvent.Payload), current.Mapping.Source); !ok || desired != p.Status {
 			return false, false, invalidIssueStatusState()
 		}
 	}

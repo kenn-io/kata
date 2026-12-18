@@ -566,6 +566,17 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	// A status change arriving from this source queues a write on the issue's
+	// other two-way mappings.
+	if item.Status != existing.Status {
+		// The accepted source status supersedes an older write to that source.
+		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE issue_id=$1 AND project_id=$2 AND source=$3 AND object_type='issue'`, existing.ID, p.ProjectID, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
+		if err := enqueueIssueStatusIntentTx(ctx, tx, evt, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
+	}
 	updated, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, existing.ID))
 	if err != nil {
 		return db.Issue{}, db.Event{}, err

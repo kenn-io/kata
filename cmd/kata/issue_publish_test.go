@@ -55,6 +55,17 @@ func TestIssuePublishCLI(t *testing.T) {
 	require.Equal(t, 2, calls)
 }
 
+func TestIssuePublishCLISourceKeyQuery(t *testing.T) {
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		require.Equal(t, "notion:second", r.URL.Query().Get("source_key"))
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": "notion", "issue_ref": "abc4", "source_key": "notion:second", "result": "created"}))
+	})
+	runCLI(t, env, dir, "sync", "notion", "publish", "abc4", "--source-key", "notion:second")
+	require.Equal(t, 1, calls)
+}
+
 func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		result, human, externalID, url string
@@ -157,19 +168,27 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	}
 }
 func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
-	for _, provider := range []string{"notion", "github"} {
+	for _, tc := range []struct{ provider, pendingProvider string }{
+		{"notion", "notion"},
+		{"github", "github"},
+		{"todoist", "github"},
+		{"github", "todoist"},
+	} {
 		for _, mode := range []string{"human", "agent"} {
-			t.Run(provider+"/"+mode, func(t *testing.T) {
+			t.Run(tc.provider+"/"+tc.pendingProvider+"/"+mode, func(t *testing.T) {
 				env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, _ *http.Request) {
 					response := cliNotionResponse()
-					if provider == "github" {
-						response["binding"] = map[string]any{"provider": "github", "source_key": "github:github.com:12345", "display_name": "example-owner/example-repo", "enabled": true, "interval_seconds": 300, "config": map[string]any{"host": "github.com", "owner": "example-owner", "repo": "example-repo"}}
-						response["status"].(map[string]any)["provider"] = provider
+					if tc.provider == "todoist" {
+						response = cliTodoistResponse()
 					}
-					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": provider, "issue_uid": "issue-example", "phase": "dispatching"}
+					response["status"].(map[string]any)["provider"] = tc.provider
+					if tc.provider == "github" {
+						response["binding"] = map[string]any{"provider": "github", "source_key": "github:github.com:12345", "display_name": "example-owner/example-repo", "enabled": true, "interval_seconds": 300, "config": map[string]any{"host": "github.com", "owner": "example-owner", "repo": "example-repo"}}
+					}
+					response["status"].(map[string]any)["pending_publication"] = map[string]any{"attempt_uid": "attempt-example", "provider": tc.pendingProvider, "source_key": "source-example", "issue_uid": "issue-example", "phase": "dispatching"}
 					require.NoError(t, json.NewEncoder(w).Encode(response))
 				})
-				args := []string{"sync", provider, "status"}
+				args := []string{"sync", tc.provider, "status"}
 				if mode == "agent" {
 					args = append(args, "--agent")
 				}
@@ -177,6 +196,12 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 				require.Contains(t, out, "attempt-example")
 				require.Contains(t, out, "issue-example")
 				require.Contains(t, out, "dispatching")
+				require.Contains(t, out, "source-example")
+				if mode == "agent" {
+					require.Contains(t, out, "publication_provider="+tc.pendingProvider)
+				} else {
+					require.Contains(t, out, "provider "+tc.pendingProvider)
+				}
 			})
 		}
 	}

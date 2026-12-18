@@ -262,7 +262,9 @@ var alreadyImplemented = map[string]bool{
 	"DetachProjectAlias":                   true, // project_lifecycle.go
 	"DeleteLinkAndEvent":                   true, // links.go
 	"DeleteLinkByID":                       true, // links.go
-	"DisableIssueSyncBinding":              true, // issue_sync.go
+	"DisableIssueSyncBindingByID":          true, // issue_sync.go
+	"IssueSyncBindingsByProjectProvider":   true, // issue_sync.go
+	"IssueSyncStatusByBinding":             true, // issue_sync.go
 	"EditComment":                          true, // comments.go
 	"EditIssue":                            true, // issue_lifecycle.go
 	"EditIssueAtomic":                      true, // atomic_edit.go
@@ -321,8 +323,6 @@ var alreadyImplemented = map[string]bool{
 	"ImportMappingBySource":                true, // import_mappings.go
 	"ImportMappingsByProjectSource":        true, // import_mappings.go
 	"IssueSyncBindingByID":                 true, // issue_sync.go
-	"IssueSyncBindingByProject":            true, // issue_sync.go
-	"IssueSyncStatusByProject":             true, // issue_sync.go
 	"IssueUIDPrefixMatch":                  true, // issues.go
 	"LatestAliasForProject":                true, // aliases.go
 	"LabelByEndpoints":                     true, // labels.go

@@ -1,7 +1,7 @@
 ---
 title: Twenty sync
 description: Mirror Twenty workspace tasks into native Kata issues with self-hosted support and optional two-way status sync.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # Twenty sync
@@ -90,9 +90,10 @@ is the source. Once saved, a binding's API origin and workspace UUID cannot
 change. If you rotate the key to a different workspace, sync fails before any
 import or status write, even if both workspaces share the same origin.
 
-Each native Kata project can have only one external issue-sync binding. Twenty,
-Plane, Notion, and GitHub bindings cannot replace each other, even after you
-disable one. To sync another source, use another Kata project. If you use
+Twenty can sync alongside Plane, Notion, and GitHub. The daemon's Twenty
+credential decides the workspace, so a Kata project syncs one Twenty source
+unless that credential changes; see
+[several sources of one provider](../reference/cli.md#several-sources-of-one-provider). If you use
 federation spokes, they receive imports from their hub, and you enable Twenty
 sync on the hub.
 
@@ -101,7 +102,7 @@ sync on the hub.
 | `--interval` | Duration or integer seconds, at least one second; initially `5m`. |
 | `--since` | Exclusive updated-after UTC date or whole-second RFC3339 timestamp; explicit empty clears the cutoff. |
 | `--title-prefix=false` | Keep source titles and add the source-managed `twenty` label. |
-| `--status-sync` | `one-way` initially, or `two-way` for explicit close/reopen delivery. |
+| `--status-sync` | `one-way` initially, or `two-way` for close/reopen delivery from Kata and other trackers. |
 | `--closed-status` | API option value classified closed and selected for close writes; initially `DONE`. |
 | `--open-status` | API option value selected for reopen writes; initially `TODO`. Must be classified open. |
 | `--open-statuses` | Comma-separated API option values classified open; initially `TODO,IN_PROGRESS`. |
@@ -168,11 +169,12 @@ conversion fails.
 
 ## Two-way status and recovery
 
-Only explicit Kata close and reopen events accepted while two-way mode is active
-queue outbound writes. Opting into two-way mode does not send bulk changes for
+Only explicit Kata close and reopen events, and status changes arriving from
+another synced tracker, accepted while two-way mode is active queue outbound
+writes. Opting into two-way mode does not send bulk changes for
 existing issues. A close writes `closed_status`, and a reopen writes
 `open_status`. If the task is already in a matching open substate, such as
-`IN_PROGRESS`, Kata leaves it there. Pending local intent wins until a fresh
+`IN_PROGRESS`, Kata leaves it there. Pending outbound intent wins until a fresh
 readback verifies delivery for that exact event. Outbound writes change only
 task status.
 

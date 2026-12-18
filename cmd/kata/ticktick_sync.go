@@ -18,6 +18,7 @@ func newTickTickSyncCmd() *cobra.Command {
 }
 
 func newTickTickSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var project, interval, statusSync string
 	var titlePrefix bool
 	cmd := &cobra.Command{
@@ -77,6 +78,9 @@ so reopen the task in TickTick.`,
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if statusFlagsChanged {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -90,7 +94,7 @@ so reopen the task in TickTick.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -103,5 +107,6 @@ so reopen the task in TickTick.`,
 	cmd.Flags().StringVar(&interval, "interval", "", "poll duration or seconds (initial default: 5m; re-enable preserves saved interval)")
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [TickTick]; false keeps source titles and adds the ticktick label (omitted preserves saved choice)")
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
+	source.register(cmd, true)
 	return cmd
 }

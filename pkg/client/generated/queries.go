@@ -549,6 +549,34 @@ type GetProjectFederationStatusQuery struct {
 	OmitErrors *bool `json:"omit_errors,omitempty"`
 }
 
+type DisableIssueSyncQuery struct {
+	// SourceKey Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
+	SourceKey *string `json:"source_key,omitempty"`
+}
+
+type EnableIssueSyncQuery struct {
+	// SourceKey Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
+	SourceKey *string `json:"source_key,omitempty"`
+
+	// AddSource Bind the requested source as another source of this provider. Fails if that source is already bound; cannot be combined with source_key.
+	AddSource *bool `json:"add_source,omitempty"`
+}
+
+type RunIssueSyncOnceQuery struct {
+	// SourceKey Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
+	SourceKey *string `json:"source_key,omitempty"`
+}
+
+type PublishIssueQuery struct {
+	// SourceKey Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
+	SourceKey *string `json:"source_key,omitempty"`
+}
+
+type GetIssueSyncStatusQuery struct {
+	// SourceKey Select one source of this provider by its binding.source_key, exactly as returned. Required when the project has more than one source of the provider.
+	SourceKey *string `json:"source_key,omitempty"`
+}
+
 type ListIssuesQuery struct {
 	// Cursor Opaque next_cursor from a matching stable-order page
 	Cursor *string `json:"cursor,omitempty"`

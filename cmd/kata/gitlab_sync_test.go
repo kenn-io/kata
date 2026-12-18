@@ -129,3 +129,18 @@ func TestGitLabFirstEnableInfersAlias(t *testing.T) {
 	require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable"), "GitLab sync enabled")
 	require.Equal(t, map[string]any{"host": "gitlab.com", "project_path": "example-group/example-project"}, enabled["config"])
 }
+
+func TestGitLabEnableSelectedSourceSkipsAliasLookup(t *testing.T) {
+	var enabled map[string]any
+	env, dir := gitlabCLIHTTP(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issue-sync/gitlab/enable") {
+			require.Equal(t, "gitlab:gitlab.example:4242", r.URL.Query().Get("source_key"))
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&enabled))
+			require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
+			return
+		}
+		t.Errorf("selected source unexpectedly read aliases or status: %s %s", r.Method, r.URL.Path)
+	})
+	runCLI(t, env, dir, "sync", "gitlab", "enable", "--source-key", "gitlab:gitlab.example:4242")
+	require.Empty(t, enabled["config"])
+}

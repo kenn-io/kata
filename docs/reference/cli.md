@@ -1908,6 +1908,39 @@ uses the same successful empty output as compact mode.
 
 ## External sync
 
+### Several sources of one provider
+
+A project can sync more than one source of the same provider, such as two
+GitHub repositories. Each source has a source key, which `status` prints as
+`Source key:` (`source_key=` in agent output). Keys look like
+`github:<repository node ID>` and come from the provider, so you learn a key
+from `enable` or `status` output rather than writing it yourself.
+
+1. Enable the first source as usual: `kata sync github enable --repo example-org/api`.
+2. Add another with `--add-source`: `kata sync github enable --repo example-org/web --add-source`.
+   Without the flag, Kata refuses a second source, so a mistyped repository
+   cannot start importing.
+3. Pick one source with `--source-key` on `status`, `disable`, `once`, `publish`, or a
+   settings change on `enable`:
+   `kata sync github status --source-key github:R_web`.
+
+With one source per provider, every command works as before and needs no new flags.
+With two or more, a command without `--source-key` fails with
+`issue_sync_source_ambiguous` and lists each key and source name. A disabled
+source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
+support publication.
+
+Imported GitHub titles carry only the issue number, so same-numbered issues
+from different repositories look alike in lists; the `Imported from …` URL in
+the body identifies the source. Browser import does not offer a source selector;
+use the CLI, MCP sync tools, or HTTP API when a provider has multiple sources.
+
+`--source-key` and `--add-source` require daemon API `0.142.0`. An older daemon
+would ignore them and act on its only source, so the CLI checks the daemon
+version first and stops with `daemon_api_too_old`. Commands without either flag
+skip that check. Older CLIs cannot select a source; when a project has two,
+their provider commands fail with the ambiguity error until you upgrade.
+
 ### Publish a native issue
 
 Publishing requires a daemon advertising `issue_publish: true`. Upgrade
@@ -1923,7 +1956,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 or `twenty`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -1958,9 +1991,12 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
-UID, issue UID, provider, and phase. `dispatching` means the create may or may
+response, or server error. A project can have one unresolved publication at a time, even across providers.
+It blocks publication to every source in the project, ordinary import from the
+pending source, and identity-changing operations until recovery. `status` exposes only the attempt
+UID, issue UID, provider, source key, and phase. Use the pending provider and
+`--source-key` for recovery, even when status was requested for another source.
+`dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
 
@@ -2003,8 +2039,8 @@ names. If you omit property selectors, Kata discovers the sole `status` and
 `people` properties, and the daemon reports any ambiguity.
 
 Source identity cannot change once set, including after you disable the binding.
-`--status-sync=two-way` propagates explicit close and reopen actions using live
-Complete and To-do group targets. `--complete-group`, `--todo-group`,
+`--status-sync=two-way` propagates close and reopen actions from Kata and other
+synced trackers using live Complete and To-do group targets. `--complete-group`, `--todo-group`,
 `--closed-status`, and `--open-status` resolve ambiguity or override the first
 option. Omitting the mode and selectors keeps your saved choices; changing
 legacy completion IDs requires an explicit transition to two-way.
@@ -2029,12 +2065,13 @@ non-secret config, timestamps, optional progress, last error, and clearly
 historical last-success counts. A progress total of zero means the total is
 unknown.
 
-Notion completion maps to closed/done, and other statuses map to open. Local
-changes update Notion status only through explicit close and reopen events
-accepted while `--status-sync=two-way` is configured; other local fields stay in
-Kata. Equal or older source observations preserve local scalar edits, while
-newer Notion imports can overwrite those fields and clear local priority because
-Notion supplies nil priority. Deletion and archive reconciliation, dates,
+Notion completion maps to closed/done, and other statuses map to open. Explicit
+Kata close and reopen events and status changes from another synced tracker
+update Notion when accepted while
+`--status-sync=two-way` is configured; other local fields stay in Kata. Equal
+or older source observations preserve local scalar edits, while newer Notion
+imports can overwrite those fields and clear local priority because Notion
+supplies nil priority. Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).
@@ -2061,8 +2098,9 @@ workflow group. Enabling two-way sync requires valid live targets.
 Titles default to `[Plane IDENTIFIER-N] Original title`, and disabling prefixing
 adds the `plane` label. Completed state groups close with reason `done`,
 cancelled groups close with `wontfix`, and other groups map to open. When
-`--status-sync=two-way` is configured, explicit close and reopen actions write
-back to Plane, while other local fields stay in Kata. For permissions,
+`--status-sync=two-way` is configured, close and reopen actions from Kata and
+status changes from other synced trackers write back to Plane, while other local
+fields stay in Kata. For permissions,
 self-hosting, timestamp ownership, polling limits, and recovery, see
 [Plane sync](../operations/plane-sync.md).
 
@@ -2102,8 +2140,9 @@ clears the cutoff.
 
 Status values use API option values. Every live option must be classified as
 open or closed, and null counts as open. New bindings use one-way status, `DONE`
-for closed, and `TODO,IN_PROGRESS` for open. In two-way mode, explicit close and
-reopen actions write back to Twenty, using `TODO` as the default reopen target.
+for closed, and `TODO,IN_PROGRESS` for open. In two-way mode, close and reopen
+actions from Kata and changes from other trackers write back to Twenty, using
+`TODO` as the default reopen target.
 For self-hosting, schema compatibility, local edit ownership, and recovery, see
 [Twenty sync](../operations/twenty-sync.md).
 
@@ -2124,7 +2163,8 @@ enable and accepts a UTC date or whole-second RFC3339 instant; active tasks
 import regardless of the floor. Re-enabling keeps any options you omit, and
 tokens belong in the daemon environment.
 
-In two-way mode, Kata sends explicit close and reopen changes only when fresh
+In two-way mode, Kata sends close and reopen changes from Kata or another
+synced tracker only when fresh
 reads prove the operation is safe. Recurring completion and cascade operations
 are blocked, and other fields remain incoming-only. For ownership, setup, and
 recovery, see [Todoist sync](../operations/todoist-sync.md).
@@ -2144,8 +2184,8 @@ from the workspace's single GitLab git alias. The daemon resolves the path to
 its numeric project ID and binds to that ID. Re-enabling keeps any options you
 omit, and `--since=` clears the cutoff. Credentials stay on the daemon host:
 `[gitlab_sync]` selects an environment token for one host, and `glab` supplies
-host-scoped credentials otherwise. Two-way mode sends explicit close and reopen
-actions. For hierarchy, host trust, and recovery, see
+host-scoped credentials otherwise. Two-way mode sends close and reopen actions
+from Kata and status changes from other synced trackers. For hierarchy, host trust, and recovery, see
 [GitLab sync](../operations/gitlab-sync.md).
 
 ### TickTick
@@ -2208,8 +2248,9 @@ imports issue sync bindings as disabled until you re-enable them locally.
 
 GitHub owns the title, body, labels, owner, imported GitHub comments, and
 GitHub-sourced parent links of synced issues. In one-way mode, status also flows
-from GitHub to Kata. Two-way mode sends explicit local close and reopen actions
-to the existing GitHub issue as `closed` or `open`, and enabling it does not
+from GitHub to Kata. Two-way mode sends local close and reopen actions and
+status changes from other synced trackers to the existing GitHub issue as
+`closed` or `open`, and enabling it does not
 send historical local closures. Status observations use their own baseline, so
 an unrelated upstream body edit does not undo a local closure. Treat other
 GitHub-owned fields as read-mostly in Kata. Kata does not write local edits
@@ -2222,8 +2263,8 @@ outcome; see [Run and inspect](../operations/github-sync.md#run-and-inspect).
 `once` runs an immediate sync through the daemon and requires an enabled
 binding.
 
-Two-way mode writes only explicit close and reopen status changes to existing
-GitHub issues. Kata creates a GitHub issue only through `kata sync github
+Two-way mode sends closes and reopens from Kata or another synced tracker
+to existing GitHub issues. Kata creates a GitHub issue only through `kata sync github
 publish`. It does not import timeline events or pull requests, propagate
 deleted or transferred issues, or propagate edited or deleted GitHub comments.
 

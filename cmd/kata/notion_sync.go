@@ -17,6 +17,7 @@ func newNotionSyncCmd() *cobra.Command {
 }
 
 func newNotionSyncEnableCmd() *cobra.Command {
+	var syncSource issueSyncSource
 	var source, database, status, assignee, interval, since, statusSync, completeGroup, todoGroup, closedStatus, openStatus string
 	var done []string
 	var titlePrefix bool
@@ -121,6 +122,9 @@ saved done statuses.`,
 		if err != nil {
 			return err
 		}
+		if err := syncSource.check(cmd, a); err != nil {
+			return err
+		}
 		if notionStatusSyncFlagsChanged(cmd) {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -134,7 +138,7 @@ saved done statuses.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "notion"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "notion"}, Query: syncSource.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -156,5 +160,6 @@ saved done statuses.`,
 	cmd.Flags().StringVar(&interval, "interval", "", "poll duration or seconds (initial default: 5m; re-enable preserves saved interval)")
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [Notion]; false keeps source titles and adds the notion label (omitted preserves saved choice)")
 	cmd.Flags().StringVar(&since, "since", "", "updated-after UTC date or whole-second RFC3339; empty clears, omitted preserves saved cutoff")
+	syncSource.register(cmd, true)
 	return cmd
 }

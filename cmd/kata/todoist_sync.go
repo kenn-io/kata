@@ -18,6 +18,7 @@ func newTodoistSyncCmd() *cobra.Command {
 }
 
 func newTodoistSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var project, interval, since, statusSync string
 	var titlePrefix bool
 	cmd := &cobra.Command{
@@ -86,6 +87,9 @@ non-recurring Todoist tasks.`,
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if statusFlagsChanged {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -99,7 +103,7 @@ non-recurring Todoist tasks.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "todoist"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "todoist"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -113,5 +117,6 @@ non-recurring Todoist tasks.`,
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [Todoist]; false keeps source titles and adds the todoist label (omitted preserves saved choice)")
 	cmd.Flags().StringVar(&since, "history-since", "", "completion history floor: UTC date or whole-second RFC3339 (initial default: 30 days ago; immutable)")
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
+	source.register(cmd, true)
 	return cmd
 }

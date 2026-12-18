@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/tickticksync"
 )
 
@@ -57,7 +58,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	res, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
 	require.Equal(t, 200, res.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_provider_checkpoint")
-	saved, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	saved, err := syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 	require.NoError(t, err)
 	cp, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)
@@ -67,7 +68,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	out = enable(map[string]any{}, 200)
 	require.Equal(t, false, out.Binding.Config["title_prefix"])
 	require.Equal(t, 120, out.Binding.IntervalSeconds)
-	saved, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+	saved, err = syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 	require.NoError(t, err)
 	again, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)

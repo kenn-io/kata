@@ -29,7 +29,7 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 	return notionSyncValidation(validationMessage)
 }
 
-func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	stringsIn := map[string]string{}
 	selectors := notionsync.Selectors{}
@@ -74,18 +74,12 @@ func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 			return empty, notionSyncValidation("unknown Notion sync config key")
 		}
 	}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderNotion)
-	}
+	var err error
 	expected := &db.IssueSyncBindingPrecondition{}
 	var previous *notionsync.Config
 	interval := 300
 	since := stringsIn["since"]
-	if err == nil {
-		if existing.Provider != issueSyncProviderNotion {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderNotion)
-		}
+	if existingErr == nil {
 		decoded, err := notionsync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, notionSyncValidation("stored Notion config is invalid")

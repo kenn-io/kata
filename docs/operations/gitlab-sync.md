@@ -1,15 +1,16 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-16
 ---
 
 # GitLab sync
 
 GitLab sync mirrors one GitLab project's issues, user notes, and task parent
 links into native Kata issues, comments, and parent links. Status syncs one way
-from GitLab by default. If you opt into two-way status, Kata sends your explicit
-local close and reopen actions back to GitLab. Titles, descriptions, notes,
+from GitLab by default. If you opt into two-way status, Kata sends local close
+and reopen actions and changes from other synced trackers to GitLab, never back
+to the tracker they came from. Titles, descriptions, notes,
 labels, and relationships still flow inward only, and Kata never creates GitLab
 issues.
 
@@ -72,6 +73,10 @@ a credential for the binding host.
 
 ## Enable sync
 
+To add another GitLab project, pass `--add-source` with an explicit `--repo`.
+Use [`--source-key`](../reference/cli.md#several-sources-of-one-provider)
+to select a saved source for settings changes, status, manual sync, or disable.
+
 From a workspace bound to your Kata project, enable sync with a project path:
 
 ```sh
@@ -93,7 +98,7 @@ GitLab's numeric project ID and binds to that ID. Later requests address the
 project by ID, so a rename or transfer keeps working: Kata refreshes the
 displayed path on the next run. The source key is
 `gitlab:<host>:<project-id>`, and it cannot change. To sync a different
-project, use another Kata project.
+project, add it with `--add-source` and an explicit `--repo`.
 
 Re-enable keeps every option you omit: status mode, title prefix, cutoff, and
 interval. Pass `--since=` to clear a cutoff.
@@ -128,10 +133,11 @@ again. Narrowing it never deletes imported issues.
 kata sync gitlab enable --repo example-group/example-project --status-sync=two-way
 ```
 
-Two-way status sends your explicit Kata close and reopen actions as GitLab
-`state_event=close` or `reopen`, then verifies the result with a fresh read.
-Enabling it does not push historical local closures. Pending local intent wins
-until Kata verifies delivery or you record a newer local action. A delivery
+Two-way status sends closes and reopens from Kata or another synced tracker
+as GitLab `state_event=close` or `reopen`, then verifies the result with a fresh
+read. A change from GitLab goes only to the issue's other two-way sources.
+Enabling it does not push historical local closures. Pending outbound intent
+wins until Kata verifies delivery or a newer status action replaces it. A delivery
 acknowledgement keeps Kata's close reason and evidence. GitLab has no close
 reason, so an upstream closure imports as `done`.
 

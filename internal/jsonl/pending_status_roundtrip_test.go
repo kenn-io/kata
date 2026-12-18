@@ -1,0 +1,48 @@
+package jsonl_test
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/jsonl"
+)
+
+func TestPendingInboundStatusTrustedCutover(t *testing.T) {
+	ctx := t.Context()
+	src := openImportTargetDB(t)
+	p, err := src.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "task", Author: "worker"})
+	require.NoError(t, err)
+	binding, err := src.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	mapping, err := src.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: binding.SourceKey, ExternalID: "item", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: "linear:example", ExternalID: "item", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	at := issue.UpdatedAt.Add(time.Minute)
+	_, events, err := src.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "linear:example", Actor: "linear-sync", Items: []db.ImportItem{{ExternalID: "item", Title: issue.Title, Author: "linear-sync", CreatedAt: issue.CreatedAt, UpdatedAt: at, Status: "closed", ClosedAt: &at}}})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	var out bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &out, jsonl.ExportOptions{IncludeDeleted: true}))
+	target := openImportTargetDB(t)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(out.Bytes()), target, jsonl.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+	now := time.Now().UTC()
+	_, claimed, err := target.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, now, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	state, err := target.IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: now}, mapping.ID)
+	require.NoError(t, err)
+	require.Equal(t, events[0].UID, state.State.PendingEventUID)
+	desired, ok := db.IssueStatusEventDesiredForSource(state.PendingEvent.Type, []byte(state.PendingEvent.Payload), binding.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "closed", desired)
+	bad := strings.Replace(out.String(), `"status_sync_version":1`, `"status_sync_version":2`, 1)
+	require.NotEqual(t, out.String(), bad)
+	require.Error(t, jsonl.ImportWithOptions(ctx, strings.NewReader(bad), openImportTargetDB(t), jsonl.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+}

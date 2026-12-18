@@ -199,7 +199,8 @@ existing lifecycle's unconditional claim clearing.
 
 Initial opt-in sends no bulk writes for pre-existing local differences.
 Establish upstream observations and reconcile them inward; only explicit
-status mutations accepted while configured for two-way create outbound intent.
+status mutations, and status changes arriving from another binding, accepted
+while configured for two-way create outbound intent.
 Concurrent enable and issue mutation are ordered by their storage transactions.
 
 ## Status behavior
@@ -265,7 +266,10 @@ config. Claim-fenced updates preserve them across provider display/config
 refreshes; operator edits cannot overwrite them accidentally.
 
 Incoming status has its own decision, separate from title, body, owner, and
-priority. While local intent is pending, observations cannot overwrite it.
+priority. While outbound intent is pending, observations cannot overwrite it,
+whether that intent came from a local action or another tracker. A newer
+provider-side change on the destination can therefore be overwritten by the
+pending delivery before it is acknowledged.
 Otherwise a fresh upstream transition applies even when a local title edit
 has a newer issue timestamp. Provider versions compare only with previously
 accepted provider observations. Older observations do not regress state;
@@ -288,16 +292,33 @@ flowchart LR
     Read --> Write[Admit status-only write if different]
     Write --> Verify[Fresh status readback]
     Verify --> Ack[Clear only the exact pending event ID]
-    Sweep[Rotating status sweep] --> Inbound[Apply status without outbound intent]
+    Sweep[Rotating status sweep] --> Inbound[Apply status, queue it for other bindings only]
 ```
 
 A native explicit close/reopen records the existing attributed event and its
 pending UID in the same transaction, only for an issue mapping configured for
 two-way sync. This includes paused bindings. The issue changes immediately;
 an outage does not roll it back. A newer explicit mutation replaces the
-pending UID. No-op mutations, imports, JSONL replay, observations, and
+pending UID. No-op mutations, JSONL replay, same-state observations, and
 acknowledgements create no outbound intent. Do not infer provenance from actor
 names. Missed wakes recover through polling and restart scans.
+
+An issue can carry mappings under any number of bindings, so the same issue
+can be linked to a GitHub issue and a Todoist task at once. A status change
+arriving from one binding, through a two-way observation or a one-way content
+import, records its `issue.updated` event as pending on the issue's other
+two-way mappings, paused ones included, in the same transaction. That includes
+a one-way source taking back a status it already sent after a two-way link
+changed it, so the trackers agree instead of trading the status on every
+sweep. Mappings from the source it came from get none, so there is no echo,
+and replay refuses such an event pending on its own source. The event's
+payload names its `source` and the `status` it set, which is what makes it a
+status write; an update without both is not one. A later local close or reopen
+replaces it as usual. There is no version gate for this widened pending-event
+contract. After a downgrade, a binary that predates this delivery treats each
+mapping holding a pending `issue.updated` as invalid state rather than guessing.
+That mapping fails its status pass; other mappings in the sweep can still
+proceed. Older binaries also reject JSONL replay containing such a pointer.
 
 Federation ingestion records only newly accepted user intent that survives
 the existing deterministic HLC fold and outranks the previous projection's
@@ -310,7 +331,10 @@ historical opposite event cannot cancel pending intent through an already
 effective restatement. Fold traces must account for intervening transitions,
 so a later snapshot cannot resurrect an older close that was already
 superseded. Delayed losing events, duplicates, and replay create no new
-pending pointer. Only the sync-owning hub sends provider requests.
+pending pointer. Enabled spoke projects do not enqueue outbound status intent.
+Only the sync-owning hub sends provider requests; a federated `issue.updated`
+does not itself fan out there. An effective opposite-state federated update
+cancels an existing pending intent under the same fold rules.
 
 Reuse one binding claim and one serial worker for status polling, outbound
 writes, and content preparation. Both daemon entry points and the embedded
@@ -359,7 +383,8 @@ never confer authority; moved objects cannot redirect credentials or writes.
 already come from that field, so Notion leaves `remote_locator` null; the extra
 locator is only for a provider API identifier not already in the mapping.
 
-Pending explicit Kata intent wins until verified acknowledgement. Later
+Pending outbound intent wins until verified acknowledgement, including intent
+from another tracker. Later
 upstream transitions then flow inward. Returning to one-way clears pending
 pointers transactionally while preserving a retiring claim. A new two-way
 opt-in creates no pending pointers for historical local differences.
@@ -372,7 +397,7 @@ Schema 30 has exactly four nullable status-sync columns on `import_mappings`:
 | --- | --- | --- | --- |
 | `observed_status` | `TEXT` | `TEXT` | Last accepted raw provider status: a Notion option ID, Plane state UUID, or GitHub `open`/`closed`; null also represents an observed null Notion status |
 | `observed_status_at` | `DATETIME` | `TEXT` | Provider timestamp for that observation; its presence distinguishes an observed null status from no observation |
-| `pending_event_uid` | `TEXT` | `TEXT` | Existing explicit close/reopen event awaiting acknowledgement |
+| `pending_event_uid` | `TEXT` | `TEXT` | Existing close/reopen event, or status change from another binding, awaiting acknowledgement |
 | `remote_locator` | `TEXT` | `TEXT` | Additional verified API identifier when needed, such as a GitHub repository issue number in decimal text |
 
 All four columns default to null. An absent observation has both observation
@@ -381,8 +406,13 @@ columns null. An observed null Notion status has `observed_status` null and
 `source_updated_at`, which content imports already update. Validate timestamp,
 event, locator, and observation consistency at the storage boundary.
 
-`pending_event_uid` refers to an existing explicit close/reopen event; its type
-provides desired open/closed state and its existing HLC fields provide order.
+`pending_event_uid` refers to an existing explicit close/reopen event, whose
+type provides the desired open/closed state, or to a status change from another
+binding, whose payload carries `status_sync_version: 1`, its source, and the
+`status` it provides. Pending inbound updates with an absent or unsupported
+version, malformed payload, or matching origin are rejected during live reads
+and trusted replay. Ordinary updates without pending authority remain valid. Its
+existing HLC fields provide order.
 Existing mapping fields supply source/project/issue identity and deletion
 lifecycle. Generic mapping updates preserve all four private columns when
 identity is unchanged, and clear or reject them when retargeting. Public imports

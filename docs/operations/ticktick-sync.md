@@ -1,15 +1,15 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # TickTick sync
 
 TickTick sync imports one TickTick task project into one Kata project. By
 default, the daemon polls every five minutes. If you opt into
-`--status-sync=two-way`, Kata sends explicit local completion events back to
-TickTick and pulls upstream status changes. Titles, descriptions, priorities,
+`--status-sync=two-way`, Kata sends local completion events and changes from
+other synced trackers to TickTick and pulls upstream status changes. Titles, descriptions, priorities,
 and assignments stay incoming-only. This feature requires a build that includes
 TickTick sync; it is not part of older releases.
 
@@ -99,9 +99,9 @@ kata sync ticktick disable
 
 Use Kata's global `--project` flag to select the native Kata project.
 Re-enabling without options keeps your source, title presentation, interval,
-mode, and private content checkpoint. Each native Kata project can have only one
-external binding, even after you disable it; use another Kata project for
-another source. Federation spokes receive imports through their hub, and you
+mode, and private content checkpoint. A Kata project can bind different providers.
+To sync a second TickTick project into the same Kata project, [add another source](../reference/cli.md#several-sources-of-one-provider)
+with `--add-source`. Federation spokes receive imports through their hub, and you
 enable sync on the hub. Disabling sync pauses polling while keeping your
 mappings and pending intent.
 
@@ -135,9 +135,10 @@ version. In one-way mode, Kata records the current TickTick status on every run.
 Seeing the same status again changes nothing, so a local close or reopen stays
 in place until TickTick's status changes.
 
-Only explicit local close and reopen events accepted while two-way mode is
-active queue outbound writes; opting in does not send existing local states in
-bulk. Pending local intent wins until a fresh readback acknowledges its exact
+Only explicit local close and reopen events, and status changes arriving from
+another synced tracker, accepted while two-way mode is active queue outbound
+writes; opting in does not send existing local states in
+bulk. Pending outbound intent wins until a fresh readback acknowledges its exact
 event. For an ordinary close, Kata rechecks the project and task, calls the
 public completion endpoint, and verifies the resulting status. Tasks that are
 already completed need no write. Imported status changes do not produce an

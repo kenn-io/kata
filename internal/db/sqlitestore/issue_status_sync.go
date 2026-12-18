@@ -3,7 +3,6 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -54,7 +53,8 @@ func loadIssueStatusMappingTx(ctx context.Context, tx *sql.Tx, binding db.IssueS
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, *mapping.IssueID).Scan(&issueUID); err != nil {
 			return db.IssueStatusMapping{}, err
 		}
-		if event.ProjectID != binding.ProjectID || db.EventIssueUID(event.IssueUID) != issueUID || (event.Type != "issue.closed" && event.Type != "issue.reopened") {
+		_, desires := db.IssueStatusEventDesiredForSource(event.Type, []byte(event.Payload), mapping.Source)
+		if event.ProjectID != binding.ProjectID || db.EventIssueUID(event.IssueUID) != issueUID || !desires {
 			return db.IssueStatusMapping{}, fmt.Errorf("%w: pending status event belongs to a different identity or mutation", db.ErrImportValidation)
 		}
 		result.PendingEvent = &event
@@ -154,15 +154,19 @@ func (d *Store) ListIssueStatusMappings(ctx context.Context, query db.IssueStatu
 	})
 }
 
-// enqueueIssueStatusIntentTx records the exact committed explicit mutation.
-// Paused two-way bindings retain intent; default/one-way bindings do not.
-func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
+// enqueueIssueStatusIntentTx records the exact committed status change on the
+// issue's two-way mappings, except those from exceptSource, the source an
+// inbound change arrived from. A local close or reopen passes "". Paused
+// two-way bindings retain intent; default/one-way bindings do not.
+func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event, exceptSource string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1
-WHERE issue_id=$2 AND project_id=$3 AND object_type='issue'
+WHERE issue_id=$2 AND project_id=$3 AND object_type='issue' AND source<>$4
  AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=import_mappings.project_id AND b.source_key=import_mappings.source
-  AND b.provider IN ('notion','github','plane','linear','twenty','todoist','ticktick','gitlab') AND json_extract(b.config_json,'$.status_sync')='two-way')
- AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID)
-	if err != nil {
+  AND `+db.IssueStatusProviderPredicate+` AND json_extract(b.config_json,'$.status_sync')='two-way')
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID, exceptSource)
+	// publicationOwnershipTx rejects issues with mappings, so an inbound change
+	// cannot belong to a pending publication. Revisit if that rule changes.
+	if err != nil || exceptSource != "" {
 		return err
 	}
 	return publications.RecordStatusIntent(ctx, tx, event)
@@ -189,20 +193,11 @@ func prepareFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID i
 	if len(acceptedUIDs) == 0 {
 		return nil, nil
 	}
-	binding, err := issueSyncBindingByProject(ctx, tx, projectID)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	var eligible bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=? AND `+db.IssueStatusProviderPredicate+` AND json_extract(b.config_json, '$.status_sync')='two-way')`, projectID).Scan(&eligible); err != nil {
 		return nil, err
 	}
-	var config struct {
-		Mode string `json:"status_sync"`
-	}
-	if err := json.Unmarshal(binding.Config, &config); err != nil {
-		return nil, err
-	}
-	if config.Mode != "two-way" {
+	if !eligible {
 		return nil, nil
 	}
 	acceptedSet := make(map[string]bool, len(acceptedUIDs))
@@ -226,7 +221,7 @@ func prepareFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID i
 	if len(accepted) == 0 {
 		return nil, nil
 	}
-	publication, err := publications.Pending(ctx, tx, projectID, false)
+	publication, err := publications.PendingTwoWay(ctx, tx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +240,8 @@ func prepareFederatedStatusIntentTx(ctx context.Context, tx *sql.Tx, projectID i
 			}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT m.id,m.pending_event_uid FROM import_mappings m JOIN issues i ON i.id=m.issue_id
- WHERE m.project_id=$1 AND m.source=$2 AND m.object_type='issue' AND i.uid=$3 ORDER BY m.id`, projectID, binding.SourceKey, issue.UID)
+ JOIN issue_sync_bindings b ON b.project_id=m.project_id AND b.source_key=m.source
+ WHERE m.project_id=$1 AND m.object_type='issue' AND i.uid=$2 AND `+db.IssueStatusProviderPredicate+` AND json_extract(b.config_json, '$.status_sync')='two-way' ORDER BY m.id`, projectID, issue.UID)
 		if err != nil {
 			return nil, err
 		}

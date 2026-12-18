@@ -10,6 +10,7 @@ func TestIssuePublicationPendingErrorOmitsRepeatedAttemptID(t *testing.T) {
 	err := &IssuePublicationPendingError{
 		AttemptUID: attemptUID,
 		Provider:   "notion",
+		SourceKey:  "notion:source-example",
 		IssueUID:   "issue-example",
 		IssueRef:   "spoke-project#abc4",
 		Phase:      "dispatching",
@@ -24,5 +25,15 @@ func TestIssuePublicationPendingErrorOmitsRepeatedAttemptID(t *testing.T) {
 	}
 	if !strings.Contains(message, "--attempt "+attemptUID) {
 		t.Fatalf("recovery message should retain the --attempt argument, got %q", message)
+	}
+	if !strings.Contains(message, "--source-key notion:source-example") {
+		t.Fatalf("recovery message must select the pending source: %q", message)
+	}
+}
+
+func TestIssuePublicationPendingErrorWithoutSourceKey(t *testing.T) {
+	err := &IssuePublicationPendingError{Provider: "notion", IssueUID: "issue-example", AttemptUID: "attempt-example"}
+	if strings.Contains(err.Error(), "--source-key") {
+		t.Fatalf("unexpected empty source selector: %s", err)
 	}
 }
