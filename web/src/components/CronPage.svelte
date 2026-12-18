@@ -267,8 +267,7 @@
       const result = await listAllCronRuns(runParams(before))
       if (result.status !== 200) failRead(result)
       if (current !== generation) return
-      const seen = new Set(runs.map((run) => run.uid))
-      runs = [...runs, ...result.data.runs.filter((run) => !seen.has(run.uid))]
+      runs = [...runs, ...result.data.runs]
       nextBeforeUID = result.data.next_before_uid
       const known = new Set(fleetProjects.map((project) => project.id))
       fleetProjects = [
