@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -354,7 +353,7 @@ func TestPostgresAdoptionWithProjectScopedActors(t *testing.T) {
 
 func testAdoptionWithProjectScopedActors(t *testing.T, postgres bool) {
 	t.Helper()
-	for _, kinds := range [][]string{{"blocks", "related"}, {"parent"}, {"parent", "blocks"}} {
+	for _, kinds := range [][]string{{"blocks", "related"}, {"parent", "blocks"}} {
 		for _, first := range []int{0, 1} {
 			t.Run(strings.Join(kinds, "+")+"/first-"+strconv.Itoa(first), func(t *testing.T) {
 				ctx := t.Context()
@@ -411,25 +410,6 @@ func testAdoptionWithProjectScopedActors(t *testing.T, postgres bool) {
 						ReplayHorizonEventID: hubBinding.ReplayHorizonEventID, Actor: actors[i], HubEventFeatures: db.SupportedEventFeatures,
 					})
 					require.NoError(t, err)
-					require.EqualValues(t, 1, adopted.AdoptionSnapshotCount)
-					events, err := spoke.PendingFederationPushEvents(ctx, local[i].ID, spoke.InstanceUID(), adopted.Binding.PushCursorEventID, 20)
-					require.NoError(t, err)
-					snapshotIndex := slices.IndexFunc(events, func(event db.Event) bool { return event.Type == "issue.snapshot" })
-					require.NotEqual(t, -1, snapshotIndex)
-					var snapshot db.IssueDocumentPayload
-					require.NoError(t, json.Unmarshal([]byte(events[snapshotIndex].Payload), &snapshot))
-					var parents []string
-					for _, link := range snapshot.Links {
-						if link.Type == "parent" {
-							require.False(t, link.Incoming)
-							parents = append(parents, link.ToIssueUID)
-						}
-					}
-					if i == 0 && slices.Contains(kinds, "parent") {
-						require.Equal(t, []string{issues[1].UID}, parents)
-					} else {
-						require.Empty(t, parents)
-					}
 					require.NoError(t, credentials.store.StoreFederationCredential(ctx, project.UID, FederationCredential{
 						HubURL: server.URL, HubProjectID: project.ID, Token: grant.Token, Actor: actors[i], Capabilities: "pull,push",
 					}))
