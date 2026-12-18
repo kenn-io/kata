@@ -95,14 +95,9 @@ func ValidateLocalCommentFinding(p CreateCommentParams, targetSeverity string, e
 	return nil
 }
 
-// HasVerdictEvidence reports whether a verdict has the required normalized evidence.
-func HasVerdictEvidence(body string) bool {
-	return utf8.RuneCountInString(strings.Join(strings.Fields(body), " ")) >= 40
-}
-
 // ValidateFindingRationale keeps the same minimum on create and edit.
 func ValidateFindingRationale(replyKind, body string) error {
-	if replyKind == ReplyKindAcceptRisk && !HasVerdictEvidence(body) {
+	if replyKind == ReplyKindAcceptRisk && !VerdictBodyQualifies(body) {
 		return fmt.Errorf("%w: accepted risk needs at least 40 characters of rationale after whitespace normalization", ErrCommentReplyInvalid)
 	}
 	return nil
