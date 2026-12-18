@@ -198,20 +198,26 @@ an absolute path. Otherwise `kata close` warns that the configuration is
 unavailable and skips attachment. The bearer token comes from
 `push_token_file`, or from `AGENTSVIEW_PUSH_TOKEN` when the file is omitted.
 Give each receiver its own token file so one receiver never sees another's
-token. Kata never reads the token.
+token. Kata never reads the token. The receiver must set `require_auth` and
+`accept_session_push`. AgentsView sends the session from the closing machine's
+local archive and does not sync it first, so a session that is not in that
+archive yet fails the push.
 
 Kata pushes only the session stored on the close event, under its AgentsView
 ID: Claude Code IDs as is, others as `<agent>:<id>`. It never pushes on a dry
 run, a rejected close, a close of an already closed issue, a close with no
 session, a project without `push`, or a daemon that did not record the
 transcript. The upload runs after Kata prints the close and posts any follow-up
-comment. If `agentsview` is not on `PATH` or the push fails, the close still
+comment, and `kata close` waits for it to finish. If `agentsview` is not on
+`PATH` or the push fails, the close still
 succeeds and stderr says that only the session link is recorded, with
 AgentsView's reason.
 
-AgentsView keeps the first copy of a session it accepts. When one session
-closes several issues, the first close uploads the session as it stood then,
-and later closes report a conflict; their links open that first copy. A keyed
+AgentsView keeps the first copy of a session it accepts, and later pushes
+cannot replace it. A close usually happens while the session is still running,
+so the copy ends where the archive stood at that close. When one session closes
+several issues, later closes report a conflict, and their links open that first
+copy. A keyed
 retry pushes the original session again only while the entry's
 `agentsview_url` still builds the recorded link; otherwise it skips the push,
 so a changed entry's token never reaches the earlier AgentsView.
