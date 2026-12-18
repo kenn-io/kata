@@ -2771,6 +2771,7 @@ run from these pages shows that loaded observation, and going back keeps the
 pages. Leaving the job detail drops them, so reopening it reads the newest page.
 Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
+
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
 duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
