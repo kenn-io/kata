@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -185,4 +187,59 @@ func TestCronSweeperStopsCountingDisabledJobs(t *testing.T) {
 		last, _ := r.Last(p.ID, uid)
 		require.NotNil(t, last, uid)
 	}
+}
+
+// listedJobsStore lists synthetic recurring jobs in UID order, as the stores
+// do, so a sweep can cross the 100-job page boundary without 101 real jobs.
+type listedJobsStore struct {
+	db.Storage
+	uids []string
+}
+
+func (s *listedJobsStore) ListRecurringCronJobs(_ context.Context, after string, limit int) ([]db.RecurringCronCandidate, error) {
+	var page []db.RecurringCronCandidate
+	for _, uid := range s.uids {
+		if uid > after && len(page) < limit {
+			page = append(page, db.RecurringCronCandidate{ProjectID: 1, JobUID: uid})
+		}
+	}
+	return page, nil
+}
+
+func (*listedJobsStore) DispatchRecurringCron(context.Context, db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
+	return db.DispatchRecurringCronOut{Reason: cron.DispatchParentClosed}, nil
+}
+
+func (s *listedJobsStore) remove(uid string) {
+	s.uids = slices.DeleteFunc(s.uids, func(listed string) bool { return listed == uid })
+}
+
+func TestCronSweeperStopsCountingJobsAcrossListingPages(t *testing.T) {
+	store := &listedJobsStore{Storage: testenv.New(t).DB}
+	//nolint:kennlint // benchtest: crosses the sweeper's fixed 100-job listing page, not a benchmark.
+	for i := range 101 {
+		store.uids = append(store.uids, fmt.Sprintf("job-%03d", i))
+	}
+	r := daemon.NewCronDispatchRecorder()
+	s := daemon.NewDueNotificationSweeper(store, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), &captureHookSink{}), "UTC")
+	s.CronRecorder = r
+	sweep := func() {
+		t.Helper()
+		require.NoError(t, s.RunOnce(t.Context(), time.Now()))
+	}
+	sweep()
+	sweep()
+	require.Equal(t, 101, r.Health().Jobs)
+
+	store.remove("job-100")
+	sweep()
+	require.Equal(t, 101, r.Health().Jobs, "a full page cannot tell whether later jobs remain")
+	sweep()
+	require.Equal(t, 100, r.Health().Jobs, "the empty page after an exactly full one unlists the job past it")
+	last, _ := r.Last(1, "job-100")
+	require.NotNil(t, last, "--why keeps the unlisted job's last decision")
+
+	store.remove("job-050")
+	sweep()
+	require.Equal(t, 99, r.Health().Jobs, "a short final page unlists a job missing inside it")
 }
