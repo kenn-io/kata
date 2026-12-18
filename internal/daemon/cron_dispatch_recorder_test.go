@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -129,16 +128,14 @@ func TestCronRecorderLogsDeliveriesSkipsAndReasonChanges(t *testing.T) {
 		cron.DispatchSkipped, cron.DispatchSkipped, cron.DispatchError,
 	}, reasons)
 
-	// The log keeps the latest 1000 entries, dropping the oldest first.
-	firstKept := now.Add(time.Minute)
-	//nolint:kennlint // benchtest: exercises the production 1000-entry cap, not a benchmark.
-	for range 1000 {
-		record(cron.DispatchDelivered, 1, nil)
-	}
+	// The log keeps only the latest entries, dropping the oldest first.
+	daemon.SetCronDispatchLogCapForTest(t, 3)
+	record(cron.DispatchDelivered, 1, nil)
 	log := r.Log()
-	require.Len(t, log, 1000)
-	require.Equal(t, firstKept, log[0].Decision.At, "the seven older entries are dropped")
-	require.Equal(t, now, log[len(log)-1].Decision.At)
+	require.Len(t, log, 3)
+	require.Equal(t, []cron.DispatchReason{cron.DispatchSkipped, cron.DispatchError, cron.DispatchDelivered},
+		[]cron.DispatchReason{log[0].Decision.Reason, log[1].Decision.Reason, log[2].Decision.Reason})
+	require.Equal(t, now, log[2].Decision.At)
 }
 
 func TestCronRecorderUnlistStopsCountingJobsOutsideTheListing(t *testing.T) {
@@ -190,7 +187,7 @@ func TestCronSweeperStopsCountingDisabledJobs(t *testing.T) {
 }
 
 // listedJobsStore lists synthetic recurring jobs in UID order, as the stores
-// do, so a sweep can cross the 100-job page boundary without 101 real jobs.
+// do, so a sweep can cross listing pages without real jobs.
 type listedJobsStore struct {
 	db.Storage
 	uids []string
@@ -215,11 +212,8 @@ func (s *listedJobsStore) remove(uid string) {
 }
 
 func TestCronSweeperStopsCountingJobsAcrossListingPages(t *testing.T) {
-	store := &listedJobsStore{Storage: testenv.New(t).DB}
-	//nolint:kennlint // benchtest: crosses the sweeper's fixed 100-job listing page, not a benchmark.
-	for i := range 101 {
-		store.uids = append(store.uids, fmt.Sprintf("job-%03d", i))
-	}
+	daemon.SetRecurringSweepPageSizeForTest(t, 2)
+	store := &listedJobsStore{Storage: testenv.New(t).DB, uids: []string{"job-a", "job-b", "job-c"}}
 	r := daemon.NewCronDispatchRecorder()
 	s := daemon.NewDueNotificationSweeper(store, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), &captureHookSink{}), "UTC")
 	s.CronRecorder = r
@@ -229,17 +223,17 @@ func TestCronSweeperStopsCountingJobsAcrossListingPages(t *testing.T) {
 	}
 	sweep()
 	sweep()
-	require.Equal(t, 101, r.Health().Jobs)
+	require.Equal(t, 3, r.Health().Jobs)
 
-	store.remove("job-100")
+	store.remove("job-c")
 	sweep()
-	require.Equal(t, 101, r.Health().Jobs, "a full page cannot tell whether later jobs remain")
+	require.Equal(t, 3, r.Health().Jobs, "a full page cannot tell whether later jobs remain")
 	sweep()
-	require.Equal(t, 100, r.Health().Jobs, "the empty page after an exactly full one unlists the job past it")
-	last, _ := r.Last(1, "job-100")
+	require.Equal(t, 2, r.Health().Jobs, "the empty page after an exactly full one unlists the job past it")
+	last, _ := r.Last(1, "job-c")
 	require.NotNil(t, last, "--why keeps the unlisted job's last decision")
 
-	store.remove("job-050")
+	store.remove("job-a")
 	sweep()
-	require.Equal(t, 99, r.Health().Jobs, "a short final page unlists a job missing inside it")
+	require.Equal(t, 1, r.Health().Jobs, "a short final page unlists a job missing inside it")
 }

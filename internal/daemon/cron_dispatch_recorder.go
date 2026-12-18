@@ -24,8 +24,8 @@ type cronDispatchObservation struct {
 }
 
 // cronDispatchLogCap bounds the daemon-wide dispatch log in memory: about
-// 200 bytes an entry, so roughly 200 KB.
-const cronDispatchLogCap = 1000
+// 200 bytes an entry, so roughly 200 KB. Tests shrink it.
+var cronDispatchLogCap = 1000
 
 // CronDispatchRecorder retains each recurring job's latest batch decision and
 // latest non-idle decision, plus a bounded log of decision changes, in memory
