@@ -29,12 +29,15 @@ func newMetaCmd() *cobra.Command {
   work.attention_msg  one-line reason shown with work.attention
   work.branch         git branch doing the work
   work.pr_url         the issue's PR URL, still valid after close
+  work.pr_state       open | merged | closed  (last reported PR state)
   verify.required     true (with --json-value) requires a --confirmed claim on close --done
   someday             true (with --json-value) parks the issue without a date
-Kata accepts only the listed work.attention values. By convention, agents
-write only their own work.* keys and never on closed issues, and readers
-ignore work.* on closed issues except work.pr_url. Planning dates use
-kata schedule and kata deadline.`,
+Kata accepts only the listed work.attention and work.pr_state values.
+It never fetches PR state or closes issues based on it. By convention,
+agents write only their own work.* keys on open issues. On closed issues,
+ignore work.* except work.pr_url and work.pr_state. A designated tool
+with forge access can still refresh work.pr_state after close.
+Planning dates use kata schedule and kata deadline.`,
 	}
 	cmd.AddCommand(newMetaSetCmd(), newMetaUnsetCmd(), newMetaGetCmd())
 	return cmd
@@ -188,8 +191,11 @@ type metaGetKeyJSON struct {
 
 func parseMetaSetValue(key, raw string, asJSON bool) (jsontext.Value, error) {
 	message := "null is not allowed with --json-value; use `kata meta unset` to clear a key"
-	if metadata.IssueRegistry[key].Type == metadata.TypeAttention {
+	switch metadata.IssueRegistry[key].Type {
+	case metadata.TypeAttention:
 		message = metadata.AttentionValuesMessage + "; " + message
+	case metadata.TypePRState:
+		message = metadata.PRStateValuesMessage + "; " + message
 	}
 	return parseMetaValue(raw, asJSON, message)
 }

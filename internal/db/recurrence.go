@@ -45,9 +45,8 @@ func ValidateRecurrenceTemplate(title string, metadata jsontext.Value) error {
 	return err
 }
 
-// ValidateRecurrenceTemplatePatch validates the template a patch leaves. When
-// the patch keeps the saved metadata, a legacy work.attention value is skipped;
-// every other reserved key is still checked.
+// ValidateRecurrenceTemplatePatch permits legacy work values only when the
+// patch leaves the saved metadata untouched.
 func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplied *jsontext.Value) error {
 	if supplied != nil {
 		return ValidateRecurrenceTemplate(title, *supplied)
@@ -59,8 +58,7 @@ func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplie
 	if err != nil {
 		return err
 	}
-	delete(object, "work.attention")
-	return validateRecurrenceTemplateMetadataObject(object)
+	return validateRecurrenceTemplateMetadataObject(object, retainedMetadata)
 }
 
 // ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and
@@ -105,20 +103,13 @@ func composeRecurrenceIssueMetadata(
 	}
 	object["scheduled_on"] = scheduledOn
 	object["timezone"] = timezoneValue
-	// An existing issue keeps its stored attention. A new occurrence omits
-	// unsupported attention inherited from a legacy template, whose saved
-	// metadata stays unchanged.
-	attention, hasAttention := object["work.attention"]
-	delete(object, "work.attention")
-	validate := validateRecurrenceIssueMetadataObject
 	if template {
-		validate = validateRecurrenceTemplateMetadataObject
+		err = validateRecurrenceTemplateMetadataObject(object, inheritedTemplate)
+	} else {
+		err = validateRecurrenceIssueMetadataObject(object, retainedMetadata)
 	}
-	if err := validate(object); err != nil {
+	if err != nil {
 		return nil, err
-	}
-	if hasAttention && (!template || metadata.ValidateCreateValue(metadata.IssueRegistry, "work.attention", attention) == nil) {
-		object["work.attention"] = attention
 	}
 	value, err := json.Marshal(object)
 	if err != nil {
@@ -132,7 +123,7 @@ func validatedRecurrenceTemplateMetadata(value jsontext.Value) (map[string]jsont
 	if err != nil {
 		return nil, err
 	}
-	if err := validateRecurrenceTemplateMetadataObject(object); err != nil {
+	if err := validateRecurrenceTemplateMetadataObject(object, suppliedTemplate); err != nil {
 		return nil, err
 	}
 	return object, nil
@@ -152,7 +143,15 @@ func decodeRecurrenceTemplateMetadata(value jsontext.Value) (map[string]jsontext
 	return object, nil
 }
 
-func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value) error {
+type recurrenceMetadataSource int
+
+const (
+	suppliedTemplate recurrenceMetadataSource = iota
+	inheritedTemplate
+	retainedMetadata
+)
+
+func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value, source recurrenceMetadataSource) error {
 	keys := make([]string, 0, len(object))
 	for key := range object {
 		keys = append(keys, key)
@@ -163,10 +162,10 @@ func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value) 
 			return fmt.Errorf("%w: template_metadata %q is system delivery state", ErrInvalidRecurrence, key)
 		}
 	}
-	return validateRecurrenceIssueMetadataObject(object)
+	return validateRecurrenceIssueMetadataObject(object, source)
 }
 
-func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value) error {
+func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, source recurrenceMetadataSource) error {
 	keys := make([]string, 0, len(object))
 	for key := range object {
 		keys = append(keys, key)
@@ -179,7 +178,16 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value) err
 		if _, reserved := metadata.IssueRegistry[key]; !reserved {
 			continue
 		}
+		// Preserve legacy values on existing issues; omit them from new occurrences.
+		work := key == "work.attention" || key == "work.pr_state"
+		if work && source == retainedMetadata {
+			continue
+		}
 		if err := metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key]); err != nil {
+			if work && source == inheritedTemplate {
+				delete(object, key)
+				continue
+			}
 			return fmt.Errorf("%w: template_metadata %q: %v", ErrInvalidRecurrence, key, err)
 		}
 	}

@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-09
+last_edited: 2026-12-15
 ---
 
 # Metadata
@@ -9,8 +9,8 @@ last_edited: 2026-12-09
 Every Kata issue and project carries a free-form JSON `metadata` object. You
 can use it to attach your own structured data, such as schedules or
 orchestration state, without coordinating a schema release with the daemon. A
-small set of reserved keys carry daemon-side semantics, and every other key is
-stored opaquely.
+small set of reserved keys have validated values. The daemon stores every
+other key opaquely.
 
 ## The metadata model
 
@@ -41,8 +41,8 @@ Closing an issue does **not** touch its metadata. Anything written while an
 issue was open stays on the closed issue unchanged. If your consumer treats
 metadata as live state (see
 [Orchestration conventions](#orchestration-conventions-work-keys)), ignore it
-on closed issues rather than expecting close to reset it. `work.pr_url` is the
-exception: it still links the issue's PR after close.
+on closed issues. You can still read `work.pr_url` and `work.pr_state` to
+check which PR the issue links to and its last reported state.
 
 ## Reserved keys vs opaque pass-through
 
@@ -58,6 +58,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `timezone` | Issue | IANA timezone name |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
+| `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
@@ -159,9 +160,9 @@ All other keys are accepted opaquely by design so consumers can carry their own
 metadata without waiting for a daemon release. When an opaque key later needs
 faster queries, the documented promotion path is a **SQLite expression index**
 over the JSON path, with no schema column and no change to the stored shape.
-Reserving a key in the daemon's registry by adding a validator is a heavier
-second step, taken only when the daemon starts attaching real semantics to the
-key.
+Kata normally reserves a key when the daemon uses its value. It also reserves
+`work.pr_state` so independent writers and readers can rely on the same three
+values when filtering issues. The daemon takes no action based on PR state.
 
 ## Project Inbox designation
 
@@ -261,7 +262,7 @@ kata create "wire up the widget" --meta work.branch=agent/task-slug
 ```
 
 You can repeat `--meta`, and it accepts **string values only** (`key=value`).
-For non-string or reserved-typed values, create the issue first and then run
+For non-string values, create the issue first and then run
 `kata meta set` with `--json-value`.
 
 ### `kata list --meta`
@@ -271,6 +272,7 @@ Filter the selected project's list by metadata:
 ```sh
 kata list --meta work.attention           # issues that have the key at all
 kata list --meta work.attention=needs-human  # issues where it equals this string
+kata list --status closed --meta work.pr_state=open
 ```
 
 You can repeat `--meta`. A bare `key` matches on **presence**, and `key=value`
@@ -314,8 +316,8 @@ You can view the same requests in the TUI under `T`.
 
 `work.*` is a documented convention layered on top of the generic metadata
 model: a coordination contract between the tools that launch coding agents and
-the tools that watch them. Kata validates `work.attention`; other `work.*` keys
-are stored without validation. See
+the tools that watch them. Kata validates `work.attention` and `work.pr_state`.
+It stores other `work.*` keys without validation. See
 [Agent orchestration](../operations/agent-orchestration.md) for the operational
 recipe.
 
@@ -326,19 +328,29 @@ recipe.
   repository, so it accepts any string. A stale value is a coordination problem
   for the consumer, not an error Kata can detect.
 - **`work.pr_url`** (string). The issue's PR URL, recorded while the issue is
-  open and still valid after closing. Attach the same PR as evidence when
-  closing the issue as done.
+  open. Replace the URL and `work.pr_state` in one metadata patch. If you
+  use separate commands, run `kata meta unset abc4 work.pr_state` before
+  replacing the URL. Attach the PR as evidence when closing the issue as done.
+- **`work.pr_state`** (`open | merged | closed`). The last
+  reported state of the linked PR:
+    - `open`: open, including draft PRs and PRs in a merge queue.
+    - `merged`: merged.
+    - `closed`: closed without merging.
+
+  A missing key means the state is unknown. The daemon never fetches PR state or changes
+  issue status based on it. Verify the reported state before acting on it.
 - **`work.attention`** (`ok | needs-human | stuck`). The working-agent side's
   live signal about whether a human is wanted:
     - `ok`: proceeding, no human needed.
     - `needs-human`: the agent wants human input or review, though it may still
       be making progress.
     - `stuck`: the agent cannot proceed.
-  Kata refuses other values. Clearing the key works, and existing values remain
-  until the key is rewritten.
-  New recurring issues omit unsupported attention values from older templates.
 - **`work.attention_msg`** (string). A one-line current-state message that
   accompanies the attention level.
+
+You can clear either validated key. Older values remain until you rewrite or
+clear them. New recurring issues omit unsupported attention and PR state values
+from older templates.
 
 When `work.attention` is `stuck` or `needs-human`, the TUI marks the list row
 with a leading `!` and shows the level with `work.attention_msg` as an
@@ -346,10 +358,11 @@ with a leading `!` and shows the level with `work.attention_msg` as an
 
 ### Scope
 
-Write `work.*` only while an issue is **open**. Closing an issue does not reset
-its metadata, so a closed issue can still carry a stale `work.attention`.
-Consumers must ignore `work.*` on closed issues rather than surface it, except
-`work.pr_url`, which remains a link to the PR.
+By convention, agents write `work.*` only while an issue is **open**. On
+closed issues, agents treat these keys as read-only and ignore all except
+`work.pr_url` and `work.pr_state`. The designated tool with forge access can
+still [refresh the last reported PR state](../operations/agent-orchestration.md#record-and-check-pr-state)
+after close.
 
 ### Concurrency
 
@@ -364,6 +377,7 @@ caller genuinely needs read-modify-write on a single key.
 By convention, each key has one writer:
 
 - The **launcher** owns `work.branch`.
+- The **tool with forge access** records `work.pr_state`.
 - The **working-agent side** owns `work.attention` and `work.attention_msg`.
 
 "Working-agent side" is deliberately broader than the agent process itself and

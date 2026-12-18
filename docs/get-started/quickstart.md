@@ -413,8 +413,7 @@ Closing asserts completion. An open, unmerged PR is unfinished. If work is incom
 kata label add abc4 needs-review
 ```
 
-Record an open issue's PR with `kata meta set abc4 work.pr_url <url>`. When
-the work is done, pass the PR as evidence with `--pr <url>`.
+Record an open issue's PR with `kata meta set abc4 work.pr_url <url>`. When replacing the URL, clear `work.pr_state` first. Have the tool with forge access record the new state as `open`, including for drafts and queued PRs. When the work is done, pass the PR as evidence with `--pr <url>`.
 
 When work is done, close the issue with a reason, a substantive message, and
 evidence:

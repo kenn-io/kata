@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -13,6 +13,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   before it makes changes. This restores the spelling removed in
   [0.19.0](#0190).
 
+- Record a PR as `open`, `merged`, or `closed` in
+  `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
+  using `kata list --status closed --meta work.pr_state=open`. See
+  [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
