@@ -2469,6 +2469,7 @@ kata daemon restart [--listen <host:port>] [--insecure-readonly]
 kata daemon reload
 kata daemon local-embeddings [--server <url> --model <name> --dimension <n>] [--yes]
 kata daemon logs --hooks [--tail]
+kata daemon logs --cron [--limit N]
 kata health
 kata doctor [--json | --agent] [--workspace <path>] [--project <name>] [--daemon <name>]
 kata whoami
@@ -2665,8 +2666,10 @@ executable selection, run `kata daemon stop` followed by `kata daemon start`
 with the desired options in its original host shell or service environment.
 Background start and restart output prints the resolved web UI URL on its own
 line after the daemon transport address. `daemon start`, `stop`, `restart`,
-`reload`, and `logs` administer the current `KATA_HOME` and reject `--daemon`.
-Set the home explicitly for those operations.
+`reload`, and `logs --hooks` administer the current `KATA_HOME` and reject
+`--daemon`. Set the home explicitly for those operations. `daemon logs --cron`
+reads the selected daemon's in-memory
+[dispatch log](cron.md#dispatch-decisions-and-skipped-occurrences).
 
 `daemon status` reports current-home processes and a separate selected-daemon
 diagnosis. For a process automatically started by a Kata command, human output

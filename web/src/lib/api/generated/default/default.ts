@@ -68,6 +68,7 @@ import type {
   CronCapabilitiesResponseBody,
   CronDefinitionActionBody,
   CronDispatchExplanation,
+  CronDispatchLogResponseBody,
   CronJobEnabledActionBody,
   CronJobInputsResponseBody,
   CronJobResponseBody,
@@ -748,6 +749,51 @@ export const mapConnectorField = async (
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(mapConnectorFieldRequestBody),
+  })
+}
+
+export type listCronDispatchLogResponse200 = {
+  data: CronDispatchLogResponseBody
+  status: 200
+}
+
+export type listCronDispatchLogResponse404 = {
+  data: ErrorEnvelope
+  status: 404
+}
+
+export type listCronDispatchLogResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type listCronDispatchLogResponseSuccess = listCronDispatchLogResponse200 & {
+  headers: Headers
+}
+export type listCronDispatchLogResponseError = (
+  | listCronDispatchLogResponse404
+  | listCronDispatchLogResponse500
+) & {
+  headers: Headers
+}
+
+export type listCronDispatchLogResponse =
+  | listCronDispatchLogResponseSuccess
+  | listCronDispatchLogResponseError
+
+export const getListCronDispatchLogUrl = () => {
+  return `/api/v1/cron/dispatch`
+}
+
+/**
+ * @summary Read this daemon's recent native recurring dispatch changes
+ */
+export const listCronDispatchLog = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<listCronDispatchLogResponse> => {
+  return orvalFetch<listCronDispatchLogResponse>(getListCronDispatchLogUrl(), {
+    ...options,
+    method: 'GET',
   })
 }
 

@@ -20,11 +20,17 @@ type cronDispatchObservation struct {
 	nonIdle  *api.CronDispatchDecision
 }
 
+// cronDispatchLogCap bounds the daemon-wide dispatch log in memory: about
+// 200 bytes an entry, so roughly 200 KB.
+const cronDispatchLogCap = 1000
+
 // CronDispatchRecorder retains each recurring job's latest batch decision and
-// latest non-idle decision in memory for this daemon lifetime.
+// latest non-idle decision, plus a bounded log of decision changes, in memory
+// for this daemon lifetime.
 type CronDispatchRecorder struct {
 	mu             sync.Mutex
 	last           map[cronDispatchKey]cronDispatchObservation
+	log            []api.CronDispatchLogEntry
 	observingSince time.Time
 }
 
@@ -58,11 +64,63 @@ func (r *CronDispatchRecorder) Record(ctx context.Context, c db.RecurringCronCan
 	key := cronDispatchKey{c.ProjectID, c.JobUID}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	nonIdle := r.last[key].nonIdle
+	prev, seen := r.last[key]
+	nonIdle := prev.nonIdle
 	if d.Reason != cron.DispatchIdle {
 		nonIdle = &d
 	}
 	r.last[key] = cronDispatchObservation{decision: d, nonIdle: nonIdle}
+	// Log deliveries, skips, and reason changes; a job first seen idle and
+	// repeated identical decisions add nothing an operator needs.
+	changed := prev.decision.Reason != d.Reason && (seen || d.Reason != cron.DispatchIdle)
+	if changed || d.Delivered > 0 || d.Reason == cron.DispatchSkipped {
+		r.log = append(r.log, api.CronDispatchLogEntry{ProjectID: c.ProjectID, JobUID: c.JobUID, Decision: d})
+		if len(r.log) > cronDispatchLogCap {
+			r.log = r.log[len(r.log)-cronDispatchLogCap:]
+		}
+	}
+}
+
+// Prune forgets jobs the sweeper no longer enumerates, so health counts only
+// jobs it still evaluates. page is one successful listing of the job UIDs
+// after `after`; it covers up to its last UID, or to the end when final.
+func (r *CronDispatchRecorder) Prune(after string, page []db.RecurringCronCandidate, final bool) {
+	listed := make(map[cronDispatchKey]bool, len(page))
+	upper := ""
+	for _, c := range page {
+		listed[cronDispatchKey{c.ProjectID, c.JobUID}] = true
+		upper = c.JobUID
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key := range r.last {
+		if key.jobUID > after && (final || key.jobUID <= upper) && !listed[key] {
+			delete(r.last, key)
+		}
+	}
+}
+
+// Health counts the jobs with a retained decision by its reason.
+func (r *CronDispatchRecorder) Health() *api.CronHealth {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := &api.CronHealth{ObservingSince: r.observingSince, Jobs: len(r.last), ByReason: map[string]int{}}
+	for _, obs := range r.last {
+		out.ByReason[string(obs.decision.Reason)]++
+	}
+	return out
+}
+
+// Log returns sanitized copies of the retained dispatch changes, oldest first.
+func (r *CronDispatchRecorder) Log() []api.CronDispatchLogEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]api.CronDispatchLogEntry, len(r.log))
+	for i, entry := range r.log {
+		entry.Decision = *api.PublicCronDispatchDecision(&entry.Decision)
+		out[i] = entry
+	}
+	return out
 }
 
 // Last returns project-scoped sanitized copies of the latest batch and non-idle batch.

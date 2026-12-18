@@ -32,6 +32,12 @@ type MapConnectorFieldResponse = ExternalFieldMappingOut
 
 type MapConnectorFieldErrorResponse = ErrorEnvelope
 
+type ListCronDispatchLogResponse = CronDispatchLogResponseBody
+
+type ListCronDispatchLogErrorResponse = ErrorEnvelope
+
+type ListCronDispatchLogErrorResponseJSON = ErrorEnvelope
+
 type ListAllCronJobsResponse = AllCronJobsResponseBody
 
 type ListAllCronJobsErrorResponse = ErrorEnvelope
@@ -883,6 +889,15 @@ type MapConnectorFieldResp struct {
 	StatusCode   int
 	JSON200      *MapConnectorFieldResponse
 	JSONDefault  *MapConnectorFieldErrorResponse
+}
+
+type ListCronDispatchLogResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListCronDispatchLogResponse
+	JSON404      *ListCronDispatchLogErrorResponse
+	JSON500      *ListCronDispatchLogErrorResponseJSON
 }
 
 type ListAllCronJobsResp struct {

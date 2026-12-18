@@ -18,15 +18,17 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
-// daemonLogsCmd registers `kata daemon logs --hooks ...`. The --hooks
-// flag is required in v1; future log streams (broadcaster, audit) can
-// be selected by additional flags without breaking the command shape.
+// daemonLogsCmd registers `kata daemon logs --hooks ...` and
+// `kata daemon logs --cron`. Exactly one stream is selected.
 func daemonLogsCmd() *cobra.Command {
 	var (
 		hooks      bool
+		cronLog    bool
 		tail       bool
 		limit      int
 		failedOnly bool
@@ -35,13 +37,19 @@ func daemonLogsCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "logs",
-		Short: "read daemon logs (hook runs)",
+		Short: "read daemon logs (hook runs or cron dispatch changes)",
+		Long: "--hooks reads hook run logs from the current KATA_HOME.\n" +
+			"--cron reads the selected daemon's recent native recurring dispatch changes, kept in its memory since it started; it requires daemon API " + api.CronDispatchLogAPIMinVersion + ".",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireCurrentHomeDaemonCommand(); err != nil {
-				return err
+			// The cron log lives in the selected daemon's memory, so only
+			// hook logs are bound to the current KATA_HOME.
+			if !cronLog || hooks {
+				if err := requireCurrentHomeDaemonCommand(); err != nil {
+					return err
+				}
 			}
-			if !hooks {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "currently only --hooks is supported"}
+			if hooks == cronLog {
+				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "select exactly one of --hooks or --cron"}
 			}
 			// hammer-test finding #7: --limit was silently treated as
 			// "no limit" for 0 / -1, contradicting the help text. Reject
@@ -50,6 +58,14 @@ func daemonLogsCmd() *cobra.Command {
 			// below -1 is meaningless and should fail loudly.
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			if cronLog {
+				for _, name := range []string{"tail", "failed-only", "event-type", "hook-index"} {
+					if cmd.Flags().Changed(name) {
+						return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--" + name + " applies only to --hooks"}
+					}
+				}
+				return runCronDispatchLog(cmd.Context(), cmd.OutOrStdout(), limit)
 			}
 			if hookIndex < -1 {
 				return &cliError{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: kindValidation, ExitCode: ExitValidation}
@@ -63,12 +79,51 @@ func daemonLogsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "show hook run logs")
+	cmd.Flags().BoolVar(&cronLog, "cron", false, "show the selected daemon's recent cron dispatch changes")
 	cmd.Flags().BoolVar(&tail, "tail", false, "follow the active runs.jsonl")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum matching records (default 100)")
 	cmd.Flags().BoolVar(&failedOnly, "failed-only", false, "show only failed runs (result != ok || exit_code != 0)")
 	cmd.Flags().StringVar(&eventType, "event-type", "", "filter by event type")
 	cmd.Flags().IntVar(&hookIndex, "hook-index", -1, "filter by hook index (-1 = all)")
 	return cmd
+}
+
+// runCronDispatchLog prints the last limit retained dispatch changes as
+// JSONL, oldest first. It reads a running daemon rather than starting one,
+// since a new daemon has observed nothing.
+func runCronDispatchLog(ctx context.Context, stdout io.Writer, limit int) error {
+	a, err := discoverDaemonAPI(ctx)
+	if err != nil {
+		return err
+	}
+	if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronDispatchLogAPIMinVersion, "daemon logs --cron"); err != nil {
+		return err
+	}
+	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return err
+	}
+	resp, callErr := apiClient.ListCronDispatchLogWithResponse(a.ctx)
+	if err := externalCLITransportError(resp, callErr); err != nil {
+		return err
+	}
+	if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+		return err
+	}
+	var body struct {
+		Entries []jsontext.Value `json:"entries"`
+	}
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
+		return fmt.Errorf("decode cron dispatch log: %w", err)
+	}
+	entries := body.Entries
+	if len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
+	for _, entry := range entries {
+		writeHookLogRecord(stdout, entry)
+	}
+	return nil
 }
 
 type hookLogFilter struct {

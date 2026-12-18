@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -176,6 +177,41 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 	assert.NotContains(t, body, "embeddings")
 	assert.NotContains(t, body, "docbank")
 	assert.NotContains(t, body, "docbank_config")
+}
+
+// The cron health block and dispatch log name no job to public callers.
+func TestCronDispatchDiagnosticsAreHiddenFromPublicCallers(t *testing.T) {
+	d := openTestDB(t)
+	r := daemon.NewCronDispatchRecorder()
+	r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: "private-job"}, db.DispatchRecurringCronOut{Reason: cron.DispatchParentClosed}, nil, d.now)
+	ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, CronRecorder: r})
+	public := map[string]string{"Forwarded": "for=198.51.100.1"}
+
+	resp, bs := doReq(t, ts, http.MethodGet, "/api/v1/health", nil, public)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	var publicHealth map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(bs, &publicHealth))
+	assert.NotContains(t, publicHealth, "cron")
+	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/cron/dispatch", nil, public)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, string(bs))
+
+	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	var health struct {
+		Cron *api.CronHealth `json:"cron"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &health))
+	require.NotNil(t, health.Cron)
+	assert.Equal(t, 1, health.Cron.Jobs)
+	assert.Equal(t, map[string]int{"parent_closed": 1}, health.Cron.ByReason)
+	assert.NotContains(t, string(bs), "private-job", "health counts jobs without naming them")
+
+	resp, bs = doReq(t, ts, http.MethodGet, "/api/v1/cron/dispatch", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	var log api.CronDispatchLogResponse
+	require.NoError(t, json.Unmarshal(bs, &log.Body))
+	require.Len(t, log.Body.Entries, 1)
+	assert.Equal(t, "private-job", log.Body.Entries[0].JobUID)
 }
 
 func TestHealth_KeylessDaemonRejectsExplicitInvalidAuthorizationBeforeDiagnostics(t *testing.T) {

@@ -123,6 +123,9 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 		errs = append(errs, err)
 		s.recurringAfterUID = ""
 	} else {
+		if s.CronRecorder != nil {
+			s.CronRecorder.Prune(s.recurringAfterUID, candidates, len(candidates) < recurringSweepPageSize)
+		}
 		for _, candidate := range candidates {
 			s.recurringAfterUID = candidate.JobUID
 			if err := s.dispatchRecurring(ctx, candidate, now, fork); err != nil {

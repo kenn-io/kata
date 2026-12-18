@@ -96,3 +96,85 @@ func TestCronRecorderLastNonIdleSurvivesIdle(t *testing.T) {
 	require.Nil(t, last)
 	require.Nil(t, nonIdle)
 }
+
+func TestCronRecorderLogsDeliveriesSkipsAndReasonChanges(t *testing.T) {
+	r := daemon.NewCronDispatchRecorder()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job"}
+	record := func(reason cron.DispatchReason, delivered int, err error) {
+		now = now.Add(time.Minute)
+		r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: reason, Delivered: delivered}, err, now)
+	}
+	record(cron.DispatchIdle, 0, nil)
+	record(cron.DispatchIdle, 0, nil)
+	record(cron.DispatchDelivered, 2, nil)
+	record(cron.DispatchDelivered, 1, nil)
+	record(cron.DispatchIdle, 0, nil)
+	record(cron.DispatchParentClosed, 0, nil)
+	record(cron.DispatchParentClosed, 0, nil)
+	record(cron.DispatchSkipped, 0, nil)
+	record(cron.DispatchSkipped, 0, nil)
+	record(cron.DispatchError, 0, errors.New("local-private-detail"))
+	var reasons []cron.DispatchReason
+	for _, entry := range r.Log() {
+		require.Equal(t, int64(1), entry.ProjectID)
+		require.Equal(t, "job", entry.JobUID)
+		require.NotContains(t, entry.Decision.Detail, "local-private-detail")
+		reasons = append(reasons, entry.Decision.Reason)
+	}
+	require.Equal(t, []cron.DispatchReason{
+		cron.DispatchDelivered, cron.DispatchDelivered, cron.DispatchIdle, cron.DispatchParentClosed,
+		cron.DispatchSkipped, cron.DispatchSkipped, cron.DispatchError,
+	}, reasons)
+
+	for range 1000 {
+		record(cron.DispatchDelivered, 1, nil)
+	}
+	log := r.Log()
+	require.Len(t, log, 1000, "the log keeps only the most recent entries")
+	require.Equal(t, now, log[len(log)-1].Decision.At)
+	require.Equal(t, now.Add(-999*time.Minute), log[0].Decision.At)
+}
+
+func TestCronRecorderPruneForgetsJobsOutsideTheListing(t *testing.T) {
+	r := daemon.NewCronDispatchRecorder()
+	now := time.Now()
+	for _, uid := range []string{"a", "b", "c", "d"} {
+		r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: uid}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, now)
+	}
+	r.Record(t.Context(), db.RecurringCronCandidate{ProjectID: 1, JobUID: "c"}, db.DispatchRecurringCronOut{Reason: cron.DispatchParentClosed}, nil, now)
+
+	r.Prune("", []db.RecurringCronCandidate{{ProjectID: 1, JobUID: "a"}, {ProjectID: 1, JobUID: "c"}}, false)
+	health := r.Health()
+	require.Equal(t, 3, health.Jobs, "a partial page drops only the unlisted job inside its range")
+	require.Equal(t, map[string]int{"idle": 2, "parent_closed": 1}, health.ByReason)
+	last, _ := r.Last(1, "d")
+	require.NotNil(t, last)
+
+	r.Prune("c", nil, true)
+	require.Equal(t, 2, r.Health().Jobs, "the final page drops every unlisted job after its cursor")
+	last, _ = r.Last(1, "d")
+	require.Nil(t, last)
+}
+
+func TestCronSweeperStopsCountingDeletedJobs(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	p, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	kept := nativeDispatchJob(t, env.DB, p.ID)
+	deleted := nativeDispatchJob(t, env.DB, p.ID)
+
+	r := daemon.NewCronDispatchRecorder()
+	s := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), &captureHookSink{}), "UTC")
+	s.CronRecorder = r
+	require.NoError(t, s.RunOnce(ctx, time.Now()))
+	require.Equal(t, 2, r.Health().Jobs)
+
+	_, _, err = env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, UID: deleted.UID, Name: deleted.Name, Actor: "operator", Definition: deleted.Definition, ExpectedEventUID: deleted.DefinitionEventUID, Deleted: true})
+	require.NoError(t, err)
+	require.NoError(t, s.RunOnce(ctx, time.Now()))
+	require.Equal(t, 1, r.Health().Jobs)
+	last, _ := r.Last(p.ID, kept.UID)
+	require.NotNil(t, last)
+}

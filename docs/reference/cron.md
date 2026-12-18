@@ -659,6 +659,16 @@ kata cron job show <job-uid> --why
 | `progress_invalid`, `passover_invalid`, `schedule_invalid`, `recipient_invalid` | Delivery failed closed on invalid stored state, cutoff, or recipient. |
 | `error` | A recorded dispatch batch failed; inspect daemon logs for detail. |
 
+Read the same in-memory decisions across every job with:
+
+```sh
+kata daemon logs --cron [--limit N]
+```
+
+`--cron` requires daemon API `0.149.0` and reads the selected daemon, so pass `--daemon <hub-name>` for a hub. It prints one JSON line per retained change, oldest first, from `GET /api/v1/cron/dispatch`: `project_id`, `job_uid`, and a `decision` shaped like `last`. The daemon logs each delivery batch, each skip, and each change in a job's reason, including a return to `idle`. A job first seen idle and a repeated decision add no line. The daemon keeps the most recent 1000 entries in memory, and a restart clears them; delivered children and skipped runs stay in the database.
+
+`GET /api/v1/health` adds a `cron` block: `observing_since`, `jobs` (native recurring jobs the sweeper evaluated and still enumerates), and `by_reason` (those jobs counted by their latest decision). Jobs the sweeper filters out, such as disabled, deleted, or replica jobs, are not counted; explain one with `--why`. Like the other [health diagnostics](http-api.md#health-diagnostics), the block and the log are only for daemon-owner credentials on owner-local transport; other callers get no `cron` block and `404 not_found` from the log.
+
 Direct spokes with push enabled can create, update, delete, and restore native recurring jobs through their existing enrollment. For each request, the spoke checks hub support, pushes pending local events including a newly created parent, and forwards the write synchronously. The hub validates the job, preserves its progress anchor, and attributes the write to the enrollment's bound actor. The complete preflight and write have a 15-second limit, and no offline write is queued. Relay, disabled, and push-disabled bindings retain the refusal. If forwarding is unavailable, run the same command against the project's owning hub, for example with `--daemon <hub-name>`. Upgrade an older hub to advertise native cron authoring; `cron_v1` alone does not advertise that capability.
 
 You can use the returned `definition_event_uid` right away to authorize the next update or lifecycle action, even before pull. One exception applies: when the hub converted an adapter job to native and the spoke has not pulled that change yet, the spoke still routes delete and restore for that job locally and reports a conflict. Wait for the next pull, or run the action against the hub. Local `show` and `list` catch up through normal replication. Forwarded jobs report the local project ID and zero job `id` and `revision` until a local projection exists, and response events are omitted. If a write response is lost, the outcome can be unknown. Inspect the job on the hub or retry creation with the same `--uid`; an already-created UID returns a conflict containing the hub's current job. HTTP callers should prefer stable-UID PUT creation because POST allocates a UID that can be lost with the response.

@@ -333,6 +333,33 @@ func (CronDispatchExplanation) TransformSchema(registry huma.Registry, schema *h
 // CronDispatchResponse contains a live explanation and optional local evidence.
 type CronDispatchResponse struct{ Body CronDispatchExplanation }
 
+// CronDispatchLogAPIMinVersion is the first daemon API that serves the
+// daemon-wide dispatch log and the health cron block.
+const CronDispatchLogAPIMinVersion = "0.149.0"
+
+// CronHealth summarizes the native recurring jobs this daemon's sweeper
+// evaluates, by each job's latest retained decision.
+type CronHealth struct {
+	ObservingSince time.Time      `json:"observing_since"`
+	Jobs           int            `json:"jobs" doc:"Jobs the sweeper evaluated and still enumerates"`
+	ByReason       map[string]int `json:"by_reason" doc:"Jobs counted by their latest decision reason"`
+}
+
+// CronDispatchLogEntry is one retained change in a job's dispatch decisions.
+type CronDispatchLogEntry struct {
+	ProjectID int64                `json:"project_id"`
+	JobUID    string               `json:"job_uid"`
+	Decision  CronDispatchDecision `json:"decision"`
+}
+
+// CronDispatchLogResponse lists this daemon's recent dispatch changes, oldest first.
+type CronDispatchLogResponse struct {
+	Body struct {
+		ObservingSince time.Time              `json:"observing_since"`
+		Entries        []CronDispatchLogEntry `json:"entries" doc:"Deliveries, skips, and reason changes since observing_since, oldest first; the daemon keeps the most recent 1000"`
+	}
+}
+
 // PublicCronDispatchDecision copies an observation without local error details.
 func PublicCronDispatchDecision(value *CronDispatchDecision) *CronDispatchDecision {
 	if value == nil {
