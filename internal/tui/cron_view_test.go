@@ -699,10 +699,10 @@ func TestSnapshot_Cron(t *testing.T) {
 			case "run-detail-agentsview":
 				m.height = 30
 				m.cron.data.project.agentsView = true
-				m.opts.OpenURL = func(context.Context, string) error { return nil }
 				m.cron.data.runs[0].IssueUID, m.cron.data.runs[0].IssueShortID = new(transcriptIssueUID), new("a1b2")
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)
+				// Render a loaded link directly; reads are covered in cron_transcript_test.go.
 				m.cron.stack[0].transcript = &cronTranscript{issueUID: transcriptIssueUID, url: transcriptURL}
 			case "workflow-detail":
 				m = sendRune(m, '4')

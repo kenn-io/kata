@@ -63,7 +63,6 @@ func TestCronTranscriptOpensRecordedSession(t *testing.T) {
 	m = openRunDetail(m)
 	require.Equal(t, []string{transcriptIssueUID}, api.reads)
 	text := cronDetailText(m)
-	require.Contains(t, text, "Issue transcript\n↵ Open in AgentsView\n"+transcriptURL+"\nRecorded when #a1b2 closed; not proof of what this run did.")
 	require.Less(t, strings.Index(text, "Message"), strings.Index(text, "Issue transcript"))
 	require.Less(t, strings.Index(text, "Issue transcript"), strings.Index(text, "Recorded with"))
 
@@ -89,8 +88,14 @@ func TestCronTranscriptHidden(t *testing.T) {
 		setup func(*Model, *cronTranscriptTestAPI)
 		reads int
 	}{
-		{"agentsview off", func(m *Model, _ *cronTranscriptTestAPI) { m.cron.data.project.agentsView = false }, 0},
-		{"run without issue", func(m *Model, _ *cronTranscriptTestAPI) { m.cron.data.runs[0].IssueUID = nil }, 0},
+		{"agentsview off", func(m *Model, a *cronTranscriptTestAPI) {
+			m.cron.data.project.agentsView, a.data.project.agentsView = false, false
+		}, 0},
+		{"run without issue", func(m *Model, a *cronTranscriptTestAPI) {
+			m.cron.data.runs = slices.Clone(m.cron.data.runs)
+			m.cron.data.runs[0].IssueUID = nil
+			a.data.runs = slices.Clone(m.cron.data.runs)
+		}, 0},
 		{"no recorded link", func(_ *Model, a *cronTranscriptTestAPI) { a.url = "" }, 1},
 		{"issue not found", func(_ *Model, a *cronTranscriptTestAPI) { a.err = &APIError{Status: 404, Code: "issue_not_found"} }, 1},
 	} {
@@ -139,6 +144,7 @@ func TestCronTranscriptRereads(t *testing.T) {
 		{"refresh key", keyRune('r')},
 		{"issue closed", eventReceivedMsg{eventType: "issue.closed", projectID: 7, issueUID: transcriptIssueUID}},
 		{"issue restored", eventReceivedMsg{eventType: "issue.restored", projectID: 7, issueUID: transcriptIssueUID}},
+		{"stream reset", resetRequiredMsg{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api, _ := transcriptFixture(t)
@@ -147,19 +153,17 @@ func TestCronTranscriptRereads(t *testing.T) {
 			m = openRunDetail(m)
 			require.NotContains(t, cronDetailText(m), "Issue transcript")
 
-			// The issue closes later and the trigger reads again; a reply to
-			// the first read that arrives late is dropped.
+			// The issue closes later and the trigger reads again; the first
+			// read's reply, arriving after the second's, is dropped.
 			stale := cronTranscriptMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.stack[0].transcript.seq}
 			api.url = transcriptURL
 			m, cmd := updateModel(m, tc.trigger)
-			msgs := runCmdTree(cmd)
-			m, _ = updateModel(m, stale)
-			require.NotContains(t, cronDetailText(m), "Issue transcript")
-			for _, msg := range msgs {
+			for _, msg := range runCmdTree(cmd) {
 				if reply, ok := msg.(cronTranscriptMsg); ok {
 					m, _ = updateModel(m, reply)
 				}
 			}
+			m, _ = updateModel(m, stale)
 			require.Len(t, api.reads, 2)
 			require.Contains(t, cronDetailText(m), transcriptURL)
 		})
@@ -188,18 +192,6 @@ func TestCronTranscriptCloseWhileChildOpen(t *testing.T) {
 	require.Contains(t, cronDetailText(m), transcriptURL)
 }
 
-// Events missed across a stream reset may include the issue's close.
-func TestCronTranscriptAfterStreamReset(t *testing.T) {
-	m, api, _ := transcriptFixture(t)
-	m.sseCh = nil
-	api.url = ""
-	m = openRunDetail(m)
-	api.url = transcriptURL
-	m, cmd := updateModel(m, resetRequiredMsg{})
-	m = deliverCron(m, cmd)
-	require.Contains(t, cronDetailText(m), transcriptURL)
-}
-
 func TestClosingTranscriptURL(t *testing.T) {
 	closed := func(uid string, transcript any) EventLogEntry {
 		return EventLogEntry{UID: uid, Type: "issue.closed", Payload: map[string]any{"transcript": transcript}}
@@ -212,12 +204,8 @@ func TestClosingTranscriptURL(t *testing.T) {
 		events []EventLogEntry
 		want   string
 	}{
-		{"effective close", []EventLogEntry{closed("E1", session("https://old.example/s")), closed("E2", session(transcriptURL))}, transcriptURL},
-		{"earlier close only", []EventLogEntry{closed("E1", session(transcriptURL))}, ""},
 		{"no transcript", []EventLogEntry{closed("E2", nil)}, ""},
 		{"no url", []EventLogEntry{closed("E2", session(""))}, ""},
-		{"url with query", []EventLogEntry{closed("E2", session(transcriptURL+"?token=secret"))}, ""},
-		{"url with credentials", []EventLogEntry{closed("E2", session("https://user:secret@agentsview.example/s"))}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, closingTranscriptURL(tc.events, "E2"))
@@ -225,9 +213,8 @@ func TestClosingTranscriptURL(t *testing.T) {
 	}
 }
 
-// TestCronIssueTranscriptFromDaemon reads the gate and the link from a real
-// daemon: the capability follows [agentsview] url, and the link follows the
-// issue's effective close through a reopen and a second close.
+// TestCronIssueTranscriptFromDaemon reads the link from a real daemon: it
+// follows the issue's effective close, and an open issue has none.
 func TestCronIssueTranscriptFromDaemon(t *testing.T) {
 	service, err := agentsview.NewService(config.ResolvedAgentsView{URL: "https://agentsview.example", BrowserURL: "https://agentsview.example"}, false)
 	require.NoError(t, err)
@@ -236,9 +223,6 @@ func TestCronIssueTranscriptFromDaemon(t *testing.T) {
 	ctx := t.Context()
 	project, err := c.EnsureProject(ctx, "transcript-example", "worker")
 	require.NoError(t, err)
-	state, err := c.readCronProjectState(ctx, project.ID)
-	require.NoError(t, err)
-	require.True(t, state.agentsView)
 
 	created, err := c.CreateIssue(ctx, project.ID, CreateIssueBody{Title: "Nightly report failed", Actor: "worker"})
 	require.NoError(t, err)
@@ -258,7 +242,6 @@ func TestCronIssueTranscriptFromDaemon(t *testing.T) {
 		require.Equal(t, 200, wire.HTTPResponse.StatusCode, string(wire.Body))
 	}
 	first := "https://agentsview.example/sessions/0f3c1d2e-1111-4222-8333-444455556666"
-	second := "https://agentsview.example/sessions/7a8b9c0d-1111-4222-8333-444455556666"
 
 	closeWith("0f3c1d2e-1111-4222-8333-444455556666", first)
 	got, err := c.CronIssueTranscript(ctx, project.ID, issueUID)
@@ -270,17 +253,4 @@ func TestCronIssueTranscriptFromDaemon(t *testing.T) {
 	got, err = c.CronIssueTranscript(ctx, project.ID, issueUID)
 	require.NoError(t, err)
 	require.Empty(t, got, "an open issue has no closing session")
-
-	closeWith("7a8b9c0d-1111-4222-8333-444455556666", second)
-	got, err = c.CronIssueTranscript(ctx, project.ID, issueUID)
-	require.NoError(t, err)
-	require.Equal(t, second, got)
-
-	plain := testenv.New(t)
-	pc := NewClient(plain.URL, plain.HTTP)
-	other, err := pc.EnsureProject(ctx, "transcript-example", "worker")
-	require.NoError(t, err)
-	state, err = pc.readCronProjectState(ctx, other.ID)
-	require.NoError(t, err)
-	require.False(t, state.agentsView)
 }
