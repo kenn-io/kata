@@ -111,9 +111,14 @@ func runCronDispatchLog(ctx context.Context, stdout, stderr io.Writer, limit int
 	if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 		return err
 	}
-	body := resp.JSON200
-	if body == nil {
-		return fmt.Errorf("decode cron dispatch log: empty response")
+	// Print entries as the daemon sent them, so fields a newer daemon adds
+	// are not dropped by this client's generated types.
+	var body struct {
+		ObservingSince time.Time        `json:"observing_since"`
+		Entries        []jsontext.Value `json:"entries"`
+	}
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
+		return fmt.Errorf("decode cron dispatch log: %w", err)
 	}
 	entries := body.Entries
 	if len(entries) == 0 {
@@ -126,11 +131,7 @@ func runCronDispatchLog(ctx context.Context, stdout, stderr io.Writer, limit int
 		entries = entries[len(entries)-limit:]
 	}
 	for _, entry := range entries {
-		raw, err := json.Marshal(entry)
-		if err != nil {
-			return err
-		}
-		if err := writeHookLogRecord(stdout, raw); err != nil {
+		if err := writeHookLogRecord(stdout, entry); err != nil {
 			return err
 		}
 	}

@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,8 +26,8 @@ func executeDaemonCronLogs(t *testing.T, base string, args ...string) (string, s
 
 func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 	apiVersion := api.CronDispatchLogAPIMinVersion
-	entries := `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}},` +
-		`{"project_id":1,"job_uid":"job-b","decision":{"at":"2026-01-01T00:02:00Z","definition_event_uid":"01J00000000000000000000002","reason":"parent_closed","delivered":0,"more":false}}`
+	newest := `{"project_id":1,"job_uid":"job-b","decision":{"at":"2026-01-01T00:02:00Z","definition_event_uid":"01J00000000000000000000002","reason":"parent_closed","delivered":0,"more":false,"field_from_a_newer_daemon":1}}`
+	entries := `{"project_id":1,"job_uid":"job-a","decision":{"at":"2026-01-01T00:01:00Z","definition_event_uid":"01J00000000000000000000001","reason":"delivered","delivered":1,"more":false}},` + newest
 	logReads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -47,12 +45,7 @@ func TestDaemonLogsCronPrintsTheSelectedDaemonsRecentEntries(t *testing.T) {
 
 	out, _, err := executeDaemonCronLogs(t, server.URL, "--cron", "--limit", "1")
 	require.NoError(t, err)
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	require.Len(t, lines, 1, "--limit keeps the newest entries")
-	var entry api.CronDispatchLogEntry
-	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
-	require.Equal(t, "job-b", entry.JobUID)
-	require.EqualValues(t, "parent_closed", entry.Decision.Reason)
+	require.Equal(t, newest+"\n", out, "--limit keeps the newest entries as the daemon sent them")
 
 	entries = ""
 	out, diagnostic, err := executeDaemonCronLogs(t, server.URL, "--cron")
