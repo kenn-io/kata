@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -342,56 +345,97 @@ func TestDirectPushWithProjectScopedActors(t *testing.T) {
 }
 
 func TestAdoptionWithProjectScopedActors(t *testing.T) {
+	testAdoptionWithProjectScopedActors(t, false)
+}
+
+func TestPostgresAdoptionWithProjectScopedActors(t *testing.T) {
+	testAdoptionWithProjectScopedActors(t, true)
+}
+
+func testAdoptionWithProjectScopedActors(t *testing.T, postgres bool) {
+	t.Helper()
 	for _, kinds := range [][]string{{"blocks", "related"}, {"parent"}, {"parent", "blocks"}} {
 		for _, first := range []int{0, 1} {
 			t.Run(strings.Join(kinds, "+")+"/first-"+strconv.Itoa(first), func(t *testing.T) {
 				ctx := t.Context()
 				controller := &projectReferenceController{}
 				controller.allow.Store(true)
-				hub, err := New(ctx, Config{DSN: filepath.Join(t.TempDir(), "hub.db"), Auth: AuthConfig{TrustCallerAuthentication: true}, FederationAccess: controller})
+				hubDSN := filepath.Join(t.TempDir(), "hub.db")
+				var spoke db.Storage
+				if postgres {
+					dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+					t.Cleanup(cleanup)
+					hubDSN = dsn
+					dsn, cleanup = pgstoretest.NewDatabase(t, ctx)
+					t.Cleanup(cleanup)
+					store, err := pgstore.Open(ctx, dsn)
+					require.NoError(t, err)
+					t.Cleanup(func() { require.NoError(t, store.Close()) })
+					spoke = store
+				} else {
+					spoke = testenv.New(t).DB
+				}
+				hub, err := New(ctx, Config{DSN: hubDSN, Auth: AuthConfig{TrustCallerAuthentication: true}, FederationAccess: controller})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, hub.Close()) })
 				server := httptest.NewServer(hub.Handler())
 				t.Cleanup(server.Close)
 
-				spoke := testenv.New(t)
 				credentials := serviceCredentialStoreAdapter{newServiceFederationCredentialStore()}
 				var local, remote [2]db.Project
 				var issues [2]db.Issue
 				actors := [2]string{"worker", "peer-member"}
 				for i, name := range []string{"child-project", "parent-project"} {
-					local[i], err = spoke.DB.CreateProject(ctx, name)
+					local[i], err = spoke.CreateProject(ctx, name)
 					require.NoError(t, err)
 					remote[i], err = hub.store.CreateProject(ctx, name)
 					require.NoError(t, err)
-					issues[i], _, err = spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local[i].ID, Title: name + " issue", Author: actors[i]})
+					issues[i], _, err = spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local[i].ID, Title: name + " issue", Author: actors[i]})
 					require.NoError(t, err)
 				}
 				for _, kind := range kinds {
-					_, err := spoke.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: kind, Author: "original-author"})
+					_, err := spoke.CreateLink(ctx, db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: kind, Author: "original-author"})
 					require.NoError(t, err)
 				}
 				for _, i := range []int{first, 1 - first} {
 					project := remote[i]
 					grant, err := hub.CreateFederationEnrollment(ctx, FederationEnrollmentSpec{
-						ProjectUID: project.UID, SpokeInstanceUID: spoke.DB.InstanceUID(), Capabilities: "pull,push",
+						ProjectUID: project.UID, SpokeInstanceUID: spoke.InstanceUID(), Capabilities: "pull,push",
 						Actor: actors[i], AllowAdoptionSnapshotAuthors: true,
 					})
 					require.NoError(t, err)
 					hubBinding, err := hub.store.FederationBindingByProject(ctx, project.ID)
 					require.NoError(t, err)
-					adopted, err := spoke.DB.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+					adopted, err := spoke.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
 						ProjectID: local[i].ID, HubURL: server.URL, HubProjectID: project.ID, HubProjectUID: project.UID,
 						ReplayHorizonEventID: hubBinding.ReplayHorizonEventID, Actor: actors[i], HubEventFeatures: db.SupportedEventFeatures,
 					})
 					require.NoError(t, err)
 					require.EqualValues(t, 1, adopted.AdoptionSnapshotCount)
+					events, err := spoke.PendingFederationPushEvents(ctx, local[i].ID, spoke.InstanceUID(), adopted.Binding.PushCursorEventID, 20)
+					require.NoError(t, err)
+					snapshotIndex := slices.IndexFunc(events, func(event db.Event) bool { return event.Type == "issue.snapshot" })
+					require.NotEqual(t, -1, snapshotIndex)
+					var snapshot db.IssueDocumentPayload
+					require.NoError(t, json.Unmarshal([]byte(events[snapshotIndex].Payload), &snapshot))
+					var parents []string
+					for _, link := range snapshot.Links {
+						if link.Type == "parent" {
+							require.False(t, link.Incoming)
+							parents = append(parents, link.ToIssueUID)
+						}
+					}
+					if i == 0 && slices.Contains(kinds, "parent") {
+						require.Equal(t, []string{issues[1].UID}, parents)
+					} else {
+						require.Empty(t, parents)
+					}
 					require.NoError(t, credentials.store.StoreFederationCredential(ctx, project.UID, FederationCredential{
 						HubURL: server.URL, HubProjectID: project.ID, Token: grant.Token, Actor: actors[i], Capabilities: "pull,push",
 					}))
 					cred, _, err := credentials.FederationCredential(ctx, project.UID)
 					require.NoError(t, err)
-					require.NoError(t, federation.SyncFederationOnce(ctx, spoke.DB, adopted.Binding, cred, credentials))
+					require.NoError(t, federation.SyncFederationOnce(ctx, spoke, adopted.Binding, cred, credentials))
 				}
 				child, err := hub.store.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
 				require.NoError(t, err)

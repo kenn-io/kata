@@ -169,7 +169,7 @@ func (d *Store) relayCheckpointIssuesTx(ctx context.Context, tx *sql.Tx, project
 	}
 	out := make([]db.RelayCheckpointIssue, 0, len(issues))
 	for _, issue := range issues {
-		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
+		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue, false)
 		if err != nil {
 			return nil, err
 		}

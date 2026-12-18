@@ -5980,3 +5980,59 @@ func remoteEventFromStored(event db.Event) db.RemoteEvent {
 		CreatedAt:         event.CreatedAt,
 	}
 }
+
+func TestIngestLegacySnapshotRequiresOrdinaryChildAuthority(t *testing.T) {
+	for _, childActor := range []string{"spoke", "child-worker"} {
+		t.Run(childActor, func(t *testing.T) {
+			d, ctx, project, spokeUID := setupFederationIngestHub(t)
+			childProject, err := d.CreateProject(ctx, "child-project")
+			require.NoError(t, err)
+			_, err = d.EnableProjectFederation(ctx, childProject.ID, "tester")
+			require.NoError(t, err)
+			child, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: childProject.ID, Title: "Child", Author: childActor})
+			require.NoError(t, err)
+			parentGrant, err := d.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				Token: "parent-snapshot-enrollment", SpokeInstanceUID: spokeUID, ProjectID: &project.ID,
+				Capabilities: "pull,push", Actor: "spoke", AllowAdoptionSnapshotAuthors: true,
+			})
+			require.NoError(t, err)
+			childGrant, err := d.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				Token: "child-snapshot-enrollment", SpokeInstanceUID: spokeUID, ProjectID: &childProject.ID,
+				Capabilities: "pull,push", Actor: childActor,
+			})
+			require.NoError(t, err)
+
+			parentUID := newTestUID(t)
+			payload := db.IssueDocumentPayload{
+				UID: parentUID, ShortID: shortID(parentUID), Title: "Parent", Author: "spoke",
+				Status: "open", Metadata: jsontext.Value(`{}`), CreatedAt: "2026-05-23T12:00:00.000Z",
+				Links: []db.IssueDocumentLink{
+					{Type: "parent", ToIssueUID: child.UID, Incoming: true, Author: "spoke"},
+					{Type: "blocks", ToIssueUID: child.UID, Author: "spoke"},
+				},
+			}
+			raw, err := json.Marshal(payload)
+			require.NoError(t, err)
+			event := ingestEventWithPayload(t, project.UID, project.Name, spokeUID, &parentUID, nil, "issue.snapshot", 100, string(raw))
+			params := ingestParams(project.ID, spokeUID, event)
+			params.FederationEnrollmentID = parentGrant.Enrollment.ID
+			params.BoundActor = "spoke"
+			params.AllowSnapshotAuthorPreservation = true
+			params.MoveSourceEnrollmentIDs = map[string]int64{childProject.UID: childGrant.Enrollment.ID}
+			params.AuthorizeReference = func(context.Context, db.Transaction, db.FederationEnrollment, db.Project) error { return nil }
+
+			result, err := d.IngestFederationEvents(ctx, params)
+			if childActor != params.BoundActor {
+				require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
+				_, err = d.IssueByUID(ctx, parentUID, db.IncludeDeletedNo)
+				require.ErrorIs(t, err, db.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Accepted)
+			link, err := d.ParentOf(ctx, child.ID)
+			require.NoError(t, err)
+			require.Equal(t, parentUID, link.ToIssueUID)
+		})
+	}
+}

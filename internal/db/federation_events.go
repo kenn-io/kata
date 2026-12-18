@@ -361,8 +361,8 @@ func DirectLinkPeers(event FoldEvent) (map[string]bool, error) {
 	return peers, nil
 }
 
-// directLinkAdditionEligible requires a standalone parent link's primary issue to be the
-// child. A parent-primary event needs ordinary authority for the child.
+// directLinkAdditionEligible requires standalone parent links to name the child
+// as the primary issue. Otherwise, the event needs ordinary authority for the child.
 func directLinkAdditionEligible(event FoldEvent) bool {
 	switch event.Type {
 	case "issue.created", "issue.links_changed", "issue.snapshot":
