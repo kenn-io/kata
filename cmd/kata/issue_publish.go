@@ -15,6 +15,7 @@ import (
 func newIssuePublishCmd(provider string) *cobra.Command {
 	var adopt, attempt, message string
 	var resolve bool
+	var source issueSyncSource
 	cmd := &cobra.Command{Use: "publish <issue-ref>", Short: "publish one native issue to " + issueSyncLabel(provider), Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if (cmd.Flags().Changed("adopt") && strings.TrimSpace(adopt) == "") || (resolve && (strings.TrimSpace(attempt) == "" || strings.TrimSpace(message) == "")) || (!resolve && (cmd.Flags().Changed("attempt") || cmd.Flags().Changed("message"))) {
 			return &cliError{Message: "use --adopt or --resolve-not-created; resolution requires --attempt and --message", Kind: kindValidation, ExitCode: ExitValidation}
@@ -35,12 +36,19 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 		if err := requireDaemonCapability(a, "issue_publish", "issue publishing"); err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
+		var query *generated.PublishIssueQuery
+		if source.key != "" {
+			query = &generated.PublishIssueQuery{SourceKey: source.selector()}
+		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
 		var adoptArg *string
 		if cmd.Flags().Changed("adopt") {
 			adoptArg = &adopt
 		}
-		response, callErr := client.PublishIssueWithResponse(ctx, &generated.PublishIssueRequestOptions{PathParams: &generated.PublishIssuePath{ProjectID: pid, Provider: provider}, Body: &generated.PublishIssueBody{IssueRef: ref.RefForAPI, Actor: &actor, Adopt: adoptArg, ResolveNotCreated: &resolve, Attempt: &attempt, Message: &message}})
+		response, callErr := client.PublishIssueWithResponse(ctx, &generated.PublishIssueRequestOptions{PathParams: &generated.PublishIssuePath{ProjectID: pid, Provider: provider}, Query: query, Body: &generated.PublishIssueBody{IssueRef: ref.RefForAPI, Actor: &actor, Adopt: adoptArg, ResolveNotCreated: &resolve, Attempt: &attempt, Message: &message}})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -78,6 +86,7 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 	cmd.Flags().BoolVar(&resolve, "resolve-not-created", false, "record that inspection found no remote object; a wrong attestation can create a duplicate on the next publish")
 	cmd.Flags().StringVar(&attempt, "attempt", "", "exact pending publication attempt UID")
 	cmd.Flags().StringVar(&message, "message", "", "inspection evidence for resolving an attempt")
+	source.register(cmd, false)
 	cmd.MarkFlagsMutuallyExclusive("adopt", "resolve-not-created")
 	return cmd
 }

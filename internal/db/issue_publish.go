@@ -56,6 +56,7 @@ type IssuePublicationRemote struct {
 type IssuePublicationClaimParams struct {
 	ProjectID, IssueID int64
 	Provider           string
+	SourceKey          string
 	Now, StaleBefore   time.Time
 	Recovery           bool
 }
@@ -145,6 +146,7 @@ const IssuePublicationMetaPrefix = "issue_publish.pending.v1:"
 type IssuePublicationPendingError struct {
 	AttemptUID string
 	Provider   string
+	SourceKey  string
 	IssueUID   string
 	IssueRef   string
 	Phase      string
@@ -155,5 +157,5 @@ func (e *IssuePublicationPendingError) Error() string {
 	if issueRef == "" {
 		issueRef = e.IssueUID
 	}
-	return fmt.Sprintf("unresolved publication (%s); recover with kata sync %s publish %s --adopt <remote-id> or --resolve-not-created --attempt %s --message '<inspection evidence>'", e.Phase, e.Provider, issueRef, e.AttemptUID)
+	return fmt.Sprintf("unresolved publication (%s); recover with kata sync %s publish %s --source-key %s --adopt <remote-id> or --resolve-not-created --attempt %s --message '<inspection evidence>'", e.Phase, e.Provider, issueRef, e.SourceKey, e.AttemptUID)
 }

@@ -100,6 +100,7 @@ import type {
   DigestProjectParams,
   DigestProjectPathParameters,
   DigestResponseBody,
+  DisableIssueSyncParams,
   DisableIssueSyncPathParameters,
   DisableIssueSyncRequestBody,
   DisconnectFederationBridgePathParameters,
@@ -116,6 +117,7 @@ import type {
   EditIssuePathParameters,
   EditIssueRequestBody,
   EditIssueResponseBody,
+  EnableIssueSyncParams,
   EnableIssueSyncPathParameters,
   EnableIssueSyncRequestBody,
   EnableProjectFederationPathParameters,
@@ -160,6 +162,7 @@ import type {
   GetIssueLeaseStatusPathParameters,
   GetIssueMetadataPathParameters,
   GetIssueMetadataResponseBody,
+  GetIssueSyncStatusParams,
   GetIssueSyncStatusPathParameters,
   GetProjectAccessPathParameters,
   GetProjectFederationParams,
@@ -278,6 +281,7 @@ import type {
   ProjectResolveBody,
   PruneCronRunsBody,
   PruneCronRunsPathParameters,
+  PublishIssueParams,
   PublishIssuePathParameters,
   PublishIssueRequestBody,
   PublishIssueResponseBody,
@@ -361,6 +365,7 @@ import type {
   RewriteAuthorIdentityRequestBody,
   RewriteAuthorIdentityResult,
   RotateFederationEnrollmentRequestBody,
+  RunIssueSyncOnceParams,
   RunIssueSyncOncePathParameters,
   RunIssueSyncOnceRequestBody,
   RunIssueSyncOnceResponseBody,
@@ -6000,13 +6005,29 @@ export type disableIssueSyncResponse =
   | disableIssueSyncResponseSuccess
   | disableIssueSyncResponseError
 
-export const getDisableIssueSyncUrl = ({ projectId, provider }: DisableIssueSyncPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/disable`
+export const getDisableIssueSyncUrl = (
+  { projectId, provider }: DisableIssueSyncPathParameters,
+  params?: DisableIssueSyncParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/disable?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/disable`
 }
 
 export const disableIssueSync = async (
   { projectId, provider }: DisableIssueSyncPathParameters,
   disableIssueSyncRequestBody: DisableIssueSyncRequestBody,
+  params?: DisableIssueSyncParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<disableIssueSyncResponse> => {
   const getHeaders = (
@@ -6017,12 +6038,15 @@ export const disableIssueSync = async (
     if (Array.isArray(h)) return Object.fromEntries(h)
     return h
   }
-  return orvalFetch<disableIssueSyncResponse>(getDisableIssueSyncUrl({ projectId, provider }), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(disableIssueSyncRequestBody),
-  })
+  return orvalFetch<disableIssueSyncResponse>(
+    getDisableIssueSyncUrl({ projectId, provider }, params),
+    {
+      ...options,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+      body: JSON.stringify(disableIssueSyncRequestBody),
+    },
+  )
 }
 
 export type enableIssueSyncResponse200 = {
@@ -6044,13 +6068,29 @@ export type enableIssueSyncResponseError = enableIssueSyncResponseDefault & {
 
 export type enableIssueSyncResponse = enableIssueSyncResponseSuccess | enableIssueSyncResponseError
 
-export const getEnableIssueSyncUrl = ({ projectId, provider }: EnableIssueSyncPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/enable`
+export const getEnableIssueSyncUrl = (
+  { projectId, provider }: EnableIssueSyncPathParameters,
+  params?: EnableIssueSyncParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/enable?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/enable`
 }
 
 export const enableIssueSync = async (
   { projectId, provider }: EnableIssueSyncPathParameters,
   enableIssueSyncRequestBody: EnableIssueSyncRequestBody,
+  params?: EnableIssueSyncParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<enableIssueSyncResponse> => {
   const getHeaders = (
@@ -6061,12 +6101,15 @@ export const enableIssueSync = async (
     if (Array.isArray(h)) return Object.fromEntries(h)
     return h
   }
-  return orvalFetch<enableIssueSyncResponse>(getEnableIssueSyncUrl({ projectId, provider }), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(enableIssueSyncRequestBody),
-  })
+  return orvalFetch<enableIssueSyncResponse>(
+    getEnableIssueSyncUrl({ projectId, provider }, params),
+    {
+      ...options,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+      body: JSON.stringify(enableIssueSyncRequestBody),
+    },
+  )
 }
 
 export type runIssueSyncOnceResponse200 = {
@@ -6090,13 +6133,29 @@ export type runIssueSyncOnceResponse =
   | runIssueSyncOnceResponseSuccess
   | runIssueSyncOnceResponseError
 
-export const getRunIssueSyncOnceUrl = ({ projectId, provider }: RunIssueSyncOncePathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/once`
+export const getRunIssueSyncOnceUrl = (
+  { projectId, provider }: RunIssueSyncOncePathParameters,
+  params?: RunIssueSyncOnceParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/once?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/once`
 }
 
 export const runIssueSyncOnce = async (
   { projectId, provider }: RunIssueSyncOncePathParameters,
   runIssueSyncOnceRequestBody: RunIssueSyncOnceRequestBody,
+  params?: RunIssueSyncOnceParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<runIssueSyncOnceResponse> => {
   const getHeaders = (
@@ -6107,12 +6166,15 @@ export const runIssueSyncOnce = async (
     if (Array.isArray(h)) return Object.fromEntries(h)
     return h
   }
-  return orvalFetch<runIssueSyncOnceResponse>(getRunIssueSyncOnceUrl({ projectId, provider }), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(runIssueSyncOnceRequestBody),
-  })
+  return orvalFetch<runIssueSyncOnceResponse>(
+    getRunIssueSyncOnceUrl({ projectId, provider }, params),
+    {
+      ...options,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+      body: JSON.stringify(runIssueSyncOnceRequestBody),
+    },
+  )
 }
 
 export type publishIssueResponse200 = {
@@ -6134,13 +6196,29 @@ export type publishIssueResponseError = publishIssueResponseDefault & {
 
 export type publishIssueResponse = publishIssueResponseSuccess | publishIssueResponseError
 
-export const getPublishIssueUrl = ({ projectId, provider }: PublishIssuePathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/publish`
+export const getPublishIssueUrl = (
+  { projectId, provider }: PublishIssuePathParameters,
+  params?: PublishIssueParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/publish?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/publish`
 }
 
 export const publishIssue = async (
   { projectId, provider }: PublishIssuePathParameters,
   publishIssueRequestBody: PublishIssueRequestBody,
+  params?: PublishIssueParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<publishIssueResponse> => {
   const getHeaders = (
@@ -6151,7 +6229,7 @@ export const publishIssue = async (
     if (Array.isArray(h)) return Object.fromEntries(h)
     return h
   }
-  return orvalFetch<publishIssueResponse>(getPublishIssueUrl({ projectId, provider }), {
+  return orvalFetch<publishIssueResponse>(getPublishIssueUrl({ projectId, provider }, params), {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
@@ -6180,21 +6258,37 @@ export type getIssueSyncStatusResponse =
   | getIssueSyncStatusResponseSuccess
   | getIssueSyncStatusResponseError
 
-export const getGetIssueSyncStatusUrl = ({
-  projectId,
-  provider,
-}: GetIssueSyncStatusPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/status`
+export const getGetIssueSyncStatusUrl = (
+  { projectId, provider }: GetIssueSyncStatusPathParameters,
+  params?: GetIssueSyncStatusParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/status?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/status`
 }
 
 export const getIssueSyncStatus = async (
   { projectId, provider }: GetIssueSyncStatusPathParameters,
+  params?: GetIssueSyncStatusParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<getIssueSyncStatusResponse> => {
-  return orvalFetch<getIssueSyncStatusResponse>(getGetIssueSyncStatusUrl({ projectId, provider }), {
-    ...options,
-    method: 'GET',
-  })
+  return orvalFetch<getIssueSyncStatusResponse>(
+    getGetIssueSyncStatusUrl({ projectId, provider }, params),
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
 }
 
 export type listIssuesResponse200 = {

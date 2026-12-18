@@ -17,6 +17,7 @@ func newPlaneSyncCmd() *cobra.Command {
 }
 
 func newPlaneSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var workspace, project, interval, since, statusSync, closedState, openState string
 	var titlePrefix bool
 	cmd := &cobra.Command{
@@ -101,6 +102,9 @@ the import to work items updated after a date; pass --since= to clear it.
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if statusFlagsChanged {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -114,7 +118,7 @@ the import to work items updated after a date; pass --since= to clear it.
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "plane"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "plane"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -131,5 +135,6 @@ the import to work items updated after a date; pass --since= to clear it.
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	cmd.Flags().StringVar(&closedState, "closed-state", "", "closed write target UUID in the completed group; empty clears override to live group default")
 	cmd.Flags().StringVar(&openState, "open-state", "", "open write target UUID in the unstarted group; empty clears override to live group default")
+	source.register(cmd, true)
 	return cmd
 }

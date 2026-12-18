@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # Plane sync
@@ -120,9 +120,9 @@ cutoff locally, so workflow schema changes and items missed during concurrent
 pagination can arrive on a later pass. This is eventual polling rather than an
 atomic Plane snapshot.
 
-Each native project has at most one external issue-sync binding. GitHub, Notion,
-and Plane bindings cannot replace one another, even after you disable them. A
-Plane binding's API origin, workspace, and project identity stay fixed. Changing
+Plane can sync alongside GitHub and Notion, and one native project can sync
+more than one Plane project; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`. A Plane binding's API origin, workspace, and project identity
+stay fixed, even after you disable it. Changing
 the daemon's API origin causes existing bindings to fail before credentials are
 resolved; use a separate Kata project for another source. Re-enabling can
 refresh the binding's web origin for links. Federation spokes receive imports

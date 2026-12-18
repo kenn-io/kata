@@ -1,7 +1,7 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # TickTick sync
@@ -99,9 +99,9 @@ kata sync ticktick disable
 
 Use Kata's global `--project` flag to select the native Kata project.
 Re-enabling without options keeps your source, title presentation, interval,
-mode, and private content checkpoint. Each native Kata project can have only one
-external binding, even after you disable it; use another Kata project for
-another source. Federation spokes receive imports through their hub, and you
+mode, and private content checkpoint. A Kata project can bind different providers.
+To sync a second TickTick project into the same Kata project, [add another source](../reference/cli.md#several-sources-of-one-provider)
+with `--add-source`. Federation spokes receive imports through their hub, and you
 enable sync on the hub. Disabling sync pauses polling while keeping your
 mappings and pending intent.
 

@@ -18,6 +18,7 @@ func newGitLabSyncCmd() *cobra.Command {
 }
 
 func newGitLabSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var repo, host, interval, since, statusSync string
 	var titlePrefix bool
 	cmd := &cobra.Command{
@@ -80,6 +81,9 @@ the import to issues updated after a date; --since= clears it.
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if body.StatusSync != nil {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -88,7 +92,9 @@ the import to issues updated after a date; --since= clears it.
 		// Re-enable keeps the saved project and its numeric identity. Git
 		// aliases can be stale after a GitLab rename, so infer only at first
 		// enable.
-		if _, ok := body.Config["project_path"]; !ok {
+		if _, ok := body.Config["project_path"]; !ok && source.addSource {
+			return invalid("--add-source requires --repo")
+		} else if !ok && source.key == "" {
 			saved, err := hasSavedGitLabBinding(a, projectID)
 			if err != nil {
 				return err
@@ -115,7 +121,7 @@ the import to issues updated after a date; --since= clears it.
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "gitlab"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "gitlab"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -124,6 +130,7 @@ the import to issues updated after a date; --since= clears it.
 		}
 		return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, "gitlab", "enabled")
 	}
+	source.register(cmd, true)
 	cmd.Flags().StringVar(&repo, "repo", "", "GitLab project path, such as group/subgroup/project")
 	cmd.Flags().StringVar(&host, "host", "", "GitLab host (default: gitlab.com; self-managed hosts must be in KATA_GITLAB_SYNC_ALLOWED_HOSTS on the daemon)")
 	cmd.Flags().StringVar(&interval, "interval", "", "poll duration or seconds (initial default: 5m; re-enable preserves saved interval)")

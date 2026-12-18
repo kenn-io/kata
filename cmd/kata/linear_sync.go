@@ -18,6 +18,7 @@ func newLinearSyncCmd() *cobra.Command {
 }
 
 func newLinearSyncEnableCmd() *cobra.Command {
+	var source issueSyncSource
 	var workspace, team, project, interval, since, statusSync, closedState, openState string
 	var titlePrefix bool
 	cmd := &cobra.Command{Use: "enable", Short: "enable daemon-side Linear sync for this project",
@@ -105,6 +106,9 @@ states.`,
 		if err != nil {
 			return err
 		}
+		if err := source.check(cmd, a); err != nil {
+			return err
+		}
 		if statusFlagsChanged {
 			if err := requireIssueStatusSync(a); err != nil {
 				return err
@@ -118,7 +122,7 @@ states.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "linear"}, Body: body})
+		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "linear"}, Query: source.enableQuery(), Body: body})
 		if err := externalCLITransportError(response, callErr); err != nil {
 			return err
 		}
@@ -136,5 +140,6 @@ states.`,
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	cmd.Flags().StringVar(&closedState, "closed-state", "", "closed write target UUID in the completed group; empty clears override to live group default")
 	cmd.Flags().StringVar(&openState, "open-state", "", "open write target UUID in the unstarted group; empty clears override to live group default")
+	source.register(cmd, true)
 	return cmd
 }

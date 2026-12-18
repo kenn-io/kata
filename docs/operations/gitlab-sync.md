@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-16
 ---
 
 # GitLab sync
@@ -72,6 +72,10 @@ a credential for the binding host.
 
 ## Enable sync
 
+To add another GitLab project, pass `--add-source` with an explicit `--repo`.
+Use [`--source-key`](../reference/cli.md#several-sources-of-one-provider)
+to select a saved source for settings changes, status, manual sync, or disable.
+
 From a workspace bound to your Kata project, enable sync with a project path:
 
 ```sh
@@ -93,7 +97,7 @@ GitLab's numeric project ID and binds to that ID. Later requests address the
 project by ID, so a rename or transfer keeps working: Kata refreshes the
 displayed path on the next run. The source key is
 `gitlab:<host>:<project-id>`, and it cannot change. To sync a different
-project, use another Kata project.
+project, add it with `--add-source` and an explicit `--repo`.
 
 Re-enable keeps every option you omit: status mode, title prefix, cutoff, and
 interval. Pass `--since=` to clear a cutoff.

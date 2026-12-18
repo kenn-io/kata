@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/planesync"
 )
@@ -104,7 +105,7 @@ func TestPlaneEnableStatusValidationLeavesBindingAbsent(t *testing.T) {
 			if beforeRemote {
 				require.Zero(t, f.calls.Load())
 			}
-			_, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+			_, err = syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
@@ -136,7 +137,7 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
-			binding, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+			binding, err := syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 			require.NoError(t, err)
 			issue, _, err := d.db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Example task", Author: "worker"})
 			require.NoError(t, err)

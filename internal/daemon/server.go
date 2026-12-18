@@ -49,9 +49,9 @@ import (
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
-	CronExecution             config.CronConfig
-	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
-	AgentsView                *agentsview.Service
+	CronExecution           config.CronConfig
+	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	AgentsView              *agentsview.Service
 	// CronRuntimes owns ephemeral advertisements for this server lifetime.
 	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
@@ -111,7 +111,9 @@ type ServerConfig struct {
 	FederationRebindFetchMetadata FederationRebindMetadataFetcher
 	// DisableFederationRebind omits the rebind operation when the embedding
 	// host does not expose a catalog and exact credential replacement.
-	DisableFederationRebind  bool
+	DisableFederationRebind bool
+	// IssuePublishAdapter overrides provider publication for embedded hosts.
+	IssuePublishAdapter      issuesync.PublishAdapter
 	GitHubSyncProgress       *githubsync.ProgressTracker
 	GitHubSyncFetcher        githubsync.Fetcher
 	GitHubSyncConfig         config.GitHubSyncConfig

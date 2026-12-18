@@ -391,7 +391,7 @@ CREATE TABLE federation_sync_status (
 
 CREATE TABLE issue_sync_bindings (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id       INTEGER NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   provider         TEXT NOT NULL,
   source_key       TEXT NOT NULL,
   remote_id        TEXT NOT NULL,
@@ -408,6 +408,8 @@ CREATE TABLE issue_sync_bindings (
   CHECK (length(trim(display_name)) > 0),
   CHECK (interval_seconds > 0)
 );
+CREATE UNIQUE INDEX idx_issue_sync_bindings_identity
+  ON issue_sync_bindings(project_id, provider, source_key);
 CREATE INDEX idx_issue_sync_bindings_due
   ON issue_sync_bindings(enabled, project_id, interval_seconds);
 

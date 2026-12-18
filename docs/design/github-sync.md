@@ -1,14 +1,18 @@
 # GitHub Sync
 
 GitHub sync is a shipped v1 integration for mirroring GitHub issues into a
-kata project. It is deliberately one-way: GitHub is the source of truth, and
-kata imports issue state from GitHub without writing anything back.
+Kata project. GitHub is the source of truth for imported content. Status sync
+is one-way by default; optional two-way status sends local close and reopen
+actions to GitHub. See the [status sync design](issue-status-sync.md).
 
 ## Scope
 
-One kata project can bind to one external issue source in v1. For the GitHub
-provider, that source is one GitHub repository. The daemon periodically fetches
-issues and issue comments from that repository, converts them through the
+A Kata project binds each source at most once per provider, and can bind
+several sources of one provider. Each GitHub binding names one GitHub
+repository and can coexist with other bindings on the same project; see
+[several sources of one provider](../reference/cli.md#several-sources-of-one-provider).
+The daemon periodically fetches issues and issue comments from each repository,
+converts them through the
 existing import path, and stores them as native kata issues, comments, and
 events.
 
@@ -119,7 +123,7 @@ the same project.
 
 GitHub sync v1 intentionally excludes several features:
 
-- No write-back to GitHub. kata edits and comments remain local.
+- No content write-back to GitHub. Kata edits and comments remain local.
 - No GitHub timeline events such as labeled, assigned, renamed, referenced, or
   milestoned activity.
 - No pull requests. GitHub pull requests returned by the issues API are
@@ -128,7 +132,6 @@ GitHub sync v1 intentionally excludes several features:
   remain in kata until a future reconciliation feature exists.
 - No propagation for edited or deleted GitHub comments. Local edits to imported
   comment bodies are not written back to GitHub.
-- No multiple external issue sources per kata project.
 - No co-assignee fan-out. Only the first GitHub assignee maps to the kata owner.
 
 ## Design Boundaries

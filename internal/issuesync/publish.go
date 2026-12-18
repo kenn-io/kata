@@ -41,9 +41,9 @@ type Publisher struct{ config PublisherConfig }
 
 // PublishRequest selects the native issue, actor, and optional recovery action.
 type PublishRequest struct {
-	ProjectID, IssueID                          int64
-	Provider, Actor, Adopt, AttemptUID, Message string
-	ResolveNotCreated                           bool
+	ProjectID, IssueID                                     int64
+	Provider, SourceKey, Actor, Adopt, AttemptUID, Message string
+	ResolveNotCreated                                      bool
 }
 
 // PublishResult returns the verified source mapping and operation outcome.
@@ -110,7 +110,7 @@ func (r *publishRun) failure(ctx context.Context, code string, pending *db.Issue
 		if project, err := r.config.Store.ProjectByID(ctx, issue.ProjectID); err == nil && project.Name != "" && issue.ShortID != "" {
 			ref = project.Name + "#" + issue.ShortID
 		}
-		e.Pending = &db.IssuePublicationPendingError{AttemptUID: pending.AttemptUID, Provider: pending.Provider, IssueUID: pending.IssueUID, IssueRef: ref, Phase: pending.Phase}
+		e.Pending = &db.IssuePublicationPendingError{AttemptUID: pending.AttemptUID, Provider: pending.Provider, SourceKey: pending.SourceKey, IssueUID: pending.IssueUID, IssueRef: ref, Phase: pending.Phase}
 	}
 	return e
 }
@@ -160,7 +160,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 	now := p.config.Clock().UTC().Truncate(time.Millisecond)
 	var err error
 	r.claim, err = r.store.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{
-		ProjectID: request.ProjectID, IssueID: request.IssueID, Provider: request.Provider,
+		ProjectID: request.ProjectID, IssueID: request.IssueID, Provider: request.Provider, SourceKey: request.SourceKey,
 		Now: now, StaleBefore: now.Add(-DefaultStaleLockTTL), Recovery: request.Adopt != "" || request.ResolveNotCreated,
 	})
 	if err != nil {

@@ -39,11 +39,25 @@ type IssueSyncStatus struct {
 }
 
 // IssueSyncBindingPrecondition fences enable validation against a binding snapshot.
-// ID zero expects absence; otherwise config and interval must match exactly.
+// ID zero expects the requested source to be absent; otherwise that binding's
+// config and interval must match exactly.
 type IssueSyncBindingPrecondition struct {
 	ID              int64
 	Config          jsontext.Value
 	IntervalSeconds int
+}
+
+// IssueSyncPreconditionChanged reports whether observed, the stored binding
+// the precondition names (found false when it is absent), no longer matches.
+func IssueSyncPreconditionChanged(expected *IssueSyncBindingPrecondition, observed IssueSyncBinding, found bool) (bool, error) {
+	if expected.ID == 0 || !found {
+		return expected.ID != 0 || found, nil
+	}
+	if observed.ID != expected.ID || observed.IntervalSeconds != expected.IntervalSeconds {
+		return true, nil
+	}
+	matches, err := IssueSyncConfigMatches(observed.Config, expected.Config)
+	return !matches, err
 }
 
 // UpsertIssueSyncBindingParams creates or re-enables the binding for a
@@ -57,6 +71,9 @@ type UpsertIssueSyncBindingParams struct {
 	DisplayName     string
 	Config          jsontext.Value
 	IntervalSeconds int
+	// AddSource lets a new source key join a project that already has a
+	// source of this provider. Without it, a second source is refused.
+	AddSource bool
 }
 
 // IssueSyncSuccessParams records a completed sync and advances the import

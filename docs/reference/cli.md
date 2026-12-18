@@ -1908,6 +1908,39 @@ uses the same successful empty output as compact mode.
 
 ## External sync
 
+### Several sources of one provider
+
+A project can sync more than one source of the same provider, such as two
+GitHub repositories. Each source has a source key, which `status` prints as
+`Source key:` (`source_key=` in agent output). Keys look like
+`github:<repository node ID>` and come from the provider, so you learn a key
+from `enable` or `status` output rather than writing it yourself.
+
+1. Enable the first source as usual: `kata sync github enable --repo example-org/api`.
+2. Add another with `--add-source`: `kata sync github enable --repo example-org/web --add-source`.
+   Without the flag, Kata refuses a second source, so a mistyped repository
+   cannot start importing.
+3. Pick one source with `--source-key` on `status`, `disable`, `once`, `publish`, or a
+   settings change on `enable`:
+   `kata sync github status --source-key github:R_web`.
+
+With one source per provider, every command works as before and needs no new flags.
+With two or more, a command without `--source-key` fails with
+`issue_sync_source_ambiguous` and lists each key and source name. A disabled
+source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
+support publication.
+
+Imported GitHub titles carry only the issue number, so same-numbered issues
+from different repositories look alike in lists; the `Imported from …` URL in
+the body identifies the source. Browser import does not offer a source selector;
+use the CLI, MCP sync tools, or HTTP API when a provider has multiple sources.
+
+`--source-key` and `--add-source` require daemon API `0.142.0`. An older daemon
+would ignore them and act on its only source, so the CLI checks the daemon
+version first and stops with `daemon_api_too_old`. Commands without either flag
+skip that check. Older CLIs cannot select a source; when a project has two,
+their provider commands fail with the ambiguity error until you upgrade.
+
 ### Publish a native issue
 
 Publishing requires a daemon advertising `issue_publish: true`. Upgrade
@@ -1923,7 +1956,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 or `twenty`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -1958,9 +1991,12 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
-UID, issue UID, provider, and phase. `dispatching` means the create may or may
+response, or server error. A project can have one unresolved publication at a time, even across providers.
+It blocks publication to every source in the project, ordinary import from the
+pending source, and identity-changing operations until recovery. `status` exposes only the attempt
+UID, issue UID, provider, source key, and phase. Use the pending provider and
+`--source-key` for recovery, even when status was requested for another source.
+`dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
 

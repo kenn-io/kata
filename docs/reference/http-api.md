@@ -286,7 +286,9 @@ older daemon could ignore a filter and return unfiltered rows. Status-filtered
 `search` requires API `0.20.0`, label-filtered `search` and filtered
 `ready --all` require API `0.8.0`, filtered `list --all` requires API
 `0.9.0`, and reason-filtered `cron run list` and MCP `kata_cron_runs` require
-API `0.102.0`. If the daemon is too old, the CLI stops before running the
+API `0.102.0`, and `kata sync <provider>` with `--source-key` or
+`--add-source` requires API `0.142.0`. If the daemon is too old, the CLI stops
+before running the
 filtered query and tells the operator to upgrade. `kata mcp serve` runs the
 same check once at startup and requires API `0.11.0`, because its relationship
 tools always send the pinned-target fields and its close-audit paging relies on
@@ -472,6 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.142.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
@@ -1526,7 +1529,26 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+A project can have several sources of one provider, but at most one binding
+for each provider and source key. The `enable`, `disable`, `status`, `publish`, and
+`once` routes accept an optional `source_key` query parameter, the
+`binding.source_key` value exactly as a response returned it. Without it, a
+route acts on the provider's only binding; with two or more bindings (disabled
+ones count) it returns `409 issue_sync_source_ambiguous`. The message lists each
+key and display name, and `error.data.source_keys` lists the keys. A
+`source_key` that matches no binding returns `404 issue_sync_not_found`, and
+`status` reports `not_enabled` only when no key was given and the provider has
+no binding.
+
+`enable` updates the selected or only binding. To bind another source of the
+same provider, pass `add_source=true`; the daemon validates the request with
+new-binding defaults and fails with `400 validation` if the resolved source is
+already bound. An `enable` without `add_source` whose settings resolve to a
+different source also fails with `400 validation`, as does an `enable` whose
+`source_key` differs from the source its settings resolve to, or one that
+combines `add_source` with `source_key`. These parameters require API `0.142.0`;
+older daemons ignore them. See
+[Several sources of one provider](cli.md#several-sources-of-one-provider).
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in
