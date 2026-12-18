@@ -61,6 +61,9 @@
   let workflows = $state<CronWorkflow[]>([])
   let partial = $state(false)
   let held = $state(false)
+  // A daemon older than API 0.117 sends no last_runs, so Jobs cannot tell a
+  // job that never ran from one whose runs it did not report.
+  let historyUnavailable = $state(false)
   let loading = $state(true)
   let loadingMore = $state(false)
   let moreFailed = $state(false)
@@ -76,10 +79,12 @@
   // The reads depend on this key rather than on the arrays behind it, so a
   // snapshot refresh that leaves the filters alone does not reload the page.
   // Only Workflows reads once per project, so only it follows the catalog.
+  // An unreadable project and All projects both have no ids, so the key
+  // tells them apart: clearing that filter must read every project.
   const readKey = $derived(
     JSON.stringify([
       route.tab,
-      projectIDs,
+      route.projectUID === undefined ? null : projectIDs,
       route.statuses,
       route.jobUID ?? '',
       route.tab === 'workflows' ? projects.map((project) => project.id) : [],
@@ -196,6 +201,7 @@
       }
       const lastRuns = data.last_runs ?? {}
       jobs = data.jobs.map((job) => ({ job, last: lastRuns[job.uid] }))
+      historyUnavailable = data.last_runs === undefined
       fleetProjects = data.projects
     } else if (route.tab === 'runs') {
       const result = await listAllCronRuns(runParams(), { signal })
@@ -251,6 +257,7 @@
       loadingMore = false
       partial = false
       held = false
+      historyUnavailable = false
       selected = undefined
       read(current, controller.signal)
         .catch((error: unknown) => {
@@ -428,6 +435,8 @@
                     <span class="muted gap" title={last.ended_at ?? last.created_at}
                       >{when(last)}</span
                     >
+                  {:else if historyUnavailable}
+                    <span class="muted">Run history unavailable</span>
                   {:else}
                     <span class="muted">Never ran</span>
                   {/if}
@@ -518,6 +527,12 @@
   {#if partial}
     <p class="note" role="status">
       Some projects couldn't be read, so their workflows are not listed.
+    </p>
+  {/if}
+  {#if historyUnavailable}
+    <p class="note" role="status">
+      This daemon does not report run history. Upgrade the daemon to API 0.117 or later to see each
+      job's last run.
     </p>
   {/if}
   {#if held}

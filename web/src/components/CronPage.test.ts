@@ -325,6 +325,28 @@ it('names the job in the Runs chip from the runs, then the Jobs list, never its 
   expect(await screen.findByText('Job: Run-named job')).toBeTruthy()
 })
 
+it('reads every project once an unavailable project filter is cleared', async () => {
+  vi.mocked(listAllCronJobs).mockResolvedValue(
+    ok({ jobs: [job(jobA, 'Nightly check', 1)], last_runs: {}, projects: [alpha] }),
+  )
+  vi.mocked(listAllCronRuns).mockResolvedValue(
+    ok({ runs: [run('run-1', 1, 'failed')], projects: [alpha] }),
+  )
+  const missing = '01HZNQ7VFPK1XGD8R5MABCD4EC'
+  for (const route of [jobsRoute, runsRoute]) {
+    const view = renderPage({ route: { ...route, projectUID: missing } })
+    await screen.findByText(`No cron ${route.tab} match these filters`)
+    await view.rerender({ projects: [...projects] })
+    await new Promise((resolve) => setTimeout(resolve))
+    const read = route.tab === 'jobs' ? listAllCronJobs : listAllCronRuns
+    expect(read).not.toHaveBeenCalled()
+    await view.rerender({ route })
+    expect(await screen.findByRole('button', { name: /Nightly check/ })).toBeTruthy()
+    expect(read).toHaveBeenCalledTimes(1)
+    cleanup()
+  }
+})
+
 it('does not reread Jobs or Runs when only the catalog changes', async () => {
   vi.mocked(listAllCronJobs).mockResolvedValue(ok({ jobs: [], last_runs: {}, projects: [] }))
   vi.mocked(listAllCronRuns).mockResolvedValue(ok({ runs: [], projects: [] }))
@@ -439,13 +461,15 @@ it('labels a run and a job by the response projects when the catalog lacks their
   expect(within(jobRow).getByText('example-hidden')).toBeTruthy()
 })
 
-it('lists jobs as Never ran when an older daemon sends no last_runs', async () => {
+it('says run history is unavailable, not Never ran, when an older daemon sends no last_runs', async () => {
   vi.mocked(listAllCronJobs).mockResolvedValue(
     ok({ jobs: [job(jobA, 'Nightly check', 1)], projects: [alpha] }),
   )
   renderPage()
   const row = (await screen.findByRole('button', { name: 'Nightly check' })).closest('tr')!
-  expect(within(row).getByText('Never ran')).toBeTruthy()
+  expect(within(row).getByText('Run history unavailable')).toBeTruthy()
+  expect(within(row).queryByText('Never ran')).toBeNull()
+  expect(screen.getByText(/Upgrade the daemon to API 0\.117 or later/)).toBeTruthy()
 })
 
 it('refuses a filtered Jobs read when an older daemon ignores the Status filter', async () => {
