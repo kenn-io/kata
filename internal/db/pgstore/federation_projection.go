@@ -374,6 +374,7 @@ FROM links l JOIN issues peer ON peer.id=l.to_issue_id WHERE l.from_issue_id=$1
 UNION ALL
 SELECT l.type,peer.short_id,peer.uid,CASE WHEN l.type='related' THEN FALSE ELSE TRUE END,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.from_issue_id WHERE l.to_issue_id=$1
+AND l.type<>'parent'
 AND peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)
 ORDER BY 1 ASC,3 ASC,4 ASC`, issueID)
 	if err != nil {

@@ -2063,6 +2063,7 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
+		   AND l.type <> 'parent'
 		   AND peer.project_id <> (SELECT project_id FROM issues WHERE id = ?)
 		 ORDER BY type ASC, uid ASC, incoming ASC`, issueID, issueID, issueID)
 	if err != nil {
