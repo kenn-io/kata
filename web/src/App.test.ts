@@ -376,7 +376,11 @@ describe('App', () => {
     await waitFor(() =>
       expect(shellReads.some((path) => path.endsWith('/ui/references'))).toBe(true),
     )
-    const loaded = [...shellReads]
+    // Only snapshot reads count: the roster and other shell reads may land late.
+    const snapshotReads = () =>
+      shellReads.filter((path) => /\/ui\/(snapshot|references)$/.test(path))
+    const loaded = snapshotReads()
+    expect(loaded.some((path) => path.endsWith('/ui/snapshot'))).toBe(true)
 
     await fireEvent.click(screen.getByRole('button', { name: 'Cron' }))
     await screen.findByText('No cron jobs in readable projects')
@@ -387,7 +391,7 @@ describe('App', () => {
 
     expect(window.location.search).toBe('?view=cron')
     expect(cronReads).toEqual(['jobs', 'runs', 'jobs'])
-    expect(shellReads).toEqual(loaded)
+    expect(snapshotReads()).toEqual(loaded)
   })
 
   it('keeps New task available while a clicked task loads its snapshot', async () => {

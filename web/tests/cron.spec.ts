@@ -5,7 +5,13 @@ test('the Cron page lists jobs, runs and workflows from a browser session', asyn
   kata,
 }) => {
   await kata.seedCron()
-  await kata.launch(page, '/kata?view=cron')
+  await kata.launch(page)
+  await page
+    .getByRole('navigation', { name: 'System views' })
+    .getByRole('button', { name: 'Cron' })
+    .click()
+  await expect(page).toHaveURL(/view=cron/)
+  await expect(page.getByRole('heading', { name: 'Cron' })).toBeVisible()
 
   const failed = page.getByRole('row', { name: /Nightly check/ })
   await expect(failed).toContainText('failed')
@@ -28,16 +34,5 @@ test('the Cron page lists jobs, runs and workflows from a browser session', asyn
   await page.getByRole('radio', { name: 'Workflows' }).click()
   const workflow = page.getByRole('row', { name: /Release checks/ })
   await expect(workflow).toContainText('example-project')
-  await expect(workflow).toContainText('2')
-})
-
-test('the Cron entry in the sidebar opens the page', async ({ page, kata }) => {
-  await kata.launch(page)
-  await page
-    .getByRole('navigation', { name: 'System views' })
-    .getByRole('button', { name: 'Cron' })
-    .click()
-  await expect(page).toHaveURL(/view=cron/)
-  await expect(page.getByRole('heading', { name: 'Cron' })).toBeVisible()
-  await expect(page.getByText('No cron jobs in readable projects')).toBeVisible()
+  await expect(workflow.getByRole('cell').nth(2)).toHaveText('2')
 })
