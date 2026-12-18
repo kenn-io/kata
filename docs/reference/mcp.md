@@ -305,6 +305,12 @@ status filter keep their existing compatibility floor, except for the explicit
 single-project lexical pagination described in
 [Exhaustive issue discovery](#exhaustive-issue-discovery).
 
+`kata_show`, `kata_list`, and `kata_search` include `closed_reason` and
+`successor` when the daemon provides them for a closed issue. A withheld or
+unavailable successor is omitted. Bound and allowlisted servers also omit a
+successor outside their active startup project scope, using its current project.
+Reopened issues omit both.
+
 ## Exhaustive issue discovery
 
 `kata_list` returns `issues`, `complete`, `truncated`, and `next_cursor` when
