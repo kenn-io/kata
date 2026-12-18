@@ -197,6 +197,8 @@ attention. `--local` is shorthand for `--scope project`. Automatic local setup
 can use configured user agents as evidence and selects only project-capable
 targets. Conflicting scope or component flags fail before writing anything.
 
+For Kit-backed agents, a hook tagged by another manager is left in place. Install leaves the requested bundle unchanged and reports the owner; uninstall still removes Kata's own hooks. Use `kata agent-hook install <agent> --replace` to take over selected components, or pass `--replace` to uninstall to remove them. With `--contract=false`, foreign contract hooks remain in place even when `--replace` is set. Status shows `managed_by`; setup and doctor show `foreign` and the takeover command. Untagged copies of Kata commands remain Kata-owned.
+
 If a script only needs the contract, pass `--contract-only` or
 `--attention=false` (`--attention` remains accepted). If another plugin or tool
 already supplies Kata's contract and you only want Kata's attention hooks, pass

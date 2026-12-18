@@ -26,6 +26,7 @@ type agentHookStatusEntry struct {
 	Executable       string `json:"executable"`
 	ExecutableExists bool   `json:"executable_exists"`
 	Kind             string `json:"kind"`
+	ManagedBy        string `json:"managed_by,omitempty"`
 }
 
 type agentHookUserStatus struct {
@@ -72,6 +73,7 @@ func readAgentHookStatus(agent agenthook.Agent, path, workspace string) (agentHo
 	if err != nil {
 		return status, err
 	}
+	claimForeignAgentHooks(entries)
 	status.Present = hasAgentHookContract(agent, entries)
 	for _, entry := range entries {
 		if !entry.Contract && !entry.Attention {
@@ -105,7 +107,7 @@ func readAgentHookStatus(agent agenthook.Agent, path, workspace string) (agentHo
 		}
 		status.Entries = append(status.Entries, agentHookStatusEntry{
 			Event: entry.Event, GroupIndex: entry.GroupIndex, HandlerIndex: entry.HandlerIndex,
-			Matcher: entry.Matcher, Command: command, Executable: executable, ExecutableExists: exists, Kind: kind,
+			Matcher: entry.Matcher, Command: command, Executable: executable, ExecutableExists: exists, Kind: kind, ManagedBy: entry.ManagedBy,
 		})
 	}
 	return status, nil
@@ -274,11 +276,23 @@ func printAgentHookScope(cmd *cobra.Command, scope, harness string, status agent
 	}
 	for _, entry := range status.Entries {
 		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t\n", entry.Kind, agentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, agentValue(entry.Matcher), agentValue(entry.Command), agentValue(entry.Executable), entry.ExecutableExists); err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t", entry.Kind, agentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, agentValue(entry.Matcher), agentValue(entry.Command), agentValue(entry.Executable), entry.ExecutableExists); err != nil {
+				return err
+			}
+			if entry.ManagedBy != "" {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " managed_by=%s", agentValue(entry.ManagedBy)); err != nil {
+					return err
+				}
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 				return err
 			}
 		} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "    %s on %s (group %d, handler %d)\n      Matcher: %s\n      Command: %s\n      Executable: %s (exists: %t)\n", entry.Kind, textsafe.Line(entry.Event), entry.GroupIndex, entry.HandlerIndex, textsafe.Line(entry.Matcher), textsafe.Line(entry.Command), textsafe.Line(entry.Executable), entry.ExecutableExists); err != nil {
 			return err
+		} else if entry.ManagedBy != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "      managed by %s, not written by kata\n", textsafe.Line(entry.ManagedBy)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
