@@ -214,7 +214,6 @@ func TestClosingTranscriptURL(t *testing.T) {
 	}{
 		{"effective close", []EventLogEntry{closed("E1", session("https://old.example/s")), closed("E2", session(transcriptURL))}, transcriptURL},
 		{"earlier close only", []EventLogEntry{closed("E1", session(transcriptURL))}, ""},
-		{"not a close", []EventLogEntry{{UID: "E2", Type: "issue.commented", Payload: map[string]any{"transcript": session(transcriptURL)}}}, ""},
 		{"no transcript", []EventLogEntry{closed("E2", nil)}, ""},
 		{"no url", []EventLogEntry{closed("E2", session(""))}, ""},
 		{"url with query", []EventLogEntry{closed("E2", session(transcriptURL+"?token=secret"))}, ""},

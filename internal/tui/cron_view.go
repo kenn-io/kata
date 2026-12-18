@@ -91,17 +91,17 @@ type cronState struct {
 	showArchived         bool
 	runEvents            uint64
 	historySeq           uint64
+	runtimesEvents       uint64
+	runtimesOut          bool
+	runtimesLoaded       bool
+	runtimesViewing      bool
+	runtimesDirty        bool
+	runtimes             *generated.RuntimeInventory
+	runtimesErr          error
 	transcriptSeq        uint64
 	// closeEvents counts close-changing issue events, stream resets, and `r`;
 	// an open run detail rereads its issue transcript link when it changes.
-	closeEvents     uint64
-	runtimesEvents  uint64
-	runtimesOut     bool
-	runtimesLoaded  bool
-	runtimesViewing bool
-	runtimesDirty   bool
-	runtimes        *generated.RuntimeInventory
-	runtimesErr     error
+	closeEvents uint64
 }
 
 // Synchronize after every update and retain visible records during refresh.

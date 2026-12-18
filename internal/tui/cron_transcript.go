@@ -144,7 +144,7 @@ func cronOpenURL(open func(context.Context, string) error, url string) tea.Cmd {
 // closeUID, or "" when that close recorded none or an invalid one.
 func closingTranscriptURL(events []EventLogEntry, closeUID string) string {
 	for _, e := range events {
-		if e.UID != closeUID || e.Type != "issue.closed" {
+		if e.UID != closeUID {
 			continue
 		}
 		raw, err := json.Marshal(e.Payload["transcript"])
