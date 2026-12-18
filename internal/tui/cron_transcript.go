@@ -17,10 +17,9 @@ const cronOpenTranscript = -3
 type cronTranscript struct {
 	issueUID string
 	seq      uint64
-	out      bool
-	// stale asks the next sync to read again; the shown link stays meanwhile.
-	stale bool
-	url   string
+	// events is m.cron.closeEvents when the read started.
+	events uint64
+	url    string
 	// err is the last read's failure; a not-found issue is no link, not an error.
 	err error
 }
@@ -34,8 +33,9 @@ type cronTranscriptMsg struct {
 type cronTranscriptOpenedMsg struct{ err error }
 
 // cronSyncTranscript reads the open run's issue transcript link when the run
-// opens and again once marked stale, only when the daemon has AgentsView
-// configured.
+// opens and again after any issue closes or reopens, a stream reset, or `r`,
+// only when the daemon has AgentsView configured. A reread keeps the shown
+// link until its reply lands.
 func (m Model) cronSyncTranscript() (Model, tea.Cmd) {
 	n := len(m.cron.stack)
 	if n == 0 || m.cron.stack[n-1].ref.kind != cronRuns || m.cron.data == nil || !m.cron.data.project.agentsView {
@@ -46,21 +46,22 @@ func (m Model) cronSyncTranscript() (Model, tea.Cmd) {
 	if !ok || issueUID == "" {
 		return m, nil
 	}
-	shown := ""
+	shown := cronTranscript{issueUID: issueUID}
 	if t := m.cron.stack[n-1].transcript; t != nil && t.issueUID == issueUID {
-		if !t.stale {
+		if t.events == m.cron.closeEvents {
 			return m, nil
 		}
-		shown = t.url
+		shown = *t
 	}
 	reader, ok := cronOptionalReader[cronTranscriptAPI](m.api)
 	if !ok {
 		return m, nil
 	}
 	m.cron.transcriptSeq++
+	shown.seq, shown.events = m.cron.transcriptSeq, m.cron.closeEvents
 	m.cron.stack = slices.Clone(m.cron.stack)
-	m.cron.stack[n-1].transcript = &cronTranscript{issueUID: issueUID, seq: m.cron.transcriptSeq, out: true, url: shown}
-	msg := cronTranscriptMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.transcriptSeq}
+	m.cron.stack[n-1].transcript = &shown
+	msg := cronTranscriptMsg{conn: m.connGen, scope: m.scopeGen, seq: shown.seq}
 	id := m.scope.projectID
 	return m, func() tea.Msg {
 		msg.url, msg.err = cronRead(reader, func(ctx context.Context, id int64) (string, error) {
@@ -70,44 +71,28 @@ func (m Model) cronSyncTranscript() (Model, tea.Cmd) {
 	}
 }
 
-// cronTranscriptLoaded applies a reply to the frame that asked for it. A
-// failed read keeps what was shown and reports the failure; `r` retries.
+// cronTranscriptLoaded applies a reply to the frame whose latest read it
+// answers. A failed read keeps what was shown and reports the failure.
 func (m Model) cronTranscriptLoaded(msg cronTranscriptMsg) Model {
 	if msg.conn != m.connGen || msg.scope != m.scopeGen {
 		return m
 	}
-	for i, f := range m.cron.stack {
-		if f.transcript == nil || !f.transcript.out || f.transcript.seq != msg.seq {
-			continue
-		}
-		t := *f.transcript
-		t.out, t.err = false, nil
-		switch {
-		case msg.err == nil:
-			t.url = msg.url
-		case isHTTPNotFound(msg.err):
-			t.url = ""
-		default:
-			t.err = msg.err
-		}
-		m.cron.stack = slices.Clone(m.cron.stack)
-		m.cron.stack[i].transcript = &t
-		break
-	}
-	return m
-}
-
-// markCronTranscriptStale makes the next sync read the open run's link again:
-// on `r` (issueUID ""), or when the run's issue closes or reopens.
-func (m Model) markCronTranscriptStale(issueUID string) Model {
-	n := len(m.cron.stack)
-	if n == 0 || m.cron.stack[n-1].transcript == nil || (issueUID != "" && m.cron.stack[n-1].transcript.issueUID != issueUID) {
+	i := slices.IndexFunc(m.cron.stack, func(f cronFrame) bool { return f.transcript != nil && f.transcript.seq == msg.seq })
+	if i < 0 {
 		return m
 	}
-	t := *m.cron.stack[n-1].transcript
-	t.stale = true
+	t := *m.cron.stack[i].transcript
+	t.err = nil
+	switch {
+	case msg.err == nil:
+		t.url = msg.url
+	case isHTTPNotFound(msg.err):
+		t.url = ""
+	default:
+		t.err = msg.err
+	}
 	m.cron.stack = slices.Clone(m.cron.stack)
-	m.cron.stack[n-1].transcript = &t
+	m.cron.stack[i].transcript = &t
 	return m
 }
 

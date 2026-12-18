@@ -146,13 +146,37 @@ func TestCronTranscriptRereads(t *testing.T) {
 	}
 }
 
-func TestCronTranscriptIgnoresOtherIssues(t *testing.T) {
+// The issue closes while the user looks at the run's job; back on the run,
+// the section follows the close.
+func TestCronTranscriptCloseWhileChildOpen(t *testing.T) {
 	m, api, _ := transcriptFixture(t)
 	m.sseCh = nil
+	api.url = ""
 	m = openRunDetail(m)
-	m, cmd := updateModel(m, eventReceivedMsg{eventType: "issue.reopened", projectID: 7, issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FC9"})
+	_, _, lines := cronScreen(m)
+	row := slices.IndexFunc(lines, func(l cronLine) bool { return l.target.kind == cronJobs })
+	for range row {
+		m = sendRune(m, 'j')
+	}
+	m = openRunDetail(m)
+	require.Len(t, m.cron.stack, 2)
+	api.url = transcriptURL
+	m, cmd := updateModel(m, eventReceivedMsg{eventType: "issue.closed", projectID: 7, issueUID: transcriptIssueUID})
 	m = deliverCron(m, cmd)
-	require.Len(t, api.reads, 1)
+	m, cmd = updateModel(m, keyRune('h'))
+	m = deliverCron(m, cmd)
+	require.Contains(t, cronDetailText(m), transcriptURL)
+}
+
+// Events missed across a stream reset may include the issue's close.
+func TestCronTranscriptAfterStreamReset(t *testing.T) {
+	m, api, _ := transcriptFixture(t)
+	m.sseCh = nil
+	api.url = ""
+	m = openRunDetail(m)
+	api.url = transcriptURL
+	m, cmd := updateModel(m, resetRequiredMsg{})
+	m = deliverCron(m, cmd)
 	require.Contains(t, cronDetailText(m), transcriptURL)
 }
 

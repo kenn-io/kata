@@ -92,13 +92,16 @@ type cronState struct {
 	runEvents            uint64
 	historySeq           uint64
 	transcriptSeq        uint64
-	runtimesEvents       uint64
-	runtimesOut          bool
-	runtimesLoaded       bool
-	runtimesViewing      bool
-	runtimesDirty        bool
-	runtimes             *generated.RuntimeInventory
-	runtimesErr          error
+	// closeEvents counts issue closes and reopens, stream resets, and `r`;
+	// an open run detail rereads its issue transcript link when it changes.
+	closeEvents     uint64
+	runtimesEvents  uint64
+	runtimesOut     bool
+	runtimesLoaded  bool
+	runtimesViewing bool
+	runtimesDirty   bool
+	runtimes        *generated.RuntimeInventory
+	runtimesErr     error
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -486,7 +489,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
-		m = m.markCronTranscriptStale("")
+		m.cron.closeEvents++
 		if m.cronOpenJob() != "" {
 			m, cmd = m.cronReadHistory("")
 		}

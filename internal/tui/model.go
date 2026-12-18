@@ -2971,7 +2971,7 @@ func cacheKeysEqual(a, b cacheKey) bool {
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(msg)
 	if msg.eventType == "issue.closed" || msg.eventType == "issue.reopened" {
-		m = m.markCronTranscriptStale(msg.issueUID)
+		m.cron.closeEvents++
 	}
 	cmds := []tea.Cmd{m.waitForSSE()}
 	if m.eventAffectsView(msg) {
@@ -3296,6 +3296,7 @@ func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
 	m.cron.runEvents++
 	m.cron.events++
+	m.cron.closeEvents++
 	m.invalidateCronParentCache()
 	m.cache.drop()
 	m.pendingRefetch = false
