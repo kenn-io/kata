@@ -26,22 +26,73 @@ export function runStatus(run: Pick<CronRun, 'status' | 'staleness'>): {
   }
 }
 
-/** One line naming when a job fires. */
+const leadUnits = [
+  { seconds: 86400, name: 'day' },
+  { seconds: 3600, name: 'hour' },
+  { seconds: 60, name: 'minute' },
+  { seconds: 1, name: 'second' },
+]
+
+/** A lead time in the largest unit that divides it evenly, as the terminal view. */
+function leadText(seconds: number): string {
+  const unit = leadUnits.find((candidate) => seconds % candidate.seconds === 0)
+  if (!unit) return `${seconds} seconds`
+  const count = seconds / unit.seconds
+  return `${count} ${unit.name}${count === 1 ? '' : 's'}`
+}
+
+/** A once time as `YYYY-MM-DD HH:mm` in its zone, or the raw text when it does not parse. */
+function onceText(at: string, timezone: string | undefined): string {
+  const time = new Date(at)
+  if (Number.isNaN(time.getTime())) return at
+  const parts = (zone: string | undefined) => {
+    const format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone ?? 'UTC',
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    return Object.fromEntries(format.formatToParts(time).map((part) => [part.type, part.value]))
+  }
+  let p: Record<string, string>
+  try {
+    p = parts(timezone)
+  } catch {
+    p = parts('UTC')
+  }
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
+}
+
+/** One line naming when a job fires, with its lead time and timezone. */
 export function scheduleText(trigger: TriggerResponse): string {
+  let text: string
   switch (trigger.kind) {
     case 'cron':
-      return trigger.cron ?? 'Cron'
+      text = trigger.cron ?? 'Cron'
+      break
     case 'interval':
-      return trigger.interval_seconds ? `Every ${trigger.interval_seconds}s` : 'Interval'
+      text = trigger.interval_seconds ? `Every ${trigger.interval_seconds}s` : 'Interval'
+      break
     case 'once':
-      return trigger.at ? `Once at ${trigger.at}` : 'Once'
+      text = trigger.at ? `Once at ${onceText(trigger.at, trigger.timezone)}` : 'Once'
+      break
     case 'issue-scheduled':
-      return 'Issue scheduled date'
+      text = 'Issue scheduled date'
+      break
     case 'issue-deadline':
-      return 'Issue deadline'
+      text = 'Issue deadline'
+      if (trigger.lead_seconds && trigger.lead_seconds > 0) {
+        text += `, ${leadText(trigger.lead_seconds)} before`
+      }
+      break
     case 'manual':
-      return 'Manual'
+      text = 'Manual'
+      break
     default:
-      return trigger.kind
+      text = trigger.kind
   }
+  return trigger.timezone && trigger.timezone !== 'UTC' ? `${text} (${trigger.timezone})` : text
 }
