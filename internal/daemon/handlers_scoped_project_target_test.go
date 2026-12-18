@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -47,6 +48,17 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(ts.Close)
+
+	for _, path := range []string{"/api/v1/projects/workspace?name=example-project", "/api/v1/projects/workspace?name=bad%01name"} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
+		require.NoError(t, err)
+		response, err := ts.Client().Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusForbidden, response.StatusCode, string(body))
+	}
 
 	aliasIdentity := "https://daemon.example/example-workspace.git"
 	resp := postWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", map[string]string{

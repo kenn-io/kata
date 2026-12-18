@@ -201,6 +201,38 @@ func hostAccessGoverns(ctx context.Context) bool {
 	return ok && state != nil && state.controller != nil
 }
 
+// hostAllowsFederationStatus checks the project-scoped federation read grant
+// before returning workspace federation data.
+func hostAllowsFederationStatus(ctx context.Context, projectID int64, projectUID string) error {
+	if !hostAccessGoverns(ctx) {
+		return nil
+	}
+	state := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
+	policy, ok := hostOperationPolicy("getProjectFederationStatus")
+	if !ok || !state.authorized {
+		return projectAccessDenied()
+	}
+	request := state.request
+	request.Operation = HostOperation{
+		ID: "getProjectFederationStatus", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/status",
+		PathParams: map[string]string{"project_id": strconv.FormatInt(projectID, 10)},
+		ProjectIDs: []int64{projectID}, ProjectUIDs: []string{projectUID}, Policy: policy,
+	}
+	_, err := state.controller.Authorize(ctx, request)
+	return hostProjectAccessError(err)
+}
+
+func hostProjectAccessError(err error) error {
+	if errors.Is(err, ErrHostAccessDenied) {
+		return projectAccessDenied()
+	}
+	if err != nil {
+		return api.NewError(http.StatusServiceUnavailable,
+			"access_unavailable", "access decision unavailable", "", nil)
+	}
+	return nil
+}
+
 func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (context.Context, error) {
 	state, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
 	if !ok || state == nil || !state.authorized || state.controller == nil {
@@ -325,12 +357,8 @@ func authorizeHostProjectScope(
 		return ctx, nil
 	}
 	decision, err := state.controller.Authorize(ctx, state.request)
-	if errors.Is(err, ErrHostAccessDenied) {
-		return ctx, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
-	}
-	if err != nil {
-		return ctx, api.NewError(http.StatusServiceUnavailable,
-			"access_unavailable", "access decision unavailable", "", nil)
+	if err := hostProjectAccessError(err); err != nil {
+		return ctx, err
 	}
 	state.decision = decision
 	state.authorized = true

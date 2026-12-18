@@ -295,6 +295,8 @@ import type {
   ReadUILaunchTargetParams,
   ReadUIReferencesParams,
   ReadUISnapshotParams,
+  ReadWorkspaceProjectParams,
+  ReadWorkspaceProjectResponseBody,
   ReadyGlobalResponseBody,
   ReadyIssuesGlobalParams,
   ReadyIssuesParams,
@@ -2599,6 +2601,53 @@ export const resolveProject = async (
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(resolveProjectRequestBody),
+  })
+}
+
+export type readWorkspaceProjectResponse200 = {
+  data: ReadWorkspaceProjectResponseBody
+  status: 200
+}
+
+export type readWorkspaceProjectResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type readWorkspaceProjectResponseSuccess = readWorkspaceProjectResponse200 & {
+  headers: Headers
+}
+export type readWorkspaceProjectResponseError = readWorkspaceProjectResponseDefault & {
+  headers: Headers
+}
+
+export type readWorkspaceProjectResponse =
+  | readWorkspaceProjectResponseSuccess
+  | readWorkspaceProjectResponseError
+
+export const getReadWorkspaceProjectUrl = (params?: ReadWorkspaceProjectParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/workspace?${stringifiedParams}`
+    : `/api/v1/projects/workspace`
+}
+
+export const readWorkspaceProject = async (
+  params?: ReadWorkspaceProjectParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<readWorkspaceProjectResponse> => {
+  return orvalFetch<readWorkspaceProjectResponse>(getReadWorkspaceProjectUrl(params), {
+    ...options,
+    method: 'GET',
   })
 }
 

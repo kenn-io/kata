@@ -227,6 +227,10 @@ type ResolveProjectResponse = ProjectResolveBody
 
 type ResolveProjectErrorResponse = ErrorEnvelope
 
+type ReadWorkspaceProjectResponse = ReadWorkspaceProjectResponseBody
+
+type ReadWorkspaceProjectErrorResponse = ErrorEnvelope
+
 type RemoveProjectResponse = RemoveProjectResponseBody
 
 type RemoveProjectErrorResponse = ErrorEnvelope
@@ -1232,6 +1236,14 @@ type ResolveProjectResp struct {
 	StatusCode   int
 	JSON200      *ResolveProjectResponse
 	JSONDefault  *ResolveProjectErrorResponse
+}
+
+type ReadWorkspaceProjectResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReadWorkspaceProjectResponse
+	JSONDefault  *ReadWorkspaceProjectErrorResponse
 }
 
 type RemoveProjectResp struct {

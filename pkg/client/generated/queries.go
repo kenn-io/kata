@@ -214,6 +214,11 @@ func (r ReadProjectByNameQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type ReadWorkspaceProjectQuery struct {
+	// Name Project name from .kata.toml, if present
+	Name *string `json:"name,omitempty"`
+}
+
 type RemoveProjectQuery struct {
 	Actor string `json:"actor" validate:"required"`
 	Force *bool  `json:"force,omitempty"`

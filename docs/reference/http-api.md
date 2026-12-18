@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # HTTP API schema
@@ -38,6 +38,25 @@ mode forces lexical search. When no provider is configured, the header is
 Call `GET /api/v1/projects/resolve?name=...` to look up a project by its exact
 name. You need read access to that project, and this route does not resolve
 aliases or filesystem paths.
+
+## Workspace project lookup
+
+`GET /api/v1/projects/workspace` takes the normalized identity and kind in
+`X-Kata-Project-Alias` and `X-Kata-Project-Alias-Kind`, plus the optional
+`name` query parameter from `.kata.toml`. Both alias headers may be omitted
+when a name is supplied; supplying only one is invalid. Issue-scoped credentials
+cannot use this lookup. An unknown alias can match by exact
+name without registering the alias. Conflicting active matches return
+`409 project_ambiguous`. Restricted callers can receive a generic 404 to
+avoid revealing projects outside their access.
+
+The response contains `project` with its local `uid` and `federation` summary.
+The role, connection state, upstream and last successful sync describe
+recorded state. Only diagnostic owners outside a mounted host can see
+instance UIDs and credential-derived names. A hub reports its own instance
+as `root_authority_uid`. A negotiated spoke reports the recorded authority
+even when its upstream is a relay. A native spoke omits the root.
+See [workspace lookup in the CLI](cli.md#projects).
 
 ## Local embeddings setup
 
@@ -472,6 +491,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Adds read-only workspace project lookup with recorded federation details. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |

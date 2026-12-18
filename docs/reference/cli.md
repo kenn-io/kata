@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-15
+last_edited: 2026-12-18
 ---
 
 # CLI reference
@@ -2291,7 +2291,8 @@ pass individual values to `--actor`. Quote values containing spaces in a shell.
 ```sh
 kata projects list
 kata projects create <name>
-kata projects show <project>
+kata projects show [<project>]
+kata projects show --workspace <path> --json
 kata projects meta set <project> <key> <value> [--json-value] [--if-match REV]
 kata projects meta get <project> <key>
 kata projects meta unset <project> <key> [--if-match REV]
@@ -2303,6 +2304,28 @@ kata projects purge <project> --force --confirm "PURGE <project>" [--reason TEXT
 kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
+
+Omit the project argument to inspect the checkout at `--workspace` (default
+current directory). Kata reads the selected daemon without attaching a new
+alias, repairing `.kata.toml`, or contacting upstream hubs. A registered alias
+can still resolve a renamed project. If the alias and the file identify two
+different active projects, the lookup fails.
+
+For a restricted caller, a stale project name in `.kata.toml` can return a
+generic 404 even after a rename. The same response protects potentially hidden
+projects. Ask a caller with access to confirm the intended project's alias with
+`kata projects show <project> --json`. Once confirmed, update `name` under
+`[project]` in `.kata.toml` to the current project name and retry the lookup.
+
+Text and agent output include the project UID, role, and recorded root authority
+(or `unknown` when it is absent). Read `project.uid` and `project.federation`
+in the JSON result. A
+`standalone` role means there is no federation binding. For a `root`,
+`relay`, or `leaf`, use only `root_authority_uid` to identify the root.
+If the field is absent, the root is unknown or withheld. The immediate
+upstream may be a relay. An unbound workspace returns
+`project_not_initialized`. Treat denied, ambiguous, and unavailable lookups
+as errors and make no routing decision.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for

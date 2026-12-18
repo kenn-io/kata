@@ -333,6 +333,9 @@ type ProjectOut struct {
 
 	// Aliases is populated only when the request carries ?include=aliases.
 	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
+
+	// Federation is populated for a read-only workspace lookup.
+	Federation *ProjectFederationSummaryOut `json:"federation,omitempty"`
 }
 
 // ResolveProjectRequest is POST /api/v1/projects/resolve.
@@ -353,6 +356,20 @@ type ResolveProjectRequest struct {
 		Name      string      `json:"name,omitempty" doc:"project name; required for first-seen alias attach"`
 		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; daemon resolves alias first, then falls back to name"`
 		StartPath string      `json:"start_path,omitempty" doc:"absolute path to resolve from (daemon-side filesystem); legacy local-only fallback"`
+	}
+}
+
+// ReadWorkspaceProjectRequest carries the same client-derived alias as project mutations.
+type ReadWorkspaceProjectRequest struct {
+	Name             string `query:"name" doc:"Project name from .kata.toml, if present"`
+	ProjectAlias     string `header:"X-Kata-Project-Alias" doc:"Normalized workspace alias identity"`
+	ProjectAliasKind string `header:"X-Kata-Project-Alias-Kind" doc:"Workspace alias kind"`
+}
+
+// ReadWorkspaceProjectResponse reports only the selected project's details.
+type ReadWorkspaceProjectResponse struct {
+	Body struct {
+		Project ProjectOut `json:"project"`
 	}
 }
 

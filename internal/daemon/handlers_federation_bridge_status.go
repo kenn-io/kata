@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/federationsigning"
 )
 
 func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
@@ -36,14 +34,13 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 					"cannot read the bridge credential status", "", nil,
 				)
 			}
-			pending := found && credential.RelayEnrollmentPending && credential.SpokeProjectName == project.Name
+			metadata := credential.Metadata()
+			pending := found && pendingRelayEnrollment(project, metadata)
 			if err == nil {
-				pending = pending && binding.Role == db.FederationRoleSpoke &&
-					credential.HubURL == binding.HubURL && credential.HubProjectID == binding.HubProjectID &&
-					credential.Actor == binding.Actor
+				pending = found && metadata.HubURL == binding.HubURL && metadata.HubProjectID == binding.HubProjectID &&
+					pendingNativeEnrollment(project, binding, metadata)
 			}
 			if pending {
-				metadata := credential.Metadata()
 				return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{
 					ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 					HubURL: metadata.HubURL, HubCatalog: metadata.HubCatalog,
@@ -66,20 +63,17 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		failing := status.LastErrorAt != nil && (status.LastSuccessfulSyncAt == nil || status.LastErrorAt.After(*status.LastSuccessfulSyncAt))
-		state := "connected"
-		switch {
-		case binding.RelayConfig.UpstreamRevoked:
-			state = "revoked"
-		case credential.RelayEnrollmentPending:
-			state = "enrollment_pending"
-		case !binding.Enabled:
-			state = "paused"
-		case failing && status.LastError != nil && strings.HasPrefix(*status.LastError, federationsigning.ErrHubRejected.Error()):
-			state = "signing_rejected"
-		case !found || credential.Token == "" || credential.LeavePending || failing:
-			state = "offline"
+		failing := syncFailing(status.LastSuccessfulSyncAt, status.LastErrorAt)
+		if !found {
+			metadata = config.FederationCredentialMetadata{}
 		}
+		state := bridgeConnectionState(bridgeStateFacts{
+			Revoked:         binding.RelayConfig.UpstreamRevoked,
+			Paused:          !binding.Enabled,
+			Failing:         failing,
+			SigningRejected: syncSigningRejected(failing, status.LastError),
+			Credential:      &metadata,
+		})
 		retryStatuses := []api.FederationProjectStatus{status}
 		addFederationSyncRetryStatus(ctx, cfg, retryStatuses)
 		status = retryStatuses[0]

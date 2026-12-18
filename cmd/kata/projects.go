@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -467,13 +468,16 @@ func projectConfigReferencesSource(name string, source projectRef) bool {
 
 func projectsShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <project>",
-		Short: "show project details",
-		Args:  cobra.ExactArgs(1),
+		Use:   "show [project]",
+		Short: "show project details or inspect the workspace binding without changing it",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := dialDaemon(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if len(args) == 0 {
+				return showWorkspaceProject(cmd, a)
 			}
 			project, err := resolveProjectSelectorOrID(a, args[0])
 			var cliErr *cliError
@@ -530,6 +534,68 @@ func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error
 		return projectRef{ID: id}, nil
 	}
 	return resolveProjectSelector(a, selector)
+}
+
+func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
+	if strings.TrimSpace(flags.Project) != "" {
+		return externalCLIValidation("pass a project as an argument to projects show or omit --project for workspace lookup")
+	}
+	start, err := resolveStartPath(flags.Workspace)
+	if err != nil {
+		return err
+	}
+	// Even on a local daemon, never send start_path or run the rename repair.
+	ctx := context.WithValue(a.ctx, pathFreeProjectContextKey{}, true)
+	body, _, err := buildResolveRequest(ctx, start)
+	if err != nil {
+		return err
+	}
+	alias, _ := body["alias"].(map[string]any)
+	identity, _ := alias["identity"].(string)
+	kind, _ := alias["kind"].(string)
+	name, _ := body["name"].(string)
+	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return err
+	}
+	var headers *generated.ReadWorkspaceProjectHeaders
+	if identity != "" || kind != "" {
+		headers = &generated.ReadWorkspaceProjectHeaders{XKataProjectAlias: &identity, XKataProjectAliasKind: &kind}
+	}
+	response, callErr := apiClient.ReadWorkspaceProjectWithResponse(a.ctx, &generated.ReadWorkspaceProjectRequestOptions{
+		Header: headers,
+		Query:  &generated.ReadWorkspaceProjectQuery{Name: &name},
+	})
+	if response == nil {
+		return externalCLITransportError(response, callErr)
+	}
+	if err := externalCLITransportError(response, callErr); err != nil {
+		return err
+	}
+	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return err
+	}
+	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role.Validate() != nil {
+		return &cliError{Message: "daemon returned incomplete workspace project details", Kind: kindInternal, ExitCode: ExitInternal}
+	}
+	_, emitted, err := emitPassthrough(cmd, response.Body)
+	if err != nil || emitted {
+		return err
+	}
+	project := response.JSON200.Project
+	authority := "unknown"
+	if project.Federation.RootAuthorityUID != nil && *project.Federation.RootAuthorityUID != "" {
+		authority = *project.Federation.RootAuthorityUID
+	}
+	if currentOutputMode() == outputAgent {
+		out := cmd.OutOrStdout()
+		if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
+			return err
+		}
+		return writeAgentKVRow(out, agentRowField("project", project.Name), agentRowField("id", fmt.Sprint(project.ID)), agentRowField("uid", project.UID), agentRowField("role", string(project.Federation.Role)), agentRowField("root_authority_uid", authority))
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s uid=%s role=%s root_authority_uid=%s\n", project.ID, textsafe.Line(project.Name), textsafe.Line(project.UID), project.Federation.Role, textsafe.Line(authority))
+	return err
 }
 
 func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {
