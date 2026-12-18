@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -169,8 +171,8 @@ func readCloseTranscriptFile() (CloseTranscriptConfig, error) {
 		if err != nil {
 			return CloseTranscriptConfig{}, err
 		}
-		if target.Push && target.AgentsViewURL == "" {
-			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push needs that entry's agentsview_url", path, name)
+		if target.Push && !pushReceiverURL(target.AgentsViewURL) {
+			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push needs that entry's agentsview_url, over HTTPS unless it is loopback", path, name)
 		}
 		if target.PushTokenFile != "" && (!target.Push || !filepath.IsAbs(target.PushTokenFile)) {
 			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push_token_file needs push = true and an absolute path", path, name)
@@ -181,6 +183,20 @@ func readCloseTranscriptFile() (CloseTranscriptConfig, error) {
 		cfg.Project[name] = CloseTranscriptTarget{Mode: mode, AgentsViewURL: target.AgentsViewURL, Push: target.Push, PushTokenFile: target.PushTokenFile}
 	}
 	return checkSessionIDEnv(path, cfg)
+}
+
+// pushReceiverURL mirrors agentsview push, which refuses plain HTTP except
+// to a loopback receiver.
+func pushReceiverURL(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || value == "" {
+		return false
+	}
+	if u.Scheme != "http" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()
 }
 
 // fileCloseTranscriptMode reads an enabled value as written in the file. It
