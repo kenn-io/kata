@@ -323,6 +323,23 @@ func TestQueuedWritersLeaveRoomForReads(t *testing.T) {
 	})
 }
 
+// Oldest-first search uses the scalar replace() function inside a WITH query.
+func TestOldestFirstSearchDoesNotNeedWriterConnection(t *testing.T) {
+	t.Parallel()
+	store, project, issue := incrementalTestStore(t)
+	store.SetMaxOpenConns(1)
+	writer, err := store.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, writer.Rollback()) }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: issue.Title, StableOrder: true})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, issue.ID, hits[0].Issue.ID)
+}
+
 func TestOpenCapsAndRetainsSQLitePool(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -323,8 +323,13 @@ func classifyStatement(query string) statementKind {
 		for word := ""; rest != ""; {
 			word, rest = nextSQLWord(rest)
 			switch strings.ToUpper(word) {
-			case "INSERT", "UPDATE", "DELETE", "REPLACE":
+			case "INSERT", "UPDATE", "DELETE":
 				return statementWrite
+			case "REPLACE":
+				// replace(...) is a scalar function. REPLACE INTO writes.
+				if !strings.HasPrefix(strings.TrimSpace(rest), "(") {
+					return statementWrite
+				}
 			}
 		}
 		return statementRead
