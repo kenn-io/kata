@@ -226,5 +226,44 @@ func (h toolHandlers) cronRunUsage(ctx context.Context, _ *sdkmcp.CallToolReques
 	if response == nil || json.Unmarshal(response.Body, &object) != nil || object == nil {
 		return nil, generated.GetCronRunUsageResponse{}, errors.New("invalid cron usage response: expected an object")
 	}
+	// Validate a projection of known fields so unknown numeric values remain
+	// opaque, even when they exceed the range of the schema validator's floats.
+	schema := cronOutputSchema[generated.GetCronRunUsageResponse]("kata.cron_run_usage")
+	for key := range object {
+		if schema.Properties[key] == nil {
+			delete(object, key)
+		}
+	}
+	if rawSessions, ok := object["sessions"]; ok {
+		var sessions []map[string]jsontext.Value
+		if json.Unmarshal(rawSessions, &sessions) == nil && sessions != nil {
+			for _, session := range sessions {
+				for key := range session {
+					if schema.Properties["sessions"].Items.Properties[key] == nil {
+						delete(session, key)
+					}
+				}
+			}
+			object["sessions"], err = json.Marshal(sessions)
+			if err != nil {
+				return nil, generated.GetCronRunUsageResponse{}, fmt.Errorf("invalid cron usage response: %w", err)
+			}
+		}
+	}
+	projection, err := json.Marshal(object)
+	if err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, fmt.Errorf("invalid cron usage response: %w", err)
+	}
+	var value any
+	if err := json.Unmarshal(projection, &value); err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, fmt.Errorf("invalid cron usage response: %w", err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, fmt.Errorf("invalid cron usage schema: %w", err)
+	}
+	if err := resolved.Validate(value); err != nil {
+		return nil, generated.GetCronRunUsageResponse{}, fmt.Errorf("invalid cron usage response: %w", err)
+	}
 	return &sdkmcp.CallToolResult{StructuredContent: jsontext.Value(response.Body), Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(response.Body)}}}, *response.JSON200, nil
 }

@@ -202,6 +202,15 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 			delete(job.Properties, "delivery")
 		}
 	}
+	if name == "kata.cron_run_usage" {
+		// Usage responses may gain fields independently of this client.
+		sessions := schema.Properties["sessions"]
+		if sessions == nil || sessions.Items == nil {
+			panic("cron run usage output schema lacks sessions items")
+		}
+		schema.AdditionalProperties = &jsonschema.Schema{}
+		sessions.Items.AdditionalProperties = &jsonschema.Schema{}
+	}
 	if name == "kata.cron_job_history" {
 		versions := schema.Properties["versions"]
 		if versions == nil || versions.Items == nil {

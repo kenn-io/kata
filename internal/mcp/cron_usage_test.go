@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -29,9 +30,11 @@ func (transport usageDeadlineTransport) RoundTrip(request *http.Request) (*http.
 	return transport.base.RoundTrip(request)
 }
 
+const usageWireFixture = `{"future_field":{"count":9007199254740993},"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"partial","sessions":[{"future_nested":{"counter":9007199254740993},"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"},{"agent":"pi","session_id":"missing-session","state":"not_found"}],"sessions_incomplete":false,"estimated":true,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
+
 func TestCronRunUsageWireAndVersion(t *testing.T) {
 	const uid = "01HAAAAAAAAAAAAAAAAAAAAAAA"
-	const body = `{"future_field":{"count":9007199254740993},"run_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","state":"partial","sessions":[{"future_nested":{"counter":9007199254740993},"agent":"pi","session_id":"example-session","state":"priced","canonical_session_id":"example-session","cost_microdollars":9007199254740993,"cost_source":"reported"},{"agent":"pi","session_id":"missing-session","state":"not_found"}],"sessions_incomplete":false,"estimated":true,"fetched_at":"2026-08-11T00:00:00Z","cost_microdollars":9007199254740993}`
+	body := usageWireFixture
 	version := CronUsageAPIFloor
 	requests := 0
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,13 +106,20 @@ func TestCronRunUsageWireAndVersion(t *testing.T) {
 	require.Equal(t, decode(body), decode(text))
 	require.Equal(t, decode(body), decode(string(envelope.Result.StructuredContent)))
 	require.Equal(t, 1, requests)
+	for _, invalid := range []string{`{}`, `{"run_uid":"x"}`, `{"run_uid":"x","state":"partial","sessions":[{}],"sessions_incomplete":false,"estimated":false,"fetched_at":"2026-08-11T00:00:00Z"}`} {
+		body = invalid
+		refused := call()
+		<-deadlines
+		require.True(t, refused.IsError, "response %s", invalid)
+		require.Nil(t, refused.StructuredContent)
+	}
 	for _, replacement := range []string{"0.99.0", "0.100.0-rc.1", "0.100.0+", ""} {
 		version = replacement
 		refused := call()
 		require.True(t, refused.IsError)
 		require.Contains(t, refused.Content[0].(*sdkmcp.TextContent).Text, CronUsageAPIFloor)
 		require.Contains(t, refused.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API")
-		require.Equal(t, 1, requests)
+		require.Equal(t, 4, requests)
 	}
 }
 
@@ -197,4 +207,40 @@ func TestCronUsageRefreshNewSession(t *testing.T) {
 	tools, err = third.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.NotContains(t, toolNames(tools.Tools), "kata_cron_run_usage")
+}
+
+// The listed schema accepts additive daemon fields while retaining its typed contract.
+func TestCronRunUsageOutputSchema(t *testing.T) {
+	session := connectRawTestServerWithOptions(t, Options{
+		Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",
+		Actor: "example-agent", Version: "test", CronUsage: true, StartupSections: []string{"cron"},
+	})
+	listed, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var schema jsonschema.Schema
+	found := false
+	for _, tool := range listed.Tools {
+		if tool.Name == "kata_cron_run_usage" {
+			require.NoError(t, json.Unmarshal(mustJSON(t, tool.OutputSchema), &schema))
+			found = true
+			break
+		}
+	}
+	require.True(t, found)
+	require.Equal(t, "object", schema.Type)
+	resolved, err := schema.Resolve(nil)
+	require.NoError(t, err)
+	var fixture map[string]any
+	require.NoError(t, json.Unmarshal([]byte(usageWireFixture), &fixture))
+	require.NoError(t, resolved.Validate(fixture))
+	delete(fixture, "run_uid")
+	require.Error(t, resolved.Validate(fixture))
+	fixture["run_uid"] = 1.0
+	require.Error(t, resolved.Validate(fixture))
+	fixture["run_uid"] = "x"
+	sessionFields := fixture["sessions"].([]any)[0].(map[string]any)
+	delete(sessionFields, "agent")
+	require.Error(t, resolved.Validate(fixture))
+	sessionFields["agent"] = true
+	require.Error(t, resolved.Validate(fixture))
 }
