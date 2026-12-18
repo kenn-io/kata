@@ -472,7 +472,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.135.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.137.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
@@ -887,7 +888,7 @@ the full queue and selecting on the client. This fallback applies only to reads.
 
 ## Select and claim a ready issue
 
-`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.135.0`,
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.137.0`,
 `claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
 arrays, and required integer `ttl_seconds` (60 through 86400). Missing or
 invalid durations return `400 validation`. A hub or unfederated daemon selects the first eligible issue in

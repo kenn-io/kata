@@ -15,6 +15,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func foreignAgentHookReason(entries []agentHookEntry, command string) string {
+	descriptions := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		descriptions = append(descriptions, fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy))
+	}
+	return strings.Join(descriptions, "; ") + " left in place; " + command + " takes it over"
+}
+
+// With no selected components, inspection reports all foreign kinds.
+func selectedForeignAgentHook(opts nativeAgentHookOptions, kind agentHookKind) bool {
+	if kind == "" || opts.SkipKinds[kind] {
+		return false
+	}
+	if !opts.Contract && !opts.Attention && !opts.RemoveContract {
+		return true
+	}
+	if kind == contractHook {
+		return opts.Contract
+	}
+	return opts.Attention
+}
+
 func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHookPlan, error) {
 	agent := agenthook.Agent(opts.Agent)
 	plan := nativeAgentHookPlan{Path: opts.ConfigPath, Warnings: []string{}}
@@ -26,6 +48,18 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 	if err != nil {
 		return plan, err
 	}
+	for _, entry := range current {
+		if selectedForeignAgentHook(opts, entry.ForeignKind) {
+			plan.Foreign = append(plan.Foreign, entry)
+		}
+	}
+	if opts.Replace {
+		for i := range current {
+			if selectedForeignAgentHook(opts, current[i].ForeignKind) {
+				current[i].setKind(current[i].ForeignKind)
+			}
+		}
+	}
 	opts.OwnershipMarkers = agentHookOwnershipMarkers(agent, opts.ConfigPath, opts.Executable, current)
 	plan.CurrentContract, plan.CurrentAttentionStart, plan.CurrentAttentionEnd = kitAgentHookConfigured(agent, current)
 	for _, entry := range current {
@@ -35,6 +69,12 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 	data := bytes.Clone(original)
 	dataExists := exists
 	for _, kind := range []agentHookKind{contractHook, attentionStartHook, attentionEndHook} {
+		if !remove && !opts.Replace && len(plan.Foreign) > 0 {
+			break
+		}
+		if opts.SkipKinds[kind] {
+			continue
+		}
 		selected := opts.Contract
 		removeKind := remove
 		if kind == contractHook && !remove && !opts.Contract && opts.RemoveContract {
@@ -53,10 +93,10 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 			install = &options
 		}
 		if agent == agenthook.AgentHermes && kind != contractHook {
-			data, err = planHermesLifecycleSnapshot(data, kind, install)
+			data, err = planHermesLifecycleSnapshot(data, kind, install, opts.Replace)
 		} else {
 			var next ownedAgentHookPlan
-			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install)
+			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install, opts.Replace && (kind != contractHook || opts.Contract))
 			data = next.result.Data
 		}
 		if err != nil {
@@ -205,10 +245,13 @@ func kitAgentHookMatcherCoversLifecycle(agent agenthook.Agent, entry agentHookEn
 // Hermes's terminal hook is distinct from Kit's per-turn on_session_end. Reuse
 // the exact command/alias ownership shield, then mutate only owned lifecycle
 // handlers through YAML nodes so foreign events, styles and mirrors survive.
-func planHermesLifecycleSnapshot(data []byte, kind agentHookKind, opts *agenthook.InstallOptions) ([]byte, error) {
+func planHermesLifecycleSnapshot(data []byte, kind agentHookKind, opts *agenthook.InstallOptions, replace bool) ([]byte, error) {
 	current, err := parseAgentHookEntries(agenthook.AgentHermes, data)
 	if err != nil {
 		return nil, err
+	}
+	if replace {
+		claimForeignAgentHooks(current)
 	}
 	event := "on_session_start"
 	if kind == attentionEndHook {

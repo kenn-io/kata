@@ -70,15 +70,17 @@ Roles apply to a single project, not an entire daemon.
 You can move an issue and its active descendants between projects on the same
 hub:
 
+The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
+
 ```sh
-kata move intake-project#abc4 repository-project --dry
+kata move intake-project#abc4 repository-project --dry-run
 kata move intake-project#abc4 repository-project
 ```
 
 Both projects must have active federation bindings. On a spoke, both must use
 that hub's HTTP(S) origin, use the same federation actor, and have push enabled
 for a local move. Relay-connected projects are unsupported, including hubs with
-active downstream relays. Running with `--dry` checks the whole tree without
+active downstream relays. Running with `--dry-run` checks the whole tree without
 changing issues, claims, or cursors. To move only the selected issue, pass
 `--single`. For per-issue restrictions, see the
 [CLI reference](../reference/cli.md).

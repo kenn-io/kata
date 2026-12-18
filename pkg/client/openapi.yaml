@@ -699,6 +699,9 @@ components:
           type: string
         lease:
           $ref: "#/components/schemas/IssueClaimOut"
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim.
+          type: string
       required:
         - held
         - holder
@@ -8901,6 +8904,9 @@ components:
           items:
             $ref: "#/components/schemas/PendingClaimOut"
           type: array
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim, when known.
+          type: string
         verification:
           $ref: "#/components/schemas/Verification"
         web_url:
@@ -9466,6 +9472,8 @@ components:
           type: string
         related_issue_uid:
           type: string
+        transcript_url:
+          type: string
         type:
           type: string
         uid:
@@ -9915,7 +9923,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.135.0
+  version: 0.137.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

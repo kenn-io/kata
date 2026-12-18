@@ -52,17 +52,18 @@
     const session: { label: string; url?: string } = {
       label: `Session: ${ref.agent} ${ref.session_id}`,
     }
-    if (typeof ref.url === 'string') {
+    const link = event.transcript_url ?? ref.url
+    if (typeof link === 'string') {
       try {
-        const url = new URL(ref.url)
+        const url = new URL(link)
         if (
           (url.protocol === 'http:' || url.protocol === 'https:') &&
           !url.username &&
           !url.password &&
-          !ref.url.includes('?') &&
-          !ref.url.includes('#')
+          !link.includes('?') &&
+          !link.includes('#')
         ) {
-          session.url = ref.url
+          session.url = link
         }
       } catch {
         // A valid identifier remains useful without a usable locator.

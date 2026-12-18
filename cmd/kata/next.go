@@ -44,7 +44,7 @@ same key and options. Work only when held=true.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			options := readyOptions{
-				Limit: 1, PriorityFirst: true,
+				Limit: 1, PriorityFirst: true, AllowUnboundedPriorityFallback: true,
 				All: all, Unowned: unowned, Owner: owner,
 				Labels: labels, NoLabels: noLabels,
 			}

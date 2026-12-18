@@ -357,17 +357,44 @@ func TestCloseCmd_DryRunDoesNotMutate(t *testing.T) {
 	assert.Empty(t, got.Comments)
 }
 
-func TestCloseCmd_RejectsDryRunSpelling(t *testing.T) {
+func TestCloseCmd_DryRunAliasDoesNotMutate(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	out := runCLI(t, env, dir,
+		"close", ref,
+		"--done",
+		"--message", "Fixed the issue and recorded evidence successfully.",
+		"--commit", "abc1234",
+		"--dry-run", "--dry-run=true")
+	assert.Contains(t, out, "dry-run")
+
+	show := runCLI(t, env, dir, "show", ref, "--json")
+	assert.Contains(t, show, `"status":"open"`)
+}
+
+func TestCloseCmd_DryRunFlagsConflictBeforeResolution(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
 	_, stderr, err := runCLIWithErr(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed the issue and recorded evidence.",
 		"--commit", "abc1234",
-		"--dry-run")
+		"--dry-run=false", "--dry=true")
 	require.Error(t, err)
-	assert.Contains(t, stderr, "unknown flag: --dry-run")
+	assert.Contains(t, stderr, "flag conflict")
+	assert.Contains(t, stderr, "--dry-run")
+	assert.Contains(t, stderr, "--dry")
+	show := runCLI(t, env, dir, "show", ref, "--json")
+	assert.Contains(t, show, `"status":"open"`)
+}
 
+func TestCloseCmd_DryRunRepeatedValuesConflict(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := runCLIWithErr(t, env, dir, "close", ref, "--done",
+		"--message", "Fixed the issue and recorded evidence.", "--commit", "abc1234",
+		"--dry-run", "--dry-run=false")
+	require.Error(t, err)
+	assert.Contains(t, stderr, "flag conflict")
+	assert.Contains(t, stderr, "--dry-run")
 	show := runCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }

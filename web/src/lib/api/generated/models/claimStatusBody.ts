@@ -10,5 +10,7 @@ export interface ClaimStatusBody {
   holder: ClaimPrincipalOut
   hub_now: string
   lease?: IssueClaimOut
+  /** Actor the hub assigns to a forwarded timed claim. */
+  timed_claim_actor?: string
   [key: string]: unknown
 }
