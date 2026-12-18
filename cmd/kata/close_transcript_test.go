@@ -136,7 +136,7 @@ func TestCloseTranscript_ContextAndOptionalLink(t *testing.T) {
 			cmd := &cobra.Command{}
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
-			ref, _, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+			ref := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false).ref
 			if tc.wantID == "" {
 				assert.Nil(t, ref)
 			} else {
@@ -309,7 +309,7 @@ func TestCloseTranscript_MalformedConfigurationNamesFile(t *testing.T) {
 	cmd := &cobra.Command{}
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
-	ref, _, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+	ref := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false).ref
 	assert.Nil(t, ref)
 	assert.Contains(t, stderr.String(), filepath.Join(home, "config.toml"))
 	assert.Contains(t, stderr.String(), "skipping attachment")
@@ -421,9 +421,9 @@ func TestCloseTranscript_NoProjectReadWithoutCandidate(t *testing.T) {
 			cmd := &cobra.Command{}
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
-			ref, selection, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
-			assert.Nil(t, ref)
-			assert.Nil(t, selection)
+			plan := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+			assert.Nil(t, plan.ref)
+			assert.Nil(t, plan.selection)
 			assert.NotContains(t, stderr.String(), "project unavailable")
 		})
 	}

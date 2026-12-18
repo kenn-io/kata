@@ -126,6 +126,23 @@ func TestCloseTranscriptPush_KeyedRetryAfterReceiverChange(t *testing.T) {
 	}
 }
 
+// A retry of a close that recorded no link has nothing to push to and says so.
+func TestCloseTranscriptPush_KeyedRetryWithoutRecordedLink(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+	calls := installFakeAgentsView(t, 0)
+	transcriptProjectConfig(t, "[close.transcript]\nenabled = true\n[close.transcript.project.kata]\nenabled = true\n")
+	args := []string{"--json", "close", ref, "--done", "--message", transcriptPushMessage, "--test", "go test ./internal/example", "--idempotency-key", "push-no-link"}
+	_, _, err := runCLIWithErr(t, env, dir, args...)
+	require.NoError(t, err)
+	transcriptProjectConfig(t, pushProjectConfig)
+
+	out, stderr, err := runCLIWithErr(t, env, dir, args...)
+	require.NoError(t, err)
+	assert.Contains(t, out, `"reused":true`)
+	assert.Nil(t, pushCalls(t, calls))
+	assert.Contains(t, stderr, "the close recorded no session link")
+}
+
 func TestCloseTranscriptPush_FailureKeepsClose(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

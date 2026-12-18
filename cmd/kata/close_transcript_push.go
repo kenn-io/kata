@@ -29,6 +29,10 @@ func pushClosedTranscript(ctx context.Context, cmd *cobra.Command, target *confi
 		return
 	}
 	report := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
+	if ref.URL == "" {
+		report("AgentsView push skipped (the close recorded no session link); only the session identifier is recorded")
+		return
+	}
 	// A keyed retry replays the original link. Push only where that link
 	// points at this entry's AgentsView, so its token never reaches another.
 	if link, err := ref.Link(target.AgentsViewURL); err != nil || link != ref.URL {

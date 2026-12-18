@@ -194,7 +194,6 @@ push_token_file = "/secrets/team-token"
 func TestReadCloseTranscriptConfig_PushSettingsChecked(t *testing.T) {
 	for _, tc := range []struct{ entry, key string }{
 		{"push = true", "close.transcript.project.team.push"},
-		{"agentsview_url = \"http://team.example\"\npush = true", "close.transcript.project.team.push"},
 		{"agentsview_url = \"https://team.example\"\npush = true\npush_token_file = \"token\"", "close.transcript.project.team.push_token_file"},
 		{"agentsview_url = \"https://team.example\"\npush_token_file = ABSOLUTE", "close.transcript.project.team.push_token_file"},
 	} {

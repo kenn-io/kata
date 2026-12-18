@@ -193,9 +193,9 @@ push_token_file = "/path/to/example-project-push-token" # optional
 
 `push` uploads only what the entry records: when the entry's effective
 `enabled` is `false`, nothing is recorded or pushed, without a warning. `push`
-needs the entry's own `agentsview_url`, over HTTPS unless the receiver is
-loopback, and `push_token_file` needs `push` and an absolute path. Otherwise
-`kata close` warns that the configuration is unavailable and skips attachment. The receiver
+needs the entry's own `agentsview_url`, and `push_token_file` needs `push` and
+an absolute path. Otherwise `kata close` warns that the configuration is
+unavailable and skips attachment. The receiver
 must accept session pushes. The bearer token comes from `push_token_file`, or
 from `AGENTSVIEW_PUSH_TOKEN` when the file is omitted. Give each receiver its
 own token file so one receiver never sees another's token. Kata never reads the

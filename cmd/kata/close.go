@@ -346,12 +346,12 @@ func runActionWithHeaders(
 	if action == "close" {
 		unconfigured := false
 		if evidence, ok := body["evidence"].([]api.Evidence); ok && len(evidence) > 0 {
-			ref, selection, noEntry, pushTarget := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
-			unconfigured, push = noEntry, pushTarget
-			if ref != nil {
-				body["transcript"] = ref
-				if selection != nil {
-					body["transcript_selection"] = selection
+			plan := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
+			unconfigured, push = plan.unconfigured, plan.push
+			if plan.ref != nil {
+				body["transcript"] = plan.ref
+				if plan.selection != nil {
+					body["transcript_selection"] = plan.selection
 				}
 			}
 		}
