@@ -46,6 +46,9 @@ func Validate(usage generated.RunUsage) error {
 			return errors.New("unsupported cron session usage state")
 		}
 	}
+	if err := usage.Validate(); err != nil {
+		return errors.New("invalid cron usage response")
+	}
 	return nil
 }
 

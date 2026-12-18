@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cronusage"
@@ -51,6 +52,7 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		require.Equal(t, tc.want, cronusage.Total(generated.RunUsage{State: "complete", CostMicrodollars: &tc.value, Estimated: tc.estimated}))
 	}
 	var out bytes.Buffer
+	usage.RunUID, usage.FetchedAt = "fixture", time.Now()
 	require.NoError(t, cronusage.Validate(usage))
 	require.NoError(t, writeCronUsage(&out, usage))
 	for _, text := range []string{"~$2.41+ (8 of 9 sessions not priced)", "session list is incomplete", "unpriced", "not in AgentsView yet", "ambiguous session", "no usage recorded", "AgentsView rejected Kata's token", "AgentsView unavailable", "unsupported AgentsView API version", "usage lookup budget exhausted; retry"} {
@@ -76,6 +78,10 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 	} {
 		t.Run(string(tc.usage.State), func(t *testing.T) {
 			var output bytes.Buffer
+			tc.usage.RunUID, tc.usage.FetchedAt = "fixture", time.Now()
+			if tc.usage.Sessions == nil {
+				tc.usage.Sessions = []generated.RunSession{}
+			}
 			require.NoError(t, cronusage.Validate(tc.usage))
 			require.NoError(t, writeCronUsage(&output, tc.usage))
 			require.True(t, strings.HasPrefix(output.String(), tc.want))

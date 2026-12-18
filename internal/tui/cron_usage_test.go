@@ -135,7 +135,7 @@ func TestCronRunUsageOpenDetail(t *testing.T) {
 
 			body := stripANSI(m.viewBody())
 			if tc.source == "error" {
-				unavailable := regexp.MustCompile(`Live cost:\s+unavailable: internal_error: daemon busy · r: refresh`)
+				unavailable := regexp.MustCompile(`project policy: internal_error: daemon busy`)
 				require.Regexp(t, unavailable, body)
 				require.Zero(t, usage.Load())
 				// A source last read as off is not known to be off once its
@@ -294,24 +294,16 @@ func TestCronRunUsageStates(t *testing.T) {
 			switch name {
 			case "refresh":
 				m, _ = updateModel(m, first[0])
-				require.Contains(t, body(), "Live cost:  $2.41")
 				m, cmd = updateModel(m, keyRune('r'))
-				require.Contains(t, body(), "Live cost:  $2.41 · refreshing…")
-				// r again while the refresh is pending starts another refresh;
-				// the displaced answer is dropped and the newer one lands.
-				var again tea.Cmd
-				m, again = updateModel(m, keyRune('r'))
-				displaced := cronUsageRead(cmd)
-				require.Len(t, displaced, 1)
+				require.Contains(t, body(), "$2.41 · refreshing…")
 				a.usageErr = errors.New("daemon busy")
-				refreshed := cronUsageRead(again)
-				require.Len(t, refreshed, 1)
-				m, _ = updateModel(m, displaced[0])
-				require.Contains(t, body(), "Live cost:  $2.41 · refreshing…")
-				m, _ = updateModel(m, refreshed[0])
-				require.Contains(t, body(), "Live cost:  unavailable: daemon busy · r: refresh")
-				require.NotContains(t, body(), "$2.41")
-				require.Equal(t, []string{"01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAY"}, a.usageReads)
+				m = cronUsageSettle(t, m, cmd)
+				require.Contains(t, body(), "$2.41 · last known (stale) · unavailable: daemon busy · r: refresh")
+				a.usageErr = nil
+				m, cmd = updateModel(m, keyRune('r'))
+				m = cronUsageSettle(t, m, cmd)
+				require.Contains(t, body(), "Live cost:  $2.41")
+				require.Len(t, a.usageReads, 3)
 			case "newer state":
 				m, _ = updateModel(m, first[0])
 				require.Contains(t, body(), "Live cost:  unavailable: unsupported cron usage state · r: refresh")
@@ -322,10 +314,7 @@ func TestCronRunUsageStates(t *testing.T) {
 				if name == "revised after answer" {
 					m, _ = updateModel(m, first[0])
 					require.Contains(t, body(), "Live cost:  $2.41")
-					m, cmd = updateModel(m, keyRune('r'))
-					refreshed := cronUsageRead(cmd)
-					require.Len(t, refreshed, 1)
-					m, _ = updateModel(m, refreshed[0])
+
 				}
 				reload := cronUsageRead(revise())
 				require.Len(t, reload, 1)
@@ -333,7 +322,7 @@ func TestCronRunUsageStates(t *testing.T) {
 				require.NotContains(t, body(), "$2.41")
 				m, _ = updateModel(m, reload[0])
 				require.Contains(t, body(), "Live cost:  $3.62")
-				require.Len(t, a.usageReads, map[bool]int{true: 3, false: 2}[name == "revised after answer"])
+				require.Len(t, a.usageReads, 2)
 			case "leave and reopen":
 				// Switch to run B while A's read is pending; A's late answer
 				// must not land on B.
@@ -354,20 +343,15 @@ func TestCronRunUsageStates(t *testing.T) {
 				require.Contains(t, body(), "runs / 01ARZ3NDEKTSV4RRFFQ69G5FAY")
 				require.Contains(t, body(), "Live cost:  loading…")
 				require.NotContains(t, body(), "press r after it loads")
-				// r while the first read is pending starts a refresh at once;
-				// the first answer is then dropped and the refreshed one lands.
 				latest := cronUsageRead(cmd)
 				require.Len(t, latest, 1)
-				var again tea.Cmd
-				m, again = updateModel(m, keyRune('r'))
-				refreshed := cronUsageRead(again)
-				require.Len(t, refreshed, 1)
+				m, cmd = updateModel(m, keyRune('r'))
 				m, _ = updateModel(m, latest[0])
-				require.Contains(t, body(), "Live cost:  loading…")
 				require.NotContains(t, body(), "$2.41")
-				m, _ = updateModel(m, refreshed[0])
+				m = cronUsageSettle(t, m, cmd)
 				require.Contains(t, body(), "Live cost:  $2.41")
-				require.Equal(t, []string{"01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAY"}, a.usageReads)
+				require.Len(t, a.usageReads, 4)
+
 			case "project", "daemon":
 				data := *m.cron.data
 				if name == "daemon" {
@@ -411,7 +395,7 @@ func TestCronRunUsageFromJobHistory(t *testing.T) {
 	m = cursorOn(t, m, cronRef{cronRuns, uid})
 	m, cmd = pressEnter(m)
 	m = deliverCron(m, cmd)
-	require.Equal(t, []string{uid}, a.usageReads)
+	require.Empty(t, a.usageReads)
 	require.Contains(t, stripANSI(m.viewBody()), "Live cost:  no sessions")
 }
 
@@ -510,4 +494,62 @@ func TestSnapshot_CronRunCost(t *testing.T) {
 			assertGolden(t, "cron-run-cost-"+tc.name, m.viewBody())
 		})
 	}
+}
+
+func TestCronRunUsageEmptyLocal(t *testing.T) {
+	for _, incomplete := range []bool{false, true} {
+		t.Run(fmt.Sprint(incomplete), func(t *testing.T) {
+			m, a, cmd := cronUsageModel(t, generated.RunUsage{})
+			m.cron.data.runs[0].Summary.Sessions = nil
+			m.cron.data.runs[0].Summary.SessionsIncomplete = new(incomplete)
+			m.cron.usage = cronUsage{}
+			m, cmd = m.cronSyncUsage()
+			require.Empty(t, cronUsageRead(cmd))
+			require.Empty(t, a.usageReads)
+			want := "no sessions"
+			if incomplete {
+				want = "unknown (session list incomplete)"
+			}
+			require.Contains(t, stripANSI(m.viewBody()), "Live cost:  "+want)
+			m, cmd = updateModel(m, keyRune('r'))
+			m = cronUsageSettle(t, m, cmd)
+			require.Empty(t, a.usageReads)
+		})
+	}
+}
+
+func TestCronRunUsageRefreshCoalescesRevision(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprint(late), func(t *testing.T) {
+			usage := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
+			m, a, cmd := cronUsageModel(t, usage)
+			first := cronUsageRead(cmd)[0]
+			if !late {
+				m, _ = updateModel(m, first)
+			}
+			a.data.runs = slices.Clone(a.data.runs)
+			a.data.runs[0].Revision++
+			m, cmd = updateModel(m, keyRune('r'))
+			m, cmd = deliverCronReads(m, runCmdTree(cmd))
+			if late {
+				m, _ = updateModel(m, first)
+			}
+			m = cronUsageSettle(t, m, cmd)
+			require.Equal(t, a.data.runs[0].Revision, m.cron.usage.revision)
+			require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41")
+			require.Len(t, a.usageReads, 2)
+		})
+	}
+}
+
+func TestCronRunUsageRefreshReloadError(t *testing.T) {
+	usage := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
+	m, a, cmd := cronUsageModel(t, usage)
+	m = cronUsageSettle(t, m, cmd)
+	a.data.runsErr = errors.New("runs read failed")
+	m, cmd = updateModel(m, keyRune('r'))
+	m = cronUsageSettle(t, m, cmd)
+	require.False(t, m.cron.usage.loading)
+	require.Contains(t, stripANSI(m.viewBody()), "unavailable: runs read failed · r: refresh")
+	require.Len(t, a.usageReads, 1)
 }

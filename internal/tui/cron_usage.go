@@ -13,11 +13,12 @@ import (
 // carries the sequence it started under; leaving the run, a new revision of
 // it, and each refresh advance the sequence, so only the latest read lands.
 type cronUsage struct {
-	uid      string
-	revision int64
-	loading  bool
-	result   *generated.RunUsage
-	err      error
+	uid           string
+	revision      int64
+	loading       bool
+	refreshEvents uint64
+	result        *generated.RunUsage
+	err           error
 }
 type cronUsageMsg struct {
 	conn, scope, seq uint64
@@ -42,8 +43,17 @@ func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 		// A later observation of the same run may record other sessions, so
 		// its earlier cost no longer applies, even if its read already finished.
 		m.cron.usageSeq++
-		m.cron.usage = cronUsage{uid: uid, revision: revision}
-		m, usageCmd = m.fetchCronUsage()
+		pending := m.cron.usage.refreshEvents
+		m.cron.usage = cronUsage{uid: uid, revision: revision, refreshEvents: pending}
+		if pending == 0 {
+			m, usageCmd = m.fetchCronUsage()
+		}
+	}
+	if uid != "" && m.cron.usage.refreshEvents != 0 && m.cron.data.events >= m.cron.usage.refreshEvents {
+		m.cron.usage.refreshEvents = 0
+		if usageCmd == nil {
+			m, usageCmd = m.fetchCronUsage()
+		}
 	}
 	return m, usageCmd
 }
@@ -71,6 +81,17 @@ func (m Model) cronUsageRun() (string, int64) {
 // fetchCronUsage starts one bounded read for the open run, keeping an
 // accepted amount on screen while a refresh is pending.
 func (m Model) fetchCronUsage() (Model, tea.Cmd) {
+	run, ok := m.cronShownRun(m.cron.usage.uid)
+	if ok && len(run.Summary.Sessions) == 0 {
+		incomplete := run.Summary.SessionsIncomplete != nil && *run.Summary.SessionsIncomplete
+		state := generated.RunUsageStateNoSessions
+		if incomplete {
+			state = generated.RunUsageStateUnknown
+		}
+		m.cron.usage.loading, m.cron.usage.err = false, nil
+		m.cron.usage.result = &generated.RunUsage{State: state, SessionsIncomplete: incomplete}
+		return m, nil
+	}
 	m.cron.usage.loading, m.cron.usage.err = true, nil
 	reader, id := m.api, m.scope.projectID
 	msg := cronUsageMsg{conn: m.connGen, scope: m.scopeGen, seq: m.cron.usageSeq, uid: m.cron.usage.uid}
@@ -88,20 +109,26 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 	if uid, _ := m.cronUsageRun(); msg.conn != m.connGen || msg.scope != m.scopeGen || msg.seq != m.cron.usageSeq || msg.uid != m.cron.usage.uid || msg.uid != uid {
 		return m
 	}
+	invalid := false
 	if msg.err == nil {
 		msg.err = cronusage.Validate(msg.usage)
+		invalid = msg.err != nil
 	}
+	mismatch := false
 	if msg.err == nil {
 		run, ok := m.cronShownRun(msg.uid)
-		if !ok || !cronUsageMatchesSessions(run.Summary, msg.usage) {
+		if !ok || msg.usage.RunUID != msg.uid || !cronUsageMatchesSessions(run.Summary, msg.usage) {
+			mismatch = true
 			msg.err = errors.New("sessions changed")
 			if m.cron.stack[len(m.cron.stack)-1].run != nil {
 				msg.err = errCronPinnedSessionsChanged
 			}
 		}
 	}
-	m.cron.usage.loading, m.cron.usage.result, m.cron.usage.err = false, &msg.usage, msg.err
-	if msg.err != nil {
+	m.cron.usage.loading, m.cron.usage.err = false, msg.err
+	if msg.err == nil {
+		m.cron.usage.result = &msg.usage
+	} else if mismatch || invalid {
 		m.cron.usage.result = nil
 	}
 	return m

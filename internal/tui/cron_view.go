@@ -486,7 +486,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m, cmd = m.cronReadHistory("")
 		} else if m.cron.usage.uid != "" {
 			m.cron.usageSeq++
-			m, cmd = m.fetchCronUsage()
+			m.cron.usage.refreshEvents = m.cron.events
+			m.cron.usage.loading, m.cron.usage.err = true, nil
 		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))

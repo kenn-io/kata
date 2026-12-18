@@ -441,7 +441,12 @@ type cronReadTestAPI struct {
 
 func (a *cronReadTestAPI) CronRunUsage(_ context.Context, _ int64, uid string) (generated.RunUsage, error) {
 	a.usageReads = append(a.usageReads, uid)
-	return a.usage, a.usageErr
+	usage := a.usage
+	usage.RunUID, usage.FetchedAt = uid, snapshotFixedNow
+	if usage.Sessions == nil {
+		usage.Sessions = []generated.RunSession{}
+	}
+	return usage, a.usageErr
 }
 
 // listed mimics the daemon: archived definitions come back only when asked.

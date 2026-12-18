@@ -462,7 +462,6 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			d.fields("Sessions", sessions)
 			switch {
 			case p.projectErr != nil:
-				cronUsageField(&d, cronUsage{err: p.projectErr})
 			case p.project.usage != nil && p.project.usage.Source != generated.CronUsageSourceAgentsView && p.project.usage.Source != generated.CronUsageSourceNone:
 				cronUsageField(&d, cronUsage{err: errors.New("unsupported cron usage source")})
 			case m.cron.usage.uid == r.UID:
@@ -539,7 +538,11 @@ func cronUsageField(d *cronDoc, u cronUsage) {
 		if !errors.Is(u.err, errCronPinnedSessionsChanged) {
 			message += " · r: refresh"
 		}
-		d.field("Live cost", message)
+		if u.result == nil {
+			d.field("Live cost", message)
+			return
+		}
+		d.field("Live cost", cronusage.Total(*u.result)+" · last known (stale) · "+message)
 		return
 	case u.result == nil:
 		d.field("Live cost", "loading…")
