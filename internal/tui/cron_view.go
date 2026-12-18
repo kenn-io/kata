@@ -30,6 +30,7 @@ type cronFrame struct {
 	selectedRun string
 	hist        *cronJobHistory
 	run         *generated.CronRun
+	transcript  *cronTranscript
 }
 type cronList struct {
 	cursor int
@@ -90,6 +91,7 @@ type cronState struct {
 	showArchived         bool
 	runEvents            uint64
 	historySeq           uint64
+	transcriptSeq        uint64
 	runtimesEvents       uint64
 	runtimesOut          bool
 	runtimesLoaded       bool
@@ -113,18 +115,22 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 	}
 	m, history := m.cronSyncHistory()
 	m, runtimes := m.cronSyncRuntimes()
+	m, transcript := m.cronSyncTranscript()
+	reads := combineCmds(combineCmds(history, runtimes), transcript)
 	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
-		return m, combineCmds(history, runtimes)
+		return m, reads
 	}
 	m.cron.out = true
-	return m, combineCmds(combineCmds(history, runtimes), m.fetchCron())
+	return m, combineCmds(reads, m.fetchCron())
 }
 
-func cronRuntimeReader(api KataAPI) (cronRuntimeAPI, bool) {
+// cronOptionalReader finds an optional cron read on the daemon client, under
+// the undo wrapper when present.
+func cronOptionalReader[T any](api KataAPI) (T, bool) {
 	if u, ok := api.(*undoClient); ok {
 		api = u.KataAPI
 	}
-	reader, ok := api.(cronRuntimeAPI)
+	reader, ok := api.(T)
 	return reader, ok
 }
 
@@ -142,7 +148,7 @@ func (m Model) cronSyncRuntimes() (Model, tea.Cmd) {
 		m.cron.runtimesViewing = false
 		return m, nil
 	}
-	reader, ok := cronRuntimeReader(m.api)
+	reader, ok := cronOptionalReader[cronRuntimeAPI](m.api)
 	if !ok {
 		m.cron.runtimesViewing = false
 		return m, nil
@@ -455,6 +461,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			}
 		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
 			m, cmd = m.cronReadHistory("")
+		} else if len(lines) > 0 && lines[*cursor].target.kind == cronOpenTranscript {
+			cmd = cronOpenURL(m.opts.OpenURL, lines[*cursor].target.uid)
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
 			ref := lines[*cursor].target
 			frame := cronFrame{ref: ref}
@@ -478,6 +486,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
+		if n := len(m.cron.stack); n > 0 {
+			m.cron.stack[n-1].transcript = nil
+		}
 		if m.cronOpenJob() != "" {
 			m, cmd = m.cronReadHistory("")
 		}

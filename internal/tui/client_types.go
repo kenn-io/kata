@@ -497,6 +497,7 @@ type CommentEntry struct {
 type EventLogEntry struct {
 	AttributedTeammate  string         `json:"attributed_teammate,omitempty"`
 	ID                  int64          `json:"event_id"`
+	UID                 string         `json:"event_uid,omitempty"`
 	Type                string         `json:"type"`
 	Actor               string         `json:"actor"`
 	ProjectUID          string         `json:"project_uid,omitempty"`

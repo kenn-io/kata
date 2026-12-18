@@ -463,6 +463,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			cronSummaryDetails(&d, r.Summary)
 			d.section("Message")
 			d.text(cronSummaryMessage(r.Summary), cronRef{})
+			cronTranscriptSection(&d, m, deref(r.IssueUID), cronRunIssue(r))
 			d.section("Recorded with")
 			cronDefinitionLink(&d, p, deref(r.JobUID), deref(r.JobName), deref(r.DefinitionEventUID), false)
 			cronDefinitionLink(&d, p, deref(r.WorkflowUID), deref(r.WorkflowName), deref(r.WorkflowDefinitionEventUID), true)

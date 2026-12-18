@@ -142,7 +142,7 @@ func deliverCronReads(m Model, msgs []tea.Msg) (Model, tea.Cmd) {
 	var next tea.Cmd
 	for _, msg := range msgs {
 		switch msg.(type) {
-		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg:
+		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg, cronTranscriptMsg:
 			var cmd tea.Cmd
 			m, cmd = updateModel(m, msg)
 			next = combineCmds(next, cmd)
@@ -673,7 +673,7 @@ func TestCronFilterAndTabState(t *testing.T) {
 
 func TestSnapshot_Cron(t *testing.T) {
 	defer snapshotInit(t)()
-	for _, name := range []string{"jobs", "jobs-paused", "jobs-filter", "jobs-unavailable", "runs", "workflows", "job-detail", "run-detail", "workflow-detail", "help", "all-projects"} {
+	for _, name := range []string{"jobs", "jobs-paused", "jobs-filter", "jobs-unavailable", "runs", "workflows", "job-detail", "run-detail", "run-detail-agentsview", "workflow-detail", "help", "all-projects"} {
 		t.Run(name, func(t *testing.T) {
 			m := cronFixture(t)
 			switch name {
@@ -696,6 +696,14 @@ func TestSnapshot_Cron(t *testing.T) {
 			case "run-detail":
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)
+			case "run-detail-agentsview":
+				m.height = 30
+				m.cron.data.project.agentsView = true
+				m.opts.OpenURL = func(context.Context, string) error { return nil }
+				m.cron.data.runs[0].IssueUID, m.cron.data.runs[0].IssueShortID = new(transcriptIssueUID), new("a1b2")
+				m = sendRune(m, '3')
+				m = sendKey(m, tea.KeyEnter)
+				m.cron.stack[0].transcript = &cronTranscript{issueUID: transcriptIssueUID, url: transcriptURL}
 			case "workflow-detail":
 				m = sendRune(m, '4')
 				m = sendKey(m, tea.KeyEnter)
