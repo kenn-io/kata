@@ -482,16 +482,14 @@ func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cro
 		return cronProjectState{}, callErr
 	}
 	var response struct {
-		ProjectPause *db.CronProjectPause `json:"project_pause"`
-		Controls     []string             `json:"controls"`
-		Usage        *struct {
-			Source string `json:"source"`
-		} `json:"usage"`
+		ProjectPause *db.CronProjectPause       `json:"project_pause"`
+		Controls     []string                   `json:"controls"`
+		Usage        *generated.CronUsageSource `json:"usage"`
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response); err != nil {
 		return cronProjectState{}, err
 	}
-	agentsView := response.Usage != nil && response.Usage.Source == "agentsview"
+	agentsView := response.Usage != nil && response.Usage.Source == generated.CronUsageSourceAgentsView
 	return cronProjectState{pause: response.ProjectPause, controls: response.Controls, agentsView: agentsView}, nil
 }
 

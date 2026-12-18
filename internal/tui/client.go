@@ -1255,6 +1255,10 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 		}
 		if afterID == 0 {
 			closeUID = resp.EffectiveCloseEventUID
+			if effectiveClose && closeUID == "" {
+				// An open issue has no effective close to find.
+				return nil, "", nil
+			}
 		}
 		for _, e := range resp.Events {
 			if e.IssueUID == subjectUID {

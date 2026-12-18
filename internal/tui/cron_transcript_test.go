@@ -112,6 +112,25 @@ func TestCronTranscriptReadFailure(t *testing.T) {
 	require.NotContains(t, cronDetailText(m), "Open in AgentsView")
 }
 
+func TestCronTranscriptRereadFailure(t *testing.T) {
+	m, api, _ := transcriptFixture(t)
+	m.sseCh = nil
+	m = openRunDetail(m)
+	api.err = errors.New("daemon unavailable")
+	m, cmd := updateModel(m, eventReceivedMsg{eventType: "issue.reopened", projectID: 7, issueUID: transcriptIssueUID})
+	m = deliverCron(m, cmd)
+	require.Contains(t, cronDetailText(m), "closed; not proof of what this run did.\nRefresh failed: daemon unavailable · r retries")
+}
+
+func TestCronTranscriptIgnoresOtherIssues(t *testing.T) {
+	m, api, _ := transcriptFixture(t)
+	m.sseCh = nil
+	m = openRunDetail(m)
+	m, cmd := updateModel(m, eventReceivedMsg{eventType: "issue.closed", projectID: 7, issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FC9"})
+	m = deliverCron(m, cmd)
+	require.Len(t, api.reads, 1)
+}
+
 func TestCronTranscriptRereads(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

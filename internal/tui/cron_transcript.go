@@ -96,6 +96,17 @@ func (m Model) cronTranscriptLoaded(msg cronTranscriptMsg) Model {
 	return m
 }
 
+// cronIssueCloseChanged makes a run detail on the stack reread its link when
+// its issue closed or reopened, or when the event names no issue.
+func (m Model) cronIssueCloseChanged(issueUID string) Model {
+	if issueUID == "" || slices.ContainsFunc(m.cron.stack, func(f cronFrame) bool {
+		return f.transcript != nil && f.transcript.issueUID == issueUID
+	}) {
+		m.cron.closeEvents++
+	}
+	return m
+}
+
 // cronTranscriptSection offers the run's linked issue's recorded transcript.
 // The session closed the issue; it is not evidence of what the run did.
 func cronTranscriptSection(d *cronDoc, m Model, issueUID, issueLabel string) {
@@ -108,13 +119,18 @@ func cronTranscriptSection(d *cronDoc, m Model, issueUID, issueLabel string) {
 		return
 	}
 	d.section("Issue transcript")
-	if t.url == "" {
-		d.text("Link unavailable: "+t.err.Error()+" · r retries", cronRef{})
-		return
+	if t.url != "" {
+		d.text("↵ Open in AgentsView", cronRef{cronOpenTranscript, t.url})
+		d.text(t.url, cronRef{})
+		d.text("Recorded when "+issueLabel+" closed; not proof of what this run did.", cronRef{})
 	}
-	d.text("↵ Open in AgentsView", cronRef{cronOpenTranscript, t.url})
-	d.text(t.url, cronRef{})
-	d.text("Recorded when "+issueLabel+" closed; not proof of what this run did.", cronRef{})
+	if t.err != nil {
+		label := "Link unavailable: "
+		if t.url != "" {
+			label = "Refresh failed: "
+		}
+		d.text(label+t.err.Error()+" · r retries", cronRef{})
+	}
 }
 
 func cronOpenURL(open func(context.Context, string) error, url string) tea.Cmd {
