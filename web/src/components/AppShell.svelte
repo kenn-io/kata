@@ -1425,7 +1425,9 @@
           {/key}
         {/if}
       {/snippet}
-      {#if cronRoute}
+      {#if cronRoute && scopedAuthority}
+        <EmptyState align="top" title="This credential can't read cron" />
+      {:else if cronRoute}
         {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
           <CronPage
             route={route.cron ?? defaultCronRoute()}
