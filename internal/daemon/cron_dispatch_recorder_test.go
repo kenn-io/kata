@@ -127,6 +127,16 @@ func TestCronRecorderLogsDeliveriesSkipsAndReasonChanges(t *testing.T) {
 		cron.DispatchSkipped, cron.DispatchSkipped, cron.DispatchError,
 	}, reasons)
 
+	// The log keeps the latest 1000 entries, dropping the oldest first.
+	firstKept := now.Add(time.Minute)
+	//nolint:kennlint // benchtest: exercises the production 1000-entry cap, not a benchmark.
+	for range 1000 {
+		record(cron.DispatchDelivered, 1, nil)
+	}
+	log := r.Log()
+	require.Len(t, log, 1000)
+	require.Equal(t, firstKept, log[0].Decision.At, "the seven older entries are dropped")
+	require.Equal(t, now, log[len(log)-1].Decision.At)
 }
 
 func TestCronRecorderUnlistStopsCountingJobsOutsideTheListing(t *testing.T) {

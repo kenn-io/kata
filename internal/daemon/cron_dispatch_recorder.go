@@ -34,7 +34,6 @@ type CronDispatchRecorder struct {
 	mu             sync.Mutex
 	last           map[cronDispatchKey]cronDispatchObservation
 	log            []api.CronDispatchLogEntry
-	logCap         int
 	observingSince time.Time
 }
 
@@ -42,7 +41,6 @@ type CronDispatchRecorder struct {
 func NewCronDispatchRecorder() *CronDispatchRecorder {
 	return &CronDispatchRecorder{
 		last:           make(map[cronDispatchKey]cronDispatchObservation),
-		logCap:         cronDispatchLogCap,
 		observingSince: time.Now().UTC(),
 	}
 }
@@ -80,8 +78,8 @@ func (r *CronDispatchRecorder) Record(ctx context.Context, c db.RecurringCronCan
 	changed := prev.decision.Reason != d.Reason && (seen || d.Reason != cron.DispatchIdle)
 	if changed || d.Delivered > 0 || d.Reason == cron.DispatchSkipped {
 		r.log = append(r.log, api.CronDispatchLogEntry{ProjectID: c.ProjectID, JobUID: c.JobUID, Decision: d})
-		if len(r.log) > r.logCap {
-			r.log = r.log[len(r.log)-r.logCap:]
+		if len(r.log) > cronDispatchLogCap {
+			r.log = r.log[len(r.log)-cronDispatchLogCap:]
 		}
 	}
 }
