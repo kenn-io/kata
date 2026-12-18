@@ -19,11 +19,11 @@
     listAllCronRuns,
     listCronWorkflows,
   } from '../lib/api/generated/default/default'
-  import type { CronFleetProject, CronJob, CronRun, CronWorkflow } from '../lib/api/generated'
+  import type { CronJob, CronRun, CronWorkflow } from '../lib/api/generated'
+  import type { ListAllCronRunsStatusItem } from '../lib/api/generated/models'
   import { runStatus, scheduleText } from '../lib/cron/format'
   import {
     cronStatusesFor,
-    isRunStatus,
     type CronRouteState,
     type CronStatus,
     type CronTab,
@@ -56,7 +56,6 @@
   let runs = $state<CronRun[]>([])
   let nextBeforeUID = $state<string | undefined>()
   let workflows = $state<CronWorkflow[]>([])
-  let fleetProjects = $state<CronFleetProject[]>([])
   let partial = $state(false)
   let held = $state(false)
   let loading = $state(true)
@@ -67,12 +66,10 @@
   let selected = $state<CronRun | undefined>()
   let generation = 0
 
-  const projectIDs = $derived(
-    route.projectUIDs.flatMap((uid) => {
-      const project = projects.find((candidate) => candidate.uid === uid)
-      return project ? [project.id] : []
-    }),
-  )
+  const projectIDs = $derived.by(() => {
+    const project = projects.find((candidate) => candidate.uid === route.projectUID)
+    return project ? [project.id] : []
+  })
   // The reads depend on this key rather than on the arrays behind it, so a
   // snapshot refresh that leaves the filters alone does not reload the page.
   // Only Workflows reads once per project, so only it follows the catalog.
@@ -86,7 +83,7 @@
     ]),
   )
   const filtered = $derived(
-    route.projectUIDs.length > 0 || route.statuses.length > 0 || route.jobUID !== undefined,
+    route.projectUID !== undefined || route.statuses.length > 0 || route.jobUID !== undefined,
   )
   // Never the job's UID: a reload into the filter has neither list loaded.
   const jobName = $derived(
@@ -96,27 +93,29 @@
   )
 
   function projectName(id: number): string {
-    return (
-      projects.find((project) => project.id === id)?.name ??
-      fleetProjects.find((project) => project.id === id)?.name ??
-      `Project ${id}`
-    )
+    return projects.find((project) => project.id === id)?.name ?? `Project ${id}`
   }
 
   function projectUID(id: number): string | undefined {
-    return (
-      projects.find((project) => project.id === id)?.uid ??
-      fleetProjects.find((project) => project.id === id)?.uid
-    )
+    return projects.find((project) => project.id === id)?.uid
   }
 
   class ReadFailure extends Error {
     constructor(
       readonly status: number,
-      message: string,
+      message: string | undefined,
     ) {
       super(message)
     }
+  }
+
+  /** Fails a read the daemon answered with anything but 200, by its HTTP status. */
+  function failRead(result: { status: number; data: unknown }): never {
+    // An error body is not always the daemon's envelope: a proxy or router may
+    // answer with plain text or nothing, and that still is a server that answered.
+    const envelope = result.data as { error?: { message?: unknown } } | undefined
+    const message = envelope?.error?.message
+    throw new ReadFailure(result.status, typeof message === 'string' ? message : undefined)
   }
 
   function describeFailure(error: unknown): Failure {
@@ -130,7 +129,11 @@
     return {
       limit: pageSize,
       ...(projectIDs.length > 0 ? { project_ids: projectIDs } : {}),
-      ...(route.statuses.length > 0 ? { status: route.statuses.filter(isRunStatus) } : {}),
+      // On Runs the address parse, the tab change and the Status menu admit only
+      // run statuses, so the Jobs-only `never_ran` never reaches this read.
+      ...(route.statuses.length > 0
+        ? { status: route.statuses as ListAllCronRunsStatusItem[] }
+        : {}),
       ...(route.jobUID ? { job_uid: route.jobUID } : {}),
       ...(before ? { before_uid: before } : {}),
     }
@@ -139,7 +142,7 @@
   async function read(current: number, signal: AbortSignal): Promise<void> {
     // A project in the address that this session cannot read selects nothing:
     // asking with no project ids would list every project instead.
-    if (route.projectUIDs.length > 0 && projectIDs.length === 0) {
+    if (route.projectUID !== undefined && projectIDs.length === 0) {
       jobs = []
       runs = []
       workflows = []
@@ -154,18 +157,16 @@
         },
         { signal },
       )
-      if (result.status !== 200) throw new ReadFailure(result.status, result.data.error.message)
+      if (result.status !== 200) failRead(result)
       if (current !== generation) return
       const { data } = result
       jobs = data.jobs.map((job) => ({ job, last: data.last_runs[job.uid] }))
-      fleetProjects = data.projects
     } else if (route.tab === 'runs') {
       const result = await listAllCronRuns(runParams(), { signal })
-      if (result.status !== 200) throw new ReadFailure(result.status, result.data.error.message)
+      if (result.status !== 200) failRead(result)
       if (current !== generation) return
       runs = result.data.runs
       nextBeforeUID = result.data.next_before_uid
-      fleetProjects = result.data.projects
     } else {
       const targets =
         projectIDs.length > 0
@@ -234,12 +235,11 @@
     moreFailed = false
     try {
       const result = await listAllCronRuns(runParams(before))
-      if (result.status !== 200) throw new ReadFailure(result.status, result.data.error.message)
+      if (result.status !== 200) failRead(result)
       if (current !== generation) return
       const seen = new Set(runs.map((run) => run.uid))
       runs = [...runs, ...result.data.runs.filter((run) => !seen.has(run.uid))]
       nextBeforeUID = result.data.next_before_uid
-      fleetProjects = result.data.projects
     } catch {
       if (current === generation) moreFailed = true
     } finally {
@@ -251,13 +251,13 @@
     const allowed = cronStatusesFor(tab)
     onRoute({
       tab,
-      projectUIDs: route.projectUIDs,
+      projectUID: route.projectUID,
       statuses: tab === 'workflows' ? [] : route.statuses.filter((s) => allowed.includes(s)),
     })
   }
 
   function changeProject(uid: string): void {
-    onRoute({ ...route, projectUIDs: uid ? [uid] : [] })
+    onRoute({ ...route, projectUID: uid || undefined })
   }
 
   function toggleStatus(status: CronStatus): void {
@@ -272,7 +272,7 @@
   function openJobRuns(job: CronJob): void {
     onRoute({
       tab: 'runs',
-      projectUIDs: route.projectUIDs,
+      projectUID: route.projectUID,
       // Status filters a job by its latest run on Jobs, but a run by itself on
       // Runs, so it does not carry over.
       statuses: [],
@@ -281,7 +281,7 @@
   }
 
   function clearJob(): void {
-    onRoute({ tab: route.tab, projectUIDs: route.projectUIDs, statuses: route.statuses })
+    onRoute({ tab: route.tab, projectUID: route.projectUID, statuses: route.statuses })
   }
 
   function firstLine(run: CronRun): string {
@@ -321,7 +321,7 @@
   <div class="filters">
     <SelectDropdown
       title="Project"
-      value={route.projectUIDs.length === 1 ? route.projectUIDs[0]! : ''}
+      value={route.projectUID ?? ''}
       options={[
         { value: '', label: 'All projects' },
         ...projects.map((project) => ({ value: project.uid, label: project.name })),
@@ -391,7 +391,7 @@
                   <button type="button" class="link" onclick={() => openJobRuns(job)}
                     >{job.name}</button
                   >
-                  {#if !job.definition.enabled}<span class="muted gap">Disabled</span>{/if}
+                  {#if !job.definition.enabled}<span class="muted gap">Paused</span>{/if}
                 </td>
                 <td>{projectName(job.project_id)}</td>
                 <td>{scheduleText(job.definition.trigger)}</td>

@@ -18,9 +18,9 @@ vi.mock('../lib/api/generated/default/default', () => ({
 const alpha = { id: 1, uid: '01HZNQ7VFPK1XGD8R5MABCD4EA', name: 'example-alpha' }
 const beta = { id: 2, uid: '01HZNQ7VFPK1XGD8R5MABCD4EB', name: 'example-beta' }
 const projects = [alpha, beta]
-const jobsRoute: CronRouteState = { tab: 'jobs', projectUIDs: [], statuses: [] }
-const runsRoute: CronRouteState = { tab: 'runs', projectUIDs: [], statuses: [] }
-const workflowsRoute: CronRouteState = { tab: 'workflows', projectUIDs: [], statuses: [] }
+const jobsRoute: CronRouteState = { tab: 'jobs', statuses: [] }
+const runsRoute: CronRouteState = { tab: 'runs', statuses: [] }
+const workflowsRoute: CronRouteState = { tab: 'workflows', statuses: [] }
 
 afterEach(() => {
   cleanup()
@@ -80,16 +80,16 @@ it('shows each job with its latest run status, or Never ran', async () => {
   expect(within(failed).getByText('0 9 * * *')).toBeTruthy()
   const never = screen.getByRole('button', { name: 'Weekly digest' }).closest('tr')!
   expect(within(never).getByText('Never ran')).toBeTruthy()
-  expect(within(never).getByText('Disabled')).toBeTruthy()
-  expect(within(never).queryByText('Paused')).toBeNull()
+  expect(within(never).getByText('Paused')).toBeTruthy()
+  expect(within(failed).queryByText('Paused')).toBeNull()
 })
 
-it('sends the selected projects and a repeated status filter', async () => {
+it('sends the selected project and a repeated status filter', async () => {
   vi.mocked(listAllCronJobs).mockResolvedValue(ok({ jobs: [], last_runs: {}, projects: [] }))
   renderPage({
     route: {
       tab: 'jobs',
-      projectUIDs: [beta.uid, 'unknown-uid'],
+      projectUID: beta.uid,
       statuses: ['failed', 'never_ran'],
     },
   })
@@ -110,7 +110,6 @@ it('opens a job’s runs from the Jobs tab', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: 'Nightly check' }))
   expect(onRoute).toHaveBeenCalledWith({
     tab: 'runs',
-    projectUIDs: [],
     statuses: [],
     jobUID: 'job-a',
   })
@@ -125,7 +124,6 @@ it('drops the status filter when a job opens its runs', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: 'Nightly check' }))
   expect(onRoute).toHaveBeenCalledWith({
     tab: 'runs',
-    projectUIDs: [],
     statuses: [],
     jobUID: 'job-a',
   })
@@ -216,6 +214,23 @@ it('offers a retry when the read fails', async () => {
   expect(await screen.findByText('No cron jobs in readable projects')).toBeTruthy()
 })
 
+it('reports a non-envelope error body by its HTTP status, not as unreachable', async () => {
+  const plain = (status: number, data: unknown) =>
+    ({ status, headers: new Headers(), data }) as never
+  vi.mocked(listAllCronJobs).mockResolvedValue(plain(404, '404 page not found'))
+  vi.mocked(listAllCronRuns).mockResolvedValue(plain(502, undefined))
+  for (const [route, status] of [
+    [jobsRoute, '404'],
+    [runsRoute, '502'],
+  ] as const) {
+    renderPage({ route })
+    expect(await screen.findByText(`Can't load cron ${route.tab}`)).toBeTruthy()
+    expect(screen.getByText(new RegExp(status))).toBeTruthy()
+    expect(screen.queryByText(/network/i)).toBeNull()
+    cleanup()
+  }
+})
+
 it('ignores a read that finishes after a newer one started', async () => {
   let finishOld: (value: never) => void = () => {}
   vi.mocked(listAllCronJobs)
@@ -245,7 +260,7 @@ it('aborts the read when the page closes', async () => {
 
 it('reads nothing for a project the session cannot read', async () => {
   for (const route of [jobsRoute, runsRoute, workflowsRoute]) {
-    renderPage({ route: { ...route, projectUIDs: ['01HZNQ7VFPK1XGD8R5MABCD4EC'] } })
+    renderPage({ route: { ...route, projectUID: '01HZNQ7VFPK1XGD8R5MABCD4EC' } })
     expect(await screen.findByText(`No cron ${route.tab} match these filters`)).toBeTruthy()
     cleanup()
   }

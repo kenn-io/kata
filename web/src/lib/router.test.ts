@@ -114,7 +114,7 @@ describe('canonical Kata routes', () => {
     expect(route).toMatchObject({
       kind: 'kata',
       view: 'cron',
-      cron: { tab: 'runs', projectUIDs: [issueUID], statuses: ['failed', 'skipped'], jobUID },
+      cron: { tab: 'runs', projectUID: issueUID, statuses: ['failed', 'skipped'], jobUID },
     })
     expect(serializeRoute(route)).toBe(`/kata?${query}`)
   })
@@ -126,7 +126,7 @@ describe('canonical Kata routes', () => {
         `https://daemon.example/kata?view=cron&cron_project=nope&cron_project=${other}&cron_project=${issueUID}`,
       ),
     )
-    expect(route).toMatchObject({ view: 'cron', cron: { projectUIDs: [other] } })
+    expect(route).toMatchObject({ view: 'cron', cron: { projectUID: other } })
     expect(serializeRoute(route)).toBe(`/kata?view=cron&cron_project=${other}`)
   })
 
@@ -142,7 +142,7 @@ describe('canonical Kata routes', () => {
     )
     expect(runs).toMatchObject({
       view: 'cron',
-      cron: { tab: 'runs', projectUIDs: [], statuses: [] },
+      cron: { tab: 'runs', statuses: [] },
     })
     if (runs.kind !== 'kata') throw new Error('Expected a Kata route')
     expect(runs.cron).not.toHaveProperty('jobUID')

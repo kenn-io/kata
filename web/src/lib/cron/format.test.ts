@@ -38,7 +38,9 @@ it('says how long before its due date an issue-deadline job fires', () => {
   expect(scheduleText({ ...deadline, lead_seconds: 86400 })).toBe('Issue deadline, 1 day before')
   expect(scheduleText({ ...deadline, lead_seconds: 172800 })).toBe('Issue deadline, 2 days before')
   expect(scheduleText({ ...deadline, lead_seconds: 7200 })).toBe('Issue deadline, 2 hours before')
-  expect(scheduleText({ ...deadline, lead_seconds: 5400 })).toBe('Issue deadline, 90 minutes before')
+  expect(scheduleText({ ...deadline, lead_seconds: 5400 })).toBe(
+    'Issue deadline, 90 minutes before',
+  )
   expect(scheduleText({ ...deadline, lead_seconds: 45 })).toBe('Issue deadline, 45 seconds before')
   expect(scheduleText({ ...deadline, lead_seconds: 3600, timezone: 'America/Denver' })).toBe(
     'Issue deadline, 1 hour before (America/Denver)',
