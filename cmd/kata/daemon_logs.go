@@ -104,8 +104,8 @@ func runCronDispatchLog(ctx context.Context, stdout io.Writer, limit int) error 
 		return err
 	}
 	resp, callErr := apiClient.ListCronDispatchLogWithResponse(a.ctx)
-	if err := externalCLITransportError(resp, callErr); err != nil {
-		return err
+	if resp == nil {
+		return externalCLITransportError(resp, callErr)
 	}
 	if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 		return err

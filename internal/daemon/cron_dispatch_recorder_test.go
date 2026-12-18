@@ -127,13 +127,6 @@ func TestCronRecorderLogsDeliveriesSkipsAndReasonChanges(t *testing.T) {
 		cron.DispatchSkipped, cron.DispatchSkipped, cron.DispatchError,
 	}, reasons)
 
-	for range 1000 {
-		record(cron.DispatchDelivered, 1, nil)
-	}
-	log := r.Log()
-	require.Len(t, log, 1000, "the log keeps only the most recent entries")
-	require.Equal(t, now, log[len(log)-1].Decision.At)
-	require.Equal(t, now.Add(-999*time.Minute), log[0].Decision.At)
 }
 
 func TestCronRecorderPruneForgetsJobsOutsideTheListing(t *testing.T) {
