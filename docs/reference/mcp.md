@@ -305,6 +305,12 @@ status filter keep their existing compatibility floor, except for the explicit
 single-project lexical pagination described in
 [Exhaustive issue discovery](#exhaustive-issue-discovery).
 
+`kata_show`, `kata_list`, and `kata_search` include `closed_reason` and
+`successor` when the daemon provides them for a closed issue. A withheld or
+unavailable successor is omitted. Bound and allowlisted servers also omit a
+successor outside their active startup project scope, using its current project.
+Reopened issues omit both.
+
 ## Exhaustive issue discovery
 
 `kata_list` returns `issues`, `complete`, `truncated`, and `next_cursor` when
@@ -431,8 +437,9 @@ attention, the same requests `kata inbox` shows, and never clears them. It
 reads up to `limit` candidate issues per page and returns `next_cursor` when
 more candidate issues remain, with `truncated` indicating that more candidate
 issues remain. Pass `next_cursor` back as `cursor` and follow it until it is
-absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`. `kata_status` reports an issue's owner,
-hold, and lease along with the actor the server writes as. `kata_unassign`
+absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`.
+
+`kata_status` reports an issue's owner, hold, and lease along with the actor the server writes as. It also reports `timed_claim_actor` when the hub reports the actor it assigns to a timed claim. An absent field means status is not reporting one; the claim response gives the final owner. `kata_unassign`
 accepts `expected_owner` so a handoff clears ownership only while that actor
 still holds the issue. `kata_project_show` returns one project's metadata and
 workspace aliases.
@@ -738,12 +745,21 @@ Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
 Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
 comment handle or UID that needs an answer. The daemon resolves that reference
 and fixes the sender's actor; `teammate` overrides the startup teammate, with
-an empty string suppressing it. Targeted identical retries make no change.
+an empty string suppressing it. Targeted identical retries make no change unless `no_replace` is true, in which case they return a conflict. Set
+`no_replace: true` on a direct send to preserve a held request and receive a
+conflict instead. The conflict names the held sender and message only when
+they are visible to the caller.
 `kata_notify` does not take a follow-up date; set one with a separate
 `kata_set_schedule` call.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
-recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or
+recipient's slot. Add `if_from` with the exact stored sender actor to clear only
+if that sender still holds the slot. Use `from_address` from `kata_inbox`,
+removing the trailing `/` and `teammate` when a teammate is present; `from`
+may be shortened for display. A request from a different actor, an invisible request, or a request changed
+during the clear is left unchanged. A newer request from the same actor,
+including one from another teammate, matches and is cleared if present when
+the clear reads it. Clear cannot include `message`, `re`, `broadcast`, or
 `teammates`. To request attention from the daemon's bounded participant
 audience, use `broadcast: true` instead of `to`; optional `teammates: true`
 includes teammate inboxes. Broadcast retries remain rate limited.

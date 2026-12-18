@@ -314,8 +314,8 @@ OK status issue=abc4 project=example-project issue_status=open revision=4 actor=
 ```
 
 The fixed field order is `issue`, `project`, `issue_status`, `revision`,
-`actor`, `actor_source`, `auth`, `instance`, optional `owner`, optional
-`assignment_expires_on`, and `hold`. An active or expired lease appends
+`actor`, `actor_source`, `auth`, `instance`, optional `timed_claim_actor`, optional
+`owner`, optional `assignment_expires_on`, and `hold`. An active or expired lease appends
 optional `holder`, `holder_instance`, `lease_kind`, and `expires_at`, and
 pending leases append `pending_leases`. Hold state is one of `active`,
 `expired`, `pending`, `assigned`, `unassigned`, or `closed`. An `assigned` hold
@@ -326,8 +326,12 @@ lease. After a successful temporary `kata claim`, you see `hold=assigned` and
 until another hold applies. `actor_source` is `daemon` when the daemon
 authenticated the actor, and otherwise matches the client-side source from
 `kata whoami`, which also reports `source=daemon` and `auth` when the daemon
-supplies the actor. If you need the body, comments, metadata, links, or lease
-violations, run `kata show <ref> --agent`.
+supplies the actor.
+
+For a [timed claim](cli.md#issue-lifecycle), `timed_claim_actor` is the actor the hub assigns when it reports one. For example, `actor=bob` and `timed_claim_actor=alice` mean the hub assigns Alice. An absent field means status is not reporting one. The claim response's `Owner` line (`issue.owner` in JSON) gives the final owner.
+
+For the body, comments, metadata, links, or lease violations, run
+`kata show <ref> --agent`.
 
 ### Events
 

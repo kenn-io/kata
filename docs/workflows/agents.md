@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Agent workflows
@@ -35,8 +35,10 @@ guide's [sync explanation](../guide/project-relays.md#what-sync-means-for-your-w
 For consumer Muse, you can generate standing instructions, a Kata skill, and a
 recurring poll specification. This support requires Kata 0.19.0 or later.
 
+The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
+
 ```sh
-kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry --json
+kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent
 kata agent-hook instructions status muse --home /path/to/muse-home
 kata agent-hook instructions uninstall muse --home /path/to/muse-home
@@ -47,7 +49,7 @@ directory, the installer manages a block in `AGENTS.md`,
 `workspace/custom-skills/kata/SKILL.md`, and
 `workspace/custom-skills/kata/POLL.md`, all carrying the canonical hook
 contract, plus a block in `workspace/custom-skills/kata/skill.yaml`. Pass
-`--dry` to inspect existing files and print the proposed contents without
+`--dry-run` to inspect existing files and print the proposed contents without
 writing files or creating directories.
 
 In the reported consumer Muse deployment, custom skills are discovered in
@@ -173,7 +175,7 @@ Dedicated agent configuration directories count as evidence, while `.github/`
 and `.agents/` alone do not. `--all` uses the same discovery. You can also name
 agents explicitly to select them even before their configuration exists.
 
-Add `--dry` to install or uninstall to preview the
+Add `--dry-run` to install or uninstall to preview the
 selected changes without writing or prompting. OpenCode install previews still
 probe `opencode --version`. Muse previews need `--managed-attention` to include
 the user-wide forwarding policy change.
@@ -202,7 +204,7 @@ If a script only needs the contract, pass `--contract-only` or
 already supplies Kata's contract and you only want Kata's attention hooks, pass
 `--contract=false`: on install it writes or updates attention hooks, removes
 Kata's owned contract hook while keeping foreign hooks, and in default user
-scope (without `--local`, `--config`, or `--dry`) records
+scope (without `--local`, `--config`, or `--dry-run`) records
 `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
 `kata agent setup`, `kata agent setup --check`, and `kata doctor` accept
 attention-only hooks (`ok` with `contract supplied elsewhere`) without
@@ -1113,7 +1115,7 @@ Use `--related` only for context.
 
 ## Close only when verified
 
-Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done.
+Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done. Before replacing the URL, clear `work.pr_state`; the tool with forge access records the new state as `open`, including for drafts and queued PRs.
 
 Do not close an issue because you attempted the work. Close it only when the
 requested work is complete and freshly verified:
@@ -1197,5 +1199,5 @@ asks for that exact operation and issue ref. `delete` is reversible, while
 4. Comment with findings a later reader needs; keep status in `work.attention_msg`.
 5. Implement and verify.
 6. Commit repository changes.
-7. Record an open PR in `work.pr_url` and close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
+7. Record an open PR in `work.pr_url`; before replacing the URL, clear `work.pr_state`, then have the tool with forge access record `open` for the new PR. Close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
 8. Move to the next ready issue.

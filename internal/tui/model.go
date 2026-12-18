@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -2298,7 +2299,7 @@ func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 		if rawBuf != m.input.target.submittedBody || m.input.target.replyKind != m.input.target.submittedKind {
 			m.input.target.forceReply = false
 		}
-		if (m.input.target.replyKind == "confirm" || m.input.target.replyKind == "refute") && utf8.RuneCountInString(strings.Join(strings.Fields(rawBuf), " ")) < 40 {
+		if (m.input.target.replyKind == "confirm" || m.input.target.replyKind == "refute") && !db.VerdictBodyQualifies(rawBuf) {
 			m.input.err = "Confirm and refute replies need at least 40 characters of evidence"
 			return m, nil
 		}

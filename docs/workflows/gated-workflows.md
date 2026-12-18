@@ -135,7 +135,7 @@ checks the structure of your evidence, but it does not run the recorded test or
 inspect the artifact's contents, so record what you actually verified. See
 [closing issues](../reference/cli.md#issue-lifecycle).
 
-Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done.
+Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done. Before replacing the URL, clear `work.pr_state`; the tool with forge access records the new state as `open`, including for drafts and queued PRs.
 
 Once all child stages are closed, close the parent run issue:
 

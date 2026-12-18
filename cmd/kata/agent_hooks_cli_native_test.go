@@ -377,7 +377,7 @@ func TestAgentHookDryRunMatchesApply(t *testing.T) {
 					args = append(args, "--executable", os.Args[0])
 				}
 				resetFlags(t)
-				preview, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry")...)
+				preview, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry-run")...)
 				require.NoError(t, err)
 				var dry struct {
 					DryRun  bool                `json:"dry_run"`

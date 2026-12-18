@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
@@ -11,7 +13,9 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -68,6 +72,42 @@ func newCoordinationSession(t *testing.T) (*sdkmcp.ClientSession, *sqlitestore.S
 		Actor: "example-agent", Version: "test-version",
 	})
 	return session, store
+}
+
+type statusTestCredentials struct {
+	config.FederationCredentialStore
+	credential config.FederationCredential
+}
+
+func (c statusTestCredentials) FederationCredential(context.Context, string) (config.FederationCredential, bool, error) {
+	return c.credential, true, nil
+}
+
+func TestStatusReportsHubTimedClaimActor(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"held": false, "holder": map[string]any{}, "hub_now": time.Now().UTC(), "timed_claim_actor": "alice"}))
+	}))
+	t.Cleanup(hub.Close)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Claim work", Author: "bob"})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA", Actor: "charlie", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	credentials := statusTestCredentials{credential: config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "test-token", Capabilities: "pull,push,claim"}}
+	server := daemon.NewServer(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	client, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: project.ID, ProjectName: project.Name, Actor: "bob", Version: "test-version"})
+	status := callAdministrationTool(t, session, "kata_status", map[string]any{"ref": issue.ShortID})
+	require.Equal(t, "alice", status["timed_claim_actor"])
+	require.Equal(t, "bob", status["actor"])
 }
 
 func callToolError(t *testing.T, session *sdkmcp.ClientSession, name string, arguments map[string]any) {
