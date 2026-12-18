@@ -7,14 +7,84 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	kataclient "go.kenn.io/kata/pkg/client"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
+
+func TestAuditGitBatchedHistory(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		requests = append(requests, q.Encode())
+		after, err := strconv.Atoi(q.Get("after_id"))
+		assert.NoError(t, err)
+		w.Header().Set("Content-Type", "application/json")
+		if after == 9 {
+			_, _ = w.Write([]byte(`{"events":[{"event_id":10,"event_uid":"a","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["first"]}]}},{"event_id":11,"event_uid":"noise","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["noise"]}]}},{"event_id":13,"event_uid":"b","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["second"]}]}}]}`))
+		} else {
+			_, _ = w.Write([]byte(`{"events":[{"event_id":1000,"event_uid":"c","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["third"]}]}}]}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.New(server.URL)
+	require.NoError(t, err)
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	rows := `{"rows":[{"event_id":13,"issue":"bbbb","evidence_types":["reviewed-paths"]},{"event_id":1000,"issue":"cccc","evidence_types":["reviewed-paths"]},{"event_id":10,"issue":"aaaa","evidence_types":["reviewed-paths"]},{"event_id":11,"issue":"skip","evidence_types":["test"]}]}`
+	err = verifyAuditGit(t.Context(), cmd, client, 1, dir, "HEAD", []byte(rows))
+	require.Error(t, err)
+	require.Len(t, requests, 2)
+	require.Contains(t, requests[0], "after_id=9")
+	require.Contains(t, requests[0], "limit=4")
+	require.Contains(t, requests[1], "after_id=999")
+	require.Equal(t, "bbbb\n  evidence second: missing path\ncccc\n  evidence third: missing path\naaaa\n  evidence first: missing path\n", out.String())
+}
+
+func TestAuditGitBatchedReset(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		requests = append(requests, q.Encode())
+		w.Header().Set("Content-Type", "application/json")
+		switch q.Get("issue") {
+		case "":
+			_, _ = w.Write([]byte(`{"reset_required":true,"events":[]}`))
+		case "aaaa":
+			_, _ = w.Write([]byte(`{"events":[{"event_id":10,"event_uid":"a","type":"issue.closed","payload":{"evidence":[{"type":"reviewed-paths","paths":["first"]}]}}]}`))
+		case "bbbb":
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.New(server.URL)
+	require.NoError(t, err)
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	rows := `{"rows":[{"event_id":12,"issue":"bbbb","evidence_types":["commit"]},{"event_id":10,"issue":"aaaa","evidence_types":["reviewed-paths"]}]}`
+	err = verifyAuditGit(t.Context(), cmd, client, 1, dir, "HEAD", []byte(rows))
+	require.Error(t, err)
+	require.Equal(t, []string{"after_id=9&limit=3", "after_id=11&issue=bbbb&limit=1", "after_id=9&issue=aaaa&limit=1"}, requests)
+	require.Equal(t, "bbbb\n  evidence close event: history unavailable\naaaa\n  evidence first: missing path\n", out.String())
+}
 
 func TestAuditGitAgentOutput(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "agent drift")
@@ -247,10 +317,35 @@ func TestAuditGitEvidenceValidation(t *testing.T) {
 			items, err := auditGitClose(t.Context(), client, 1, 11, "abcd", dir, "HEAD")
 			if tc.wantErr {
 				require.Error(t, err)
+				require.Contains(t, err.Error(), `issue "abcd"`)
+				if strings.Contains(tc.name, "SHA") {
+					require.Contains(t, err.Error(), `evidence "0123456789abcdef0123456789abcdef01234567"`)
+				} else {
+					require.Contains(t, err.Error(), `evidence "readme"`)
+				}
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, tc.want, items)
 			}
 		})
 	}
+	t.Run("ancestry Git error", func(t *testing.T) {
+		dir := t.TempDir()
+		runGit(t, dir, "init", "-q")
+		runGit(t, dir, "config", "user.email", "test@example.com")
+		runGit(t, dir, "config", "user.name", "Test")
+		runGit(t, dir, "commit", "--allow-empty", "-qm", "base")
+		out, err := gitcmd.New().Output(t.Context(), dir, "rev-parse", "HEAD")
+		require.NoError(t, err)
+		sha := strings.TrimSpace(string(out))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"events":[{"event_id":11,"event_uid":"close","type":"issue.closed","payload":{"evidence":[{"type":"commit","sha":"` + sha + `"}]}}]}`))
+		}))
+		t.Cleanup(server.Close)
+		client, err := kataclient.New(server.URL)
+		require.NoError(t, err)
+		_, err = auditGitClose(t.Context(), client, 1, 11, "abcd", dir, "invalid-base")
+		require.ErrorContains(t, err, `issue "abcd" evidence "`+sha+`": check ancestry`)
+	})
 }

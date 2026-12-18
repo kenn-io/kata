@@ -45,6 +45,10 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 	if err := json.Unmarshal(bs, &response); err != nil {
 		return err
 	}
+	history, err := auditGitHistory(ctx, client, pid, response.Rows)
+	if err != nil {
+		return err
+	}
 	groups := make([]auditGitDriftGroup, 0)
 	indexes := make(map[string]int)
 	count := 0
@@ -52,7 +56,14 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 		if !slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) && !slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths)) {
 			continue
 		}
-		items, err := auditGitClose(ctx, client, pid, row.EventID, row.Issue, dir, base)
+		events := history[row.EventID]
+		if events.ResetRequired {
+			events, err = auditGitIssueHistory(ctx, client, pid, row.EventID, row.Issue)
+			if err != nil {
+				return err
+			}
+		}
+		items, err := auditGitCloseEvents(ctx, events, row.EventID, row.Issue, dir, base)
 		if err != nil {
 			return err
 		}
@@ -75,6 +86,40 @@ func verifyAuditGit(ctx context.Context, cmd *cobra.Command, client *kataclient.
 		return auditDriftFailure(groups, count)
 	}
 	return nil
+}
+
+// A bounded ID span also bounds the number of events the server can return,
+// including unrelated events interleaved with the requested closes.
+func auditGitHistory(ctx context.Context, client *kataclient.Client, pid int64, rows []generated.AuditCloseRow) (map[int64]*generated.PollEventsBody, error) {
+	const batchSpan int64 = 100
+	var ids []int64
+	for _, row := range rows {
+		if slices.Contains(row.EvidenceTypes, string(api.EvidenceCommit)) || slices.Contains(row.EvidenceTypes, string(api.EvidenceReviewedPaths)) {
+			ids = append(ids, row.EventID)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	history := make(map[int64]*generated.PollEventsBody, len(ids))
+	for start := 0; start < len(ids); {
+		end := start + 1
+		for end < len(ids) && ids[end]-ids[start] < batchSpan {
+			end++
+		}
+		limit := ids[end-1] - ids[start] + 1
+		events, err := client.PollProjectEvents(ctx, &generated.PollProjectEventsRequestOptions{
+			PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
+			Query:      &generated.PollProjectEventsQuery{AfterID: new(ids[start] - 1), Limit: &limit},
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids[start:end] {
+			history[id] = events
+		}
+		start = end
+	}
+	return history, nil
 }
 
 type auditAgentDrift struct{ groups []auditGitDriftGroup }
@@ -131,17 +176,29 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 		return nil, err
 	}
 	if events.ResetRequired {
-		events, err = client.PollProjectEvents(ctx, &generated.PollProjectEventsRequestOptions{
-			PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
-			Query:      &generated.PollProjectEventsQuery{Issue: &issue, AfterID: new(eventID - 1), Limit: new(int64(1))},
-		})
+		events, err = auditGitIssueHistory(ctx, client, pid, eventID, issue)
 		if err != nil {
-			if status := kataclient.StatusCode(err); status == http.StatusNotFound || status == http.StatusForbidden {
-				return []auditGitDrift{{"close event", "history unavailable"}}, nil
-			}
 			return nil, err
 		}
 	}
+	return auditGitCloseEvents(ctx, events, eventID, issue, dir, base)
+}
+
+func auditGitIssueHistory(ctx context.Context, client *kataclient.Client, pid, eventID int64, issue string) (*generated.PollEventsBody, error) {
+	events, err := client.PollProjectEvents(ctx, &generated.PollProjectEventsRequestOptions{
+		PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
+		Query:      &generated.PollProjectEventsQuery{Issue: &issue, AfterID: new(eventID - 1), Limit: new(int64(1))},
+	})
+	if err != nil {
+		if status := kataclient.StatusCode(err); status == http.StatusNotFound || status == http.StatusForbidden {
+			return &generated.PollEventsBody{}, nil
+		}
+		return nil, err
+	}
+	return events, nil
+}
+
+func auditGitCloseEvents(ctx context.Context, events *generated.PollEventsBody, eventID int64, issue, dir, base string) ([]auditGitDrift, error) {
 	evidence, err := auditCloseEvidence(events, eventID)
 	if err != nil || len(evidence) == 0 {
 		return []auditGitDrift{{"close event", "history unavailable"}}, nil
@@ -157,7 +214,7 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 			commit, err := auditGitObject(ctx, dir, sha+"^{commit}")
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("issue %q evidence %q: %w", issue, sha, err)
 			}
 			if !strings.HasPrefix(commit, strings.ToLower(sha)) {
 				items = append(items, auditGitDrift{sha, "unknown commit"})
@@ -165,7 +222,7 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 			}
 			reachable, err := gitrepo.IsAncestor(ctx, dir, commit, base)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("issue %q evidence %q: check ancestry: %w", issue, sha, err)
 			}
 			if !reachable {
 				items = append(items, auditGitDrift{sha, "unreachable"})
@@ -182,7 +239,7 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 				}
 				object, err := auditGitObject(ctx, dir, base+":"+s)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("issue %q evidence %q: %w", issue, p, err)
 				}
 				if object == "" {
 					items = append(items, auditGitDrift{p, "missing path"})
@@ -194,10 +251,15 @@ func auditGitClose(ctx context.Context, client *kataclient.Client, pid, eventID 
 }
 
 func auditCloseEvidence(events *generated.PollEventsBody, eventID int64) ([]db.Evidence, error) {
-	if events.ResetRequired || len(events.Events) == 0 || events.Events[0].EventID != eventID {
+	if events.ResetRequired {
 		return nil, nil
 	}
-	return effectiveCloseEvidence(events.Events, events.Events[0].EventUID)
+	for _, event := range events.Events {
+		if event.EventID == eventID {
+			return effectiveCloseEvidence([]generated.EventEnvelope{event}, event.EventUID)
+		}
+	}
+	return nil, nil
 }
 
 func auditGitObject(ctx context.Context, dir, ref string) (string, error) {

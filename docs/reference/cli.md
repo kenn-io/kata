@@ -2299,8 +2299,9 @@ reviewed paths and unavailable close history by issue. It checks the tree at
 the base, ignoring working tree edits. A later revert leaves the original
 commit reachable.
 Squash merges can make a branch commit unreachable even when its changes landed.
-The check makes one history request per matching Git-bearing close (and another
-after a history reset), plus Git commands for its evidence. After a reset, a
+The check batches nearby matching Git-bearing closes into bounded history
+requests, plus Git commands for their evidence. After a history reset, it makes
+an issue-specific request for each affected close. After a reset, a
 move can leave the old project unable to resolve a close; the check then reports
 its history as unavailable.
 
