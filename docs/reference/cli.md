@@ -3120,10 +3120,17 @@ kata import --merge --input PATH --target PATH_OR_POSTGRES_DSN
 kata import --source-format beads
 ```
 
-`kata export` reads host-local storage directly. Rather than silently exporting
-an unrelated local database, it refuses `--daemon` and configured remote server
-targets. Run `kata export` on the daemon host with the intended storage
-configuration.
+Run `kata export` on the daemon host. It reads storage directly and refuses
+`--daemon`, workspace profile selections, and remote daemon targets.
+
+If `active_daemon` selects a local profile, specify the database with
+`KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
+`KATA_HOME` configuration. With an active local profile, PostgreSQL exports
+also require `KATA_POSTGRES_SCHEMA`, even for the default schema (`kata`).
+
+```sh
+KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl
+```
 
 Without `--merge`, the kata-format `import` creates a fresh SQLite database at
 a target path or a fresh Postgres `kata` schema at a Postgres DSN. An
