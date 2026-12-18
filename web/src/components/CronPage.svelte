@@ -108,7 +108,7 @@
 
   class ReadFailure extends Error {
     constructor(
-      readonly status: number,
+      readonly status: number | undefined,
       message: string | undefined,
     ) {
       super(message)
@@ -186,7 +186,14 @@
       if (result.status !== 200) failRead(result)
       if (current !== generation) return
       const { data } = result
-      // A daemon older than API 0.117 sends no last_runs.
+      // A daemon older than API 0.117 sends no last_runs, and ignores the Status
+      // filter: refuse the read rather than show every job under that filter.
+      if (route.statuses.length > 0 && data.last_runs === undefined) {
+        throw new ReadFailure(
+          undefined,
+          'This daemon is older than API 0.117 and ignores the Status filter',
+        )
+      }
       const lastRuns = data.last_runs ?? {}
       jobs = data.jobs.map((job) => ({ job, last: lastRuns[job.uid] }))
       fleetProjects = data.projects
@@ -390,7 +397,9 @@
     <div class="state" role="status"><Spinner size={20} label="Loading cron" /></div>
   {:else if failure}
     <LoadError
-      title={`Can't load cron ${route.tab}`}
+      title={failure.code === undefined && !failure.unreachable && failure.message
+        ? failure.message
+        : `Can't load cron ${route.tab}`}
       code={failure.code}
       unreachable={failure.unreachable}
       message={failure.message}

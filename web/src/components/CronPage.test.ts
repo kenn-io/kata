@@ -448,6 +448,19 @@ it('lists jobs as Never ran when an older daemon sends no last_runs', async () =
   expect(within(row).getByText('Never ran')).toBeTruthy()
 })
 
+it('refuses a filtered Jobs read when an older daemon ignores the Status filter', async () => {
+  vi.mocked(listAllCronJobs).mockResolvedValue(
+    ok({ jobs: [job(jobA, 'Nightly check', 1)], projects: [alpha] }),
+  )
+  renderPage({ route: { ...jobsRoute, statuses: ['failed'] } })
+  expect(
+    await screen.findByText('This daemon is older than API 0.117 and ignores the Status filter'),
+  ).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Nightly check' })).toBeNull()
+  expect(screen.queryByText('Never ran')).toBeNull()
+  expect(screen.queryByText(/\b(200|404|500)\b/)).toBeNull()
+})
+
 it('reads at most six projects’ workflows at once and completes them all', async () => {
   const many = Array.from({ length: 7 }, (_, i) => ({
     id: i + 1,
