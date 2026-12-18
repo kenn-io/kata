@@ -152,42 +152,42 @@ func authorizeClaimStatusRead(
 	cfg ServerConfig,
 	projectID int64,
 	authz string,
-) (context.Context, error) {
+) (context.Context, string, error) {
 	if cfg.HostAccess != nil {
 		if requestPrincipal, ok := PrincipalFromContext(ctx); ok {
 			if validHostPrincipal(requestPrincipal) {
-				return ctx, nil
+				return ctx, "", nil
 			}
-			return ctx, api.NewError(http.StatusUnauthorized, "auth_required",
+			return ctx, "", api.NewError(http.StatusUnauthorized, "auth_required",
 				"valid host principal required", "", nil)
 		}
 		if hasBearerHeader(authz) {
-			authorizedCtx, _, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
+			authorizedCtx, principal, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
 				federationTransportOperation("getIssueLeaseStatus"))
-			return authorizedCtx, err
+			return authorizedCtx, principal.Actor, err
 		}
-		return ctx, api.NewError(http.StatusUnauthorized, "auth_required",
+		return ctx, "", api.NewError(http.StatusUnauthorized, "auth_required",
 			"host principal or scoped federation bearer required", "", nil)
 	}
 	if cfg.Auth.Token == "" {
 		if hasBearerHeader(authz) {
-			authorizedCtx, _, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
+			authorizedCtx, principal, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
 				federationTransportOperation("getIssueLeaseStatus"))
-			return authorizedCtx, err
+			return authorizedCtx, principal.Actor, err
 		}
 		if cfg.InsecureReadonly {
-			return ctx, localAuthError(cfg, authz)
+			return ctx, "", localAuthError(cfg, authz)
 		}
 		principal := localClaimPrincipal(cfg, api.ClaimActionBody{})
 		principal.OwnerAuthority = projectOwnerAuthority(ctx)
-		return claimRequestContext(ctx, principal), nil
+		return claimRequestContext(ctx, principal), "", nil
 	}
 	if principal, ok, err := resolveLocalClaimPrincipal(ctx, cfg, authz, api.ClaimActionBody{}, true); ok || err != nil {
-		return claimRequestContext(ctx, principal), err
+		return claimRequestContext(ctx, principal), "", err
 	}
-	authorizedCtx, _, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
+	authorizedCtx, principal, err := authorizeFederationRequest(ctx, cfg, authz, projectID, "claim",
 		federationTransportOperation("getIssueLeaseStatus"))
-	return authorizedCtx, err
+	return authorizedCtx, principal.Actor, err
 }
 
 func resolveLocalClaimPrincipal(

@@ -488,6 +488,9 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 		{name: "listed=true", model: "shared-model", dims: 2, listed: true},
 		{name: "listed=false", model: "shared-model", dims: 2},
 		{name: "nemotron", model: nemotron, dims: 4096, listed: true, documentPrefix: "passage: ", queryPrefix: "query: "},
+		{name: "nomic", model: embedlocal.TextModel, dims: 768, listed: true, documentPrefix: "search_document: ", queryPrefix: "search_query: "},
+		{name: "embeddinggemma", model: embedlocal.EmbeddingGemma300MModel, dims: 768, listed: true, documentPrefix: "title: none | text: ", queryPrefix: "task: search result | query: "},
+		{name: "nemotron 1b", model: embedlocal.Nemotron35Embed1BModel, dims: 2048, listed: true, documentPrefix: "passage: ", queryPrefix: "query: "},
 		{name: "nemotron wrong width", model: nemotron, dims: 768, listed: true, wrongWidth: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -97,6 +97,47 @@ func portableAgentSetupExecutables(opts nativeAgentHookOptions) map[agentHookKin
 	return portable
 }
 
+// A foreign duplicate must not hide a stale owned registration from Kit's check.
+func healthyAgentSetupDuplicates(opts nativeAgentHookOptions, entries []agentHookEntry, portable map[agentHookKind]string) (map[agentHookKind]bool, error) {
+	healthy := make(map[agentHookKind]bool)
+	foreign := make(map[agentHookKind]bool)
+	for _, entry := range entries {
+		if entry.ForeignKind != "" {
+			foreign[entry.ForeignKind] = true
+		}
+	}
+	if len(foreign) == 0 {
+		return healthy, nil
+	}
+	dir, err := os.MkdirTemp("", "kata-setup-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ownedEntries := slices.DeleteFunc(slices.Clone(entries), func(entry agentHookEntry) bool { return entry.ForeignKind != "" })
+	contract, start, end := kitAgentHookConfigured(agenthook.Agent(opts.Agent), entries)
+	configured := map[agentHookKind]bool{contractHook: contract, attentionStartHook: start, attentionEndHook: end}
+	for kind := range foreign {
+		checkOpts := opts
+		if executable, ok := portable[kind]; ok {
+			checkOpts.Executable = executable
+		}
+		checkOpts.OwnershipMarkers = agentHookOwnershipMarkers(agenthook.Agent(opts.Agent), opts.ConfigPath, checkOpts.Executable, ownedEntries)
+		registration := kitAgentHookRegistration(checkOpts, kind)
+		registration.ConfigPath = filepath.Join(dir, string(kind))
+		result, err := agenthook.PlanInstall(agenthook.Agent(opts.Agent), registration)
+		if err != nil {
+			return nil, err
+		}
+		expected, err := parseAgentHookEntries(agenthook.Agent(opts.Agent), result.Data)
+		if err != nil {
+			return nil, err
+		}
+		healthy[kind] = configured[kind] && ownedAgentHookEntriesMatch(entries, expected, kind)
+	}
+	return healthy, nil
+}
+
 func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
 	return agentSetupItemsWithWarnings(name, workspace, nil)
 }
@@ -135,9 +176,27 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		if status.State == agentsetup.StateOK || status.State == agentsetup.StateUntrusted {
 			return nil
 		}
-		plan, err := planKitAgentHooks(opts, false)
+		entries, err := inspectAgentHookEntries(agenthook.Agent(name), opts.ConfigPath)
 		if err != nil {
 			return err
+		}
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portableAgentSetupExecutables(opts))
+		if err != nil {
+			return err
+		}
+		repairOpts := opts
+		repairOpts.SkipKinds = make(map[agentHookKind]bool)
+		for _, entry := range entries {
+			if entry.ForeignKind != "" && healthy[entry.ForeignKind] {
+				repairOpts.SkipKinds[entry.ForeignKind] = true
+			}
+		}
+		plan, err := planKitAgentHooks(repairOpts, false)
+		if err != nil {
+			return err
+		}
+		if len(plan.Foreign) > 0 {
+			return fmt.Errorf("%w: hook managed by %s; use %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false))
 		}
 		if _, err := publishNativeAgentHookPlan(plan); err != nil {
 			return err
@@ -180,7 +239,7 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
 	status := agentsetup.Status{State: agentsetup.StateOK}
-	var missingKinds, outdatedKinds []agentHookKind
+	var missingKinds, outdatedKinds, foreignKinds []agentHookKind
 	var missingReason string
 	portable := portableAgentSetupExecutables(opts)
 	for _, kind := range kinds {
@@ -201,6 +260,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 		state := agentsetup.State(result.State)
 		if result.State == agenthook.CheckForeign {
+			foreignKinds = append(foreignKinds, kind)
 			state = agentsetup.StateOutdated
 		}
 		if state == agentsetup.StateUntrusted {
@@ -234,8 +294,10 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	}
 	var absentKinds []agentHookKind
-	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0) {
-		entries, err := inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
+	var entries []agentHookEntry
+	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0 || len(foreignKinds) > 0) {
+		var err error
+		entries, err = inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
@@ -251,6 +313,13 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			attentionStartHook: start,
 			attentionEndHook:   end,
 		}
+		// Kit may report a foreign duplicate before validating the owned entry.
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portable)
+		if err != nil {
+			return agentsetup.Status{}, err
+		}
+		outdatedKinds = slices.DeleteFunc(outdatedKinds, func(kind agentHookKind) bool { return healthy[kind] })
+		missingKinds = slices.DeleteFunc(missingKinds, func(kind agentHookKind) bool { return healthy[kind] })
 		for _, kind := range kinds {
 			if slices.Contains(missingKinds, kind) {
 				if owned[kind] {
@@ -266,6 +335,12 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	} else {
 		absentKinds = missingKinds
+	}
+	for _, entry := range entries {
+		if entry.ForeignKind != "" && (slices.Contains(absentKinds, entry.ForeignKind) || slices.Contains(outdatedKinds, entry.ForeignKind)) {
+			cmd := offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false) + " --replace"
+			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: cmd, ConfigPath: opts.ConfigPath}, nil
+		}
 	}
 	if len(outdatedKinds) > 0 {
 		return agentsetup.Status{
@@ -371,7 +446,11 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}
 	needsAttention := slices.Contains(absent, attentionStartHook) || slices.Contains(absent, attentionEndHook)
 	repairCmd := offlineAgentInstallCommand(capability, wantContract, needsAttention)
-	if hookCount > 0 && agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability) {
+	moved := agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability)
+	if entry, ok := offlineBlockingForeignHook(plan.Foreign, required, absent, moved || needsAttention); ok {
+		return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: repairCmd + " --replace", ConfigPath: plan.Path, HookCount: hookCount}, true, nil
+	}
+	if hookCount > 0 && moved {
 		return agentsetup.Status{
 			State:      agentsetup.StateOutdated,
 			Reason:     "Kata hooks need updating",
@@ -424,6 +503,17 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}, owned, nil
 }
 
+// offlineBlockingForeignHook returns another manager's hook that would stop the
+// advised repair. A full install writes every required hook, so any of them blocks it.
+func offlineBlockingForeignHook(foreign []agentHookEntry, required, absent []agentHookKind, fullInstall bool) (agentHookEntry, bool) {
+	for _, entry := range foreign {
+		if slices.Contains(absent, entry.ForeignKind) || (fullInstall && slices.Contains(required, entry.ForeignKind)) {
+			return entry, true
+		}
+	}
+	return agentHookEntry{}, false
+}
+
 func offlineAgentInstallCommand(capability agentHookCapability, wantContract, needsAttention bool) string {
 	cmd := "kata agent-hook install " + capability.Name
 	if capability.Contract && !wantContract {
@@ -438,7 +528,7 @@ func offlineAgentInstallCommand(capability agentHookCapability, wantContract, ne
 func offlineKitEntriesMissingExecutable(entries []agentHookStatusEntry, wantContract bool, capability agentHookCapability) bool {
 	for _, entry := range entries {
 		required := (entry.Kind == "contract" && wantContract) || (entry.Kind == "attention" && (capability.AttentionStart || capability.AttentionEnd))
-		if required && !entry.ExecutableExists {
+		if required && entry.ManagedBy == "" && !entry.ExecutableExists {
 			return true
 		}
 	}

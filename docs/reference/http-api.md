@@ -472,8 +472,9 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.136.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
-| `0.135.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.138.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
+| `0.137.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
@@ -888,7 +889,7 @@ the full queue and selecting on the client. This fallback applies only to reads.
 
 ## Select and claim a ready issue
 
-`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.135.0`,
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.137.0`,
 `claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
 arrays, and required integer `ttl_seconds` (60 through 86400). Missing or
 invalid durations return `400 validation`. A hub or unfederated daemon selects the first eligible issue in
@@ -1450,7 +1451,7 @@ pending or conflicted, so hub availability does not control spoke readiness.
 
 ### Forwarding a ready claim
 
-Starting with API `0.136.0`, a hub advertises `claim_next_ready` and its
+Starting with API `0.138.0`, a hub advertises `claim_next_ready` and its
 `api_schema_version` in project federation metadata. The spoke checks both
 before sending a claim. Forwarding requires `claim`, `pull` and `push` on the
 spoke's enrollment. The spoke calls
@@ -1466,7 +1467,7 @@ The hub sends the spoke the assignment state, the original assignment UID
 and a pull position for a selected issue. The spoke pulls through that event,
 checks the owner, expiry and assignment history, then returns the local issue
 with `events: []`. A spoke on API
-`0.135.0` or a hub without forwarding support yields
+`0.137.0` or a hub without forwarding support yields
 `409 federated_claim_next_unsupported`. An outage
 before sending yields `503 federation_offline` with `sent: false`. On
 `504 claim_pending` with `sent: true`, retry from the same spoke with the

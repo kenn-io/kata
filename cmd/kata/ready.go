@@ -10,6 +10,7 @@ import (
 func newReadyCmd() *cobra.Command {
 	var (
 		limit    int
+		sort     string
 		all      bool
 		unowned  bool
 		owner    string
@@ -21,16 +22,24 @@ func newReadyCmd() *cobra.Command {
 		Short: "list open issues that are ready to work on",
 		Long: `List open issues that nothing open blocks (--blocked-by), that are not
 scheduled for a future date, and not marked someday. Parent links do not
-block. Most recently updated first; kata next selects by priority (0 = highest).
+block. Most recently updated first by default. Use --sort priority to order
+by priority (0 = highest, unset last) before applying --limit.
 Use --unowned to see unclaimed work; kata next returns just the top one.
 For stages with human approval, see docs/workflows/gated-workflows.md.`,
 		Example: `  kata ready --unowned --agent
   kata ready --project example-project --label bug --no-label blocked --agent`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("sort") && sort != "priority" {
+				return &cliError{
+					Message:  fmt.Sprintf("unknown --sort value %q; use priority or omit --sort", sort),
+					Kind:     kindUsage,
+					ExitCode: ExitUsage,
+				}
+			}
 			options := readyOptions{
 				Limit: limit, All: all, Unowned: unowned, Owner: owner,
-				Labels: labels, NoLabels: noLabels,
+				Labels: labels, NoLabels: noLabels, PriorityFirst: sort == "priority",
 			}
 			result, err := options.fetch(cmd)
 			if err != nil {
@@ -148,6 +157,7 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 0, "max rows (0 = no limit)")
+	cmd.Flags().StringVar(&sort, "sort", "", "order by priority (default: most recently updated)")
 	cmd.Flags().BoolVar(&all, "all", false, "list ready issues across all non-archived projects")
 	cmd.Flags().BoolVar(&unowned, "unowned", false, "only issues with no owner")
 	cmd.Flags().StringVar(&owner, "owner", "", "only issues owned by this actor")

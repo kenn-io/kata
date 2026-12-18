@@ -608,6 +608,8 @@ func forwardTimedAssignmentClaim(
 	if managePending {
 		cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, time.Now().UTC())
 	}
+	// The hub responded, so an earlier refresh failure should not suppress status.
+	_ = cfg.DB.ClearClaimStatusRefreshError(claimCtx, issue.ProjectID, issue.UID)
 	return response, true, nil
 }
 

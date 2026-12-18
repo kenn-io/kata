@@ -328,7 +328,7 @@ func TestAPIVersionAtLeast(t *testing.T) {
 }
 
 func TestNextClaimDaemonCompatibility(t *testing.T) {
-	for _, version := range []string{"0.132.0", "0.133.0", "0.134.0", "0.135.0", "0.136.0"} {
+	for _, version := range []string{"0.134.0", "0.135.0", "0.136.0", "0.137.0", "0.138.0"} {
 		t.Run(version, func(t *testing.T) {
 			var claims atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +354,7 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "next", "--project", "example-project", "--claim", "--ttl", "24h", "--idempotency-key", "job-2")
-			if version != "0.135.0" && version != "0.136.0" {
+			if version != "0.137.0" && version != "0.138.0" {
 				var cliErr *cliError
 				require.ErrorAs(t, err, &cliErr)
 				assert.Equal(t, "daemon_api_too_old", cliErr.Code)
@@ -370,8 +370,8 @@ func TestNextClaimDaemonCompatibility(t *testing.T) {
 }
 
 func TestNextClaimVersionOrder(t *testing.T) {
-	require.Equal(t, "0.135.0", api.NextClaimAPIVersion)
-	require.Equal(t, "0.136.0", api.NextClaimForwardAPIVersion)
+	require.Equal(t, "0.137.0", api.NextClaimAPIVersion)
+	require.Equal(t, "0.138.0", api.NextClaimForwardAPIVersion)
 	for _, pair := range [][2]string{{daemon.APISchemaVersion, api.NextClaimForwardAPIVersion}, {api.NextClaimForwardAPIVersion, api.NextClaimAPIVersion}} {
 		ok, valid := apiVersionAtLeast(pair[0], pair[1])
 		require.True(t, valid && ok, "%s must support %s", pair[0], pair[1])

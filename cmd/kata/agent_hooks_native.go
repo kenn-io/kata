@@ -23,8 +23,10 @@ type nativeAgentHookOptions struct {
 	ManagedAttention                                        bool
 	SourceSet, Contract, Attention, RemoveContract          bool
 	OwnershipMarkers                                        map[agentHookKind]agentHookOwnership
+	SkipKinds                                               map[agentHookKind]bool
 	ConfigPathExplicit                                      bool
 	ShareInbox, ShareInboxSet                               bool
+	Replace                                                 bool
 }
 type nativeAgentHookChange struct {
 	Path                   string
@@ -42,6 +44,7 @@ type nativeAgentHookPlan struct {
 	CurrentAPI                                                  string
 	MusePolicyChanged                                           bool
 	Warnings                                                    []string
+	Foreign                                                     []agentHookEntry
 }
 
 func (p nativeAgentHookPlan) hasOwnedHooks() bool {

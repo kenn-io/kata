@@ -12,7 +12,7 @@ import (
 const hooklessQuickstartText = `
 # Hookless consumer Muse
 
-Preview setup: kata agent-hook instructions install muse --home <path> --actor <actor> --dry.
+Preview setup: kata agent-hook instructions install muse --home <path> --actor <actor> --dry-run.
 This generates standing instructions, a skill and a scheduled poll spec. It relies on
 instruction-following, not enforcement, and provides no native attention support.
 Choose authentication explicitly; create the scheduled task through Muse itself.

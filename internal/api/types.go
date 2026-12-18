@@ -859,6 +859,7 @@ type ShowIssueResponse struct {
 // this component as "ShowIssueResponseBody", so renaming the Go type renames
 // the published component and breaks every generated client.
 type ShowIssueResponseBody struct {
+	TimedClaimActor     string              `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim, when known."`
 	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitzero"`
 	CloseEventUID       string              `json:"close_event_uid,omitempty"`
 	Verification        *db.Verification    `json:"verification,omitempty"`
@@ -1353,10 +1354,10 @@ type ClaimResponseBody struct {
 }
 
 // NextClaimAPIVersion is the first daemon API with atomic ready claims.
-const NextClaimAPIVersion = "0.135.0"
+const NextClaimAPIVersion = "0.137.0"
 
 // NextClaimForwardAPIVersion is the first API supporting spoke-to-hub ready claims.
-const NextClaimForwardAPIVersion = "0.136.0"
+const NextClaimForwardAPIVersion = "0.138.0"
 
 // ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
 type ClaimNextReadyIssueRequest struct {

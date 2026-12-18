@@ -120,7 +120,7 @@ type FederationProjectMetadataRequest struct {
 // begins project-scoped event polling.
 type ProjectFederationBody struct {
 	APISchemaVersion       string          `json:"api_schema_version,omitempty" doc:"HTTP API version of the responding daemon. Older daemons omit it."`
-	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.136.0 or newer and claim, pull and push authority."`
+	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.138.0 or newer and claim, pull and push authority."`
 	NativeCronWrites       bool            `json:"native_cron_writes,omitempty" doc:"Supports native recurring job writes using direct project-scoped push enrollments."`
 	Relay                  *RelayHandshake `json:"relay,omitempty"`
 	ProjectID              int64           `json:"project_id"`
@@ -775,11 +775,12 @@ type ClaimStatusResponse struct {
 
 // ClaimStatusBody is the read-only claim status payload.
 type ClaimStatusBody struct {
-	Held   bool              `json:"held"`
-	Holder ClaimPrincipalOut `json:"holder"`
-	Lease  *IssueClaimOut    `json:"lease,omitempty"`
-	Claim  *IssueClaimOut    `json:"claim,omitempty"`
-	HubNow time.Time         `json:"hub_now"`
+	TimedClaimActor string            `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim."`
+	Held            bool              `json:"held"`
+	Holder          ClaimPrincipalOut `json:"holder"`
+	Lease           *IssueClaimOut    `json:"lease,omitempty"`
+	Claim           *IssueClaimOut    `json:"claim,omitempty"`
+	HubNow          time.Time         `json:"hub_now"`
 }
 
 // MirrorDeprecatedClaimFields copies the canonical Lease field onto its

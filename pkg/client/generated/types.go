@@ -824,6 +824,9 @@ type ClaimStatusBody struct {
 	Holder ClaimPrincipalOut `json:"holder"`
 	HubNow time.Time         `json:"hub_now" validate:"required"`
 	Lease  *IssueClaimOut    `json:"lease,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim.
+	TimedClaimActor *string `json:"timed_claim_actor,omitempty"`
 }
 
 func (c ClaimStatusBody) Validate() error {
@@ -7105,7 +7108,7 @@ type ProjectFederationBody struct {
 	APISchemaVersion       *string `json:"api_schema_version,omitempty"`
 	BaselineThroughEventID int64   `json:"baseline_through_event_id"`
 
-	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.136.0 or newer and claim, pull and push authority.
+	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.138.0 or newer and claim, pull and push authority.
 	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
@@ -9366,7 +9369,10 @@ type ShowIssueResponseBody struct {
 	Parent              *IssueRef           `json:"parent,omitempty"`
 	PendingClaims       []PendingClaimOut   `json:"pending_claims,omitempty"`
 	PendingLeases       []PendingClaimOut   `json:"pending_leases,omitempty"`
-	Verification        *Verification       `json:"verification,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim, when known.
+	TimedClaimActor *string       `json:"timed_claim_actor,omitempty"`
+	Verification    *Verification `json:"verification,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -10124,6 +10130,7 @@ type UIHistoryEvent struct {
 	RelatedIssueID      *int64    `json:"related_issue_id,omitempty"`
 	RelatedIssueShortID *string   `json:"related_issue_short_id,omitempty"`
 	RelatedIssueUID     *string   `json:"related_issue_uid,omitempty"`
+	TranscriptURL       *string   `json:"transcript_url,omitempty"`
 	Type                string    `json:"type" validate:"required"`
 	UID                 string    `json:"uid" validate:"required"`
 }

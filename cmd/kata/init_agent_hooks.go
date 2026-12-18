@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"os"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
@@ -74,6 +75,14 @@ func planInitAgentHookSelection(ctx context.Context, names []string, start strin
 		if err != nil {
 			return combined, nil, err
 		}
+		if len(plan.Foreign) > 0 {
+			command := "kata agent-hook install " + opts.Agent + " --local"
+			if !opts.Attention {
+				command += " --contract-only"
+			}
+			result.Reason = foreignAgentHookReason(plan.Foreign, command+" --replace")
+			result.Warnings, result.foreign = append(result.Warnings, result.Reason), true
+		}
 		combined.Changes = append(combined.Changes, plan.Changes...)
 		result.ConfigPath = plan.Path
 		result.Warnings = append(result.Warnings, plan.Warnings...)
@@ -139,6 +148,15 @@ func planInitHookOptions(ctx context.Context, opts callInitOpts, start string) (
 	return planInitAgentHookSelection(ctx, opts.AgentHooks, start, !opts.ContractOnly, opts.OpenCodeAPI)
 }
 
+// Machine output still names another manager's hook; other advisories stay human-only.
+func emitInitAgentHookWarnings(result agentHookMutation) {
+	if result.foreign && currentOutputMode() != outputHuman {
+		fmt.Fprintf(os.Stderr, "kata: warning: %s\n", result.Reason)
+		return
+	}
+	emitHookWarnings(result.Warnings)
+}
+
 func applyInitHookOptions(ctx context.Context, opts callInitOpts, dir string) (bool, []agentHookMutation, error) {
 	plan, results, err := planInitHookOptions(ctx, opts, dir)
 	if err != nil {
@@ -146,7 +164,7 @@ func applyInitHookOptions(ctx context.Context, opts callInitOpts, dir string) (b
 	}
 	changed, err := publishNativeAgentHookPlan(plan)
 	for _, result := range results {
-		emitHookWarnings(result.Warnings)
+		emitInitAgentHookWarnings(result)
 	}
 	if err != nil {
 		return changed, nil, fmt.Errorf("install project agent hooks: %w", err)
