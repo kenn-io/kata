@@ -282,12 +282,16 @@ describe('snapshotIntentForRoute', () => {
     ).toBe(90)
   })
 
-  it('leaves closed issues unpaged in the list layout', () => {
+  it('pages the Logbook independently and keeps all history reachable', () => {
     const route = parseRoute(new URL('https://daemon.example/kata?view=logbook'))
     if (route.kind === 'route-error') throw new Error('expected a Kata route')
 
+    expect(snapshotIntentForRoute(route).closedLimit).toBe(100)
     expect(
-      snapshotIntentForRoute(route, undefined, undefined, { closedLimit: 90 }),
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 200 }).closedLimit,
+    ).toBe(200)
+    expect(
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' }),
     ).not.toHaveProperty('closedLimit')
   })
 
@@ -408,6 +412,15 @@ describe('snapshotRequestIntent', () => {
       closedLimit: 30,
     }
     expect(snapshotRequestIntent(board)).toEqual(board)
+  })
+
+  it('keeps the project when loading all Logbook history', () => {
+    const route = parseRoute(
+      new URL('https://daemon.example/kata?view=logbook&scope=01J00000000000000000000002'),
+    )
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const intent = snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' })
+    expect(snapshotRequestIntent(intent)).toEqual(intent)
   })
 
   it('keeps the project of a text search, so other projects cannot affect its matches', () => {

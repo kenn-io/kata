@@ -1404,6 +1404,17 @@ func RunUISnapshotClosedPageContract(t *testing.T, open func(*testing.T) db.Stor
 		waitPastMillisecond(*closed.ClosedAt)
 	}
 
+	t.Run("logbook counts allowed closes", func(t *testing.T) {
+		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "logbook", ProjectUID: project.UID, ClosedLimit: 1,
+			AllowedIssueIDs: []int64{openA.ID, closedFirst.ID, closedMiddle.ID, otherClosed.ID},
+		})
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{closedFirst.UID}, uiIssueUIDs(data.Issues))
+		require.NotNil(t, data.ClosedTotal)
+		require.Equal(t, 2, *data.ClosedTotal)
+	})
+
 	t.Run("pages closed issues newest first and counts them all", func(t *testing.T) {
 		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 			View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
