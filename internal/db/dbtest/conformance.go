@@ -477,6 +477,7 @@ var storageScenarios = []scenario{
 	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
 	{name: "issue status federation intent", methods: []string{"IngestFederationEvents", "MaterializeFederatedProject", "CreateIssue", "UpsertIssueSyncBinding"}, run: checkIssueStatusFederationIntent},
 	{name: "issue status links", methods: []string{"ChangeIssueStatusLink", "ImportBatch", "CloseIssue", "ExportImportMappings"}, runWithBackend: checkStatusLinks},
+	{name: "status link closure timestamps", run: checkStatusLinkClosureTimestamps},
 	{name: "issue status fan-out between bindings", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping", "ImportBatch", "ReopenIssue"}, run: checkIssueStatusFanOut},
 	{name: "issue status fan-out settles after a one-way take-back", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping", "ImportBatch", "ImportMappingBySource"}, run: checkIssueStatusFanOutSettles},
 	{name: "issue status native intent", methods: []string{"CloseIssueWithEvents", "ReopenIssue", "CreateIssue", "UpsertIssueSyncBinding"}, runWithBackend: checkIssueStatusNativeIntent},

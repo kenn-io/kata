@@ -11,6 +11,61 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func checkStatusLinkClosureTimestamps(t *testing.T, s db.Storage) error {
+	for _, early := range []bool{true, false} {
+		t.Run(fmt.Sprintf("early-%v", early), func(t *testing.T) {
+			ctx := t.Context()
+			f, err := createIssueFixture(ctx, s, fmt.Sprintf("closure-%v", early), "Native title", "worker", nil)
+			require.NoError(t, err)
+			body := "Native body"
+			edited, err := s.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: f.Issue.ID, Actor: "worker", Body: &body})
+			require.NoError(t, err)
+			_, _, _, err = s.CloseIssue(ctx, f.Issue.ID, "done", "worker", "Completed locally", nil)
+			require.NoError(t, err)
+			closedIssue, err := s.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: fmt.Sprintf("github:closure-%v", early), RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+			require.NoError(t, err)
+			remoteAt := f.Issue.CreatedAt.Add(-time.Hour)
+			remote := db.IssuePublicationRemote{ExternalID: "remote", Status: "closed", RawStatus: new("closed"), Version: remoteAt, SourceUpdatedAt: &remoteAt}
+			_, _, err = s.ChangeIssueStatusLink(ctx, db.IssueStatusLink{Binding: b, Issue: closedIssue, Actor: "worker", Remote: &remote})
+			require.NoError(t, err)
+			_, _, _, err = s.ReopenIssue(ctx, f.Issue.ID, "worker")
+			require.NoError(t, err)
+			before, err := s.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			closedAt := f.Issue.CreatedAt.Add(time.Minute)
+			if early {
+				closedAt = remoteAt.Add(time.Minute)
+			}
+			batch := db.ImportBatchParams{ProjectID: f.Project.ID, Source: b.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Remote title", Body: "Remote body", Author: "remote", Status: "closed", ClosedReason: new("done"), CreatedAt: remoteAt, UpdatedAt: closedAt.Add(time.Minute), ClosedAt: &closedAt}}}
+			_, _, err = s.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			current, err := s.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			expected := closedAt
+			if early {
+				expected = before.CreatedAt
+			}
+			require.Equal(t, "closed", current.Status)
+			require.NotNil(t, current.ClosedAt)
+			require.True(t, expected.Equal(*current.ClosedAt), "closed_at = %s, want %s", current.ClosedAt, expected)
+			require.Equal(t, edited.Issue.Title, current.Title)
+			require.Equal(t, body, current.Body)
+			require.True(t, before.CreatedAt.Equal(current.CreatedAt))
+			require.True(t, before.UpdatedAt.Equal(current.UpdatedAt))
+			result, events, err := s.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Unchanged)
+			require.Empty(t, events)
+			replayed, err := s.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, current.Revision, replayed.Revision)
+		})
+	}
+	return nil
+}
+
 func checkStatusLinks(t *testing.T, s db.Storage, backend Backend) error {
 	statusLinkRegressions(t, s, backend)
 	ctx := t.Context()

@@ -181,6 +181,9 @@ func StatusOnlyImportPolicy(mapping ImportMapping, item ImportItem, existing Iss
 func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {
 	item.Title, item.Body, item.Owner, item.Priority = existing.Title, existing.Body, existing.Owner, existing.Priority
 	item.Author, item.CreatedAt, item.UpdatedAt = existing.Author, existing.CreatedAt, existing.UpdatedAt
+	if item.Status == "closed" && item.ClosedAt != nil && item.ClosedAt.Before(existing.CreatedAt) {
+		item.ClosedAt = &item.CreatedAt
+	}
 	return item
 }
 
