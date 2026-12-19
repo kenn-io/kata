@@ -6,13 +6,19 @@ last_edited: 2026-12-14
 
 # Backup and restore
 
-`kata export` writes your host-local database to JSONL. Because it is an
-offline storage operation rather than a remote-daemon API, passing
-`KATA_SERVER`, a remote workspace target, or `--daemon` makes it fail before
-opening any local database. Run exports on the daemon host with that daemon's
-storage configuration. Use `kata import` to rebuild a database from that file
-or add one scoped project snapshot to an existing database. These commands
-cover backups, selective project restores, machine moves, and schema cutovers.
+Run `kata export` on the daemon host to write a JSONL backup. Export reads
+storage directly and refuses `--daemon`, workspace profiles, and remote
+targets such as `KATA_SERVER`. If a local profile is active,
+[select the database explicitly](../reference/cli.md#backup-and-import)
+with `KATA_DSN` or the legacy `KATA_DB`.
+
+For PostgreSQL, export uses the caller's environment and `KATA_HOME`
+configuration. With an active local profile, you must also set
+`KATA_POSTGRES_SCHEMA` to select the schema to back up. Use
+`KATA_POSTGRES_SCHEMA=kata` for the default schema.
+
+Use `kata import` to rebuild a database from a backup or add one scoped
+project snapshot to an existing database.
 
 ## Use JSONL exports
 
@@ -311,7 +317,7 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-A relay directly connected to a restored root hub resends acknowledged edits the backup lost when its next edit is pushed. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
+A relay directly connected to a restored root hub resends acknowledged edits the backup lost, even when the relay is several resets ahead of the root. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
 
 After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every legacy direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
 

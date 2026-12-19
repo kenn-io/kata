@@ -47,7 +47,7 @@ const federationProjectsBody = `{"projects":[
 ]}`
 
 func TestProjectsListFederationHumanGroupsRowsAndFooter(t *testing.T) {
-	env, stub := newFederationStub(t, "0.138.0", federationProjectsBody)
+	env, stub := newFederationStub(t, "0.147.0", federationProjectsBody)
 	out := requireCmdOutput(t, env, "projects", "list", "--federation")
 
 	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=federation"}, stub.Snapshot())
@@ -84,7 +84,7 @@ func TestProjectsListFederationHumanGroupsRowsAndFooter(t *testing.T) {
 }
 
 func TestProjectsListFederationAgentAppendsFieldsAndSentinels(t *testing.T) {
-	env, stub := newFederationStub(t, "0.138.0", federationProjectsBody)
+	env, stub := newFederationStub(t, "0.147.0", federationProjectsBody)
 	out := requireCmdOutput(t, env, "--agent", "projects", "list", "--federation")
 
 	assert.Equal(t, []string{"/api/v1/health", "/api/v1/projects?include=stats%2Cfederation"}, stub.Snapshot())
@@ -111,14 +111,14 @@ func TestProjectsListFederationAgentAppendsFieldsAndSentinels(t *testing.T) {
 }
 
 func TestProjectsListFederationWithheldRoot(t *testing.T) {
-	env, _ := newFederationStub(t, "0.138.0", `{"projects":[{"id":1,"uid":"root-uid","name":"root","stats":{"open":0,"closed":0},"federation":{"role":"root","connection_state":"enabled","last_successful_sync_at":null}}]}`)
+	env, _ := newFederationStub(t, "0.147.0", `{"projects":[{"id":1,"uid":"root-uid","name":"root","stats":{"open":0,"closed":0},"federation":{"role":"root","connection_state":"enabled","last_successful_sync_at":null}}]}`)
 	out := requireCmdOutput(t, env, "projects", "list", "--federation", "--agent")
 	assert.Contains(t, out, "root_authority=withheld")
 }
 
 func TestProjectsListFederationLiteralStatusNames(t *testing.T) {
 	body := strings.NewReplacer("team-hub", "unknown", "upstream-alpha", "unknown").Replace(federationProjectsBody)
-	env, _ := newFederationStub(t, "0.138.0", body)
+	env, _ := newFederationStub(t, "0.147.0", body)
 	human := requireCmdOutput(t, env, "projects", "list", "--federation")
 	assert.Contains(t, human, "catalog \"unknown\":")
 	assert.Contains(t, human, "catalog unknown:")
@@ -128,7 +128,7 @@ func TestProjectsListFederationLiteralStatusNames(t *testing.T) {
 }
 
 func TestProjectsListFederationJSONPassesDaemonBodyThrough(t *testing.T) {
-	env, stub := newFederationStub(t, "0.138.0", `{"projects":[{"id":1,"uid":"u","name":"alpha","federation":{"role":"standalone","connection_state":"unconfigured","last_successful_sync_at":null}}]}`)
+	env, stub := newFederationStub(t, "0.147.0", `{"projects":[{"id":1,"uid":"u","name":"alpha","federation":{"role":"standalone","connection_state":"unconfigured","last_successful_sync_at":null}}]}`)
 	out := requireCmdOutput(t, env, "--json", "projects", "list", "--federation")
 	var got map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -151,25 +151,25 @@ func TestProjectsListWithoutFederationIsUnchanged(t *testing.T) {
 }
 
 func TestProjectsListFederationVersionGate(t *testing.T) {
-	for _, version := range []string{"0.137.0", "", "garbage", "0.138"} {
+	for _, version := range []string{"0.146.0", "", "garbage", "0.138"} {
 		t.Run("version="+version, func(t *testing.T) {
 			env, stub := newFederationStub(t, version, federationProjectsBody)
 			_, err := runCmdOutput(t, env, "projects", "list", "--federation")
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "kata projects list --federation requires daemon API 0.138.0 or newer")
+			assert.Contains(t, err.Error(), "kata projects list --federation requires daemon API 0.147.0 or newer")
 			assert.Contains(t, err.Error(), "upgrade the daemon")
 			assert.Equal(t, []string{"/api/v1/health"}, stub.Snapshot(), "no project-list request and no per-project fallback")
 		})
 	}
 	t.Run("newer daemon", func(t *testing.T) {
-		env, _ := newFederationStub(t, "0.139.2", federationProjectsBody)
+		env, _ := newFederationStub(t, "0.148.2", federationProjectsBody)
 		_, err := runCmdOutput(t, env, "projects", "list", "--federation")
 		require.NoError(t, err)
 	})
 }
 
 func TestProjectsListFederationTransportAndDaemonErrors(t *testing.T) {
-	env, stub := newFederationStub(t, "0.138.0", "")
+	env, stub := newFederationStub(t, "0.147.0", "")
 	stub.Projects = func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":{"code":"internal","message":"boom"}}`, http.StatusInternalServerError)
 	}
@@ -187,13 +187,13 @@ func TestProjectsListFederationTransportAndDaemonErrors(t *testing.T) {
 func TestProjectsListFederationHostileTextStaysWellFormed(t *testing.T) {
 	hostile := "evil\\u001b[31m\\nforged  line"
 	body := `{"projects":[{"id":1,"uid":"u1","name":"` + hostile + `","stats":{"open":0,"closed":0},"federation":{"role":"leaf","connection_state":"connected","last_successful_sync_at":null,"root_authority_uid":"` + hostile + `","upstream":{"catalog":{"status":"known","name":"` + hostile + `"},"project_uid":"` + hostile + `","project_name":"` + hostile + `"}}}]}`
-	env, _ := newFederationStub(t, "0.138.0", body)
+	env, _ := newFederationStub(t, "0.147.0", body)
 	human := requireCmdOutput(t, env, "projects", "list", "--federation")
 	assert.NotContains(t, human, "\x1b")
 	for line := range strings.SplitSeq(strings.TrimRight(human, "\n"), "\n") {
 		assert.False(t, strings.HasPrefix(line, "forged"), "a hostile value must not start its own line: %q", line)
 	}
-	env, _ = newFederationStub(t, "0.138.0", body)
+	env, _ = newFederationStub(t, "0.147.0", body)
 	agent := requireCmdOutput(t, env, "--agent", "projects", "list", "--federation")
 	assert.NotContains(t, agent, "\x1b")
 	assert.Len(t, strings.Split(strings.TrimRight(agent, "\n"), "\n"), 2, "header plus exactly one row")

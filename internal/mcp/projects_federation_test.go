@@ -48,7 +48,7 @@ func projectsCall(t *testing.T, session *sdkmcp.ClientSession, arguments map[str
 }
 
 func TestProjectsFederationRoundTrip(t *testing.T) {
-	log, options := federationProjectsDaemon(t, "0.138.0")
+	log, options := federationProjectsDaemon(t, "0.147.0")
 	session := connectRawTestServerWithOptions(t, options)
 
 	output := projectsCall(t, session, map[string]any{"include_federation": true})
@@ -73,7 +73,7 @@ func TestProjectsFederationRoundTrip(t *testing.T) {
 }
 
 func TestProjectsFederationRestrictedRowsOmitNote(t *testing.T) {
-	stub := &testenv.ProjectsStub{Version: "0.138.0", Projects: func(w http.ResponseWriter, _ *http.Request) {
+	stub := &testenv.ProjectsStub{Version: "0.147.0", Projects: func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"projects": []any{projectJSON(1, federationAlphaUID, "alpha")}})
 	}}
 	client := reviewClient(t, stub.ServeHTTP)
@@ -95,7 +95,7 @@ func TestProjectsFederationDefaultOmitsAndSkipsVersionGate(t *testing.T) {
 }
 
 func TestProjectsFederationComposesWithArchived(t *testing.T) {
-	log, options := federationProjectsDaemon(t, "0.138.0")
+	log, options := federationProjectsDaemon(t, "0.147.0")
 	session := connectRawTestServerWithOptions(t, options)
 	projectsCall(t, session, map[string]any{"include_archived": true, "include_federation": true})
 	assert.Contains(t, log.Snapshot(), "/api/v1/projects?include=archived%2Cfederation")
@@ -111,7 +111,7 @@ func TestProjectsFederationScopesIntersectByUID(t *testing.T) {
 		want  []string
 	}{"single": {bound, []string{"alpha"}}, "allowlist": {allow, []string{"beta"}}} {
 		t.Run(name, func(t *testing.T) {
-			log, options := federationProjectsDaemon(t, "0.138.0")
+			log, options := federationProjectsDaemon(t, "0.147.0")
 			options.Scope = tc.scope
 			session := connectRawTestServerWithOptions(t, options)
 			output := projectsCall(t, session, map[string]any{"include_federation": true})
@@ -132,8 +132,8 @@ func TestProjectsFederationVersionGate(t *testing.T) {
 		version string
 		ok      bool
 	}{
-		{"0.137.0", false}, {"0.138.0", true}, {"0.139.1", true}, {"1.0.0", true},
-		{"", false}, {"not-a-version", false}, {"v0.138.0", false},
+		{"0.146.0", false}, {"0.147.0", true}, {"0.148.1", true}, {"1.0.0", true},
+		{"", false}, {"not-a-version", false}, {"v0.147.0", false},
 	} {
 		t.Run("version="+tc.version, func(t *testing.T) {
 			log, options := federationProjectsDaemon(t, tc.version)
@@ -147,14 +147,14 @@ func TestProjectsFederationVersionGate(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, "upgrade the daemon")
-			require.ErrorContains(t, err, "0.138.0")
+			require.ErrorContains(t, err, "0.147.0")
 			assert.Equal(t, []string{"/api/v1/health"}, log.Snapshot())
 		})
 	}
 }
 
 func TestProjectsFederationSchemasAreTyped(t *testing.T) {
-	_, options := federationProjectsDaemon(t, "0.138.0")
+	_, options := federationProjectsDaemon(t, "0.147.0")
 	session := connectRawTestServerWithOptions(t, options)
 	tools, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)

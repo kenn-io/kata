@@ -214,6 +214,7 @@ export interface KataTaskDetail {
 export type KataWorkspaceTarget = Record<string, unknown>
 
 export interface KataTaskEvent {
+  transcript_url?: string
   attributed_teammate?: string
   event_id: number
   event_uid: string

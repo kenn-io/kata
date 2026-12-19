@@ -89,6 +89,22 @@ func TestFederationClaimsTwoSpokeLifecycle(t *testing.T) {
 	assert.Equal(t, "charlie edit", finalHubIssue.Title)
 }
 
+func TestFederationStatusTimedClaimActor(t *testing.T) {
+	fx := setupFederationClaimE2E(t, "status-timed-claim-actor")
+	issue := waitForFederatedIssue(t, fx.spokeA.db, fx.hubIssue.UID, fx.spokeA.stderr)
+	args := []string{"--project", fx.hubProject.Name, "status", issue.ShortID, "--as", "bob"}
+	human := runKataOK(t, fx.bin, fx.spokeA.dirs, args...)
+	assert.Contains(t, human.stdout, "timed claim actor: alice")
+	agent := runKataOK(t, fx.bin, fx.spokeA.dirs, append(args, "--agent")...)
+	assert.Contains(t, agent.stdout, "timed_claim_actor=alice")
+	sameActor := runKataOK(t, fx.bin, fx.spokeA.dirs, "--project", fx.hubProject.Name, "status", issue.ShortID, "--as", "alice", "--agent")
+	assert.Contains(t, sameActor.stdout, "timed_claim_actor=alice")
+	status := runKataJSON[map[string]any](t, fx.bin, fx.spokeA.dirs, args...)
+	assert.Equal(t, "alice", status["timed_claim_actor"])
+	hubStatus := runKataOK(t, fx.bin, hubClaimCLIDirs(t, fx), "--project", fx.hubProject.Name, "status", fx.hubIssue.ShortID, "--agent")
+	assert.NotContains(t, hubStatus.stdout, "timed_claim_actor")
+}
+
 func TestFederationTimedClaimExpires(t *testing.T) {
 	ctx := t.Context()
 	fx := setupFederationClaimE2E(t, "phase3-claims-expiry")

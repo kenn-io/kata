@@ -86,11 +86,12 @@ calls per task. At 4ms each that costs half a second.
   hooks for Claude Code and Codex so the ledger knows which issues have an
   agent on them right now.
 
-In 0.25.0, work on the web Status Board and Needs attention view, manage
-attachments and run daemon search in `kata tui`, control and audit cron runs
-with live AgentsView costs, and run Kata on systemd socket activation. See the
-[release notes](https://katatracker.com/docs/changelog/#0250) for setup links,
-underscore MCP tool names, and the schema 59 upgrade requirements.
+In 0.27.0, search by meaning from the web search box with faster built-in
+Granite embeddings, sync GitLab projects and publish native issues upstream,
+cite verified claims and local files when closing work, and run cross-project
+cron fleet reads, portable bundles, run pruning, and team grants. See the
+[release notes](https://katatracker.com/docs/changelog/#0270) for setup links
+and the schema 62 upgrade requirements.
 
 ## 04 / Discipline: a close is a completion claim
 

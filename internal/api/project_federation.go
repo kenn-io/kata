@@ -4,7 +4,7 @@ import "time"
 
 // ProjectFederationAPIVersion gates include=federation. Older daemons
 // silently ignore unknown include tokens.
-const ProjectFederationAPIVersion = "0.138.0"
+const ProjectFederationAPIVersion = "0.147.0"
 
 // Federation roles reported by ProjectFederationSummaryOut.Role.
 const (

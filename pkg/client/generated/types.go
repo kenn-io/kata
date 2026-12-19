@@ -771,6 +771,9 @@ type ClaimStatusBody struct {
 	Holder ClaimPrincipalOut `json:"holder"`
 	HubNow time.Time         `json:"hub_now" validate:"required"`
 	Lease  *IssueClaimOut    `json:"lease,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim.
+	TimedClaimActor *string `json:"timed_claim_actor,omitempty"`
 }
 
 func (c ClaimStatusBody) Validate() error {
@@ -3107,6 +3110,27 @@ type DisconnectRelayResponseBody struct {
 	Revoked bool `json:"revoked"`
 }
 
+type DocbankConfigHealth struct {
+	// Configured Whether a Docbank integration is configured for this daemon.
+	Configured bool `json:"configured"`
+
+	// State Docbank configuration mode, independent of reachability.
+	State DocbankConfigHealthState `json:"state" validate:"required"`
+}
+
+func (d DocbankConfigHealth) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DocbankDescriptor struct {
 	Attachment Attachment `json:"attachment"`
 	ProjectUID string     `json:"project_uid" validate:"required"`
@@ -4608,6 +4632,7 @@ type HealthResponseBody struct {
 	DBPath           *string                 `json:"db_path,omitempty"`
 	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
+	DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 	Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
 	FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 	IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -4625,6 +4650,13 @@ func (h HealthResponseBody) Validate() error {
 		if v, ok := any(h.Docbank).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Docbank", err)
+			}
+		}
+	}
+	if h.DocbankConfig != nil {
+		if v, ok := any(h.DocbankConfig).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("DocbankConfig", err)
 			}
 		}
 	}
@@ -8295,6 +8327,63 @@ func (r RelayResetTranslation) Validate() error {
 	return errors
 }
 
+type RelayRootKeyPin struct {
+	AuthorityUID string `json:"authority_uid" validate:"required"`
+	KeyID        string `json:"key_id" validate:"required"`
+	ProjectUID   string `json:"project_uid" validate:"required"`
+	PublicKey    string `json:"public_key" validate:"required"`
+	Retired      *bool  `json:"retired,omitempty"`
+}
+
+func (r RelayRootKeyPin) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RelayRootKeyTransition struct {
+	Next          RelayRootKeyPin `json:"next"`
+	PreviousKeyID string          `json:"previous_key_id" validate:"required"`
+	Signature     *string         `json:"signature,omitempty"`
+	Version       int64           `json:"version"`
+}
+
+func (r RelayRootKeyTransition) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(r.Next).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Next", err)
+		}
+	}
+	if err := typesValidator.Var(r.PreviousKeyID, "required"); err != nil {
+		errors = errors.Append("PreviousKeyID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyTransitionsRequestBody struct {
+	Transitions []RelayRootKeyTransition `json:"transitions" validate:"required"`
+}
+
+func (r RelayRootKeyTransitionsRequestBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Transitions, "required"); err != nil {
+		errors = errors.Append("Transitions", err)
+	}
+	for i, item := range r.Transitions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Transitions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RelayStreamCursors struct {
 	Artifacts int64 `json:"artifacts"`
 	Events    int64 `json:"events"`
@@ -9335,7 +9424,10 @@ type ShowIssueResponseBody struct {
 	Parent              *IssueRef           `json:"parent,omitempty"`
 	PendingClaims       []PendingClaimOut   `json:"pending_claims,omitempty"`
 	PendingLeases       []PendingClaimOut   `json:"pending_leases,omitempty"`
-	Verification        *Verification       `json:"verification,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim, when known.
+	TimedClaimActor *string       `json:"timed_claim_actor,omitempty"`
+	Verification    *Verification `json:"verification,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -10093,6 +10185,7 @@ type UIHistoryEvent struct {
 	RelatedIssueID      *int64    `json:"related_issue_id,omitempty"`
 	RelatedIssueShortID *string   `json:"related_issue_short_id,omitempty"`
 	RelatedIssueUID     *string   `json:"related_issue_uid,omitempty"`
+	TranscriptURL       *string   `json:"transcript_url,omitempty"`
 	Type                string    `json:"type" validate:"required"`
 	UID                 string    `json:"uid" validate:"required"`
 }
