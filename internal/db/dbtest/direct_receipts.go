@@ -140,5 +140,14 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	require.Len(t, nextPage.DirectReceipts.Receipts, 1)
 	require.Equal(t, oldPin.KeyID, nextPage.DirectReceipts.Receipts[0].KeyID)
 	require.Greater(t, nextPage.DirectReceipts.Receipts[0].Sequence, params.ReceiptAfter)
+	require.NotEmpty(t, nextPage.DirectReceipts.RootKeyTransitions)
+	params.ReceiptAfter = nextPage.DirectReceipts.Receipts[0].Sequence
+	params.AfterID = nextPage.NextAfterID
+	idle, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Empty(t, idle.DirectReceipts.Receipts)
+	require.Nil(t, idle.DirectReceipts.Root)
+	require.Nil(t, idle.DirectReceipts.EnrollmentRoot)
+	require.Empty(t, idle.DirectReceipts.RootKeyTransitions)
 
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 
@@ -42,6 +43,19 @@ type DirectReceiptState struct {
 	SignsDirect bool  `json:"signs_direct"`
 	More        bool  `json:"more"`
 	Present     bool  `json:"-"`
+}
+
+// DecodeDirectReceiptState validates persisted negotiation state.
+func DecodeDirectReceiptState(raw string) (DirectReceiptState, error) {
+	var state DirectReceiptState
+	if err := json.Unmarshal([]byte(raw), &state, json.RejectUnknownMembers(true)); err != nil {
+		return state, fmt.Errorf("decode direct receipt state: %w", err)
+	}
+	if state.Epoch <= 0 || state.Sequence < 0 {
+		return state, errors.New("invalid direct receipt state cursor")
+	}
+	state.Present = true
+	return state, nil
 }
 
 // DirectReceiptMetadataPrefix namespaces the negotiated direct-spoke cursor

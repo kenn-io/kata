@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
@@ -30,14 +29,7 @@ func readDirectReceiptStateTx(ctx context.Context, tx *sql.Tx, projectID int64) 
 	if err != nil {
 		return state, err
 	}
-	if err := json.Unmarshal([]byte(raw), &state, json.RejectUnknownMembers(true)); err != nil {
-		return state, fmt.Errorf("decode direct receipt state: %w", err)
-	}
-	if state.Epoch <= 0 || state.Sequence < 0 {
-		return state, errors.New("invalid direct receipt state cursor")
-	}
-	state.Present = true
-	return state, nil
+	return db.DecodeDirectReceiptState(raw)
 }
 
 // DirectReceiptState reads the local negotiated direct-receipt cursor.
@@ -61,14 +53,7 @@ func (d *Store) DirectReceiptState(ctx context.Context, projectID int64) (db.Dir
 	if err != nil {
 		return state, err
 	}
-	if err := json.Unmarshal([]byte(raw), &state, json.RejectUnknownMembers(true)); err != nil {
-		return state, fmt.Errorf("decode direct receipt state: %w", err)
-	}
-	if state.Epoch <= 0 || state.Sequence < 0 {
-		return state, errors.New("invalid direct receipt state cursor")
-	}
-	state.Present = true
-	return state, nil
+	return db.DecodeDirectReceiptState(raw)
 }
 
 func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.RootKeyTransition, error) {
@@ -204,6 +189,20 @@ func (d *Store) readDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, project
 	}
 	page.Receipts, err = attributionReceiptsAfterQuery(ctx, tx, project.UID, in.ReceiptEpoch, in.ReceiptAfter, in.Limit, keyIDs)
 	page.More = len(page.Receipts) == in.Limit
+	if err == nil && in.ReceiptKeyID == active.KeyID {
+		activeOnly := true
+		for _, receipt := range page.Receipts {
+			if receipt.KeyID != active.KeyID {
+				activeOnly = false
+				break
+			}
+		}
+		if activeOnly {
+			page.Root = nil
+			page.EnrollmentRoot = nil
+			page.RootKeyTransitions = nil
+		}
+	}
 	return page, err
 }
 
@@ -301,9 +300,6 @@ func (d *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 		}
 		if page.SignsDirect && page.KeyID == "" && hasRoot {
 			return errors.New("direct receipt page omitted its signing key")
-		}
-		if page.Root != nil && (page.Root.ProjectUID != page.ProjectUID || page.Root.KeyID != page.KeyID) {
-			return errors.New("direct receipt page root does not match its advertised key")
 		}
 		allowedKeys := map[string]bool{}
 		if active.KeyID != "" {

@@ -72,6 +72,23 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 }
 
 func (d *Store) readDirectReceiptPage(ctx context.Context, in db.FederationReadParams) (*db.DirectReceiptPage, error) {
+	// One statement observes the binding, root and receipt head in one snapshot.
+	// Anything except a known, caught-up root takes the transactional path.
+	if in.ReceiptEpoch > 0 && in.ReceiptAfter >= 0 && in.Limit > 0 && in.Limit <= 1000 && in.ReceiptKeyID != "" {
+		var uid, authority string
+		err := d.QueryRowContext(ctx, `SELECT p.uid,k.authority_uid FROM projects p
+			JOIN federation_bindings b ON b.project_id=p.id AND b.role='hub' AND b.enabled=1
+			JOIN federation_root_keys k ON k.project_uid=p.uid AND k.active=1
+			WHERE p.id=$1 AND p.deleted_at IS NULL AND k.key_id=$2
+			AND NOT EXISTS (SELECT 1 FROM federation_event_provenance r WHERE r.project_uid=p.uid AND (r.reset_epoch,r.sequence)>($3,$4))`,
+			in.ProjectID, in.ReceiptKeyID, in.ReceiptEpoch, in.ReceiptAfter).Scan(&uid, &authority)
+		if err == nil {
+			return &db.DirectReceiptPage{ProjectUID: uid, KeyID: in.ReceiptKeyID, SignsDirect: in.ReceiptAuthorityUID != "" && authority == in.ReceiptAuthorityUID, Receipts: []db.AttributionReceipt{}}, nil
+		}
+		if err != sql.ErrNoRows {
+			return nil, err
+		}
+	}
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
