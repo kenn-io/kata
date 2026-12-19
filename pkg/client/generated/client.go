@@ -10259,9 +10259,10 @@ func (c *Client) ReadFileEvidence(ctx context.Context, options *ReadFileEvidence
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"content":   {Style: "form", Explode: &[]bool{false}[0]},
-		"event_uid": {Style: "form", Explode: &[]bool{false}[0]},
-		"index":     {Style: "form", Explode: &[]bool{false}[0]},
+		"content":    {Style: "form", Explode: &[]bool{false}[0]},
+		"event_uid":  {Style: "form", Explode: &[]bool{false}[0]},
+		"historical": {Style: "form", Explode: &[]bool{false}[0]},
+		"index":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/issues/{ref}/file-evidence",

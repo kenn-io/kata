@@ -8,6 +8,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// FileEvidenceCaptureVersion gates explicit SHA-256 capture and historical reads.
+const FileEvidenceCaptureVersion = "0.148.0"
+
 // EvidenceType is one of the typed-union tags carried on a close action.
 // The set is intentionally closed; see spec §3.3.
 type EvidenceType string

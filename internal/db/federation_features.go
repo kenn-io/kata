@@ -48,8 +48,11 @@ const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 // CommentDisplayEventFeature protects retained comment contributors.
 const CommentDisplayEventFeature = "comment_display_v1"
 
+// FileEvidenceResolverEventFeature protects remote file route identities.
+const FileEvidenceResolverEventFeature = "file_evidence_resolver_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + FileEvidenceResolverEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -91,11 +94,42 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary, commentDisplayFeature(kind, payload))
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary, commentDisplayFeature(kind, payload), fileEvidenceResolverFeature(kind, payload))
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
 	return required, nil
+}
+
+// relayReleaseFeatures names the features that end a relay release at the
+// first event an older peer cannot read, so it still gets the events before
+// it. Other relay features, such as Docbank origins, reject the whole batch.
+func relayReleaseFeatures(kind, payload string) (string, error) {
+	sessions, err := runSessionFeature(kind, payload)
+	if err != nil {
+		return "", err
+	}
+	return MergeEventFeatures(sessions, fileEvidenceResolverFeature(kind, payload)), nil
+}
+
+func fileEvidenceResolverFeature(kind, payload string) string {
+	if kind != "issue.closed" {
+		return ""
+	}
+	var body struct {
+		Evidence []struct {
+			File map[string]jsontext.Value `json:"file"`
+		} `json:"evidence"`
+	}
+	if json.Unmarshal([]byte(payload), &body) != nil {
+		return ""
+	}
+	for _, evidence := range body.Evidence {
+		if _, ok := evidence.File["resolver_id"]; ok {
+			return FileEvidenceResolverEventFeature
+		}
+	}
+	return ""
 }
 
 func commentDisplayFeature(kind, payload string) string {

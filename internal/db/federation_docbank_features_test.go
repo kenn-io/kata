@@ -36,3 +36,15 @@ func TestDocbankOriginPayloadRequiresFeature(t *testing.T) {
 		require.Equal(t, tc.required, got, tc.payload)
 	}
 }
+
+func TestRemoteFileEvidencePayloadRequiresFeature(t *testing.T) {
+	for _, tc := range []struct{ kind, payload, required string }{
+		{"issue.closed", `{"evidence":[{"type":"file","file":{"resolver_id":"v1:abc"}}]}`, "file_evidence_resolver_v1"},
+		{"issue.closed", `{"evidence":[{"type":"file","file":{"source":"docs","path":"a"}}]}`, ""},
+		{"issue.created", `{"evidence":[{"type":"file","file":{"resolver_id":"v1:abc"}}]}`, ""},
+	} {
+		got, err := db.PayloadRequiredFeatures(tc.kind, tc.payload)
+		require.NoError(t, err)
+		require.Equal(t, tc.required, got)
+	}
+}

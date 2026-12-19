@@ -22,6 +22,7 @@ func newCloseCmd() *cobra.Command {
 		message        string
 		evidence       []string
 		dryRun         bool
+		captureSHA256  bool
 		idempotencyKey string
 		ifMatch        string
 
@@ -159,6 +160,18 @@ The close message has a minimum length that depends on the reason:
 			if err != nil {
 				return err
 			}
+			if captureSHA256 {
+				hasFile := false
+				for i := range parsed {
+					if parsed[i].File != nil {
+						hasFile = true
+						parsed[i].File.CaptureSHA256 = true
+					}
+				}
+				if !hasFile {
+					return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--sha256 requires file evidence"}
+				}
+			}
 			if dup := findDuplicateEvidence(parsed); dup != "" {
 				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
 					Message: fmt.Sprintf("flag conflict: duplicate evidence item %s (provided more than once via canonical and/or sugar)", dup)}
@@ -208,7 +221,7 @@ The close message has a minimum length that depends on the reason:
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
 			"attachment:<id-or-suffix>, file:<source>:<path>")
 	registerDryRunFlags(cmd, &dryRun,
-		"validate without mutating; reports the would-be close event")
+		"validate without mutating. Reports the would-be close event and may contact configured resolvers")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
 		"send Idempotency-Key header for safe retry")
 	cmd.Flags().StringVar(&ifMatch, "if-match", "",
@@ -225,7 +238,8 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&sugarPR, "pr", nil, "sugar for --evidence pr:<url>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarTest, "test", nil, "sugar for --evidence test:<command>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
-	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file under a configured daemon root as <source>:<relative-path>, repeatable")
+	cmd.Flags().BoolVar(&captureSHA256, "sha256", false, "capture SHA-256 for every file evidence entry. Does not guarantee an atomic snapshot")
+	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file from a configured source as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
 	addCommentFlag(cmd)
 	cmd.Flags().SetNormalizeFunc(normalizeCloseBodyFlag)
@@ -333,7 +347,18 @@ func runActionWithHeaders(
 	if action == "close" && len(headers) > 0 {
 		body["retry_protocol"] = api.CloseRetryProtocol
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	clientFor := httpClientFor
+	if action == "close" {
+		if evidence, ok := body["evidence"].([]api.Evidence); ok {
+			for _, item := range evidence {
+				if item.File != nil {
+					clientFor = fileEvidenceClientFor
+					break
+				}
+			}
+		}
+	}
+	client, err := clientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}

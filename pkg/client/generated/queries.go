@@ -640,9 +640,10 @@ type GetExternalRootBridgeQuery struct {
 }
 
 type ReadFileEvidenceQuery struct {
-	EventUID *string `json:"event_uid,omitempty"`
-	Index    *int64  `json:"index,omitempty" validate:"omitempty,gte=0"`
-	Content  *bool   `json:"content,omitempty"`
+	EventUID   *string `json:"event_uid,omitempty"`
+	Index      *int64  `json:"index,omitempty" validate:"omitempty,gte=0"`
+	Historical *bool   `json:"historical,omitempty"`
+	Content    *bool   `json:"content,omitempty"`
 }
 
 func (r ReadFileEvidenceQuery) Validate() error {

@@ -2,9 +2,12 @@ package mcpserver
 
 import (
 	"encoding/base64"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,19 +50,21 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 		StartedAt: time.Now(),
 		FileEvidence: config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
-				"docs": {Root: root, SHA256: true},
+				"docs": {Root: root},
 			},
 		},
 	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	client, err := kataclient.New(ts.URL)
+	client, err := kataclient.NewWithHTTPClient(ts.URL, &http.Client{Transport: fileEvidenceShortTransport{}})
+	require.NoError(t, err)
+	longClient, err := kataclient.NewWithHTTPClient(ts.URL, &http.Client{Transport: fileEvidenceBudgetTransport{}})
 	require.NoError(t, err)
 	scope, err := NewBoundScope(ProjectIdentity{ID: project.ID, UID: project.UID, Name: project.Name})
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{
-		Client: client, Scope: scope, Actor: "alice",
+		Client: client, LongRunningClient: longClient, Scope: scope, Actor: "alice",
 	}}
 
 	_, closed, err := handlers.close(t.Context(), nil, CloseInput{
@@ -68,7 +73,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 		Message: "Completed task with confirmed claim and local file evidence.",
 		Evidence: []Evidence{
 			{Type: "confirmed", Comment: claim.UID},
-			{Type: "file", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt"}},
+			{Type: " file ", File: &db.FileEvidenceRef{Source: "docs", Path: "notes.txt", CaptureSHA256: true}},
 		},
 	})
 	require.NoError(t, err)
@@ -90,10 +95,36 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "original bytes", string(decoded))
 
+	_, history, err := handlers.fileEvidence(t.Context(), nil, FileEvidenceInput{Ref: issue.ShortID, Historical: true})
+	require.NoError(t, err)
+	assert.Equal(t, "history-unavailable", history.Status)
+
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(report, []byte("modified bytes"), 0o600))
 	_, evAfter, err := handlers.fileEvidence(t.Context(), nil, FileEvidenceInput{Ref: issue.ShortID})
 	require.NoError(t, err)
 	assert.Equal(t, "changed", evAfter.Status)
 	assert.Nil(t, evAfter.Content)
+}
+
+type fileEvidenceShortTransport struct{}
+
+func (fileEvidenceShortTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/actions/close") || strings.HasSuffix(r.URL.Path, "/file-evidence") {
+		return nil, errors.New("short client cannot complete file operation")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// The long-running client must still apply a finite file-operation deadline.
+type fileEvidenceBudgetTransport struct{}
+
+func (fileEvidenceBudgetTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/actions/close") || strings.HasSuffix(r.URL.Path, "/file-evidence") {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 30*time.Second || time.Until(deadline) < 15*time.Second {
+			return nil, errors.New("file operation requires a 30-second deadline")
+		}
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

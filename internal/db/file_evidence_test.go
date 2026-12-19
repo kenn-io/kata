@@ -46,6 +46,21 @@ func TestFileEvidenceRef_RetainedValidation(t *testing.T) {
 	assert.Error(t, badOrigin.ValidateRetained())
 }
 
+func TestFileEvidenceCaptureRequestWireCompatibility(t *testing.T) {
+	ref := FileEvidenceRef{Source: "docs", Path: "a.txt"}
+	raw, err := json.Marshal(ref)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"source":"docs","path":"a.txt"}`, string(raw))
+	ref.CaptureSHA256 = true
+	raw, err = json.Marshal(ref)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"source":"docs","path":"a.txt","capture_sha256":true}`, string(raw))
+	frozen := FreezeFileEvidence(ref, "instance", []byte("test"), true)
+	raw, err = json.Marshal(frozen)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "capture_sha256")
+}
+
 func TestValidateFileEvidencePayload_RejectsInvalidAndPreservesLegacy(t *testing.T) {
 	legacy := jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"abcdef1"}]}`)
 	assert.NoError(t, validateFileEvidencePayload(legacy))
@@ -58,4 +73,18 @@ func TestValidateFileEvidencePayload_RejectsInvalidAndPreservesLegacy(t *testing
 
 	mismatched := jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"abcdef1","file":{"source":"docs","path":"a.txt","origin":"inst-1","size":4}}]}`)
 	assert.ErrorIs(t, validateFileEvidencePayload(mismatched), ErrFederationIngestValidation)
+}
+
+func TestFileEvidenceRemoteReplay(t *testing.T) {
+	for _, tc := range []struct {
+		extra string
+		valid bool
+	}{
+		{`"resolver_id":"v1:` + strings.Repeat("a", 64) + `"`, true},
+		{`"resolver_id":"v2:other"`, false},
+		{`"capture_sha256":true`, false},
+	} {
+		payload := jsontext.Value(`{"evidence":[{"type":"file","file":{"source":"reports","path":"a.txt","origin":"inst-1","size":4,` + tc.extra + `}}]}`)
+		assert.Equal(t, tc.valid, validateFileEvidencePayload(payload) == nil, tc.extra)
+	}
 }

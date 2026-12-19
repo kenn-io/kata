@@ -226,6 +226,10 @@ func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
 	return httpClientWithTimeout(ctx, baseURL, envHTTPTimeout(defaultHTTPTimeout))
 }
 
+func fileEvidenceClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
+	return httpClientWithTimeout(ctx, baseURL, envHTTPTimeout(30*time.Second))
+}
+
 // httpClientWithTimeout builds an uncached daemon client with its own request
 // budget, for a command whose daemon request may outlast the default.
 func httpClientWithTimeout(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {

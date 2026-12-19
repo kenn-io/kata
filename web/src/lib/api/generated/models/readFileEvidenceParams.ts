@@ -8,5 +8,6 @@ export type ReadFileEvidenceParams = {
    * @minimum 0
    */
   index?: number
+  historical?: boolean
   content?: boolean
 }

@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 # Model Context Protocol server
@@ -469,6 +469,14 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+With daemon API 0.148.0 or newer, `kata_close` accepts
+`{"type":"file","file":{"source":"reports","path":"log.bin","capture_sha256":true}}`
+in `evidence` to request a digest. Pass `historical: true` to
+`kata_file_evidence` to verify a retained version by digest, and
+`content: true` to include the matching bytes. See
+[file evidence reads](http-api.md#file-evidence-endpoint). File close and file
+evidence calls have a 30-second budget under the caller context.
 
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
 20) and optional nonnegative `comment_offset` to get the `kata_show` result

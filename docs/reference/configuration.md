@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Configuration
@@ -249,7 +249,7 @@ object as the parsed event stream.
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
 | `KATA_ALLOW_INSECURE` | Set to `1` or `true` to allow a configured remote daemon hostname over plain HTTP. Federation uses `kata federation enroll --allow-insecure` and `kata federation join --allow-insecure` instead because enrollment credentials are stored separately. |
-| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. |
+| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, `30s` for file evidence closes and `kata evidence`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. |
 | `KATA_AUTOSTART` | Internal process marker for an automatically started daemon; it does not override the client `autostart` policy. |
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
@@ -1251,7 +1251,7 @@ root = "/var/lib/example-workspace/docs"
 sha256 = true
 ```
 
-Each alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
+Each local alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
 absolute directory path. Setting `sha256 = true` captures a SHA-256 digest when
 closing with `file:<alias>:<relative-path>`. Kata reads files through the
 configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
@@ -1261,6 +1261,81 @@ Choose a narrow directory whose contents you can share with issue readers.
 A user who can close an issue can cite a file under that root with
 `--file docs:runbooks/restore.md`. Readers with access to the evidence on the
 origin daemon can request the current contents with `kata evidence --content`.
+
+### Remote file sources
+
+To cite a file held by a service, configure a read-only resolver on the
+daemon that closes the issue. Federation requires the
+`file_evidence_resolver_v1` event capability. Use a closing daemon and peers
+that ingest its close events supporting API schema 0.148.0 or newer. Older
+peers reject the new remote reference field. Local citations
+keep their existing format.
+
+```toml
+[file_evidence.sources.reports]
+resolver_url = "https://resolver.example/read"
+project_uids = ["01ARZ3NDEKTSV4RRFFQ69G5FAV"]
+token_file = "/etc/kata/reports.token"
+```
+
+Use the same alias syntax as for local files. Choose either `root` or
+`resolver_url`. Supply at least one full uppercase project UID for a resolver.
+Only listed projects can cite or read remote files. After a move or project merge, both
+the project at close and the current project need grants. Issue and event
+permissions still apply. Removing a grant blocks further reads through that
+source after restart. Local roots remain available daemon-wide.
+
+Use HTTPS or a loopback HTTP URL without user information, query or fragment.
+Kata canonicalizes the URL, strips trailing slashes and refuses redirects.
+The optional `token_file` must be an absolute path to a private bearer token
+file. Grant it access only to files safe to share with those projects.
+Issue readers can request future contents at cited paths. Keep aliases and
+routes bound to the same dataset. To preserve old references during a route
+rotation, retain the old alias, endpoint and close-time project grants. After a
+move or merge, retain the current project grant too. Credentials can rotate
+independently while the alias, endpoint and grants remain in place.
+Kata stores the origin daemon, alias, relative path and a versioned fingerprint
+of the canonical route and close-time project UID. It is `v1:` followed by
+lowercase SHA-256 hex of the canonical URL, a NUL byte, and the project UID.
+A different route cannot resolve an old citation.
+Paths and digests are visible in history, exports and authorized replicas.
+
+### File resolver protocol v1
+
+Kata sends a JSON POST to the configured URL for each file. For example,
+closing with `--file reports:build/log.bin` sends this request.
+
+```json
+{"version":1,"source":"reports","path":"build/log.bin"}
+```
+
+For a historical read, the request also contains `sha256` with the recorded
+lowercase hex digest. The resolver must confine the path to the configured
+dataset, treat it as literal data and reject unsupported protocol versions.
+Paths use slash-separated relative components without empty segments, dots
+as components, backslashes, colons or NUL. Never execute a path or use it
+to choose credentials or a network destination.
+
+Return the header `Kata-File-Evidence: 1` on each response.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 200 | Complete raw bytes with an exact `Content-Length`, no range or content encoding, at most 16 MiB |
+| 404 | Missing file |
+| 409 | The resolver observed a change during the read |
+| 410 | Requested history unavailable |
+| 413 | File too large |
+
+Return 409 on any observable change during the read. Buffer the file before
+sending 200 if necessary. Other failures, incomplete bodies and missing
+protocol headers report `unreachable`. Kata allows 15 seconds for a read and
+15 seconds total for all file captures in one close,
+computes size and any digest from the same complete read, and refuses to
+close on failure. Local file operations cannot interrupt a blocked system call.
+An expired read is rejected when that operation returns. This check provides no
+atomic snapshot guarantee. The source controls retention. Generic history retrieval is optional. The transport
+has been exercised with a synthetic resolver. See [file evidence reads](http-api.md#file-evidence-endpoint)
+for verification results.
 
 ## MCP Events
 

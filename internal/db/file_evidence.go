@@ -18,13 +18,15 @@ import (
 const MaxFileEvidenceBytes = 16 << 20
 
 // FileEvidenceRef identifies a configured source alias and portable relative
-// file path. Origin, sha256, and size are frozen by the daemon at close time.
+// file path. ResolverID, origin, sha256, and size are frozen by the daemon at close time.
 type FileEvidenceRef struct {
-	Source string `json:"source"`
-	Path   string `json:"path"`
-	Origin string `json:"origin,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Size   *int64 `json:"size,omitempty"`
+	Source        string `json:"source"`
+	CaptureSHA256 bool   `json:"capture_sha256,omitzero"`
+	ResolverID    string `json:"resolver_id,omitempty"`
+	Path          string `json:"path"`
+	Origin        string `json:"origin,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	Size          *int64 `json:"size,omitempty"`
 }
 
 func (r FileEvidenceRef) validatePath() error {
@@ -39,8 +41,8 @@ func (r FileEvidenceRef) ValidateRequest() error {
 	if err := r.validatePath(); err != nil {
 		return err
 	}
-	if r.Origin != "" || r.SHA256 != "" || r.Size != nil {
-		return errors.New("file provenance is daemon-produced; supply only source and path")
+	if r.ResolverID != "" || r.Origin != "" || r.SHA256 != "" || r.Size != nil {
+		return errors.New("file provenance is daemon-produced; supply only source, path and optional capture_sha256")
 	}
 	return nil
 }
@@ -50,16 +52,30 @@ func (r FileEvidenceRef) ValidateRetained() error {
 	if err := r.validatePath(); err != nil {
 		return err
 	}
+	if r.CaptureSHA256 {
+		return errors.New("file capture request cannot be retained")
+	}
+	if r.ResolverID != "" {
+		digest, ok := strings.CutPrefix(r.ResolverID, "v1:")
+		if !ok || !validFileDigest(digest) {
+			return errors.New("invalid file resolver identity")
+		}
+	}
 	if r.Origin == "" || len(r.Origin) > 256 || r.Size == nil || *r.Size < 0 || *r.Size > MaxFileEvidenceBytes {
 		return errors.New("inconsistent retained file provenance")
 	}
-	if r.SHA256 != "" {
-		raw, err := hex.DecodeString(r.SHA256)
-		if err != nil || len(raw) != 32 || r.SHA256 != strings.ToLower(r.SHA256) {
-			return errors.New("file sha256 must be 64 lowercase hexadecimal characters")
-		}
+	if r.SHA256 != "" && !validFileDigest(r.SHA256) {
+		return errors.New("file sha256 must be 64 lowercase hexadecimal characters")
 	}
 	return nil
+}
+
+func validFileDigest(s string) bool {
+	if len(s) != sha256.Size*2 || strings.ToLower(s) != s {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // FreezeFileEvidence returns a retained copy stamped with origin, size, and

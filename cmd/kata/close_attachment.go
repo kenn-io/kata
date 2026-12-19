@@ -18,11 +18,12 @@ const apiVersionDocbankLinkReuse = "0.39.0"
 // Full IDs bypass current metadata lookup so saved close receipts can replay.
 func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, evidence []api.Evidence, files []string, dry bool) ([]api.Evidence, error) {
 	hasAttachment := false
-	hasFile := false
+	hasFile, capture := false, false
 	hasVerdict := false
 	for _, e := range evidence {
 		hasAttachment = hasAttachment || e.Type == api.EvidenceAttachment
 		hasFile = hasFile || e.Type == api.EvidenceFile
+		capture = capture || (e.File != nil && e.File.CaptureSHA256)
 		hasVerdict = hasVerdict || e.Type == api.EvidenceConfirmed || e.Type == api.EvidenceRefuted
 	}
 	if !hasAttachment && !hasFile && !hasVerdict && len(files) == 0 {
@@ -76,6 +77,9 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	}
 	if hasFile {
 		minimum, feature = apiVersionFileEvidence, "file evidence"
+	}
+	if capture {
+		minimum, feature = api.FileEvidenceCaptureVersion, "explicit file digest capture"
 	}
 	if err := requireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
 		return nil, err

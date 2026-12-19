@@ -4576,11 +4576,13 @@ func (f FileEvidenceBody) Validate() error {
 }
 
 type FileEvidenceRef struct {
-	Origin *string `json:"origin,omitempty"`
-	Path   string  `json:"path" validate:"required"`
-	Sha256 *string `json:"sha256,omitempty"`
-	Size   *int64  `json:"size,omitempty"`
-	Source string  `json:"source" validate:"required"`
+	CaptureSha256 *bool   `json:"capture_sha256,omitempty"`
+	Origin        *string `json:"origin,omitempty"`
+	Path          string  `json:"path" validate:"required"`
+	ResolverID    *string `json:"resolver_id,omitempty"`
+	Sha256        *string `json:"sha256,omitempty"`
+	Size          *int64  `json:"size,omitempty"`
+	Source        string  `json:"source" validate:"required"`
 }
 
 func (f FileEvidenceRef) Validate() error {
@@ -4588,11 +4590,13 @@ func (f FileEvidenceRef) Validate() error {
 }
 
 type FileEvidenceRefResponse struct {
-	Origin *string `json:"origin,omitempty"`
-	Path   string  `json:"path" validate:"required"`
-	Sha256 *string `json:"sha256,omitempty"`
-	Size   *int64  `json:"size,omitempty"`
-	Source string  `json:"source" validate:"required"`
+	CaptureSha256 *bool   `json:"capture_sha256,omitempty"`
+	Origin        *string `json:"origin,omitempty"`
+	Path          string  `json:"path" validate:"required"`
+	ResolverID    *string `json:"resolver_id,omitempty"`
+	Sha256        *string `json:"sha256,omitempty"`
+	Size          *int64  `json:"size,omitempty"`
+	Source        string  `json:"source" validate:"required"`
 }
 
 func (f FileEvidenceRefResponse) Validate() error {
