@@ -3,12 +3,14 @@ package pgstore
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federationcoord"
 )
 
 func readDirectReceiptStateTx(ctx context.Context, tx *sql.Tx, projectID int64) (db.DirectReceiptState, error) {
@@ -249,6 +251,42 @@ func (s *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 		}
 		if next.Sequence < 0 {
 			return errors.New("invalid direct receipt cursor")
+		}
+
+		if page.Root != nil {
+			if page.Root.ProjectUID != page.ProjectUID || page.Root.KeyID != page.KeyID {
+				return errors.New("direct receipt page root does not match its advertised key")
+			}
+			current, err := rootPinTx(ctx, tx, page.ProjectUID, "")
+			fresh := errors.Is(err, db.ErrNotFound)
+			if err != nil && !fresh {
+				return err
+			}
+			if fresh {
+				current = *page.Root
+				if page.EnrollmentRoot != nil {
+					current = *page.EnrollmentRoot
+				}
+				current.Retired = false
+				if err := db.ValidateRootKeyPin(current); err != nil {
+					return err
+				}
+			}
+			path, err := federationcoord.RelayRootTransitionPath(current, *page.Root, page.RootKeyTransitions)
+			if err != nil {
+				return err
+			}
+			if fresh {
+				_, err = tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES($1,$2,$3,$4,1)`, current.ProjectUID, current.AuthorityUID, current.KeyID, base64.StdEncoding.EncodeToString(current.PublicKey))
+				if err != nil {
+					return err
+				}
+			}
+			for _, transition := range path {
+				if err := s.rotateRootAuthorityTx(ctx, tx, transition); err != nil {
+					return err
+				}
+			}
 		}
 		active, err := rootPinTx(ctx, tx, page.ProjectUID, "")
 		hasRoot := err == nil

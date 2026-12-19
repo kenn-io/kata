@@ -36,7 +36,6 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	authority, err := uid.New()
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: authority, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-	require.NoError(t, store.PinRootAuthority(ctx, pin))
 	eventUID, err := uid.New()
 	require.NoError(t, err)
 	acceptedAt := time.Now().UTC().Truncate(time.Millisecond)
@@ -51,8 +50,8 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	state, err := store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, state.Present)
-	// A missing key late in a page must roll back earlier receipts and the
-	// cursor, so the exact page can be retried once the proof is available.
+	// A malformed first page must roll back the enrolled root, earlier
+	// receipts, and cursor, so a valid page can be retried.
 	secondUID, err := uid.New()
 	require.NoError(t, err)
 	second := receipt
@@ -61,9 +60,12 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	second, err = db.SignRootReceipt(second, private)
 	require.NoError(t, err)
 	missing := second
-	missing.KeyID = "missing-key"
-	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Receipts: []db.AttributionReceipt{receipt, missing}}
+	missing.Signature = append([]byte(nil), missing.Signature...)
+	missing.Signature[0] ^= 1
+	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt, missing}}
 	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, badPage))
+	_, err = store.RootAuthority(ctx, project.UID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	unchanged, err := store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, unchanged.Present)
@@ -71,7 +73,7 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Empty(t, rolledBack)
 	require.NoError(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
-		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID,
+		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Root: &pin,
 		Receipts: []db.AttributionReceipt{receipt, second},
 	}), "state=%+v first=%+v second=%+v", state, receipt, second)
 	state, err = store.DirectReceiptState(ctx, project.ID)

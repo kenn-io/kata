@@ -1224,10 +1224,9 @@ func pullDirectSpoke(
 		if page.ProjectUID == "" {
 			page.ProjectUID = binding.HubProjectUID
 		}
-		if err := ensureDirectReceiptRoot(ctx, store, binding, page); err != nil {
-			return recordPullError(err)
-		}
-		if err := store.ApplyDirectReceiptPage(ctx, binding, receiptState, page); err != nil {
+		fencedCtx := db.WithAdditionalTransactionFence(ctx, directReceiptBindingFence(binding))
+		fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
+		if err := store.ApplyDirectReceiptPage(fencedCtx, binding, receiptState, page); err != nil {
 			return recordPullError(err)
 		}
 	}
@@ -1663,44 +1662,6 @@ func isFederationRootSigningKeyUnavailableError(err error) bool {
 func isLegacyDirectReceiptPollError(err error) bool {
 	statusErr, ok := errors.AsType[*HubStatusError](err)
 	return ok && statusErr.StatusCode == http.StatusNotFound
-}
-
-func ensureDirectReceiptRoot(ctx context.Context, store db.Storage, binding db.FederationBinding, page *db.DirectReceiptPage) error {
-	if page == nil || page.Root == nil {
-		return nil
-	}
-	if page.ProjectUID != binding.HubProjectUID {
-		return errors.New("direct receipt root project does not match binding")
-	}
-	current, err := store.RootAuthority(ctx, page.ProjectUID)
-	fresh := errors.Is(err, db.ErrNotFound)
-	if err != nil && !fresh {
-		return err
-	}
-	fencedCtx := db.WithAdditionalTransactionFence(ctx, directReceiptBindingFence(binding))
-	fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
-	if fresh {
-		current = *page.Root
-		if page.EnrollmentRoot != nil {
-			current = *page.EnrollmentRoot
-		}
-		current.Retired = false
-	}
-	path, err := federationcoord.RelayRootTransitionPath(current, *page.Root, page.RootKeyTransitions)
-	if err != nil {
-		return err
-	}
-	if fresh {
-		if err := store.PinRootAuthority(fencedCtx, current); err != nil {
-			return err
-		}
-	}
-	for _, transition := range path {
-		if err := store.RotateRootAuthority(fencedCtx, transition); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func directReceiptBindingFence(binding db.FederationBinding) db.TransactionFence {
