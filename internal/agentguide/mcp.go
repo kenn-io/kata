@@ -21,12 +21,11 @@ const mcpChecklistRules = "Use kata_checklist" + checklistPurpose
 // editor, but no shell. Richer guidance is fetched from kata_skills on demand.
 const MCPContract = `Track changes through Kata MCP, not questions, explanations or no-change reviews.
 
-Start with kata_skills {"name":"workflow"}; use {"name":"quickstart"} for examples
-and guides. Read the connection's actor and project scope. In multi-project
-scope use project#ref for existing issues. Supply project only where allowed;
-never guess another connection's scope.
+Read kata_skills {"name":"workflow"} and {"name":"quickstart"}. Check the
+connection actor and project scope. In multi-project scope use project#ref.
+Supply project only where allowed; never guess another connection's scope.
 
-Use listed tools; if absent, call the kata_load_* section loader and refresh.
+For missing tools, call the kata_load_* loader and refresh.
 Search with kata_search; reuse open work or call kata_create with a stable
 idempotency_key. Link related work or a parent. Reuse look-alikes; use force_new
 for different work. Create only requested work.
@@ -36,7 +35,7 @@ Use priority, not p0-p4 or priority: labels.
 ` + MCPClaimRules + `Keep work.attention and work.attention_msg current with
 kata_set_metadata. Set a dedicated work.branch once. Write only your work.* on
 open issues. Ignore closed issues' work.* except work.pr_url and work.pr_state.
-Don't take over sibling issues or metadata. If blocked, say what you need.
+Leave sibling issues and metadata alone. Explain blockers.
 
 ` + MCPCommentRules + `
 
