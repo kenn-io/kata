@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,11 @@ import (
 // backend-neutral. The transport tests cover negotiation; this case focuses on
 // receipt-first persistence, strict progress, replay and downgrade state.
 func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
+	for _, scenario := range []string{"short tail", "pending after reset", "compacted proof"} {
+		t.Run(scenario, func(t *testing.T) {
+			checkDirectReceiptRecovery(t, store, scenario)
+		})
+	}
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "direct-receipt-project")
 	require.NoError(t, err)
@@ -33,11 +39,10 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	legacyIssue, err = store.IssueByUID(ctx, legacyIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, "legacy", legacyIssue.Verification)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
+	pin, private := rootRecoveryKey(t, store, project.UID)
 	authority, err := uid.New()
 	require.NoError(t, err)
-	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: authority, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+	pin.AuthorityUID = authority
 	event := newRemoteEvent(t, project, nil, "issue.created", "synthetic-author", authority, 300, jsontext.Value(`{}`))
 	acceptedAt := time.Now().UTC().Truncate(time.Millisecond)
 	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
@@ -185,5 +190,114 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	_, err = store.DirectReceiptState(ctx, project.ID)
 	require.ErrorContains(t, err, "unsupported direct receipt state version")
+}
 
+func checkDirectReceiptRecovery(t *testing.T, store db.Storage, scenario string) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "direct-"+strings.ReplaceAll(scenario, " ", "-"))
+	require.NoError(t, err)
+	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubProjectUID: project.UID,
+		HubURL: "https://hub.synthetic", HubProjectID: 17, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	pin, private := rootRecoveryKey(t, store, project.UID)
+	authority, err := uid.New()
+	require.NoError(t, err)
+	pin.AuthorityUID = authority
+	root := rootResetFixture{t: t, project: project, pin: pin, private: private, rootUID: authority}
+	apply := func(receipts ...db.AttributionReceipt) error {
+		t.Helper()
+		state, err := store.DirectReceiptState(ctx, project.ID)
+		require.NoError(t, err)
+		return store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
+			ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Root: &pin,
+			Overlap: state.Sequence > 0, Receipts: receipts,
+		})
+	}
+	if scenario == "short tail" {
+		first := root.created("First", 300, 1).receipt
+		old := root.created("Old tail", 301, 2).receipt
+		require.NoError(t, apply(first, old))
+		tampered := old
+		tampered.ContentHash = first.ContentHash
+		require.Error(t, apply(tampered))
+		require.NoError(t, apply()) // The restored root has no receipt at position two.
+		require.NoError(t, apply(first))
+		// Reuse happens on a later poll, after the shorter replay finished.
+		reused := root.created("New tail", 302, 2).receipt
+		bad := root.created("Invalid", 303, 3).receipt
+		bad.Signature[0] ^= 1
+		require.Error(t, apply(first, reused, bad))
+		got, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, []db.AttributionReceipt{first, old}, got)
+		require.NoError(t, apply(first, reused))
+		got, err = store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, []db.AttributionReceipt{first, reused}, got)
+		return
+	}
+
+	require.NoError(t, apply())
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Local", Author: binding.Actor})
+	require.NoError(t, err)
+	comment, commented, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "Reply", Author: binding.Actor})
+	require.NoError(t, err)
+	sign := func(event db.Event, seq int64) db.AttributionReceipt {
+		t.Helper()
+		r, err := db.SignRootReceipt(db.AttributionReceipt{
+			Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash,
+			AuthorityUID: authority, AccountableActor: binding.Actor, SourceActor: event.Actor,
+			IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Now().UTC(), ResetEpoch: 1,
+			Sequence: seq, KeyID: pin.KeyID,
+		}, private)
+		require.NoError(t, err)
+		return r
+	}
+	first, second := sign(created, 1), sign(commented, 2)
+	require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, commented.ID, nil))
+	if scenario == "compacted proof" {
+		require.NoError(t, apply(first, second))
+	}
+	require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), commented.ID))
+	for _, event := range []db.Event{created, commented} {
+		_, err := store.EventsByUIDs(ctx, project.ID, []string{event.UID})
+		require.ErrorIs(t, err, db.ErrNotFound)
+	}
+	snapshot := newRemoteEvent(t, project, &issue.UID, "issue.snapshot", "hub-actor", authority, 400, IssueDocument(t, issue.UID,
+		jsontext.Value(`{"comments":[{"comment_uid":"`+comment.UID+`","author":"member","body":"Reply","created_at":"2026-05-23T12:00:00Z"}]}`)))
+	inserted, err := store.InsertRemoteEvent(ctx, project.ID, snapshot)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	if scenario == "compacted proof" {
+		require.NoError(t, apply()) // Rewind, then reissue the compacted events at new positions.
+		first, second = sign(created, 3), sign(commented, 4)
+	} else {
+		pending, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, "pending", pending.Verification)
+	}
+	// Neither a snapshot nor a receipt for different bytes with the same
+	// event UID can establish or replace a creation link.
+	wrong := second
+	wrong.ContentHash = first.ContentHash
+	wrong, err = db.SignRootReceipt(wrong, private)
+	require.NoError(t, err)
+	require.ErrorIs(t, apply(first, wrong), db.ErrRemoteEventHashMismatch)
+	require.NoError(t, apply(first, second))
+	got, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	got, err = store.EntityAttribution(ctx, project.UID, "comment", comment.UID)
+	require.NoError(t, err)
+	require.Equal(t, second, got)
+	shown, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "verified", shown.Verification)
+	comments, err := store.CommentsByIssue(ctx, shown.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "verified", comments[0].Verification)
 }
