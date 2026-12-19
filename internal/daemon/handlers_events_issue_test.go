@@ -295,9 +295,22 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
+	// A hidden link's type must not be inferable from an empty page's cursor.
+	history := fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after)
+	hiddenCursor := func(prefix string) int64 {
+		t.Helper()
+		resp, body := envDoRaw(t, env, http.MethodGet, history+"&type="+prefix, nil, headers)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var page api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.Empty(t, page.Events)
+		return page.NextAfterID
+	}
+	require.Equal(t, hiddenCursor("issue.linked"), hiddenCursor("issue.unlinked"))
 	_, comment, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "Visible progress"})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after), nil, headers)
+	require.Equal(t, comment.ID, hiddenCursor("issue.linked"))
+	resp, body = envDoRaw(t, env, http.MethodGet, history, nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, root.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 	var page api.PollEventsBody
@@ -677,11 +690,19 @@ func TestPollProjectEventsIssueOmitsPrivatePeerEvents(t *testing.T) {
 		_, events, _, err := store.CloseIssueWithEvents(t.Context(), f.visible.ID, "done", "member", "Completed visible task", nil)
 		require.NoError(t, err)
 		require.Len(t, events, 1)
+		path := fmt.Sprintf("%s?issue=%s&after_id=%d", scopedProjectPath(f.public.ID, "events"), f.visible.UID, after)
+		// Even a nonmatching filter must advance past the hidden close.
+		status, _, body := f.request(t, http.MethodGet, path+"&type=issue.reopened", "nonmember", nil, nil)
+		require.Equal(t, http.StatusOK, status, string(body))
+		var filtered api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &filtered))
+		require.Empty(t, filtered.Events)
+		require.Equal(t, events[0].ID, filtered.NextAfterID)
 		_, comment, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Visible follow-up"})
 		require.NoError(t, err)
 		// History omits the event that names a private peer instead of
 		// truncating the read at it.
-		status, headers, body := f.request(t, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d", scopedProjectPath(f.public.ID, "events"), f.visible.UID, after), "nonmember", nil, nil)
+		status, headers, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
 		require.Equal(t, http.StatusOK, status, string(body))
 		require.Equal(t, f.visible.UID, headers.Get("X-Kata-Events-Issue-UID"))
 		var page api.PollEventsBody

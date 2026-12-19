@@ -30,9 +30,8 @@ type ProjectAccessDecision struct {
 	owner          bool
 	fixedUIDs      []string
 	released       bool
-	// streamCursor is the last event id an event stream has processed, starting
-	// at the high-water mark read before admission. A project whose lifecycle
-	// event follows it is new to the stream and still has that event to deliver.
+	// streamCursor bounds global polls at the high-water mark before project
+	// admission. Streams advance it as they deliver subsequent events.
 	streamCursor int64
 	// urlProjectID and urlProjectUID name the project a request was admitted
 	// for alone; see hostAccessRule.URLProjectAuthority.
@@ -292,9 +291,10 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 		decision := &ProjectAccessDecision{Actor: principal.Actor, store: store, owner: owner, fixedUIDs: fixedUIDs}
 		var err error
 		eventStream := eventStreamRequest(r)
-		if eventStream && !owner {
-			// Read before the policy so a project created during admission is
-			// either admitted now or recognized later as new to the stream.
+		globalPoll := strings.TrimPrefix(r.URL.Path, webDaemonProxyPrefix) == "/api/v1/events"
+		if (eventStream || globalPoll) && !owner {
+			// A project created during admission may be missing from this
+			// request's project set. Never poll past its creation event.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
 				api.WriteEnvelope(w, 500, "internal", "internal error")

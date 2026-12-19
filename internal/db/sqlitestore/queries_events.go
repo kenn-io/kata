@@ -54,6 +54,13 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 		}
 		conds = append(conds, "e.type IN ("+strings.Join(placeholders, ",")+")")
 	}
+	if p.TypeFilter.Active() {
+		conds = append(conds, p.TypeFilter.Predicate(func(prefixes []string) string {
+			encoded, _ := json.Marshal(prefixes)
+			args = append(args, string(encoded))
+			return "EXISTS (SELECT 1 FROM json_each(?) AS prefix WHERE instr(e.type, prefix.value) = 1)"
+		}))
+	}
 	where := strings.Join(conds, " AND ")
 	var q string
 	if p.ProjectID != 0 {

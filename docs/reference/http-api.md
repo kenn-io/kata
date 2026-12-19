@@ -405,6 +405,26 @@ API contract versions advance independently of Kata release versions:
   optional fields), use exact request field names, and accept empty response
   collections as `[]` or `{}`.
 
+### Event type filters
+
+With API `0.147.0`, use `type` and `exclude_type` on
+`GET /api/v1/events`, `GET /api/v1/projects/{project_id}/events` (including
+`issue=` history), and `GET /api/v1/events/stream`. Each value is a literal,
+case-sensitive prefix. Repeat `type` to include any matching prefix, or omit
+it to include all types. Any matching `exclude_type` wins. Blank values
+return `400 validation`. Filters never suppress reset signals.
+
+For example, `?type=issue.&type=project.&exclude_type=issue.commented`
+returns issue and project events except comments. To hide only cron run
+activity, use `?exclude_type=cron.run.`.
+
+Resume global and project feeds with `next_after_id`, even on an empty page.
+An unrestricted feed filters before applying `limit`. If no events match, the
+cursor advances to the captured head. Restricted feeds scan rows for resets
+before filtering, so you may need several polls to reach the next match.
+When reconnecting to a stream, repeat the same filters with the last received
+event ID.
+
 ### Issue event history
 
 HTTP API `0.32.0` adds an `issue` query parameter to
@@ -417,6 +437,11 @@ another issue removes only events that name it, and the daemon omits events that
 name an issue the caller cannot see. After a move, history includes events from
 earlier projects only when the caller can access those projects. Scoped
 credentials receive the same authorized history projection as issue detail.
+
+For `issue=` history, `next_after_id` tracks the last subject row scanned.
+Unrestricted readers scan only matching types. For project- or issue-restricted
+readers, the cursor advances over omitted rows regardless of their type.
+If the scan finds no rows, the cursor stays at `after_id`.
 
 Callers that the restore action would accept can read a soft-deleted issue's
 history, including its `issue.soft_deleted` event. Pass the actor you would
@@ -472,6 +497,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
