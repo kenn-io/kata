@@ -27,7 +27,9 @@ type WatchInboxOptions struct {
 }
 
 // WatchInbox connects before reading and yields the current inbox when a reread
-// differs. Frames coalesce, so intermediate states can be missed. A federated
+// differs. If oversized candidates are present, every reread is yielded because
+// their contents cannot be compared. Frames coalesce, so intermediate states can
+// be missed. A federated
 // change stored before materialization can be missed until another frame or a
 // reconnect. Oversized requests appear only as identifiers. Break or cancel to
 // stop; stream and read errors are yielded as the final error. Repeated resets
@@ -78,7 +80,7 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 						yield(Inbox{}, err)
 						return false
 					}
-					if !havePrevious || !reflect.DeepEqual(previous, current) {
+					if !havePrevious || len(current.Oversized) > 0 || !reflect.DeepEqual(previous, current) {
 						previous, havePrevious = current, true
 						previous.Requests = slices.Clone(current.Requests)
 						for i := range previous.Requests {

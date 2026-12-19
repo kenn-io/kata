@@ -246,7 +246,9 @@ for inbox, err := range api.WatchInbox(ctx, client.WatchInboxOptions{For: "coord
 ```
 
 Each visible event wakes an unscoped watch to reread the whole inbox; wakeups
-coalesce while reads run one at a time. Set `ProjectID` to limit wakes to one
+coalesce while reads run one at a time. When oversized candidates are present,
+every reread yields a snapshot because their contents cannot be compared. Set
+`ProjectID` to limit wakes to one
 project. Intermediate states can be missed. A change stored by a federation
 spoke before materialization can be missed until another frame or reconnect. On a federation spoke, use a slow periodic reread or the
 `kata.inbox.changed` webhook as a backstop. On a reset, the watch reconnects

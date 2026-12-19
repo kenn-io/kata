@@ -66,6 +66,36 @@ func TestWatchInboxDeliversFrameBeforeStreamEnd(t *testing.T) {
 	}
 }
 
+func TestWatchInboxOversizedCandidateWakesAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := io.ReadCloser(io.NopCloser(strings.NewReader(`{"recipient":"reader","requests":[],"oversized":["p#large"],"complete":true,"truncated":false}`)))
+			if r.URL.Path == "/api/v1/events/stream" {
+				body = reader
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body}, nil
+		})
+		c, err := NewWithHTTPClient("http://example.test", &http.Client{Transport: transport})
+		require.NoError(t, err)
+		var snapshots []Inbox
+		for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
+			require.NoError(t, err)
+			snapshots = append(snapshots, inbox)
+			if len(snapshots) == 2 {
+				break
+			}
+			go func() {
+				_, _ = io.WriteString(writer, "id: 1\nevent: issue.updated\ndata: {}\n\n")
+				_ = writer.Close()
+			}()
+		}
+		require.Equal(t, []string{"p#large"}, snapshots[0].Oversized)
+		require.Equal(t, snapshots[0], snapshots[1])
+	})
+}
+
 func TestWatchInboxRetriesBoundedPages(t *testing.T) {
 	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,14 +207,14 @@ func TestWatchInboxResetAndPages(t *testing.T) {
 	for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
 		require.NoError(t, err)
 		snapshots = append(snapshots, inbox)
-		if len(snapshots) == 2 {
+		if len(snapshots) == 3 {
 			break
 		}
 	}
-	require.Len(t, snapshots, 2)
+	require.Len(t, snapshots, 3)
 	require.Len(t, snapshots[0].Requests, 2)
 	require.Equal(t, []string{"p#large"}, snapshots[0].Oversized)
-	require.Equal(t, "changed", snapshots[1].Requests[1].IssueUID)
+	require.Equal(t, "changed", snapshots[2].Requests[1].IssueUID)
 	require.EqualValues(t, 3, streams.Load())
 	require.Empty(t, <-cursors)
 	require.Equal(t, "42", <-cursors)
