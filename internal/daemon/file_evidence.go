@@ -307,6 +307,9 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return missing()
 		}
 		ref := files[in.Index]
+		if ref.ResolverID != "" && insecureReadonlyRequest(ctx) {
+			return nil, api.NewError(403, "file_evidence_forbidden", "anonymous clients cannot read remote file evidence", "", nil)
+		}
 		status := "invalid"
 		var content []byte
 		if ref.Origin == canonicalOrigin {

@@ -1,9 +1,11 @@
 package daemon_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,6 +125,23 @@ func TestRemoteFileEvidence(t *testing.T) {
 	require.Equal(t, int64(len(original)), *got.Reference.Size)
 	require.Equal(t, original, got.Content)
 	require.Equal(t, fmt.Sprintf("v1:%x", sha256.Sum256([]byte(resolver.URL+"/read\x00"+project.UID))), got.Reference.ResolverID)
+
+	// Anonymous --insecure-readonly callers must not trigger remote resolver reads with the operator's token.
+	roServer := daemon.NewServer(daemon.ServerConfig{
+		DB:               env.DB,
+		InsecureReadonly: true,
+		FileEvidence:     config.FileEvidenceConfig{Sources: sources},
+	})
+	t.Cleanup(func() { require.NoError(t, roServer.Close()) })
+	roReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url+"/file-evidence?content=true", nil)
+	roReq.RemoteAddr = "192.168.1.10:43210"
+	roReq = roReq.WithContext(context.WithValue(roReq.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.1.20"), Port: 7777}))
+	roBefore := calls.Load()
+	roRec := httptest.NewRecorder()
+	roServer.Handler().ServeHTTP(roRec, roReq)
+	require.Equal(t, http.StatusForbidden, roRec.Code, roRec.Body.String())
+	require.Contains(t, roRec.Body.String(), "file_evidence_forbidden")
+	require.Equal(t, roBefore, calls.Load())
 	reply.Store(1)
 	require.Equal(t, "changed", read(url, "").Status)
 	got = read(url, "&historical=true")
