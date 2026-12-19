@@ -95,7 +95,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
@@ -128,7 +128,7 @@ func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
 	}
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency; DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='57' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))

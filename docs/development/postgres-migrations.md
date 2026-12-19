@@ -679,3 +679,19 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 63: claim violation lookup index
+
+Federation status counts and lists unresolved claim violations per project.
+The 62→63 migration adds the partial `idx_events_claim_violated` index on
+`events(project_id, id)` for `claim.violated` events, then analyzes `events`.
+Fresh PostgreSQL and SQLite databases include the same index; SQLite upgrades
+in place. Event data and violation resolution remain unchanged.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index reads `events` and blocks event writes, so allow an offline window sized
+for the event log. Existing runtime grants remain sufficient; runtime
+credentials cannot migrate. Start the matching schema 63 binary after
+migration. Older binaries cannot open schema 63; rollback requires a
+pre-upgrade backup and matching older binary.
