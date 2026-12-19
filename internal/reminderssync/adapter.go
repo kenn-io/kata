@@ -110,7 +110,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	return prepared, nil
 }
 
-// OpenStatus captures one helper session for the independent status pass.
+// OpenStatus captures one native session for the independent status pass.
 func (a *Adapter) OpenStatus(ctx context.Context, binding db.IssueSyncBinding, _ time.Time) (issuesync.StatusRun, error) {
 	c, err := bindingConfig(binding)
 	if err != nil {
@@ -249,7 +249,7 @@ type RunnerConfig struct {
 }
 
 // NewRunner uses shared scheduling, guarded imports, and status intent
-// delivery. Native helper calls stay inside the provider session.
+// delivery. Native EventKit calls stay inside the provider session.
 func NewRunner(c RunnerConfig) *issuesync.Runner {
 	adapter := NewAdapter(c.Store, c.Fetcher)
 	if c.Clock != nil {

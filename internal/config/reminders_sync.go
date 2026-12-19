@@ -2,29 +2,25 @@ package config
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// RemindersSyncConfig controls the daemon-owned native Apple Reminders
-// helper. The allowlist is intentionally explicit: an empty list grants no
-// provider access.
+// RemindersSyncConfig controls access to native Apple Reminders. A nil
+// allowlist leaves list selection unrestricted; a non-nil empty list denies
+// every list.
 type RemindersSyncConfig struct {
-	HelperPath     string   `toml:"helper_path"`
 	AllowedListIDs []string `toml:"allowed_list_ids"`
 }
 
-// NormalizeRemindersSyncConfig validates operator-controlled helper access
-// without starting the native process or reading Reminders data.
+// NormalizeRemindersSyncConfig validates operator-controlled list access
+// without reading Reminders data. It preserves nil versus an explicit empty
+// allowlist because those values have different access semantics.
 func NormalizeRemindersSyncConfig(c RemindersSyncConfig) (RemindersSyncConfig, error) {
-	c.HelperPath = strings.TrimSpace(c.HelperPath)
-	if c.HelperPath != "" {
-		if !filepath.IsAbs(c.HelperPath) || !validRemindersConfigText(c.HelperPath) {
-			return RemindersSyncConfig{}, fmt.Errorf("reminders_sync.helper_path must be an absolute path")
-		}
+	if c.AllowedListIDs == nil {
+		return c, nil
 	}
 	ids := make([]string, 0, len(c.AllowedListIDs))
 	for _, id := range c.AllowedListIDs {
@@ -39,9 +35,12 @@ func NormalizeRemindersSyncConfig(c RemindersSyncConfig) (RemindersSyncConfig, e
 	return c, nil
 }
 
-// RemindersListAllowed reports whether the daemon explicitly granted the
-// selected opaque EventKit list ID to this provider.
+// RemindersListAllowed reports whether the selected opaque EventKit list ID is
+// in scope. A nil allowlist means the daemon did not restrict list selection.
 func (c RemindersSyncConfig) RemindersListAllowed(id string) bool {
+	if c.AllowedListIDs == nil {
+		return true
+	}
 	return slices.Contains(c.AllowedListIDs, id)
 }
 

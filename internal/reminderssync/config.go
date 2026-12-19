@@ -15,7 +15,7 @@ import (
 )
 
 // ValidateID accepts the opaque identifiers emitted by EventKit. They are
-// mapping identities; the helper remains the authority for the native value.
+// mapping identities; EventKit remains the authority for the native value.
 func ValidateID(id string) error {
 	if !utf8.ValidString(id) || strings.ContainsRune(id, 0) || strings.TrimSpace(id) != id || id == "" || len(id) > 512 || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		return fmt.Errorf("reminders identity must be a plain list or reminder ID")

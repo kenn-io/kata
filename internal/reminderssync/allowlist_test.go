@@ -29,6 +29,24 @@ func TestAllowlistFetcherRevocationStopsSessionOpening(t *testing.T) {
 	require.Equal(t, 1, inner.calls)
 }
 
+func TestAllowlistFetcherNilPolicyReturnsInner(t *testing.T) {
+	inner := &allowlistFetcherFixture{}
+	fetcher := NewAllowlistFetcher(inner, nil)
+	require.Same(t, inner, fetcher)
+	_, err := fetcher.ForRun(t.Context(), Config{ListID: "any-list"})
+	require.NoError(t, err)
+	require.Equal(t, 1, inner.calls)
+}
+
+func TestAllowlistFetcherEmptyPolicyDeniesAll(t *testing.T) {
+	inner := &allowlistFetcherFixture{}
+	fetcher := NewAllowlistFetcher(inner, []string{})
+	_, err := fetcher.ForRun(t.Context(), Config{ListID: "any-list"})
+	require.Error(t, err)
+	require.True(t, issuesync.IsBlockedStatusWarning(err))
+	require.Zero(t, inner.calls)
+}
+
 func TestAllowlistFetcherReconfigurationReplacesPriorGrant(t *testing.T) {
 	inner := &allowlistFetcherFixture{}
 	old := NewAllowlistFetcher(inner, []string{"list/old"})
@@ -40,8 +58,6 @@ func TestAllowlistFetcherReconfigurationReplacesPriorGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, inner.calls)
 
-	denied := NewAllowlistFetcher(updated, nil)
-	_, err = denied.ForRun(t.Context(), Config{ListID: "list/new"})
-	require.Error(t, err)
-	require.Equal(t, 1, inner.calls)
+	unchanged := NewAllowlistFetcher(updated, nil)
+	require.Same(t, updated, unchanged)
 }

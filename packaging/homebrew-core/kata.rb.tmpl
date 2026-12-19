@@ -13,7 +13,7 @@ class Kata < Formula
   depends_on "go" => :build
 
   def install
-    ENV["CGO_ENABLED"] = "0"
+    ENV["CGO_ENABLED"] = OS.mac? ? "1" : "0"
     ldflags = %W[
       -s -w
       -X go.kenn.io/kata/internal/version.Version=v#{version}
@@ -30,5 +30,8 @@ class Kata < Formula
     assert_match '"distribution":"homebrew"', info
     system bin/"kata", "_web-assets-check"
     assert_match "brew upgrade kata", shell_output("#{bin}/kata update --yes 2>&1", 2)
+    if OS.mac?
+      assert_match "EventKit.framework", shell_output("/usr/bin/otool -L #{bin}/kata")
+    end
   end
 end

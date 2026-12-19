@@ -2170,8 +2170,10 @@ permissions, pending intent, and recovery, see
 ### Apple Reminders
 
 ```sh
+brew install kata
+kata sync reminders enable --list-name "Work"
+
 kata sync reminders enable --reminders-list LIST_ID
-kata sync reminders enable --list-name 'Work'
 kata sync reminders enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false]
 kata sync reminders enable --status-sync two-way
 kata sync reminders status
@@ -2180,17 +2182,26 @@ kata sync reminders disable
 kata sync reminders publish abc4 [--adopt REMINDER_ID]
 ```
 
+For a Homebrew Core package built from the repository's formula template, start
+from an existing Kata project and run the two commands above. It is the
+macOS 14+ cgo-enabled build for direct EventKit access; other macOS cgo builds
+also work. Release and tap builds use `CGO_ENABLED=0` and do not support Apple
+Reminders. Only a local owner enabling sync can request permission. Background
+sync never prompts. If access was denied or revoked, go to System Settings >
+Privacy & Security > Reminders, turn on the app macOS lists as requesting
+access, and retry.
+
 The first enable needs exactly one locator: `--reminders-list` accepts the
 opaque EventKit list ID, while `--list-name` resolves one exact, case-sensitive
 name. The daemon saves the resolved ID; later enables may omit the locator and
-cannot change the source identity. The native helper and its macOS Reminders
-permission stay on the daemon host, configured under `[reminders_sync]` with
-`helper_path` and a required fail-closed `allowed_list_ids` list.
+cannot change the source identity. Optional `[reminders_sync]` configuration
+contains only `allowed_list_ids`: omit it for unrestricted access, use `[]` to
+deny all lists, or provide opaque IDs to allow only those lists.
 
 `--status-sync=two-way` sends only explicit close and reopen events for mapped
 non-recurring reminders and verifies each write. Titles, notes, dates, and
 priority remain incoming-only. Recurring reminders, read-only lists, partial
-snapshots, and unavailable helper results fail closed. Use `--adopt` to recover
+snapshots, and unavailable EventKit access fail closed. Use `--adopt` to recover
 an already-created reminder after an uncertain publication; for setup and
 failure recovery, see the [Apple Reminders sync operating guide](../operations/reminders-sync.md).
 

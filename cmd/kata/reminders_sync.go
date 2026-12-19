@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // remindersSyncOptions contains only values selected by the CLI. The daemon
-// owns the native Reminders helper and resolves a list name to its opaque ID.
+// owns native Reminders access and resolves a list name to its opaque ID.
 type remindersSyncOptions struct {
 	listID     string
 	listName   string
@@ -39,16 +40,19 @@ func newRemindersSyncEnableCmd() *cobra.Command {
 		Use:   "enable",
 		Short: "enable daemon-side Apple Reminders sync for this project",
 		Long: `Bind the Kata project (bound or --project) to one Apple Reminders list
-and start daemon-side polling. The first enable needs exactly one locator:
---reminders-list (the opaque list ID), or --list-name (the exact list name).
-The daemon resolves the list and keeps its opaque ID; re-enable keeps every
-option you omit. The native helper and Reminders permission stay on the daemon
-host. --since limits imported reminders to those updated after a UTC date or
-whole-second RFC3339 timestamp. --status-sync two-way sends explicit close and
-reopen actions for non-recurring reminders back to Reminders. Titles, notes,
-dates, and priority remain incoming-only. Use publish --adopt for recovery
-when a native reminder was created outside Kata.`,
-		Example: `  kata sync reminders enable --reminders-list <opaque-id> --agent
+and start daemon-side polling. The simplest first enable is:
+  kata sync reminders enable --list-name "Work"
+If macOS asks for Reminders access, choose Allow.
+If access was denied, open System Settings > Privacy & Security > Reminders,
+enable Kata, and retry. The daemon keeps the selected list's opaque ID;
+re-enable keeps every option you omit. --since limits imported reminders to
+those updated after a UTC date or whole-second RFC3339 timestamp.
+--status-sync two-way sends explicit close and reopen actions for non-recurring
+reminders back to Reminders. Titles, notes, dates, and priority remain
+incoming-only. Use publish --adopt for recovery when a native reminder was
+created outside Kata.`,
+		Example: `  kata sync reminders enable --list-name "Work"
+  kata sync reminders enable --reminders-list <opaque-id> --agent
   kata sync reminders enable --list-name 'Work' --status-sync two-way
   kata sync reminders enable --since 2026-01-01 --interval 10m`,
 		Args: cobra.NoArgs,
@@ -123,6 +127,9 @@ when a native reminder was created outside Kata.`,
 		if err != nil {
 			return err
 		}
+		if err := printRemindersPermissionGuidance(cmd); err != nil {
+			return err
+		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{
 			PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "reminders"},
 			Body:       body,
@@ -142,6 +149,16 @@ when a native reminder was created outside Kata.`,
 	cmd.Flags().StringVar(&opts.since, "since", "", "updated-after UTC date or whole-second RFC3339; empty clears, omitted preserves saved cutoff")
 	cmd.Flags().StringVar(&opts.interval, "interval", "", "poll duration or seconds (initial default: 5m; re-enable preserves saved interval)")
 	return cmd
+}
+
+const remindersPermissionGuidance = "If macOS asks for Reminders access, choose Allow. If access was denied, open System Settings > Privacy & Security > Reminders, enable Kata, and retry."
+
+func printRemindersPermissionGuidance(cmd *cobra.Command) error {
+	if !personAtTerminal(cmd) {
+		return nil
+	}
+	_, err := fmt.Fprintln(cmd.ErrOrStderr(), remindersPermissionGuidance)
+	return err
 }
 
 // parseRemindersSince accepts the same stable cutoff syntax as the other

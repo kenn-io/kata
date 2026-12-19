@@ -18,6 +18,10 @@ On macOS, Homebrew Core is the recommended way to install kata:
 brew install kata
 ```
 
+On macOS 14 or newer, this cgo-enabled build supports direct Apple Reminders
+sync. Release and tap binaries use `CGO_ENABLED=0` and do not support that
+provider; other macOS cgo builds do.
+
 Homebrew owns this binary. You can check Kata's release feed with
 `kata update --check`, and install packaged updates with:
 

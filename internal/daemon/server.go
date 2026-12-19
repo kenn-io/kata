@@ -413,7 +413,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.RemindersSyncProgress = issuesync.NewProgressTracker()
 	}
 	if cfg.RemindersSyncFetcher == nil {
-		cfg.RemindersSyncFetcher = reminderssync.NewClient(reminderssync.ClientConfig{HelperPath: cfg.RemindersSyncConfig.HelperPath})
+		cfg.RemindersSyncFetcher = reminderssync.NewClient()
 	}
 	if cfg.GitHubSyncProgress == nil {
 		cfg.GitHubSyncProgress = githubsync.NewProgressTracker()

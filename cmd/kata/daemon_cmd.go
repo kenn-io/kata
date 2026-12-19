@@ -168,8 +168,13 @@ func newConfiguredTodoistSyncFetcher(cfg config.TodoistSyncConfig) todoistsync.F
 }
 
 func newConfiguredRemindersSyncFetcher(cfg config.RemindersSyncConfig) reminderssync.Fetcher {
-	base := newRemindersSyncClient(reminderssync.ClientConfig{HelperPath: cfg.HelperPath})
-	return reminderssync.NewAllowlistFetcher(base, cfg.AllowedListIDs)
+	_, scheduled := newConfiguredRemindersSyncFetchers(cfg)
+	return scheduled
+}
+
+func newConfiguredRemindersSyncFetchers(cfg config.RemindersSyncConfig) (raw, scheduled reminderssync.Fetcher) {
+	raw = newRemindersSyncClient()
+	return raw, reminderssync.NewAllowlistFetcher(raw, cfg.AllowedListIDs)
 }
 
 type daemonStartOutput struct {
@@ -1877,7 +1882,7 @@ func runDaemonProcess(
 	tickTickSyncWake := startTickTickSyncRunner(
 		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
 	)
-	remindersSyncFetcher := newConfiguredRemindersSyncFetcher(dcfg.RemindersSync)
+	remindersSyncClient, remindersSyncFetcher := newConfiguredRemindersSyncFetchers(dcfg.RemindersSync)
 	remindersSyncProgress := issuesync.NewProgressTracker()
 	remindersSyncProgress.OnResult = syncOutcome
 	remindersSyncWake := startRemindersSyncRunner(
@@ -2047,7 +2052,7 @@ func runDaemonProcess(
 		TickTickSyncConfig:     dcfg.TickTickSync,
 		TickTickSyncWake:       tickTickSyncWake,
 		TickTickSyncProgress:   tickTickSyncProgress,
-		RemindersSyncFetcher:   remindersSyncFetcher,
+		RemindersSyncFetcher:   remindersSyncClient,
 		RemindersSyncConfig:    dcfg.RemindersSync,
 		RemindersSyncWake:      remindersSyncWake,
 		RemindersSyncProgress:  remindersSyncProgress,

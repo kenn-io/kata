@@ -17,7 +17,7 @@ const (
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
 	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
-	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
+	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and provider-specific title/body and serialized-request bounds.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
 	// PublicationDestinationUnavailable means the destination is unavailable or mismatched.
 	PublicationDestinationUnavailable PublicationValidation = "publication_destination_unavailable"

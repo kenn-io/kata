@@ -15,18 +15,12 @@ import (
 
 const issueSyncProviderReminders = "reminders"
 
-func remindersSyncValidation(message string) error {
-	return api.NewError(http.StatusBadRequest, "validation", message, "", nil)
+type remindersSyncAuthorizer interface {
+	AuthorizeAndLists(context.Context) ([]reminderssync.List, error)
 }
 
-func remindersSyncRemoteError(err error, message string) error {
-	if errors.Is(err, context.Canceled) {
-		return context.Canceled
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return api.NewError(http.StatusGatewayTimeout, "reminders_timeout", context.DeadlineExceeded.Error(), "", nil)
-	}
-	return remindersSyncValidation(message)
+func remindersSyncValidation(message string) error {
+	return api.NewError(http.StatusBadRequest, "validation", message, "", nil)
 }
 
 // remindersSyncEnableParams validates the daemon allowlist and native list
@@ -39,12 +33,14 @@ func remindersSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.En
 	if err != nil {
 		return empty, remindersSyncValidation(err.Error())
 	}
-	if strings.TrimSpace(daemonConfig.HelperPath) == "" {
-		return empty, remindersSyncValidation("reminders_sync.helper_path must be configured in the daemon")
-	}
-
 	request, err := parseRemindersSyncRequest(in.Body.Config)
 	if err != nil {
+		return empty, err
+	}
+	if !ownerLocalTransport(ctx) || webSessionAuthenticated(ctx) {
+		return empty, api.NewError(http.StatusForbidden, "forbidden", "Reminders setup requires the local owner transport", "", nil)
+	}
+	if err := ensureTokenAdminAllowed(ctx); err != nil {
 		return empty, err
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderReminders); err != nil {
@@ -79,6 +75,9 @@ func remindersSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.En
 	if request.ListIDSet && request.ListNameSet {
 		return empty, remindersSyncValidation("provide Reminders list_id or list_name, not both")
 	}
+	if previous == nil && !request.ListIDSet && !request.ListNameSet {
+		return empty, remindersSyncValidation("Reminders setup requires list_id or list_name")
+	}
 	statusSync := ""
 	if previous != nil {
 		statusSync = previous.StatusSync
@@ -103,33 +102,36 @@ func remindersSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.En
 		return empty, err
 	}
 
-	if listID != "" && !daemonConfig.RemindersListAllowed(listID) {
+	if daemonConfig.AllowedListIDs != nil && len(daemonConfig.AllowedListIDs) == 0 {
+		return empty, remindersSyncValidation("Reminders list access is disabled by the daemon")
+	}
+	if listID != "" && daemonConfig.AllowedListIDs != nil && !daemonConfig.RemindersListAllowed(listID) {
 		return empty, remindersSyncValidation("the selected Reminders list is not allowed by the daemon")
 	}
-	fetcher := remindersSyncBaseFetcher(cfg)
-	selectionID := listID
-	if selectionID == "" {
-		// List discovery still runs inside an explicitly allowed list scope;
-		// the selected ID is replaced after exact-name resolution.
-		if len(daemonConfig.AllowedListIDs) == 0 {
-			return empty, remindersSyncValidation("reminders_sync.allowed_list_ids must allow a list before name selection")
-		}
-		selectionID = daemonConfig.AllowedListIDs[0]
+	baseFetcher := remindersSyncBaseFetcher(cfg)
+	authorizer, ok := baseFetcher.(remindersSyncAuthorizer)
+	if !ok {
+		return empty, remindersSyncValidation("Reminders provider does not support local authorization")
 	}
-	selection := reminderssync.Config{ListID: selectionID, StatusSync: statusSync, Since: since, TitlePrefix: &titlePrefix}
-	session, err := fetcher.ForRun(ctx, selection)
+	lists, err := authorizer.AuthorizeAndLists(ctx)
 	if err != nil {
-		return empty, remindersSyncRemoteError(err, "Reminders helper is unavailable")
+		return empty, remindersSyncSetupError(err)
 	}
-	list, err := remindersSyncResolveList(ctx, session, listID, request.ListName, daemonConfig)
+	allowed := func(list reminderssync.List) bool {
+		return daemonConfig.AllowedListIDs == nil || daemonConfig.RemindersListAllowed(list.ID)
+	}
+	list, err := remindersSyncSelectList(lists, listID, request.ListName, allowed)
 	if err != nil {
 		return empty, err
 	}
+	fetcher := remindersSyncFetcher(cfg)
+	selection := reminderssync.Config{ListID: list.ID, StatusSync: statusSync, Since: since, TitlePrefix: &titlePrefix}
+	session, err := fetcher.ForRun(ctx, selection)
+	if err != nil {
+		return empty, remindersSyncSetupError(err)
+	}
 	if previous != nil && previous.ListID != list.ID {
 		return empty, remindersSyncValidation("Reminders source identity is immutable; use another Kata project")
-	}
-	if !daemonConfig.RemindersListAllowed(list.ID) {
-		return empty, remindersSyncValidation("the selected Reminders list is not allowed by the daemon")
 	}
 	if statusSync == "two-way" {
 		if _, ok := session.(reminderssync.StatusSession); !ok {
@@ -140,8 +142,7 @@ func remindersSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.En
 		}
 	}
 
-	resolved := reminderssync.Config{ListID: list.ID, StatusSync: statusSync, Since: since, TitlePrefix: &titlePrefix}
-	raw, err := reminderssync.EncodeConfig(resolved)
+	raw, err := reminderssync.EncodeConfig(selection)
 	if err != nil {
 		return empty, remindersSyncValidation(err.Error())
 	}
@@ -211,30 +212,27 @@ func parseRemindersSyncRequest(raw map[string]any) (remindersSyncRequest, error)
 	return request, nil
 }
 
-func remindersSyncResolveList(ctx context.Context, session reminderssync.Session, id, name string, daemonConfig config.RemindersSyncConfig) (reminderssync.List, error) {
+func remindersSyncSelectList(lists []reminderssync.List, id, name string, allowed func(reminderssync.List) bool) (reminderssync.List, error) {
 	if id != "" {
-		list, err := session.List(ctx, id)
-		if err != nil {
-			return reminderssync.List{}, remindersSyncRemoteError(err, "cannot access the selected Reminders list")
+		for _, list := range lists {
+			if list.ID != id || !allowed(list) {
+				continue
+			}
+			if name != "" && list.Name != name {
+				return reminderssync.List{}, remindersSyncValidation("Reminders list_name does not match the selected list")
+			}
+			return list, nil
 		}
-		if list.ID != id {
-			return reminderssync.List{}, remindersSyncValidation("Reminders list identity does not match")
-		}
-		if name != "" && list.Name != name {
-			return reminderssync.List{}, remindersSyncValidation("Reminders list_name does not match the selected list")
-		}
-		return list, nil
+		return reminderssync.List{}, remindersSyncValidation("the selected Reminders list was not found")
 	}
 	if name == "" {
 		return reminderssync.List{}, remindersSyncValidation("provide Reminders list_id or list_name")
 	}
-	lists, err := session.Lists(ctx)
-	if err != nil {
-		return reminderssync.List{}, remindersSyncRemoteError(err, "cannot list Apple Reminders lists")
-	}
 	var found reminderssync.List
 	for _, list := range lists {
-		if !daemonConfig.RemindersListAllowed(list.ID) {
+		// Apply the daemon grant before comparing names. A denied list must not
+		// become observable through exact-name matching or ambiguity errors.
+		if !allowed(list) {
 			continue
 		}
 		if list.Name != name {
@@ -251,8 +249,27 @@ func remindersSyncResolveList(ctx context.Context, session reminderssync.Session
 	return found, nil
 }
 
+func remindersSyncSetupError(err error) error {
+	if statusErr := remindersSyncStatusError(err); statusErr != nil && statusErr.HTTPStatus == http.StatusNotImplemented && statusErr.Blocked {
+		return api.NewError(http.StatusNotImplemented, "reminders_native_required", "Reminders requires a macOS build of Kata with EventKit enabled.", "", nil)
+	}
+	if remindersSyncForbidden(err) != nil {
+		return api.NewError(http.StatusForbidden, "forbidden", "Allow Reminders access in System Settings > Privacy & Security > Reminders, then retry.", "", nil)
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return api.NewError(http.StatusGatewayTimeout, "reminders_timeout", context.DeadlineExceeded.Error(), "", nil)
+	}
+	return api.NewError(http.StatusServiceUnavailable, "reminders_unavailable", "Reminders is currently unavailable; retry shortly.", "", nil)
+}
+
 func remindersSyncFetcher(cfg ServerConfig) reminderssync.Fetcher {
 	base := remindersSyncBaseFetcher(cfg)
+	if cfg.RemindersSyncConfig.AllowedListIDs == nil {
+		return base
+	}
 	return reminderssync.NewAllowlistFetcher(base, cfg.RemindersSyncConfig.AllowedListIDs)
 }
 
@@ -260,7 +277,7 @@ func remindersSyncBaseFetcher(cfg ServerConfig) reminderssync.Fetcher {
 	if cfg.RemindersSyncFetcher != nil {
 		return cfg.RemindersSyncFetcher
 	}
-	return reminderssync.NewClient(reminderssync.ClientConfig{HelperPath: cfg.RemindersSyncConfig.HelperPath})
+	return reminderssync.NewClient()
 }
 
 func remindersSyncRunner(cfg ServerConfig) *issuesync.Runner {

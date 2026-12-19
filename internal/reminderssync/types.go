@@ -1,5 +1,5 @@
 // Package reminderssync imports one Apple Reminders list and delivers explicit
-// completion intent through a daemon-local helper.
+// completion intent through the local macOS EventKit client.
 package reminderssync
 
 import (
@@ -9,8 +9,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// Config contains only operator-selected, non-secret settings. The helper path
-// belongs to daemon configuration and is never persisted in a binding.
+// Config contains only operator-selected, non-secret settings and is persisted
+// in a binding.
 type Config struct {
 	ListID      string `json:"list_id"`
 	StatusSync  string `json:"status_sync,omitempty"`
@@ -34,7 +34,7 @@ type List struct {
 	CanWrite bool   `json:"can_write"`
 }
 
-// Reminder is the bounded public observation returned by the helper. Dates
+// Reminder is the bounded public observation returned by EventKit. Dates
 // are optional because Reminders allows reminders without a due date.
 type Reminder struct {
 	ID          string     `json:"id"`
@@ -49,7 +49,7 @@ type Reminder struct {
 	CreatedAt   *time.Time `json:"created_at,omitempty"`
 	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
 	URL         string     `json:"url,omitempty"`
-	// observedAt is assigned by the Go adapter and never crosses the helper
+	// observedAt is assigned by the Go adapter and never crosses the native
 	// boundary. It dates observations that do not have a native modification
 	// timestamp.
 	observedAt time.Time
@@ -63,14 +63,13 @@ type Snapshot struct {
 	Complete  bool       `json:"complete"`
 }
 
-// Fetcher opens a daemon-local native session for one binding run.
+// Fetcher opens a native session for one binding run.
 type Fetcher interface {
 	ForRun(context.Context, Config) (Session, error)
 }
 
-// Session is the provider-neutral Reminders boundary. Implementations may use
-// EventKit directly or a signed local helper; the adapter never sees secrets or
-// platform-specific types.
+// Session is the provider-neutral Reminders boundary. The adapter never sees
+// platform-specific EventKit types.
 type Session interface {
 	Lists(context.Context) ([]List, error)
 	List(context.Context, string) (List, error)
@@ -86,7 +85,7 @@ type StatusSession interface {
 
 // PublishSession is the optional native boundary used by the publication
 // workflow. It is deliberately separate from Session so read-only adapters and
-// old helpers cannot accidentally gain creation authority.
+// read-only sessions cannot accidentally gain creation authority.
 type PublishSession interface {
 	StatusSession
 	Create(context.Context, string, ReminderDraft, func() error) (Reminder, error)

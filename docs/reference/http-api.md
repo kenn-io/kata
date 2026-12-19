@@ -1621,13 +1621,17 @@ HTTP `409` with error code `issue_sync_binding_changed`; read the current
 status before retrying your change. If Notion times out during enable, the
 route returns HTTP `504` with error code `notion_timeout`.
 
-Apple Reminders uses provider `reminders` and the same lifecycle routes. The
-helper is daemon-local: configure `[reminders_sync].helper_path` with the
-fully expanded absolute path to the installed `kata-reminders` executable and
-put the selected opaque list IDs in the required, fail-closed
-`allowed_list_ids`. The Swift helper must be built and installed separately on
-macOS; Kata release binaries do not include it. The HTTP request carries no
-Apple credential or helper command.
+Apple Reminders uses provider `reminders` and the same lifecycle routes. It
+requires macOS 14 or newer and a cgo-enabled daemon (`CGO_ENABLED=1`) for
+direct EventKit access. Homebrew Core is the supported packaged path; other
+macOS cgo builds also work. GitHub release and tap binaries use
+`CGO_ENABLED=0` and do not support this provider. The HTTP request carries no
+Apple credential or native-access setting.
+
+Optional `[reminders_sync].allowed_list_ids` scopes access to opaque list IDs:
+omit the key (nil) for unrestricted access, use `[]` to deny every list, or
+provide a non-empty array to allow only those IDs. Only a local owner enabling
+sync can request macOS Reminders permission; background sync never prompts.
 
 Enable Reminders with an exact opaque list ID, or use an exact, case-sensitive
 `list_name` for initial discovery:
@@ -1648,26 +1652,27 @@ Content-Type: application/json
 ```
 
 Initial enable requires exactly one of `config.list_id` or
-`config.list_name`; `list_id` is preferred. Name discovery considers only
-allow-listed lists and persists the resolved opaque ID, so a later re-enable
-cannot retarget the binding. Omit saved options on re-enable to keep them.
+`config.list_name`; `list_id` is preferred. When `allowed_list_ids` is
+non-empty, name discovery considers only those lists; nil permits all and `[]`
+permits none. It persists the resolved opaque ID, so a later re-enable cannot
+retarget the binding. Omit saved options on re-enable to keep them.
 `title_prefix` defaults to `true`; set it to `false` to keep the native title
 and add the source-managed `reminders` label. `since` accepts a UTC date or a
 whole-second RFC3339 timestamp, and an empty string clears the cutoff. Top-level
 `status_sync` defaults to `one-way` and accepts `one-way` or `two-way`; the
 interval accepts `interval` or `interval_seconds`.
 
-The daemon invokes the helper on the same logged-in Mac that owns the binding;
-a Linux daemon, federation spoke, or remote hub cannot invoke it. One-way mode
-imports title, notes, dates, priority, and completion from a complete helper
-snapshot. Two-way mode sends only explicit close or reopen events for mapped,
+The daemon reads EventKit on the same logged-in Mac that owns the binding; a
+Linux daemon, federation spoke, or remote hub cannot access it. One-way mode
+imports title, notes, dates, priority, and completion from a complete scan.
+Two-way mode sends only explicit close or reopen events for mapped,
 non-recurring reminders, checks list write permission, and reads the exact
 item back before acknowledging the write. Titles, notes, dates, and priority
 remain incoming-only. Recurring reminders, read-only lists, partial snapshots,
-missing items, and ambiguous helper results fail closed; no destructive
+missing items, and ambiguous results fail closed; no destructive
 fallback is taken, and provider errors appear in binding status where
 applicable. See [Apple Reminders sync](../operations/reminders-sync.md) for
-helper installation, allow-list setup, and recovery.
+allow-list setup and recovery.
 
 Disable sync:
 

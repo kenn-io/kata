@@ -7,9 +7,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 )
 
-func TestNormalizeRemindersSyncConfigRequiresAbsoluteHelperAndDeduplicatesLists(t *testing.T) {
+func TestNormalizeRemindersSyncConfigDeduplicatesLists(t *testing.T) {
 	got, err := config.NormalizeRemindersSyncConfig(config.RemindersSyncConfig{
-		HelperPath:     "/Applications/KataReminders.app/Contents/MacOS/kata-reminders",
 		AllowedListIDs: []string{"list/a", "list/a", "list:b"},
 	})
 	require.NoError(t, err)
@@ -17,13 +16,18 @@ func TestNormalizeRemindersSyncConfigRequiresAbsoluteHelperAndDeduplicatesLists(
 	require.True(t, got.RemindersListAllowed("list/a"))
 	require.False(t, got.RemindersListAllowed("other"))
 
-	_, err = config.NormalizeRemindersSyncConfig(config.RemindersSyncConfig{HelperPath: "relative/helper"})
-	require.Error(t, err)
 }
 
 func TestNormalizeRemindersSyncConfigEmptyAllowlistDeniesAccess(t *testing.T) {
-	got, err := config.NormalizeRemindersSyncConfig(config.RemindersSyncConfig{})
+	got, err := config.NormalizeRemindersSyncConfig(config.RemindersSyncConfig{AllowedListIDs: []string{}})
 	require.NoError(t, err)
 	require.Empty(t, got.AllowedListIDs)
 	require.False(t, got.RemindersListAllowed("list/opaque"))
+}
+
+func TestNormalizeRemindersSyncConfigNilAllowlistIsUnrestricted(t *testing.T) {
+	got, err := config.NormalizeRemindersSyncConfig(config.RemindersSyncConfig{})
+	require.NoError(t, err)
+	require.Nil(t, got.AllowedListIDs)
+	require.True(t, got.RemindersListAllowed("list/opaque"))
 }

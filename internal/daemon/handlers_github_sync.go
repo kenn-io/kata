@@ -282,8 +282,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		result, err := runner.RunOnce(ctx, binding.ID)
 		if err != nil && !issuesync.IsBlockedStatusWarning(err) {
 			if provider == issueSyncProviderReminders {
-				var statusErr *issuesync.StatusError
-				if errors.As(err, &statusErr) && statusErr.Blocked {
+				if statusErr := remindersSyncForbidden(err); statusErr != nil {
 					return nil, api.NewError(http.StatusForbidden, "forbidden", statusErr.Error(), "", nil)
 				}
 			}
@@ -304,6 +303,25 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Import:        result.Import,
 		}}, nil
 	})
+}
+
+// remindersSyncForbidden reserves HTTP 403 for explicit permission or daemon
+// allowlist denials. Transport, malformed-response, timeout, and partial-read
+// failures remain provider failures so operators do not mistake them for auth.
+func remindersSyncForbidden(err error) *issuesync.StatusError {
+	statusErr := remindersSyncStatusError(err)
+	if statusErr == nil || !statusErr.Blocked || statusErr.Ambiguous || statusErr.HTTPStatus != http.StatusForbidden {
+		return nil
+	}
+	return statusErr
+}
+
+func remindersSyncStatusError(err error) *issuesync.StatusError {
+	statusErr, ok := errors.AsType[*issuesync.StatusError](err)
+	if !ok {
+		return nil
+	}
+	return statusErr
 }
 
 func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {

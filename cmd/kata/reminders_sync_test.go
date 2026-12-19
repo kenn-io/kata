@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -124,5 +126,58 @@ func TestRemindersEnableInvalidOptionsStayLocal(t *testing.T) {
 			_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "reminders", "enable"}, args...)...)
 			_ = requireCLIError(t, err, ExitValidation)
 		})
+	}
+}
+
+func TestRemindersEnableHelpExplainsMacAuthorization(t *testing.T) {
+	cmd := newRemindersSyncEnableCmd()
+	require.Contains(t, cmd.Example, `kata sync reminders enable --list-name "Work"`)
+	require.Contains(t, cmd.Long, "If macOS asks for Reminders access")
+	require.Contains(t, cmd.Long, "System Settings > Privacy & Security > Reminders")
+	require.NotContains(t, cmd.Long, "helper")
+}
+
+func TestRemindersPermissionGuidanceIsInteractiveOnly(t *testing.T) {
+	resetFlags(t)
+	stubIsTTY(t, true)
+	previousTerminal := cronEditTerminal
+	cronEditTerminal = func(*cobra.Command) bool { return true }
+	t.Cleanup(func() { cronEditTerminal = previousTerminal })
+
+	file, err := os.CreateTemp(t.TempDir(), "reminders-guidance-*.txt")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	file, err = os.OpenFile(file.Name(), os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+
+	cmd := newRemindersSyncEnableCmd()
+	cmd.SetIn(file)
+	cmd.SetOut(file)
+	cmd.SetErr(file)
+	require.NoError(t, printRemindersPermissionGuidance(cmd))
+	raw, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(raw), remindersPermissionGuidance)
+
+	require.NoError(t, file.Truncate(0))
+	_, err = file.Seek(0, 0)
+	require.NoError(t, err)
+	flags.Quiet = true
+	require.NoError(t, printRemindersPermissionGuidance(cmd))
+	raw, err = os.ReadFile(file.Name())
+	require.NoError(t, err)
+	require.Empty(t, raw)
+
+	for _, mode := range []outputMode{outputJSON, outputAgent} {
+		flags.Quiet = false
+		flags.Mode = mode
+		require.NoError(t, file.Truncate(0))
+		_, err = file.Seek(0, 0)
+		require.NoError(t, err)
+		require.NoError(t, printRemindersPermissionGuidance(cmd))
+		raw, err = os.ReadFile(file.Name())
+		require.NoError(t, err)
+		require.Empty(t, raw)
 	}
 }

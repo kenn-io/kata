@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
@@ -13,7 +12,7 @@ import (
 
 // OpenPublish captures a provider session for the configured Reminders list.
 // The native session is intentionally asserted to PublishSession here rather
-// than extending Session: a read-only helper must not acquire create
+// than extending Session: a read-only native session must not acquire create
 // authority merely because it can import a list.
 func (a *Adapter) OpenPublish(ctx context.Context, b db.IssueSyncBinding) (issuesync.PublishSession, error) {
 	if a.fetcher == nil {
@@ -49,15 +48,14 @@ type remindersPublishSession struct {
 	config  Config
 }
 
-const (
-	remindersPublishMaxTitleBytes = 1 << 20
-	remindersPublishMaxNotesBytes = 1 << 20
-)
-
 func (s *remindersPublishSession) Create(ctx context.Context, issue db.Issue, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
 	var zero db.IssuePublicationRemote
-	if !publishableReminderText(issue.Title, remindersPublishMaxTitleBytes) || !publishableReminderText(issue.Body, remindersPublishMaxNotesBytes) || strings.TrimSpace(issue.Title) == "" {
+	if strings.TrimSpace(issue.Title) == "" {
 		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
+	}
+	draft := ReminderDraft{Title: issue.Title, Notes: issue.Body}
+	if err := validateReminderCreateRequest(s.config.ListID, draft); err != nil {
+		return zero, err
 	}
 	list, err := s.session.List(ctx, s.config.ListID)
 	if err != nil {
@@ -69,7 +67,7 @@ func (s *remindersPublishSession) Create(ctx context.Context, issue db.Issue, ad
 	if !list.CanWrite {
 		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationWritePermissionRequired)
 	}
-	item, err := s.session.Create(ctx, s.config.ListID, ReminderDraft{Title: issue.Title, Notes: issue.Body}, func() error { return admit(ctx) })
+	item, err := s.session.Create(ctx, s.config.ListID, draft, func() error { return admit(ctx) })
 	if err != nil {
 		if identityErr := validateReminderIdentity(item, s.config.ListID); identityErr == nil {
 			return reminderPublicationObservation(item), err
@@ -112,10 +110,6 @@ func validateReminderIdentity(item Reminder, listID string) error {
 		return issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	return nil
-}
-
-func publishableReminderText(value string, maxBytes int) bool {
-	return utf8.ValidString(value) && !strings.ContainsRune(value, '\x00') && len(value) <= maxBytes
 }
 
 func reminderPublicationObservation(item Reminder) db.IssuePublicationRemote {

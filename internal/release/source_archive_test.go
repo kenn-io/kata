@@ -158,6 +158,21 @@ func TestRenderHomebrewCoreFormula_UsesSourceMetadata(t *testing.T) {
 	assert.Equal(t, "version=0.14.2 sha=abc123 built=2026-08-08T01:02:03Z\n", string(got))
 }
 
+func TestRenderHomebrewCoreFormula_EnablesEventKitCgoOnMacOS(t *testing.T) {
+	templatePath := filepath.Join("..", "..", "packaging", "homebrew-core", "kata.rb.tmpl")
+	output := filepath.Join(t.TempDir(), "kata.rb")
+	meta := SourceArchiveMetadata{
+		Version: "0.14.2", SHA256: strings.Repeat("a", 64), BuildDate: "2026-08-08T01:02:03Z",
+	}
+	require.NoError(t, RenderHomebrewCoreFormula(templatePath, output, meta))
+	formula, err := os.ReadFile(output) //nolint:gosec // test-owned temporary path
+	require.NoError(t, err)
+	assert.Contains(t, string(formula), "    ENV[\"CGO_ENABLED\"] = OS.mac? ? \"1\" : \"0\"")
+	assert.Contains(t, string(formula), "    if OS.mac?\n      assert_match \"EventKit.framework\", shell_output(\"/usr/bin/otool -L #{bin}/kata\")\n    end")
+	assert.NotContains(t, string(formula), "KataReminders.app")
+	assert.NotContains(t, string(formula), "swift")
+}
+
 func TestRenderHomebrewCoreFormula_ProducesValidRuby(t *testing.T) {
 	ruby, err := exec.LookPath("ruby")
 	if err != nil {

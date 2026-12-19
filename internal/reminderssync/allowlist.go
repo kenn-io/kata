@@ -3,6 +3,7 @@ package reminderssync
 import (
 	"context"
 	"maps"
+	"net/http"
 
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -16,8 +17,12 @@ type AllowlistFetcher struct {
 }
 
 // NewAllowlistFetcher wraps a daemon-owned fetcher with an explicit list
-// allowlist. A nil or empty allowlist grants no access.
+// allowlist. Nil means no policy was configured and returns inner unchanged;
+// a non-nil empty slice is an explicit deny-all policy.
 func NewAllowlistFetcher(inner Fetcher, ids []string) Fetcher {
+	if ids == nil {
+		return inner
+	}
 	allowed := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		allowed[id] = struct{}{}
@@ -34,10 +39,10 @@ func NewAllowlistFetcher(inner Fetcher, ids []string) Fetcher {
 // ForRun denies sessions outside the daemon's current list grant.
 func (f *AllowlistFetcher) ForRun(ctx context.Context, c Config) (Session, error) {
 	if f == nil || f.Inner == nil {
-		return nil, &issuesync.StatusError{Message: "Reminders helper is unavailable", Blocked: true}
+		return nil, &issuesync.StatusError{Message: "Reminders native client is unavailable", Blocked: true}
 	}
 	if _, ok := f.Allowed[c.ListID]; !ok {
-		return nil, &issuesync.StatusError{Message: "Reminders list is not allowed by the daemon", Blocked: true}
+		return nil, &issuesync.StatusError{Message: "Reminders list is not allowed by the daemon", HTTPStatus: http.StatusForbidden, Blocked: true}
 	}
 	return f.Inner.ForRun(ctx, c)
 }

@@ -138,8 +138,8 @@ type TodoistSyncConfig struct{ APIOrigin, TokenEnv string }
 // Credentials are never accepted from binding config.
 type TickTickSyncConfig struct{ TokenEnv string }
 
-// RemindersSyncConfig selects the daemon-local Apple Reminders helper and
-// explicitly grants the opaque list IDs it may access. An empty allowlist
+// RemindersSyncConfig optionally restricts native Apple Reminders to explicit
+// opaque list IDs. Nil leaves list selection unrestricted; an empty allowlist
 // denies all Reminders access.
 type RemindersSyncConfig = config.RemindersSyncConfig
 
@@ -621,15 +621,19 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	if remindersSyncFetcher == nil {
 		factory := deps.remindersSyncFetcherFactory
 		if factory == nil {
-			factory = func(cfg config.RemindersSyncConfig) reminderssync.Fetcher {
-				return reminderssync.NewClient(reminderssync.ClientConfig{HelperPath: cfg.HelperPath})
+			factory = func(_ config.RemindersSyncConfig) reminderssync.Fetcher {
+				return reminderssync.NewClient()
 			}
 		}
 		remindersSyncFetcher = factory(remindersSyncConfig)
 	}
-	// Injected test fetchers are subject to the same daemon allowlist as the
-	// production helper; the guard belongs at the session boundary.
-	remindersSyncFetcher = reminderssync.NewAllowlistFetcher(remindersSyncFetcher, remindersSyncConfig.AllowedListIDs)
+	// Keep the raw client for the mounted server's authorization handshake. The
+	// scheduled worker gets a runtime allowlist only when the operator supplied
+	// one; nil means unrestricted.
+	scheduledRemindersSyncFetcher := remindersSyncFetcher
+	if remindersSyncConfig.AllowedListIDs != nil {
+		scheduledRemindersSyncFetcher = reminderssync.NewAllowlistFetcher(remindersSyncFetcher, remindersSyncConfig.AllowedListIDs)
+	}
 	remindersSyncProgress := issuesync.NewProgressTracker()
 	gitLabSyncWake := make(chan struct{}, 1)
 	wakeGitLabSync := func() { signalWake(gitLabSyncWake) }
@@ -756,7 +760,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		tickTickSyncFetcher:    tickTickSyncFetcher,
 		tickTickSyncProgress:   tickTickSyncProgress,
 		remindersSyncWake:      remindersSyncWake,
-		remindersSyncFetcher:   remindersSyncFetcher,
+		remindersSyncFetcher:   scheduledRemindersSyncFetcher,
 		remindersSyncProgress:  remindersSyncProgress,
 		gitLabSyncWake:         gitLabSyncWake,
 		gitLabSyncFetcher:      gitLabSyncFetcher,
