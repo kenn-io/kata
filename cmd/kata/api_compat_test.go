@@ -62,23 +62,28 @@ func TestMoveDryRunRejectsOldDaemonBeforePreview(t *testing.T) {
 	assert.Zero(t, moveCalls.Load(), "the old daemon must not receive the new request field")
 }
 
-func TestFilteredSearchRejectsOldDaemonBeforeQuery(t *testing.T) {
-	var searchCalls atomic.Int32
+func oldQueryDaemon(t *testing.T, version, endpoint, response string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.7.0"}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": version})
 		case "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
-		case "/api/v1/projects/1/search":
-			searchCalls.Add(1)
-			_, _ = w.Write([]byte(`{"query":"handoff","mode":"lexical","results":[]}`))
+		case endpoint:
+			calls.Add(1)
+			_, _ = w.Write([]byte(response))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(server.Close)
+	return server, &calls
+}
 
+func TestFilteredSearchRejectsOldDaemonBeforeQuery(t *testing.T) {
+	server, searchCalls := oldQueryDaemon(t, "0.7.0", "/api/v1/projects/1/search", `{"query":"handoff","mode":"lexical","results":[]}`)
 	_, _, err := executeRootCapture(t,
 		contextWithBaseURL(t.Context(), server.URL),
 		"--project", "example-project", "search", "handoff", "--no-label", "parked")
@@ -321,4 +326,19 @@ func TestAPIVersionAtLeast(t *testing.T) {
 			assert.Equal(t, tt.valid, valid)
 		})
 	}
+}
+
+func TestFilteredAuditClosesRejectsOldDaemonBeforeQuery(t *testing.T) {
+	server, auditCalls := oldQueryDaemon(t, "0.132.0", "/api/v1/audit/closes", `{"rows":[]}`)
+	for _, filter := range []string{"--issue", "--session"} {
+		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+			"--project", "example-project", "audit", "closes", filter, "abc4")
+		require.ErrorContains(t, err, "requires daemon API 0.147.0 or newer")
+	}
+	require.Zero(t, auditCalls.Load())
+
+	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+		"--project", "example-project", "audit", "closes", "--actor", "tester")
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), auditCalls.Load())
 }

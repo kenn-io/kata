@@ -55,27 +55,15 @@ func registerEventsHandlers(humaAPI huma.API, mux *http.ServeMux, cfg ServerConf
 		if in.ProjectID <= 0 {
 			return nil, api.NewError(400, "validation", "project_id must be a positive integer", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
-			return nil, err
-		}
 		if in.Issue != "" {
-			// Under a host access controller deleted history stays hidden, so
-			// resolve exactly as before deleted history was readable: a deleted
-			// issue is simply not found, and no other error can reveal it.
-			include := db.IncludeDeletedYes
-			if hostAccessGoverns(ctx) {
-				include = db.IncludeDeletedNo
-			}
-			issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Issue, include)
+			issue, err := resolveHistoryIssue(ctx, cfg, in.ProjectID, in.Issue, in.Actor)
 			if err != nil {
 				return nil, err
 			}
-			if issue.DeletedAt != nil {
-				if err := requireDeletedHistoryAccess(ctx, cfg, in.ProjectID, issue, in.Actor); err != nil {
-					return nil, err
-				}
-			}
 			return pollIssueHistory(ctx, cfg.DB, in.AfterID, in.Limit, issue, in.IncludeEffectiveCloseEventUID)
+		}
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
 		}
 		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, in.ProjectID)
 	})
@@ -322,7 +310,7 @@ func hiddenEventRequiresScopedReset(
 	store db.Storage,
 	event db.Event,
 	allowed map[int64]struct{},
-	allowedUIDs map[string]struct{},
+	allowedUIDs map[string]int64,
 	projectUID string,
 ) (bool, error) {
 	directlyAllowed := eventIssueIDsTouchScope(event, allowed)
@@ -393,21 +381,21 @@ func eventIssueIDsTouchScope(event db.Event, allowed map[int64]struct{}) bool {
 
 func issueScopedEventMembership(
 	ctx context.Context, store db.Storage, scope db.APITokenScope,
-) (map[int64]struct{}, map[string]struct{}, error) {
+) (map[int64]struct{}, map[string]int64, error) {
 	members, err := store.IssueScopedMembers(ctx, scope)
 	if err != nil {
 		return nil, nil, internalAPIError(err)
 	}
 	ids := make(map[int64]struct{}, len(members))
-	uids := make(map[string]struct{}, len(members))
+	uids := make(map[string]int64, len(members))
 	for _, issue := range members {
 		ids[issue.ID] = struct{}{}
-		uids[issue.UID] = struct{}{}
+		uids[issue.UID] = issue.ID
 	}
 	return ids, uids, nil
 }
 
-func compoundLinkEventTouchesScope(payload string, allowedUIDs map[string]struct{}) bool {
+func compoundLinkEventTouchesScope(payload string, allowedUIDs map[string]int64) bool {
 	var changed struct {
 		ParentSetUID         string   `json:"parent_set_uid"`
 		ParentRemovedUID     string   `json:"parent_removed_uid"`
@@ -1351,6 +1339,26 @@ func sseFrameBytes(id int64, eventType string, data []byte) []byte {
 	buf.Write(data)
 	buf.WriteString("\n\n")
 	return buf.Bytes()
+}
+
+// resolveHistoryIssue applies the same access rules to polling and close audits.
+func resolveHistoryIssue(ctx context.Context, cfg ServerConfig, projectID int64, ref, caller string) (db.Issue, error) {
+	// Hide deleted subjects at lookup time under host access so even an
+	// error resolving their current project cannot reveal them.
+	include := db.IncludeDeletedYes
+	if hostAccessGoverns(ctx) {
+		include = db.IncludeDeletedNo
+	}
+	issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, include)
+	if err != nil {
+		return db.Issue{}, err
+	}
+	if issue.DeletedAt != nil {
+		if err := requireDeletedHistoryAccess(ctx, cfg, projectID, issue, caller); err != nil {
+			return db.Issue{}, err
+		}
+	}
+	return issue, nil
 }
 
 // requireDeletedHistoryAccess lets a soft-deleted issue's history be read by

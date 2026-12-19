@@ -1629,6 +1629,9 @@ type ImportResponse struct {
 	Body db.ImportBatchResult
 }
 
+// AuditClosesFiltersAPIVersion is the first daemon API that filters closes by issue and session.
+const AuditClosesFiltersAPIVersion = "0.147.0"
+
 // AuditClosesRequest is GET /api/v1/audit/closes. The window defaults to
 // (zero, now). Filters compose via AND; all are optional. NoEvidence
 // narrows to closes whose `Flags` includes "no-evidence".
@@ -1636,7 +1639,10 @@ type AuditClosesRequest struct {
 	ProjectID  int64  `query:"project_id" required:"true"`
 	Since      string `query:"since,omitempty" doc:"RFC3339 timestamp (default: zero time)"`
 	Until      string `query:"until,omitempty" doc:"RFC3339 timestamp (default: now)"`
-	Actor      string `query:"actor,omitempty"`
+	Actor      string `query:"actor,omitempty" doc:"Filter by the actor who closed the issue"`
+	Caller     string `query:"caller,omitempty" doc:"Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence."`
+	Issue      string `query:"issue,omitempty" doc:"Issue reference in the audited project"`
+	Session    string `query:"session,omitempty" doc:"Exact session_id recorded on the close"`
 	Parent     string `query:"parent,omitempty" doc:"filter to closes of children of parent <ref>"`
 	Reason     string `query:"reason,omitempty"`
 	NoEvidence bool   `query:"no_evidence,omitempty"`
@@ -1654,16 +1660,17 @@ type AuditClosesRequest struct {
 // the event recorded one, giving Parent's display ref immutable
 // provenance.
 type AuditCloseRow struct {
-	Time          string   `json:"time"`
-	Actor         string   `json:"actor"`
-	Issue         string   `json:"issue"`
-	Parent        string   `json:"parent,omitempty"`
-	ParentUID     string   `json:"parent_uid,omitempty"`
-	Reason        string   `json:"reason"`
-	EvidenceTypes []string `json:"evidence_types,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	Message       string   `json:"message,omitempty"`
-	EventID       int64    `json:"event_id"`
+	Time          string                 `json:"time"`
+	Actor         string                 `json:"actor"`
+	Issue         string                 `json:"issue"`
+	Parent        string                 `json:"parent,omitempty"`
+	ParentUID     string                 `json:"parent_uid,omitempty"`
+	Reason        string                 `json:"reason"`
+	EvidenceTypes []string               `json:"evidence_types,omitempty"`
+	Flags         []string               `json:"flags,omitempty"`
+	Message       string                 `json:"message,omitempty"`
+	Transcript    *transcript.Transcript `json:"transcript,omitempty"`
+	EventID       int64                  `json:"event_id"`
 }
 
 // AuditClosesResponse wraps the AuditCloseRow list. Rows is never nil

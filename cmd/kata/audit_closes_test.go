@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -35,6 +37,7 @@ func TestAuditCloses_ListsAllClosesInWindow(t *testing.T) {
 	assert.Contains(t, out, `"issue":"`+refTwo+`"`)
 	assert.Contains(t, out, `"reason":"done"`)
 	assert.Contains(t, out, `"reason":"wontfix"`)
+	assert.NotContains(t, out, `"transcript"`)
 }
 
 // TestAuditCloses_TextOutputRendersRows pins the non-JSON path: a row
@@ -71,7 +74,94 @@ func TestAuditCloses_AgentOutputShape(t *testing.T) {
 	assert.Contains(t, lines[1], "issue="+ref)
 	assert.Contains(t, lines[1], "reason=done")
 	assert.Contains(t, lines[1], "evidence=commit")
+	assert.NotContains(t, out, "session_id=")
 	assert.NotContains(t, out, "\x1b", "agent output must not contain ANSI escape bytes")
+}
+
+func TestAuditCloses_RejectsBlankSelectors(t *testing.T) {
+	env, dir, _, _ := setupWorkspaceWithIssue(t, "first issue")
+	for _, flag := range []string{"--issue", "--session"} {
+		for _, value := range []string{"", "  "} {
+			_, _, err := runCLIWithErr(t, env, dir, "audit", "closes", flag, value)
+			assert.ErrorContains(t, err, flag+" must not be empty")
+		}
+	}
+}
+
+func TestAuditCloses_BareIssueFollowsRenamedWorkspaceAlias(t *testing.T) {
+	env := testenv.New(t)
+	dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+	_, err := env.DB.RenameProject(t.Context(), pid, "current-project")
+	require.NoError(t, err)
+	reused, err := env.DB.CreateProject(t.Context(), "old-project")
+	require.NoError(t, err)
+	seedClose := func(projectID int64, uid, message string) {
+		t.Helper()
+		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: projectID, Title: "Same suffix", Author: "tester", UID: uid,
+		})
+		require.NoError(t, err)
+		_, _, _, err = env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", message, nil)
+		require.NoError(t, err)
+	}
+	seedClose(pid, "01H0000000000000000001ABC4", "Original project close")
+	seedClose(reused.ID, "01H0000000000000000002ABC4", "Reused name close")
+
+	out := runCLI(t, env, dir, "audit", "closes", "--issue", "abc4", "--json")
+	assert.Contains(t, out, "Original project close")
+	assert.NotContains(t, out, "Reused name close")
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "current-project", cfg.Project.Name)
+}
+
+func TestAuditCloses_TranscriptFilters(t *testing.T) {
+	env, dir, pid, first := setupWorkspaceWithIssue(t, "first issue")
+	second := createIssue(t, env, pid, "second issue")
+	transcriptProjectConfig(t, `[close.transcript]
+enabled = true
+agentsview_url = "https://agentsview.example"
+`)
+	original, _ := closeIssueWithEvidence(t, env, dir, first)
+	closeIssueWithEvidence(t, env, dir, second)
+	runCLI(t, env, dir, "reopen", first)
+	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", transcriptSessionTwo)
+	retry, _ := closeIssueWithEvidence(t, env, dir, first)
+	runCLI(t, env, dir, "delete", first, "--force", "--confirm", "DELETE kata#"+first)
+
+	// A qualified ref selects its own project even outside a workspace.
+	out := runCLI(t, env, t.TempDir(), "audit", "closes", "--issue", "kata#"+first, "--json")
+	var audit struct {
+		Rows []struct {
+			Issue      string         `json:"issue"`
+			Transcript map[string]any `json:"transcript"`
+			EventID    int64          `json:"event_id"`
+		} `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &audit))
+	require.Len(t, audit.Rows, 2)
+	require.Equal(t, first, audit.Rows[0].Issue)
+	require.Equal(t, first, audit.Rows[1].Issue)
+	require.Less(t, audit.Rows[0].EventID, audit.Rows[1].EventID)
+	require.NotNil(t, original["transcript"])
+	require.NotNil(t, retry["transcript"])
+	require.Equal(t, original["transcript"], audit.Rows[0].Transcript)
+	require.Equal(t, retry["transcript"], audit.Rows[1].Transcript)
+
+	agent := runCLI(t, env, dir, "audit", "closes", "--session", transcriptSessionOne, "--agent")
+	assert.Contains(t, agent, "OK audit count=2")
+	assert.Contains(t, agent, "issue="+first)
+	assert.Contains(t, agent, "issue="+second)
+	assert.Contains(t, agent, "agent=codex")
+	assert.Contains(t, agent, "session_id="+transcriptSessionOne)
+	assert.Contains(t, agent, "https://agentsview.example/sessions/codex/"+transcriptSessionOne)
+	assert.NotContains(t, agent, transcriptSessionTwo)
+
+	human := runCLI(t, env, dir, "audit", "closes", "--issue", first, "--session", transcriptSessionTwo)
+	assert.Contains(t, human, "session: codex "+transcriptSessionTwo)
+	assert.NotContains(t, human, transcriptSessionOne)
+	out = runCLI(t, env, dir, "audit", "closes", "--issue", second, "--session", transcriptSessionTwo, "--json")
+	assert.Contains(t, out, `"rows":[]`)
 }
 
 // TestAuditCloses_FilterByActor verifies --actor narrows results to a
@@ -249,6 +339,7 @@ func TestAuditCloses_ThrottledFlagDoesNotBleedAcrossReopenCycles(t *testing.T) {
 	// window, but it belongs to a separate cycle and must NOT carry the
 	// throttled flag.
 	runCLIAs(t, env, dir, "agent-a", "reopen", childB)
+	transcriptProjectConfig(t, "[close.transcript]\nenabled = true\n")
 	runCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
 		"--message", "Second close cycle on child B after reopening for cleanup.",
 		"--commit", "ff00aa1")
@@ -285,6 +376,12 @@ func TestAuditCloses_ThrottledFlagDoesNotBleedAcrossReopenCycles(t *testing.T) {
 		"the close that retried past the throttle must carry the throttled flag")
 	assert.True(t, seenClean,
 		"a later reopen→close cycle must not inherit the prior throttle flag")
+
+	got.Rows = nil
+	out = runCLI(t, env, dir, "audit", "closes", "--session", transcriptSessionOne, "--json")
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Len(t, got.Rows, 1)
+	assert.NotContains(t, got.Rows[0].Flags, "throttled")
 }
 
 // TestAuditCloses_FilterByParentUID pins that --parent accepts any
@@ -603,7 +700,7 @@ func TestAuditCloses_ThrottledFlagSurfaces(t *testing.T) {
 		"--message", "Reviewed sibling B; same conclusion under a fresh narrative.",
 		"--evidence", "no-change-audit:sibling-b metadata-only")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := runCLI(t, env, dir, "audit", "closes", "--issue", childB, "--actor", "agent-a", "--json")
 	assert.Contains(t, out, `"throttled"`)
 }
 

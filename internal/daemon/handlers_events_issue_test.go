@@ -346,7 +346,7 @@ func TestPollProjectEventsIssuePulledClose(t *testing.T) {
 			EventUID: fmt.Sprintf("%026d", 1), OriginInstanceUID: "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
 			ProjectUID: f.public.UID, ProjectName: f.public.Name, IssueUID: &issue.UID,
 			Type: "issue.closed", Actor: "member", HLCPhysicalMS: closed[0].HLCPhysicalMS + 1,
-			Payload:   jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`),
+			Payload:   jsontext.Value(`{"reason":"done","transcript":{"agent":"pi","session_id":"pulled-1"},"evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`),
 			CreatedAt: closed[0].CreatedAt,
 		}
 		remote.ContentHash, err = db.RemoteEventContentHash(remote)
@@ -372,6 +372,20 @@ func TestPollProjectEventsIssuePulledClose(t *testing.T) {
 			require.NotNil(t, selected.IssueUID)
 			require.Equal(t, issue.UID, *selected.IssueUID)
 			require.Contains(t, string(selected.Payload), "0123456789abcdef0123456789abcdef01234567")
+
+			for _, query := range []string{"session=pulled-1", "issue=" + issue.UID + "&session=pulled-1"} {
+				auditPath := fmt.Sprintf("/api/v1/audit/closes?project_id=%d&%s", f.public.ID, query)
+				status, _, body := f.request(t, http.MethodGet, auditPath, "", nil, map[string]string{"Authorization": "Bearer " + token})
+				require.Equal(t, http.StatusOK, status, string(body))
+				var audit api.AuditClosesResponse
+				require.NoError(t, json.Unmarshal(body, &audit.Body))
+				require.Len(t, audit.Body.Rows, 1, "%s: %s", token, body)
+				row := audit.Body.Rows[0]
+				require.Equal(t, issue.ShortID, row.Issue)
+				require.NotNil(t, row.Transcript)
+				require.Equal(t, "pulled-1", row.Transcript.SessionID)
+				require.Equal(t, []string{"commit"}, row.EvidenceTypes)
+			}
 		}
 	})
 }
@@ -719,6 +733,44 @@ func TestPollProjectEventsMovedIssueRespectsHistoricalProjectAccess(t *testing.T
 	})
 }
 
+func anonymousDeletedHistoryFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue) {
+	t.Helper()
+	env := testenv.New(t, testenv.WithInsecureReadonly())
+	project, issue, _ := setupClaimGateProject(t, env, false)
+	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
+	require.NoError(t, err)
+	return env, project, issue
+}
+
+func TestAuditClosesDeletedIssueRequiresRestoreAccess(t *testing.T) {
+	t.Run("actor filter cannot stand in for caller", func(t *testing.T) {
+		env, project, issue := setupClaimGateIssue(t, true)
+		_, _, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "closer", "Completed the work.", nil)
+		require.NoError(t, err)
+		acquireClaimGateIssue(t, env, project, issue, "holder")
+		_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), issue.ID, "holder", "")
+		require.NoError(t, err)
+		path := fmt.Sprintf("/api/v1/audit/closes?project_id=%d&issue=%s", project.ID, issue.UID)
+		resp, body := envGetRaw(t, env, path+"&caller=holder&actor=closer")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var audit api.AuditClosesResponse
+		require.NoError(t, json.Unmarshal(body, &audit.Body))
+		require.Len(t, audit.Body.Rows, 1)
+		require.Equal(t, "closer", audit.Body.Rows[0].Actor)
+		for _, query := range []string{"&actor=holder", "&caller=other&actor=holder"} {
+			resp, body = envGetRaw(t, env, path+query)
+			assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+		}
+	})
+
+	t.Run("anonymous read-only", func(t *testing.T) {
+		env, project, issue := anonymousDeletedHistoryFixture(t)
+		path := fmt.Sprintf("/api/v1/audit/closes?project_id=%d&issue=%s&caller=tester", project.ID, issue.ShortID)
+		resp, body := envGetRaw(t, env, path)
+		assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	})
+}
+
 // A soft-deleted issue's history is readable by callers the restore action
 // would accept, and stays a 404 for callers it would refuse.
 func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testing.T) {
@@ -768,10 +820,7 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 	})
 
 	t.Run("insecure-readonly anonymous caller gets 404", func(t *testing.T) {
-		env := testenv.New(t, testenv.WithInsecureReadonly())
-		project, issue, _ := setupClaimGateProject(t, env, false)
-		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
-		require.NoError(t, err)
+		env, project, issue := anonymousDeletedHistoryFixture(t)
 
 		// Naming an actor keeps actor validation from refusing on its own, so
 		// only the read-only refusal can answer 404 here.
