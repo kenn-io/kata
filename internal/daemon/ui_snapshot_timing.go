@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
@@ -15,14 +17,38 @@ import (
 
 type snapshotTimingKey struct{}
 
+const snapshotTraceHeader = "X-Kata-Snapshot-Trace"
+
 type snapshotTiming struct {
-	phases         map[string]time.Duration
-	encode         time.Duration
-	encodeMeasured bool
-	transfer       time.Duration
-	bytes          int64
-	status         int
-	hop            string
+	phases          map[string]time.Duration
+	encode          time.Duration
+	encodeMeasured  bool
+	transfer        time.Duration
+	bytes           int64
+	status          int
+	hop             string
+	traceID         string
+	upstreamTraceID string
+}
+
+func newSnapshotTraceID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(id[:])
+}
+
+func validSnapshotTraceID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func snapshotTimingFrom(ctx context.Context) *snapshotTiming {
@@ -95,6 +121,10 @@ func (w *snapshotWireWriter) WriteHeader(status int) {
 		}
 	}
 	w.Header().Del("Server-Timing")
+	w.Header().Del(snapshotTraceHeader)
+	if w.timing.traceID != "" {
+		w.Header().Set(snapshotTraceHeader, w.timing.traceID)
+	}
 	if len(fields) != 0 {
 		w.Header().Set("Server-Timing", strings.Join(fields, ", "))
 	}
@@ -143,12 +173,13 @@ func withSnapshotTiming(cfg ServerConfig, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		timing := &snapshotTiming{phases: make(map[string]time.Duration), hop: "direct"}
+		timing := &snapshotTiming{phases: make(map[string]time.Duration), hop: "direct", traceID: newSnapshotTraceID()}
 		ctx := context.WithValue(r.Context(), snapshotTimingKey{}, timing)
 		ctx = db.WithUISnapshotTiming(ctx, timing.record)
 		wire := &snapshotWireWriter{ResponseWriter: w, timing: timing}
 		next.ServeHTTP(wire, r.WithContext(ctx))
 		cfg.logger().InfoContext(ctx, "ui snapshot completed", "hop", timing.hop, "status", timing.status,
+			"trace_id", timing.traceID, "upstream_trace_id", timing.upstreamTraceID,
 			"bytes", timing.bytes, "encode_measured", timing.encodeMeasured,
 			"encode_ms", timing.encode.Milliseconds(), "transfer_ms", timing.transfer.Milliseconds())
 	})

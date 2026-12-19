@@ -271,10 +271,16 @@ time blocked in downstream writes. This is not proof of delivery to the browser,
 and compression work is not included in `encode_ms`. Browser transfer bytes
 are authoritative for browser-side comparison.
 
-Compare request timings with the corresponding daemon completion logs by time;
-headers cannot include work performed after they were sent. Do not include issue titles,
-bodies, authorization headers, cookies, or query values in shared traces. Stop
-both fixture daemons and remove their temporary homes after the run.
+Match each browser response's `X-Kata-Snapshot-Trace` to the completion log's
+`trace_id`. For a remote gateway response, match its `upstream_trace_id` to the
+target daemon's `trace_id`. Each daemon generates its own random identifier;
+incoming caller identifiers are ignored, and invalid upstream values are
+discarded. The gateway log's `bytes` describe writes to the browser, while the
+target log's `bytes` describe writes to the gateway. Both exclude HTTP headers
+and may reflect compression. Headers cannot include work performed after they
+were sent. Do not include issue titles, bodies, authorization headers, cookies,
+or query values in shared traces. Stop both fixture daemons and remove their
+temporary homes after the run.
 
 Before release packaging, run:
 

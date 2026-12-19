@@ -748,6 +748,11 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 		},
 		ModifyResponse: func(response *http.Response) error {
 			if response.Request.URL.Path == "/api/v1/ui/snapshot" {
+				values := response.Header.Values(snapshotTraceHeader)
+				if timing := snapshotTimingFrom(response.Request.Context()); timing != nil && len(values) == 1 && validSnapshotTraceID(values[0]) {
+					timing.upstreamTraceID = values[0]
+				}
+				response.Header.Del(snapshotTraceHeader)
 				if started, ok := response.Request.Context().Value(snapshotProxyStartKey{}).(time.Time); ok {
 					recordSnapshotPhase(response.Request.Context(), "upstream", started)
 				}

@@ -48,3 +48,20 @@ func TestUpstreamSnapshotTimingRejectsUntrustedMetrics(t *testing.T) {
 	})
 	require.Equal(t, map[string]time.Duration{"target_store": 12 * time.Millisecond}, timing.phases)
 }
+
+func TestSnapshotTimingIgnoresCallerTraceIdentifier(t *testing.T) {
+	var logs bytes.Buffer
+	cfg := ServerConfig{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+	handler := withSnapshotTiming(cfg, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ui/snapshot", nil)
+	request.Header.Set("X-Kata-Snapshot-Trace", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	id := response.Header().Get("X-Kata-Snapshot-Trace")
+	require.Regexp(t, `^[0-9a-f]{32}$`, id)
+	require.NotEqual(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", id)
+	require.Contains(t, logs.String(), id)
+	require.NotContains(t, logs.String(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+}

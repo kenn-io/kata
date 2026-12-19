@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -294,6 +295,7 @@ func TestWebDaemonSnapshotTimingDoesNotForwardUntrustedFields(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Server-Timing", `store;dur=12, private-sentinel;desc="issue data"`)
+		w.Header().Set("X-Kata-Snapshot-Trace", "private-sentinel")
 		w.Header().Set("ETag", `"synthetic-snapshot"`)
 		if r.Header.Get("If-None-Match") == `"synthetic-snapshot"` {
 			w.WriteHeader(http.StatusNotModified)
@@ -304,9 +306,11 @@ func TestWebDaemonSnapshotTimingDoesNotForwardUntrustedFields(t *testing.T) {
 		})
 	}))
 	t.Cleanup(upstream.Close)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
-	})
+	}, logger)
 	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata")
 	require.NoError(t, err)
 	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
@@ -318,6 +322,8 @@ func TestWebDaemonSnapshotTimingDoesNotForwardUntrustedFields(t *testing.T) {
 	require.Contains(t, timing, "body;dur=")
 	require.Contains(t, timing, "rewrite;dur=")
 	require.NotContains(t, timing, "private-sentinel")
+	require.NotContains(t, logs.String(), "private-sentinel")
+	require.Regexp(t, `^[0-9a-f]{32}$`, response.Header().Get("X-Kata-Snapshot-Trace"))
 	unchanged := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
 		"/api/v1/ui/snapshot", nil, response.Header().Get("ETag"))
 	require.Equal(t, http.StatusNotModified, unchanged.Code)
@@ -353,6 +359,69 @@ func TestWebDaemonSnapshotCompletionLogsActualHop(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWebDaemonSnapshotCompletionLogsCorrelateConcurrentHops(t *testing.T) {
+	var targetLogs, gatewayLogs bytes.Buffer
+	targetLogger := slog.New(slog.NewJSONHandler(&targetLogs, nil))
+	upstream := httptest.NewServer(withSnapshotTiming(ServerConfig{Logger: targetLogger}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.UISnapshotResponseBody{ContractVersion: api.UISnapshotContractVersion})
+	})))
+	t.Cleanup(upstream.Close)
+	logger := slog.New(slog.NewJSONHandler(&gatewayLogs, nil))
+	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
+	}, logger)
+	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata")
+	require.NoError(t, err)
+	responses := make([]*httptest.ResponseRecorder, 2)
+	var group sync.WaitGroup
+	for i := range responses {
+		group.Go(func() {
+			responses[i] = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/ui/snapshot", nil, "")
+		})
+	}
+	group.Wait()
+	ids := make(map[string]bool)
+	for _, response := range responses {
+		require.Equal(t, http.StatusOK, response.Code)
+		id := response.Header().Get("X-Kata-Snapshot-Trace")
+		require.Regexp(t, `^[0-9a-f]{32}$`, id)
+		require.False(t, ids[id])
+		ids[id] = true
+	}
+	parse := func(raw string) []map[string]any {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		var entries []map[string]any
+		for decoder.More() {
+			var entry map[string]any
+			require.NoError(t, decoder.Decode(&entry))
+			entries = append(entries, entry)
+		}
+		return entries
+	}
+	targets := parse(targetLogs.String())
+	gateways := parse(gatewayLogs.String())
+	require.Len(t, targets, 2)
+	require.Len(t, gateways, 2)
+	targetIDs := make(map[string]bool)
+	for _, entry := range targets {
+		id, ok := entry["trace_id"].(string)
+		require.True(t, ok)
+		targetIDs[id] = true
+	}
+	for _, entry := range gateways {
+		id, ok := entry["trace_id"].(string)
+		require.True(t, ok)
+		require.True(t, ids[id])
+		upstreamID, ok := entry["upstream_trace_id"].(string)
+		require.True(t, ok)
+		require.True(t, targetIDs[upstreamID])
+		delete(targetIDs, upstreamID)
+		require.Contains(t, entry, "bytes")
+	}
+	require.Empty(t, targetIDs)
 }
 
 func TestWebDaemonGatewayPreservesIdentitySourceAttribution(t *testing.T) {
