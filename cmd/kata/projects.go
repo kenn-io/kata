@@ -48,7 +48,7 @@ func newProjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "projects", Short: "list and inspect kata projects"}
 	cmd.AddCommand(projectsListCmd(), projectsCreateCmd(), projectsShowCmd(), projectsRenameCmd(),
 		projectsMergeCmd(), projectsRemoveCmd(), projectsRestoreCmd(),
-		projectsDetachCmd(), projectsPurgeCmd(), projectsRewriteAuthorCmd(), projectsAccessCmd())
+		projectsDetachCmd(), projectsPurgeCmd(), projectsRewriteAuthorCmd(), projectsAccessCmd(), projectsMetaCmd())
 	return cmd
 }
 
@@ -475,20 +475,14 @@ func projectsShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			project := projectRef{}
-			if id, parseErr := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64); parseErr == nil {
-				project.ID = id
-			} else {
-				var err error
-				project, err = resolveProjectSelector(a, args[0])
-				var cliErr *cliError
-				if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
-					// The daemon answers an archived project with the restore hint.
-					project, err = resolveProjectSelectorIncludingArchived(a, args[0])
-				}
-				if err != nil {
-					return err
-				}
+			project, err := resolveProjectSelectorOrID(a, args[0])
+			var cliErr *cliError
+			if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
+				// The daemon answers an archived project with the restore hint.
+				project, err = resolveProjectSelectorIncludingArchived(a, args[0])
+			}
+			if err != nil {
+				return err
 			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
@@ -529,6 +523,13 @@ func projectsShowCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error) {
+	if id, err := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); err == nil {
+		return projectRef{ID: id}, nil
+	}
+	return resolveProjectSelector(a, selector)
 }
 
 func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-16
 ---
 
 # Semantic search technical notes
@@ -125,9 +125,10 @@ model    = "nomic-embed-text"
 # timeout_seconds, batch_size, dims  # defaulted; override rarely
 ```
 
-- `local = true` enables the shared built-in Nomic server. A configured
-  `base_url` takes precedence, and requires `model`; partial external provider
-  configuration is a startup error.
+- `local = true` enables the shared built-in Granite server (384 dimensions by
+  default; stock Nomic setups move to Granite in the background while customized
+  Nomic settings stay on Nomic). A configured `base_url` takes precedence, and
+  requires `model`; partial external provider configuration is a startup error.
 - Credentials use `ResolveSecret` precedence: `api_key` > `api_key_file` >
   `api_key_env`. See [Credentials and batching](../reference/configuration.md#credentials-and-batching)
   for the current source and file requirements.

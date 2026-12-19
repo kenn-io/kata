@@ -494,6 +494,10 @@ type GetRelayResetPath struct {
 	ProjectID int64 `json:"project_id"`
 }
 
+type RelayRootKeyTransitionsPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
 type AcceptRelayDeliveriesPath struct {
 	ProjectID int64 `json:"project_id"`
 }

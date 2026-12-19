@@ -278,6 +278,68 @@ func TestReconcileDueNotificationInvalidRecipientDoesNotWaitForWriter(t *testing
 	}
 }
 
+func TestQueuedWritersLeaveRoomForReads(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		store, err := Open(ctx, filepath.Join(t.TempDir(), "pool.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+		writer, err := store.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, writer.Rollback()) }()
+		_, err = writer.ExecContext(ctx, `UPDATE meta SET value='0' WHERE key='schema_version'`)
+		require.NoError(t, err)
+
+		waitCtx, stop := context.WithCancel(ctx)
+		defer func() {
+			stop()
+			synctest.Wait()
+		}()
+		for i := range sqliteMaxOpenConns - 1 {
+			go func() {
+				if i == 0 {
+					_, _ = store.ExecContext(waitCtx, `DELETE FROM meta WHERE key='unused'`)
+				} else if tx, err := store.BeginTx(waitCtx, nil); err == nil {
+					_ = tx.Rollback()
+				}
+			}()
+		}
+		synctest.Wait()
+		require.Equal(t, sqliteMaxOpenConns, store.Stats().InUse)
+
+		readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		var version int
+		require.NoError(t, store.QueryRowContext(readCtx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
+		require.Equal(t, db.CurrentSchemaVersion(), version)
+		snapshot, release, err := store.BeginExportSnapshot(readCtx)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, release()) }()
+		version, err = snapshot.SchemaVersion(readCtx)
+		require.NoError(t, err)
+		require.Equal(t, db.CurrentSchemaVersion(), version)
+	})
+}
+
+// Oldest-first search uses the scalar replace() function inside a WITH query.
+func TestOldestFirstSearchDoesNotNeedWriterConnection(t *testing.T) {
+	t.Parallel()
+	store, project, issue := incrementalTestStore(t)
+	store.SetMaxOpenConns(1)
+	writer, err := store.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, writer.Rollback()) }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: issue.Title, StableOrder: true})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, issue.ID, hits[0].Issue.ID)
+}
+
 func TestOpenCapsAndRetainsSQLitePool(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -306,7 +368,7 @@ func TestOpenCapsAndRetainsSQLitePool(t *testing.T) {
 		require.NoError(t, queryErr)
 	}
 
-	stats := store.Stats()
+	stats := store.readPool.Stats()
 	assert.LessOrEqual(t, stats.OpenConnections, sqliteMaxOpenConns)
 	assert.Equal(t, sqliteMaxOpenConns, stats.MaxOpenConnections)
 	assert.Zero(t, stats.MaxIdleClosed, "burst readers should reuse warm connections rather than closing excess handles")

@@ -83,6 +83,14 @@ func (d *Store) RootAuthority(ctx context.Context, projectUID string) (db.RootKe
 	return scanRootPin(d.QueryRowContext(ctx, `SELECT project_uid,authority_uid,key_id,public_key,active FROM federation_root_keys WHERE project_uid=$1 AND active=1`, projectUID))
 }
 
+// RootAuthorityKey reads a retained public root key for a project.
+func (d *Store) RootAuthorityKey(ctx context.Context, projectUID, keyID string) (db.RootKeyPin, error) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
+		return db.RootKeyPin{}, db.ErrNotFound
+	}
+	return scanRootPin(d.QueryRowContext(ctx, `SELECT project_uid,authority_uid,key_id,public_key,active FROM federation_root_keys WHERE project_uid=$1 AND key_id=$2`, projectUID, keyID))
+}
+
 func readReceipt(row rowScanner) (db.AttributionReceipt, error) {
 	var raw string
 	if err := row.Scan(&raw); err != nil {

@@ -3,21 +3,29 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentsetup"
 )
 
 type agentSetupReport struct {
 	Rows []struct {
 		Agent      string `json:"agent"`
+		Piece      string `json:"piece"`
 		AgentName  string `json:"agent_name"`
 		State      string `json:"state"`
 		Reason     string `json:"reason"`
@@ -69,6 +77,242 @@ func TestAgentSetupInstallsClaudeHooks(t *testing.T) {
 	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+}
+
+func TestAgentSetupMCPClaude(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	fixtureDir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(fixtureDir, executableName("claude")), "./testdata/codex-agent") //nolint:gosec // Test-controlled fixture.
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
+	t.Setenv("PATH", t.TempDir())
+	path := filepath.Join(home, "claude", ".claude.json")
+	report, err := runAgentSetup(t, "claude")
+	require.NoError(t, err)
+	require.Len(t, report.Rows, 1)
+	require.NoFileExists(t, path)
+
+	report, err = runAgentSetup(t, "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "mcp kata", report.Rows[1].Piece)
+	require.Equal(t, "missing", report.Rows[1].State)
+	require.Equal(t, "kata agent setup --mcp claude", report.Rows[1].NextStep)
+	require.NoFileExists(t, path)
+
+	out, _, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Contains(t, out, "Run `kata agent setup --mcp --check claude` afterwards.")
+
+	report, err = runAgentSetup(t, "--mcp", "claude")
+	require.Error(t, err) // No Claude executable to confirm connectivity.
+	require.Equal(t, "unknown", report.Rows[1].State)
+	servers := readAgentHookConfig(t, path)["mcpServers"].(map[string]any)
+	server := servers["kata"].(map[string]any)
+	opts, err := agentSetupOptionsInWorkspace("claude", "")
+	require.NoError(t, err)
+	require.Equal(t, opts.Executable, server["command"])
+	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+
+	t.Setenv("PATH", fixtureDir)
+	t.Setenv("KATA_TEST_CLAUDE_MCP", "connected")
+	report, err = runAgentSetup(t, "--mcp", "--check", "claude")
+	require.NoError(t, err, "%+v", report.Rows)
+	require.Equal(t, "ok", report.Rows[1].State)
+	t.Setenv("KATA_TEST_CLAUDE_MCP", "failed")
+	report, err = runAgentSetup(t, "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[1].State)
+	require.Contains(t, report.Rows[1].Reason, "Failed to connect")
+}
+
+func TestAgentSetupMCPRepairsAndUnsupported(t *testing.T) {
+	isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	report, err := runAgentSetup(t, "--mcp", "--check", "claude")
+	require.Error(t, err)
+	require.Equal(t, "kata agent setup --mcp claude", report.Rows[0].NextStep)
+	require.Equal(t, report.Rows[0].NextStep, report.Rows[1].NextStep)
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--mcp", "--check", "opencode")
+	require.Error(t, err)
+	require.Contains(t, stderr+err.Error(), "MCP")
+}
+
+func TestAgentSetupMCPWorkspaceAndAgentNames(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	other := t.TempDir()
+	for _, extra := range [][]string{{}, {"--check"}} {
+		args := append([]string{"agent", "setup", "--mcp", "--workspace", other, "claude"}, extra...)
+		_, stderr, err := executeAgentHook(t, unreadableHookInput{}, args...)
+		require.Error(t, err)
+		require.Contains(t, stderr+err.Error(), "run")
+		require.Contains(t, stderr+err.Error(), "directory")
+		require.NoFileExists(t, filepath.Join(home, "claude", "settings.json"))
+		require.NoFileExists(t, filepath.Join(home, "claude", ".claude.json"))
+	}
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	report, err := runAgentSetup(t, "--mcp", "--check", "--workspace", cwd, " Claude ")
+	require.Error(t, err) // Missing configuration, not invalid arguments.
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "claude", report.Rows[0].Agent)
+}
+
+func TestAgentSetupMCPEquivalentWorkspace(t *testing.T) {
+	isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".kata.toml"), []byte("project = 'example'\n"), 0600))
+	sub := filepath.Join(root, "sub")
+	require.NoError(t, os.Mkdir(sub, 0700))
+	t.Chdir(sub)
+	for _, extra := range [][]string{{"--check"}, {}} {
+		args := append([]string{"--mcp", "--workspace", root, "claude"}, extra...)
+		report, _ := runAgentSetup(t, args...)
+		require.Len(t, report.Rows, 2)
+		require.Equal(t, "mcp kata", report.Rows[1].Piece)
+	}
+}
+
+func TestAgentSetupMCPAutomaticUnsupported(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("agy")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
+	t.Setenv("PATH", dir)
+	_, err := runHookSetup(t, "install", "antigravity", "--executable", os.Args[0])
+	require.NoError(t, err)
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{{"check", []string{"--check"}}, {"install", nil}} {
+		for _, jsonOutput := range []bool{false, true} {
+			name := mode.name + "/text"
+			if jsonOutput {
+				name = mode.name + "/json"
+			}
+			t.Run(name, func(t *testing.T) {
+				args := append([]string{"agent", "setup", "--mcp"}, mode.args...)
+				if jsonOutput {
+					args = append(args, "--json")
+				}
+				out, _, err := executeAgentHook(t, unreadableHookInput{}, args...)
+				require.Error(t, err)
+				if jsonOutput {
+					var report agentSetupReport
+					require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+					require.Len(t, report.Rows, 2)
+					require.Equal(t, "hooks", report.Rows[0].Piece)
+					require.Equal(t, "ok", report.Rows[0].State)
+					require.Equal(t, "agy", report.Rows[1].Agent)
+					require.Equal(t, "mcp kata", report.Rows[1].Piece)
+					require.NotEqual(t, "ok", report.Rows[1].State)
+					require.Contains(t, report.Rows[1].Reason, "MCP")
+					require.Contains(t, report.Rows[1].NextStep, "Claude Code or Codex")
+				} else {
+					require.Contains(t, out, "hooks")
+					require.Contains(t, out, "mcp kata")
+					require.Contains(t, out, "MCP")
+					require.Contains(t, out, "Claude Code or Codex")
+					require.Contains(t, out, "Attention needed")
+					require.NotContains(t, out, "Done.")
+				}
+			})
+		}
+	}
+}
+
+func TestAgentSetupMCPLock(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	path := filepath.Join(home, "claude", ".claude.json")
+	lockPath, err := nativeAgentHookLockPath(path)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(lockPath), 0700))
+	lock := flock.New(lockPath)
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
+	items, err := agentSetupItemsWithWarnings("claude", "", true, nil)
+	require.NoError(t, err)
+	_, err = items[1].Check(t.Context())
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
+	require.Error(t, items[1].Install(t.Context()))
+	require.NoFileExists(t, path)
+}
+
+func TestAgentSetupMCPSymlink(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	path := filepath.Join(home, "claude", ".claude.json")
+	target := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(target, []byte("{}"), 0600))
+	require.NoError(t, os.Symlink(target, path))
+	items, err := agentSetupItemsWithWarnings("claude", "", true, nil)
+	require.NoError(t, err)
+	require.NoError(t, items[1].Install(t.Context()))
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+	require.Contains(t, readAgentHookConfig(t, target), "mcpServers")
+}
+
+func TestAgentSetupMCPCodexForeign(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	path := filepath.Join(home, "codex", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	data := []byte("[mcp_servers.kata]\ncommand = 'other'\n")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	report, err := runAgentSetup(t, "--mcp", "codex")
+	require.Error(t, err)
+	require.Equal(t, "foreign", report.Rows[1].State)
+	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	require.Equal(t, data, after)
+}
+
+func TestAgentSetupMCPForeign(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PATH", t.TempDir())
+	path := filepath.Join(home, "claude", ".claude.json")
+	foreign := map[string]any{"mcpServers": map[string]any{"kata": map[string]any{"command": "other"}}}
+	writeAgentHookConfig(t, path, foreign)
+	report, err := runAgentSetup(t, "--mcp", "claude")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "foreign", report.Rows[1].State)
+	require.Contains(t, report.Rows[1].NextStep, "then run kata agent setup --mcp claude")
+	require.Equal(t, foreign, readAgentHookConfig(t, path))
+}
+
+func TestAgentSetupMCPCodex(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installCodexAgentFixture(t, "normal")
+	t.Setenv("TEST_HOOK_TRUST", "trusted")
+	for _, args := range [][]string{{"--mcp", "codex"}, {"--check", "--mcp", "codex"}} {
+		report, err := runAgentSetup(t, args...)
+		require.NoError(t, err, "%+v", report.Rows)
+		require.Len(t, report.Rows, 2)
+		require.Equal(t, "mcp kata", report.Rows[1].Piece)
+		require.Equal(t, "ok", report.Rows[1].State)
+	}
+	var cfg struct {
+		Servers map[string]struct {
+			Command string
+			Args    []string
+		} `toml:"mcp_servers"`
+	}
+	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+	require.NoError(t, err)
+	opts, err := agentSetupOptionsInWorkspace("codex", "")
+	require.NoError(t, err)
+	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
+	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
+	t.Setenv("KATA_TEST_CODEX_AGENT", "mcp-failure")
+	report, err := runAgentSetup(t, "--check", "--mcp", "codex")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[1].State)
+	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
 }
 
 func TestAgentSetupKeepsLegacyOwnershipMarkers(t *testing.T) {
@@ -539,9 +783,14 @@ func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
 	}
 	writeAgentHookConfig(t, path, doc)
 
-	report, err = runAgentSetup(t, "claude")
-	require.NoError(t, err, report.Rows)
-	require.Equal(t, "ok", report.Rows[0].State)
+	report, err = runAgentSetup(t, "claude", "--check")
+	require.Error(t, err)
+	require.Equal(t, "foreign", report.Rows[0].State)
+	require.Contains(t, report.Rows[0].Reason, "other-manager")
+	require.Contains(t, report.Rows[0].NextStep, "--replace")
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "claude", "--replace", "--executable", os.Args[0])
+	require.NoError(t, err)
 	doc = readAgentHookConfig(t, path)
 	groups = doc["hooks"].(map[string]any)["SessionStart"].([]any)
 	var tagged, untagged bool
@@ -1001,4 +1250,159 @@ func executableName(name string) string {
 		return name + ".exe"
 	}
 	return name
+}
+
+func TestAgentSetupForeignOfflineAppearsInDoctor(t *testing.T) {
+	isolateAgentHookHomes(t)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}}}}})
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, owned, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.True(t, owned)
+	require.Equal(t, "foreign", string(status.State))
+	require.Contains(t, status.Reason, "fixture-manager")
+	require.Contains(t, status.NextStep, "--replace")
+	checks := doctorInstalledOtherAgents(t.Context(), t.TempDir())
+	found := false
+	for _, check := range checks {
+		if check.ID == "agent.gemini" {
+			found = true
+			require.Contains(t, check.Summary, "fixture-manager")
+			require.Contains(t, check.Fix, "--replace")
+		}
+	}
+	require.True(t, found)
+}
+
+func TestAgentSetupForeignDuplicateDoesNotBlockRepair(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			installClaudeAgentFixture(t)
+			_, err := runAgentSetup(t, "claude")
+			require.NoError(t, err)
+			path := filepath.Join(home, "claude", "settings.json")
+			doc := readAgentHookConfig(t, path)
+			groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
+			for _, raw := range groups {
+				group := raw.(map[string]any)
+				kept := []any{}
+				for _, rawHandler := range group["hooks"].([]any) {
+					handler := rawHandler.(map[string]any)
+					kind := classifyAgentHookHandler(agenthook.AgentClaude, handler)
+					if kind == contractHook && !stale {
+						continue
+					}
+					if kind == attentionStartHook && stale {
+						handler["command"] = filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native claude start"
+					}
+					kept = append(kept, handler)
+					if kind == attentionStartHook {
+						duplicate := maps.Clone(handler)
+						duplicate["_managedBy"] = "fixture-manager:x"
+						kept = append(kept, duplicate)
+					}
+				}
+				group["hooks"] = kept
+			}
+			writeAgentHookConfig(t, path, doc)
+			if stale {
+				report, err := runAgentSetup(t, "--check", "claude")
+				require.Error(t, err, report.Rows)
+				require.Equal(t, string(agentsetup.StateForeign), report.Rows[0].State)
+				require.Contains(t, report.Rows[0].NextStep, "--replace")
+				return
+			}
+			report, err := runAgentSetup(t, "claude")
+			require.NoError(t, err, report.Rows)
+			entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+			require.NoError(t, err)
+			contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+			require.True(t, contract && start && end)
+			found := false
+			for _, entry := range entries {
+				if entry.ForeignKind == attentionStartHook && entry.ManagedBy == "fixture-manager" {
+					found = true
+				}
+			}
+			require.True(t, found)
+			report, err = runAgentSetup(t, "claude", "--check")
+			require.NoError(t, err, report.Rows)
+		})
+	}
+}
+
+func TestAgentSetupForeignAdviceKeepsContractPreference(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	path := filepath.Join(home, "claude", "settings.json")
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native claude start", "_managedBy": "fixture-manager:x"}}}}}})
+	opts := nativeAgentHookOptions{Agent: "claude", ConfigPath: path, Executable: os.Args[0], Attention: true}
+	status, err := checkAgentSetupWithOptions(t.Context(), "claude", t.TempDir(), opts, agentSetupRequiredKinds(opts))
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State)
+	require.Contains(t, status.NextStep, "--contract=false --replace")
+}
+
+func TestAgentSetupForeignDuplicateOfflineIgnoresMissingExecutable(t *testing.T) {
+	isolateAgentHookHomes(t)
+	_, err := runHookSetup(t, "install", "gemini", "--executable", os.Args[0])
+	require.NoError(t, err)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	groups := hooks["SessionStart"].([]any)
+	groups = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}})
+	hooks["SessionStart"] = groups
+	writeAgentHookConfig(t, path, doc)
+	report, err := runAgentSetup(t, "--check", "gemini")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
+}
+
+func TestOfflineSetupReportsForeignHookWhenExecutableMoved(t *testing.T) {
+	isolateAgentHookHomes(t)
+	executable := filepath.Join(t.TempDir(), executableName("kata"))
+	require.NoError(t, os.Symlink(os.Args[0], executable))
+	_, err := runHookSetup(t, "install", "gemini", "--executable", executable)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(executable))
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	groups := hooks["SessionStart"].([]any)
+	hooks["SessionStart"] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini start", "_managedBy": "other:hook"}}})
+	writeAgentHookConfig(t, path, doc)
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, _, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State)
+	require.Contains(t, status.NextStep, "--replace")
+}
+
+func TestOfflineSetupReportsForeignEndWhenStartMissing(t *testing.T) {
+	isolateAgentHookHomes(t)
+	_, err := runHookSetup(t, "install", "gemini")
+	require.NoError(t, err)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	hooks["SessionStart"] = slices.DeleteFunc(hooks["SessionStart"].([]any), func(group any) bool {
+		return strings.Contains(fmt.Sprint(group), "attention")
+	})
+	hooks["SessionEnd"] = append(hooks["SessionEnd"].([]any), map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini end", "_managedBy": "other:hook"}}})
+	writeAgentHookConfig(t, path, doc)
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, _, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State, status.Reason)
+	require.Contains(t, status.NextStep, "--replace")
 }

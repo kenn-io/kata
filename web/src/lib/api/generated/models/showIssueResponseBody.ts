@@ -33,6 +33,8 @@ export interface ShowIssueResponseBody {
   parent?: IssueRef
   pending_claims?: PendingClaimOut[]
   pending_leases?: PendingClaimOut[]
+  /** Actor the hub assigns to a forwarded timed claim, when known. */
+  timed_claim_actor?: string
   verification?: Verification
   /** Browser URL for this issue in the owning daemon. */
   web_url?: string
