@@ -6,17 +6,18 @@ import (
 )
 
 // The daemon supplies verified creation projections. Source labels remain
-// visible for pending and legacy records without asserting accountability.
+// visible for pending and legacy records without asserting accountability;
+// only verified and pending records name a creation state, since legacy
+// records carry no proof to report.
 func creationAttributionLines(view db.AttributionView, author, teammate string, width int) []string {
 	if view.Verification == "" {
 		return nil
 	}
-	state := view.Verification
-	if state != "verified" && state != "pending" {
-		state = "legacy"
+	var fields []string
+	if view.Verification == "verified" || view.Verification == "pending" {
+		fields = append(fields, "creation: "+view.Verification)
 	}
-	fields := []string{"creation: " + state}
-	if state == "verified" && view.AccountableActor != "" {
+	if view.Verification == "verified" && view.AccountableActor != "" {
 		fields = append(fields, "accountable: "+sanitizeForLine(authorname.Display(view.AccountableActor)))
 	}
 	source := view.SourceActor
