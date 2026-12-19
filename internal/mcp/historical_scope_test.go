@@ -118,15 +118,36 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 	require.Equal(t, []any{map[string]any{"path": []any{
 		map[string]any{"uid": subject.UID, "ref": source.Name + "#" + subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
 		map[string]any{"uid": visible.UID, "ref": target.Name + "#" + visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
-	}}}, out["blocking_cycles"])
+	}, "undo": map[string]any{"ref": source.Name + "#" + subject.ShortID, "remove_blocks": []any{target.Name + "#" + visible.ShortID}}}}, out["blocking_cycles"])
 
 	// Only the changed peers need UID lookups. Reusing that filter for
 	// the cycle would also fetch the subject and the hidden member.
 	wrapped.requestsMu.Lock()
-	defer wrapped.requestsMu.Unlock()
+	requests := append([]string(nil), wrapped.requests...)
+	wrapped.requestsMu.Unlock()
 	for _, member := range []db.Issue{subject, hidden} {
-		require.NotContains(t, wrapped.requests, "GET /api/v1/issues/"+member.UID, "cycle projection must not load issue details")
+		require.NotContains(t, requests, "GET /api/v1/issues/"+member.UID, "cycle projection must not load issue details")
 	}
+	undo := callAdministrationTool(t, session, "kata_edit", map[string]any{
+		"ref": source.Name + "#" + subject.ShortID, "remove_blocks": []string{target.Name + "#" + visible.ShortID},
+	})
+	require.Equal(t, true, undo["changed"])
+
+}
+
+func TestBlockingCycleUndoForAddedBlocker(t *testing.T) {
+	store, _, session, source, _, _, subject := mcpFixedScopeFixture(t)
+	peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Peer", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: subject.ID, ToIssueID: peer.ID, Type: "blocks", Author: "worker"})
+	require.NoError(t, err)
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{"ref": source.Name + "#" + subject.ShortID, "add_blocked_by": []string{source.Name + "#" + peer.ShortID}})
+	cycles := out["blocking_cycles"].([]any)
+	require.Len(t, cycles, 1)
+	undo := cycles[0].(map[string]any)["undo"].(map[string]any)
+	require.Equal(t, map[string]any{"ref": source.Name + "#" + subject.ShortID, "remove_blocked_by": []any{source.Name + "#" + peer.ShortID}}, undo)
+	undone := callAdministrationTool(t, session, "kata_edit", undo)
+	require.Equal(t, true, undone["changed"])
 }
 
 func TestBlockingCycleRequiresActiveProjectUID(t *testing.T) {
@@ -149,11 +170,11 @@ func TestBlockingCycleRequiresActiveProjectUID(t *testing.T) {
 		ref   string
 	}{{scope, "example#def2"}, {bound, "def2"}} {
 		h := toolHandlers{options: Options{Client: client, Scope: tc.scope}}
-		response := &generated.EditIssueResponse{}
+		response := &generated.EditIssueResponse{Issue: generated.Issue{UID: "subject"}}
 		for _, uid := range []string{active.UID, archived.UID, ""} {
 			response.BlockingCycles = append(response.BlockingCycles, generated.BlockingCycle{Path: []generated.BlockingCycleMember{
-				{ShortID: "abc1", QualifiedID: "example#abc1", ProjectUID: active.UID},
-				{ShortID: "def2", QualifiedID: "example#def2", ProjectUID: uid},
+				{UID: "subject", ShortID: "abc1", QualifiedID: "example#abc1", ProjectUID: active.UID},
+				{UID: "peer", ShortID: "def2", QualifiedID: "example#def2", ProjectUID: uid},
 			}})
 		}
 		_, cycles := h.scopedEditLinks(t.Context(), response)

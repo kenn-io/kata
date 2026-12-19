@@ -1695,7 +1695,21 @@ cycle:
 				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
 			}))
 		}
-		result = append(result, BlockingCycleSummary{Path: path})
+		if len(path) < 2 {
+			continue
+		}
+		var undo BlockingCycleUndo
+		switch response.Issue.UID {
+		case path[0].UID:
+			undo.Ref = path[0].QualifiedRef
+			undo.RemoveBlocks = []string{path[1].QualifiedRef}
+		case path[1].UID:
+			undo.Ref = path[1].QualifiedRef
+			undo.RemoveBlockedBy = []string{path[0].QualifiedRef}
+		default:
+			continue
+		}
+		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
 	}
 	return summary, result
 }

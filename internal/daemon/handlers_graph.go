@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
@@ -239,7 +240,7 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 
 // Search once from the edited issue for all added blockers, or follow
 // incoming links in reverse for all newly blocked peers.
-func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, reverse bool) ([][]int64, error) {
+func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, reverse bool, accepted *cycleProjectScope) ([][]int64, error) {
 	// A new blocker needs an incoming edge, a newly blocked issue an
 	// outgoing one. Rule out leaves before walking the opposite chain.
 	for id := range targets {
@@ -255,6 +256,9 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 		}) {
 			delete(targets, id)
 		}
+	}
+	if hostAccessGoverns(ctx) {
+		return w.hostedBlockingPaths(ctx, targets, reverse, accepted)
 	}
 	var paths [][]int64
 	previous := map[int64]int64{w.sourceID: 0}
@@ -313,6 +317,101 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 			if _, seen := previous[to]; !seen {
 				previous[to] = id
 				queue = append(queue, to)
+			}
+		}
+	}
+	return paths, nil
+}
+
+// cycleProjectScope tracks projects already disclosed by earlier cycle paths.
+type cycleProjectScope struct {
+	ids  []int64
+	uids []string
+}
+
+type cycleWalkNode struct {
+	id    int64
+	path  []int64
+	scope cycleProjectScope
+}
+
+// Hosted walks retain distinct project sets at a node: a shorter route can be
+// forbidden in combination even when each individual project is visible.
+func (w *graphWalk) hostedBlockingPaths(ctx context.Context, targets map[int64]bool, reverse bool, accepted *cycleProjectScope) ([][]int64, error) {
+	queue := []cycleWalkNode{{id: w.sourceID}}
+	seen := make(map[string]bool)
+	var paths [][]int64
+	for len(queue) > 0 && len(targets) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		node := queue[0]
+		queue = queue[1:]
+		probe := isolateHostAccess(ctx)
+		issue, ok, err := w.issue(probe, node.id)
+		if err != nil {
+			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
+				continue
+			}
+			return nil, err
+		}
+		if !ok || issue.Status != "open" {
+			continue
+		}
+		project, err := w.project(probe, issue.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		ids := appendUniqueInt64(slices.Clone(node.scope.ids), project.ID)
+		uids := appendUniqueString(slices.Clone(node.scope.uids), project.UID)
+		combinedIDs, combinedUIDs := slices.Clone(accepted.ids), slices.Clone(accepted.uids)
+		for _, id := range ids {
+			combinedIDs = appendUniqueInt64(combinedIDs, id)
+		}
+		for _, uid := range uids {
+			combinedUIDs = appendUniqueString(combinedUIDs, uid)
+		}
+		_, err = authorizeHostProjectScope(probe, combinedIDs, combinedUIDs, false)
+		if err != nil {
+			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
+				continue
+			}
+			return nil, err
+		}
+		sortedIDs := slices.Clone(ids)
+		slices.Sort(sortedIDs)
+		var key strings.Builder
+		key.WriteString(strconv.FormatInt(node.id, 10))
+		for _, id := range sortedIDs {
+			key.WriteByte('/')
+			key.WriteString(strconv.FormatInt(id, 10))
+		}
+		if seen[key.String()] {
+			continue
+		}
+		seen[key.String()] = true
+		path := append(slices.Clone(node.path), node.id)
+		if targets[node.id] {
+			delete(targets, node.id)
+			*accepted = cycleProjectScope{ids: combinedIDs, uids: combinedUIDs}
+			result := slices.Clone(path)
+			if !reverse {
+				slices.Reverse(result)
+			}
+			slices.Reverse(result[1:])
+			paths = append(paths, result)
+		}
+		links, err := w.links(probe, node.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			from, to := link.FromIssueID, link.ToIssueID
+			if reverse {
+				from, to = to, from
+			}
+			if link.Type == "blocks" && from == node.id {
+				queue = append(queue, cycleWalkNode{id: to, path: path, scope: cycleProjectScope{ids: ids, uids: uids}})
 			}
 		}
 	}

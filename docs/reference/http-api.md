@@ -344,7 +344,7 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
-Starting in API `0.134.0`, a successful issue PATCH can include
+Starting in API `0.147.0`, a successful issue PATCH can include
 `blocking_cycles`. Each `path` starts with the blocker and blocked issue of
 a newly added link. Each issue blocks the next, and the last blocks the
 first. Each member includes the immutable `project_uid` of its project.

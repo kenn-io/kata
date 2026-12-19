@@ -514,7 +514,9 @@ issue-field or relationship changes separate from metadata changes in distinct
 
 When `add_blocks` or `add_blocked_by` creates a cycle of open issues,
 `kata_edit` succeeds and can return `blocking_cycles`. Each `path` starts
-with the new link's blocker and blocked issue. Each issue blocks the next,
+with the new link's blocker and blocked issue. Each `undo` supplies `ref`
+and either `remove_blocks` or `remove_blocked_by` for a `kata_edit` call.
+Each issue blocks the next,
 and the last blocks the first. Kata omits paths unless it can verify that
 every issue is within the server's startup scope.
 

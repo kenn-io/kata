@@ -150,6 +150,32 @@ func TestEditBlockingCycleCombinedHostScope(t *testing.T) {
 	}
 }
 
+func TestEditBlockingCycleFindsAuthorizedAlternatePath(t *testing.T) {
+	store, a, b := auditRenderStore(t)
+	c, err := store.CreateProject(t.Context(), "gamma")
+	require.NoError(t, err)
+	subject := createScopedAuthIssue(t, store, a.ID, "Subject", nil)
+	peer := createScopedAuthIssue(t, store, a.ID, "Peer", nil)
+	shared := createScopedAuthIssue(t, store, b.ID, "Shared", nil)
+	denied := createScopedAuthIssue(t, store, c.ID, "Denied combination", nil)
+	alternate := createScopedAuthIssue(t, store, b.ID, "Alternate", nil)
+	second := createScopedAuthIssue(t, store, b.ID, "Second alternate", nil)
+	for _, edge := range [][2]int64{{peer.ID, shared.ID}, {shared.ID, denied.ID}, {denied.ID, subject.ID}, {shared.ID, alternate.ID}, {alternate.ID, second.ID}, {second.ID, subject.ID}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: edge[0], ToIssueID: edge[1], Type: "blocks", Author: "tester"})
+		require.NoError(t, err)
+	}
+	state := &hostAccessState{controller: twoProjectHost{}, authorized: true, request: HostAccessRequest{Operation: HostOperation{ID: "editIssue", ProjectIDs: []int64{a.ID}, ProjectUIDs: []string{a.UID}}}}
+	ctx := context.WithValue(db.WithExposedIssues(t.Context()), hostAccessStateContextKey{}, state)
+	in := &api.EditIssueRequest{Ref: subject.ShortID}
+	in.ProjectID, in.Body.Actor = a.ID, "tester"
+	in.Body.LinksDelta = &api.LinksDelta{AddBlocks: []string{peer.ShortID}}
+	out, err := editIssueHandler(ServerConfig{DB: store, Broadcaster: NewEventBroadcaster()})(ctx, in)
+	require.NoError(t, err)
+	require.Len(t, out.Body.BlockingCycles, 1)
+	assert.Equal(t, alternate.UID, out.Body.BlockingCycles[0].Path[3].UID)
+	assert.NotContains(t, db.ExposedIssues(ctx), denied.ID)
+}
+
 type blockingCycleStore struct {
 	db.Storage
 	extra                 []db.Link

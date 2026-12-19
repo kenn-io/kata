@@ -726,11 +726,12 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 			reverse[link.ToIssueID] = true
 		}
 	}
-	blockedBy, err := w.blockingPaths(ctx, forward, false)
+	accepted := &cycleProjectScope{}
+	blockedBy, err := w.blockingPaths(ctx, forward, false, accepted)
 	if err != nil {
 		return nil
 	}
-	blocks, err := w.blockingPaths(ctx, reverse, true)
+	blocks, err := w.blockingPaths(ctx, reverse, true, accepted)
 	if err != nil {
 		return nil
 	}

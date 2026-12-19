@@ -1233,8 +1233,15 @@ type MutationOutput struct {
 }
 
 // BlockingCycleSummary starts with the added edge. The last issue blocks the first.
+type BlockingCycleUndo struct {
+	Ref             string   `json:"ref" jsonschema:"Issue to edit"`
+	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Remove these blocked issues"`
+	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Remove these blockers"`
+}
+
 type BlockingCycleSummary struct {
 	Path []LinkPeerSummary `json:"path"`
+	Undo BlockingCycleUndo `json:"undo" jsonschema:"Arguments for kata_edit to remove the new link"`
 }
 
 // EditOutput preserves every ordered event and applied relationship change.
