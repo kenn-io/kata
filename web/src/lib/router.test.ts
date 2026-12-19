@@ -107,6 +107,48 @@ describe('canonical Kata routes', () => {
     }
   })
 
+  it('round-trips the Cron page tab, projects, statuses and job', () => {
+    const jobUID = '01HZNQ7VFPK1XGD8R5MABCD4EY'
+    const query = `view=cron&cron_tab=runs&cron_project=${issueUID}&cron_status=failed&cron_status=skipped&cron_job=${jobUID}`
+    const route = parseRoute(new URL(`https://daemon.example/kata?${query}`))
+    expect(route).toMatchObject({
+      kind: 'kata',
+      view: 'cron',
+      cron: { tab: 'runs', projectUID: issueUID, statuses: ['failed', 'skipped'], jobUID },
+    })
+    expect(serializeRoute(route)).toBe(`/kata?${query}`)
+  })
+
+  it('keeps only the first valid Cron project, which the single-select shows', () => {
+    const other = '01HZNQ7VFPK1XGD8R5MABCD4EZ'
+    const route = parseRoute(
+      new URL(
+        `https://daemon.example/kata?view=cron&cron_project=nope&cron_project=${other}&cron_project=${issueUID}`,
+      ),
+    )
+    expect(route).toMatchObject({ view: 'cron', cron: { projectUID: other } })
+    expect(serializeRoute(route)).toBe(`/kata?view=cron&cron_project=${other}`)
+  })
+
+  it('drops invalid Cron UIDs and statuses, and never-ran outside Jobs', () => {
+    const jobs = parseRoute(
+      new URL('https://daemon.example/kata?view=cron&cron_status=never_ran&cron_status=bogus'),
+    )
+    expect(jobs).toMatchObject({ view: 'cron', cron: { tab: 'jobs', statuses: ['never_ran'] } })
+    const runs = parseRoute(
+      new URL(
+        'https://daemon.example/kata?view=cron&cron_tab=runs&cron_status=never_ran&cron_project=nope&cron_job=nope',
+      ),
+    )
+    expect(runs).toMatchObject({
+      view: 'cron',
+      cron: { tab: 'runs', statuses: [] },
+    })
+    if (runs.kind !== 'kata') throw new Error('Expected a Kata route')
+    expect(runs.cron).not.toHaveProperty('jobUID')
+    expect(serializeRoute(runs)).toBe('/kata?view=cron&cron_tab=runs')
+  })
+
   it('keeps invalid issue UIDs routed and gives short refs one search action', () => {
     expect(parseRoute(new URL('https://daemon.example/kata?issue=abc4'))).toEqual({
       kind: 'route-error',
@@ -215,6 +257,7 @@ describe('screen names', () => {
     [`?layout=board&issue=${issueUID}`, 'issue'],
     [`?view=credentials&issue=${issueUID}`, 'settings'],
     [`?view=settings&issue=${issueUID}`, 'settings'],
+    [`?view=cron&issue=${issueUID}`, 'cron'],
     ['?view=unknown', undefined],
   ])('maps %s to %s', (query, screen) => {
     expect(screenNameForRoute(parseRoute(new URL(`https://daemon.example/kata${query}`)))).toBe(

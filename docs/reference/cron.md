@@ -1548,6 +1548,37 @@ Fleet reads use local data as replicated. A personal hub shows its replicas as o
 
 To build each page, a fleet read sorts every run in the selected projects that matches its filters, so a page takes longer as history grows. To keep reads fast on a large history, narrow them with `project_ids`, `since`, `status`, `issue_uid`, `executor_label`, or `teammate`.
 
+## Inspect cron in the web UI
+
+Open **Cron** in the web sidebar to inspect cron on the selected daemon. It
+shows three tabs:
+
+- **Jobs** lists each job with the status and age of its latest run, or **Never ran**
+  when it has none, plus its project and schedule. A running run the daemon judges stale
+  reads `running · stale`. **Paused** marks a job paused on its own (`kata cron job pause`).
+  A project-wide pause (`kata cron pause`) is not shown here; `kata cron job next` reports it
+  as `project_paused`. On a daemon older than API `0.117.0`, which reports no run history,
+  each job reads **Run history unavailable**. Select a job to open its runs.
+- **Runs** lists recorded runs newest first, with the first line of each summary and a link to
+  the run's issue. Select a run to read its full summary, reason, trigger, executor, and
+  times in a drawer. **Load more** reads older runs.
+- **Workflows** lists each project's workflows with their step counts. If some projects
+  cannot be read, the tab says so and lists the rest. It also says when a project holds
+  [legacy workflows](#held-legacy-workflows) that the list omits. This tab makes one
+  request per project, so it costs more with many projects; narrow it with the project
+  filter.
+
+Filter by one project, and on Jobs and Runs by status. The address keeps the tab and
+filters, so a reload or a shared link returns to the same view. The page is a point-in-time
+read: it updates only when you press **Refresh** or change the tab or a filter.
+
+The page uses the [fleet reads](#read-cron-across-projects) and `GET
+/api/v1/projects/{project_id}/cron/workflows`. These three GETs are the only cron routes a
+local (owner-local) browser session can call; a browser session signed in with a token
+follows that token's grants. Every cron write, dispatch, pause, and per-project job and run
+read stays closed to local browser sessions. Credentials limited to one issue subtree
+cannot read cron, so they do not see the page.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.

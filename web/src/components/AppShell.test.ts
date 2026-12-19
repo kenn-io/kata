@@ -19,6 +19,8 @@ import { requestJSON, requestURL } from '../test/fetch'
 
 type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
 
+const emptyFilters = () => ({ status: [], owner: [], label: [], relationship: [] })
+
 function projectSyncFetch(
   syncFetch: typeof fetch = async () => Response.json({ statuses: [] }),
 ): typeof fetch {
@@ -925,6 +927,33 @@ describe('AppShell', () => {
     const id = controls[0]!.getAttribute('aria-describedby')!
     expect(controls.every((control) => control.getAttribute('aria-describedby') === id)).toBe(true)
     expect(document.querySelectorAll(`[id="${id}"]`)).toHaveLength(1)
+  })
+
+  test('does not read cron for an issue-scoped credential that opens the Cron route', async () => {
+    const requested: string[] = []
+    setGeneratedFetch(async (input) => {
+      requested.push(requestURL(input))
+      return Response.json({ jobs: [], runs: [], workflows: [], last_runs: {}, statuses: [] })
+    })
+    const current = snapshot()
+    current.capabilities.scope = {
+      kind: 'issue_subtree',
+      project_uid: current.catalog[0]!.project.uid,
+      root_issue_uid: current.collection[0]!.uid,
+    }
+    render(AppShell, {
+      props: {
+        route: { kind: 'kata', view: 'cron', graph: false, filters: emptyFilters() },
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    expect(await screen.findByText("This credential can't read cron")).toBeTruthy()
+    expect(requested.filter((url) => url.includes('/cron'))).toEqual([])
   })
 
   test.each(['stale', 'daemonSwitching', 'reconnecting', 'remote', 'expired', 'scoped'])(
