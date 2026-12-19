@@ -863,3 +863,37 @@ func BenchmarkRunnerPass(b *testing.B) {
 		})
 	}
 }
+
+func TestDirectReceiptPollCatchesUpAfterAccessReturns(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	cred := fleet.credentials.credentials[project.UID]
+	client, err := NewClient(ctx, cred.HubURL, cred.Token, clientOptsForCredential(fleet.runner.clientOpts(), cred))
+	require.NoError(t, err)
+	ctx = withHubLongPolls(ctx, &hubLongPolls{polls: map[int64]*hubLongPoll{
+		project.ID: {held: 0, heldTarget: client.heldPollTarget(cred.HubProjectID)},
+	}})
+	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NoError(t, applyDirectReceiptPage(ctx, fleet.store, binding, db.DirectReceiptState{}, nil, nil))
+	setVisibility := func(visibility string) {
+		t.Helper()
+		_, _, err := fleet.store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: visibility}, "admin")
+		require.NoError(t, err)
+	}
+	syncOnce := func() int64 {
+		t.Helper()
+		current, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		before := fleet.requests.Load()
+		require.NoError(t, SyncFederationOnce(ctx, fleet.store, current, cred, fleet.credentials))
+		return fleet.requests.Load() - before
+	}
+	setVisibility("teams")
+	require.Equal(t, int64(2), syncOnce(), "a push still needs its ordinary event poll")
+	setVisibility("all")
+	require.Equal(t, int64(1), syncOnce(), "retry the missed receipt poll despite a quiet watcher")
+	require.Zero(t, syncOnce(), "the watcher covers subsequent turns")
+}

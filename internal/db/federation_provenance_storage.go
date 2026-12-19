@@ -49,6 +49,10 @@ type DirectReceiptState struct {
 	SignsDirect bool   `json:"signs_direct"`
 	More        bool   `json:"more"`
 	Present     bool   `json:"-"`
+
+	// Last push covered by an applied poll. A later push still needs a
+	// receipt poll even if access was unavailable when it was acknowledged.
+	PushCursorEventID int64 `json:"push_cursor_event_id,omitempty"`
 }
 
 // DecodeDirectReceiptState validates persisted negotiation state.
@@ -60,7 +64,7 @@ func DecodeDirectReceiptState(raw string) (DirectReceiptState, error) {
 	if state.Version != 1 {
 		return state, errors.New("unsupported direct receipt state version")
 	}
-	if state.Epoch <= 0 || state.Sequence < 0 {
+	if state.Epoch <= 0 || state.Sequence < 0 || state.PushCursorEventID < 0 {
 		return state, errors.New("invalid direct receipt state cursor")
 	}
 	state.Present = true

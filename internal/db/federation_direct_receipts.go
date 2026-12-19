@@ -413,6 +413,7 @@ func ApplyDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, b DirectReceiptBa
 			// verified replacement actually reaches its position.
 			return saveDirectReceiptState(ctx, b, page.ProjectUID, DirectReceiptState{
 				Epoch: 1, Replay: true, More: true, SignsDirect: state.SignsDirect,
+				PushCursorEventID: binding.PushCursorEventID,
 			})
 		}
 		receipts = receipts[1:]
@@ -420,6 +421,7 @@ func ApplyDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, b DirectReceiptBa
 	next := state
 	next.Present, next.SignsDirect, next.More = true, page.SignsDirect, page.More
 	next.Replay = state.Replay && page.More
+	next.PushCursorEventID = binding.PushCursorEventID
 	var pending map[string]directPendingCreation
 	var reset bool
 	for _, receipt := range receipts {

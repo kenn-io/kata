@@ -839,7 +839,7 @@ func syncDirectSpoke(
 		return false, false, err
 	}
 	canPull := strings.TrimSpace(creds.Capabilities) == "" || federationCredentialHasCapability(creds.Capabilities, "pull")
-	if !canPull {
+	if !canPull && receiptAllowed {
 		// A replacement grant can remove pull without changing the binding.
 		// Retire pending intent even if the push fails, keeping proof and progress.
 		state, err := store.DirectReceiptState(ctx, binding.ProjectID)
@@ -943,8 +943,10 @@ func pullDirectSpoke(
 		}
 		return client.pollProjectEvents(ctx, hubProjectID, "", afterID, federationPollLimit, 0)
 	}
+	forceOrdinaryPoll := binding.PushCursorEventID > runStartBinding.PushCursorEventID
 	forceReceiptPoll := receiptAllowed &&
-		((!receiptState.Present && binding.PushEnabled) || receiptState.More || binding.PushCursorEventID > runStartBinding.PushCursorEventID)
+		((!receiptState.Present && binding.PushEnabled) || receiptState.More ||
+			(receiptState.Present && binding.PushCursorEventID > receiptState.PushCursorEventID))
 	// pollReason says why this pass polls the hub instead of leaving the
 	// pull to a held poll.
 	var pollReason string
@@ -954,6 +956,10 @@ func pullDirectSpoke(
 	case awaited:
 		pollReason = "push awaits pull"
 	default:
+		if forceOrdinaryPoll {
+			pollReason = "push completed"
+			break
+		}
 		if forceReceiptPoll {
 			pollReason = "direct receipt negotiation"
 			break

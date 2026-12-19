@@ -270,3 +270,29 @@ func TestDirectSignedCrossProjectLink(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectReceiptPushOnlyWhileAccessRestricted(t *testing.T) {
+	ctx := t.Context()
+	root := newRecoveryRoot(t, "sqlite")
+	direct := newRelayMatrixNode(t, "sqlite", "direct-member")
+	enrollLegacyRelaySpoke(t, root, direct)
+	syncRelayMatrixNode(t, direct)
+	issue, _, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: direct.project.ID, Title: "Local task", Author: root.account})
+	require.NoError(t, err)
+	require.Equal(t, "pending", issue.Verification)
+	direct.credential.Capabilities = "push"
+	setVisibility := func(visibility string) {
+		t.Helper()
+		_, _, err := direct.store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: direct.project.UID, Visibility: visibility}, "admin")
+		require.NoError(t, err)
+	}
+	setVisibility("teams")
+	syncRelayMatrixNode(t, direct)
+	_, err = root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	setVisibility("all")
+	syncRelayMatrixNode(t, direct)
+	got, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "legacy", got.Verification)
+}
