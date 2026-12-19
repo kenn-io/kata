@@ -115,6 +115,18 @@ func TestSearchShowsWebURLs(t *testing.T) {
 	}
 }
 
+func TestSearchAgentCommentFieldOrder(t *testing.T) {
+	for _, tc := range []struct{ name, url, expected string }{
+		{"without URL", "", `excerpt=body comment=c:abc123 comment_excerpt=decision`},
+		{"with URL", `,"web_url":"https://example.test/issue"`, `excerpt=body web_url=https://example.test/issue comment=c:abc123 comment_excerpt=decision`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"query":"decision","mode":"lexical","results":[{"issue":{"id":1,"short_id":"abc1","title":"title","status":"open","body":"body"},"score":1,"matched_in":["comments"],"matched_comment":{"handle":"c:abc123","excerpt":"decision"}` + tc.url + `}]}`
+			assert.Contains(t, renderSearch(t, outputAgent, body), tc.expected)
+		})
+	}
+}
+
 // TestSearch_OutputsShortIDNotNumber pins the JSON wire shape: each search
 // result's nested issue carries short_id; the legacy `number` field is gone.
 func TestSearch_OutputsShortIDNotNumber(t *testing.T) {
@@ -145,6 +157,40 @@ func TestSearch_ReturnsMatchedIssues(t *testing.T) {
 	out := runCLI(t, env, dir, "search", "login Safari")
 	assert.Contains(t, out, "fix login crash on Safari")
 	assert.NotContains(t, out, "unrelated issue")
+}
+
+func TestSearchMatchingComment(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	var created struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+	}
+	out := runCLI(t, env, dir, "create", "Packing list", "--body", "Order blue boxes", "--json")
+	require.NoError(t, json.Unmarshal([]byte(out), &created))
+	ref := created.Issue.ShortID
+	const decision = "Use amber crates for the zephyr batch"
+	runCLI(t, env, dir, "comment", ref, "-m", decision)
+	show := runCLI(t, env, dir, "show", ref, "--agent")
+
+	var got struct {
+		Results []struct {
+			Comment *struct{ Handle, Excerpt string } `json:"matched_comment"`
+		} `json:"results"`
+	}
+	out, _, err := runCLIWithErr(t, env, dir, "search", "zephyr", "--lexical", "--json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Len(t, got.Results, 1)
+	comment := got.Results[0].Comment
+	require.NotNil(t, comment)
+	assert.Regexp(t, "^c:[a-z0-9]{6,26}$", comment.Handle)
+	assert.Contains(t, show, " handle="+comment.Handle+" ")
+	assert.Equal(t, decision, comment.Excerpt)
+	out = runCLI(t, env, dir, "search", "zephyr", "--lexical", "--agent")
+	assert.Contains(t, out, `excerpt="Order blue boxes" comment=`+comment.Handle+` comment_excerpt="`+decision+`"`)
+	out = runCLI(t, env, dir, "search", "boxes zephyr", "--lexical", "--json")
+	assert.NotContains(t, out, "matched_comment")
 }
 
 func TestSearch_AgentOutputEmptyEmitsOnlyHeader(t *testing.T) {

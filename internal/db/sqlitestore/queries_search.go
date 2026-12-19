@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -173,7 +174,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					return nil, err
 				}
 				hydrationArgs := append([]any{string(encoded), r.params.ProjectID}, filterArgs...)
-				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, 0
+				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, NULL, NULL
  FROM issues i JOIN projects p ON p.id = i.project_id
  WHERE i.id IN (SELECT value FROM json_each(?)) AND i.project_id = ? `+rowFilter, hydrationArgs...)
 				if err != nil {
@@ -216,7 +217,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	var args []any
 	if r.mode == searchAny {
 		candidates = fmt.Sprintf(`WITH candidates AS (
-  SELECT i.id AS doc_key, -bm25(issues_fts) AS score, 0 AS in_comments
+  SELECT i.id AS doc_key, -bm25(issues_fts) AS score, NULL AS comment_id
   FROM issues_fts
   CROSS JOIN issues i ON i.id = issues_fts.rowid
   WHERE issues_fts MATCH ? AND i.project_id = ? %s`, rowFilter)
@@ -271,23 +272,23 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		candidates = fmt.Sprintf(`WITH %sterms AS (
   SELECT value AS word FROM json_each(?)
  ), hits AS MATERIALIZED (
-  SELECT issues_fts.rowid AS issue_id, terms.word, -bm25(issues_fts) AS score, 0 AS in_comments
+  SELECT issues_fts.rowid AS issue_id, terms.word, -bm25(issues_fts) AS score, NULL AS comment_id
   FROM terms CROSS JOIN issues_fts
   WHERE issues_fts MATCH terms.word%s AND EXISTS (
    SELECT 1 FROM issues i WHERE i.id = issues_fts.rowid AND i.project_id = ? %s
   )
   UNION ALL
-  SELECT c.issue_id, terms.word, -bm25(comments_fts), 1
+  SELECT c.issue_id, terms.word, -bm25(comments_fts), c.id
   FROM terms CROSS JOIN comments_fts
   CROSS JOIN comments c ON c.id = comments_fts.rowid
   WHERE comments_fts MATCH terms.word%s AND EXISTS (
    SELECT 1 FROM issues i WHERE i.id = c.issue_id AND i.project_id = ? %s
   )
  ), word_hits AS (
-  SELECT issue_id, word, max(score) AS score, max(in_comments) AS in_comments
+  SELECT issue_id, word, max(score) AS score, min(comment_id) AS comment_id
   FROM hits GROUP BY issue_id, word
  ), candidates AS (
-  SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, max(in_comments) AS in_comments
+  SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, min(comment_id) AS comment_id
   FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter)
 	}
 	query := candidates + fmt.Sprintf(`
@@ -296,7 +297,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
  )
  SELECT `+issueColumns+`,
         candidates.score,
-        candidates.in_comments
+        candidates.comment_id,
+        (SELECT uid FROM comments WHERE id=candidates.comment_id)
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
@@ -310,7 +312,60 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	if err := pageMatchedIn(ctx, colPhrase, out); err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
 	}
+	for i := range out {
+		hit := &out[i]
+		match := hit.MatchedComment
+		if match == nil || !slices.Equal(hit.MatchedIn, []string{"comments"}) {
+			hit.MatchedComment = nil
+			continue
+		}
+		var body string
+		checkArgs := append([]any{match.ID, match.UID, hit.Issue.ID, r.params.ProjectID}, filterArgs...)
+		err := searchQ.QueryRowContext(ctx, `SELECT c.body FROM comments c
+ JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id
+ WHERE c.id=? AND c.uid=? AND i.id=? AND i.project_id=? AND p.deleted_at IS NULL `+rowFilter, checkArgs...).Scan(&body)
+		if err == nil {
+			match.Excerpt, err = commentExcerpt(ctx, colPhrase, body)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			hit.MatchedComment = nil
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("search comment snippet: %w", err)
+		}
+		match.SuffixPeerUIDs, err = db.SearchCommentPeers(ctx, searchQ, hit.Issue, match.UID, func(where *strings.Builder, args *[]any) {
+			appendAllowedIssueIDsSQLite(where, args, r.params.AllowedIssueIDs)
+			appendIssueScopeSQLite(where, args, r.params.IssueScope)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("search comment handles: %w", err)
+		}
+	}
 	return out, nil
+}
+
+// comments_fts is contentless. Recheck the selected comment in the same
+// tokenizer probe as pageMatchedIn, matching any term in a split query.
+func commentExcerpt(ctx context.Context, match, body string) (string, error) {
+	probe, err := initializedSearchProbe(ctx)
+	if err != nil {
+		return "", err
+	}
+	tx, err := probe.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Reserve marker delimiter bytes only in the transient snippet input.
+	body = strings.NewReplacer("\x01", " ", "\x02", " ").Replace(body)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO query_fts(text) VALUES (?)`, body); err != nil {
+		return "", err
+	}
+	var snippet string
+	err = tx.QueryRowContext(ctx, `SELECT snippet(query_fts, 0, ?, ?, '…', 16) FROM query_fts WHERE query_fts MATCH ?`,
+		db.SearchMatchStart, db.SearchMatchEnd, match).Scan(&snippet)
+	return db.SearchCommentExcerpt(snippet), err
 }
 
 func searchCandidates(ctx context.Context, q readQuerier, query string, args ...any) ([]db.SearchCandidate, error) {
@@ -325,27 +380,25 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 		var (
 			i          db.Issue
 			score      float64
-			inComments bool
+			commentID  sql.NullInt64
+			commentUID sql.NullString
 		)
 		if err := rows.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status,
 			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision,
 			&i.RecurrenceID, &i.OccurrenceKey,
 			&i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView,
-			&score, &inComments); err != nil {
+			&score, &commentID, &commentUID); err != nil {
 			return nil, fmt.Errorf("scan search row: %w", err)
 		}
 		handle, _ := db.IssueTeammate(i.Metadata)
 		i.SourceFallback(i.Author, handle)
 		db.RecordExposedIssue(ctx, i.ID)
-		var matched []string
-		if inComments {
-			matched = []string{"comments"}
+		hit := db.SearchCandidate{Issue: i, Score: score}
+		if commentID.Valid {
+			hit.MatchedIn = []string{"comments"}
+			hit.MatchedComment = &db.SearchCommentMatch{ID: commentID.Int64, UID: commentUID.String}
 		}
-		out = append(out, db.SearchCandidate{
-			Issue:     i,
-			Score:     score,
-			MatchedIn: matched,
-		})
+		out = append(out, hit)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

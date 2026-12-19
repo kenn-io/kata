@@ -8374,10 +8374,25 @@ components:
         - from
         - next
       type: object
+    SearchComment:
+      properties:
+        excerpt:
+          description: Plain text around a matched term, limited to 160 characters.
+          type: string
+        handle:
+          description: "Comment handle as shown by kata show (c: followed by a unique suffix)."
+          type: string
+      required:
+        - handle
+        - excerpt
+      type: object
     SearchHit:
       properties:
         issue:
           $ref: "#/components/schemas/Issue"
+        matched_comment:
+          $ref: "#/components/schemas/SearchComment"
+          description: One matching comment for a local hit found only in comments.
         matched_in:
           items:
             type: string
@@ -9772,7 +9787,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
