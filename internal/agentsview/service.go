@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -80,15 +81,25 @@ func aggregate(sessions []SessionUsage, incomplete bool) (Total, error) {
 // credential reloads. Usage lookups are not queued: AgentsView sets no request
 // concurrency limit, and a run records at most 64 sessions.
 type Service struct {
-	mu         sync.RWMutex
-	cfg        config.ResolvedAgentsView
-	current    *Client
-	probeSlots chan struct{}
+	mu            sync.RWMutex
+	cfg           config.ResolvedAgentsView
+	historyBase   string
+	historyFormer []string
+	current       *Client
+	probeSlots    chan struct{}
 }
 
 // NewService creates a usage service for the resolved configuration.
 func NewService(cfg config.ResolvedAgentsView, trustPrivate bool) (*Service, error) {
 	s := &Service{cfg: cfg, probeSlots: make(chan struct{}, 1)}
+	if len(cfg.FormerURLs) > 0 {
+		s.historyBase, _ = historyURLKey(cfg.BrowserURL)
+		for _, base := range cfg.FormerURLs {
+			if key, err := historyURLKey(base); err == nil {
+				s.historyFormer = append(s.historyFormer, key)
+			}
+		}
+	}
 	if cfg.Enabled() {
 		client, err := NewClient(cfg, trustPrivate)
 		if err != nil {
@@ -217,5 +228,5 @@ func (s *Service) SameTarget(cfg config.ResolvedAgentsView) bool {
 }
 
 func sameTarget(a, b config.ResolvedAgentsView) bool {
-	return a.URL == b.URL && a.BrowserURL == b.BrowserURL
+	return a.URL == b.URL && a.BrowserURL == b.BrowserURL && slices.Equal(a.FormerURLs, b.FormerURLs)
 }

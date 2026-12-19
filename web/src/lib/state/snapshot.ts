@@ -2,7 +2,7 @@ import type { UISnapshotResponseBody } from '../api/generated'
 import { readUISnapshot, type ReadUISnapshotParams } from '../api/generated'
 import { AuthenticationRequiredError, isAuthenticationRequiredError } from '../auth/session'
 import { assertValidIssueScopedCapabilities } from '../auth/scopedAuthority'
-import { defaultDoneLimit } from '../kata/doneLimits'
+import { defaultDoneLimit, logbookPageSize } from '../kata/doneLimits'
 import type { KataRoute } from '../router'
 
 export interface SnapshotAuthority {
@@ -265,7 +265,7 @@ export function snapshotIntentForRoute(
   route: Exclude<KataRoute, { kind: 'route-error' }>,
   now: Date = new Date(),
   timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
-  options: { closedLimit?: number } = {},
+  options: { closedLimit?: number; logbookLimit?: number | 'all' } = {},
 ): UISnapshotIntent {
   if (route.view === 'settings') {
     return {
@@ -305,8 +305,9 @@ export function snapshotIntentForRoute(
   }
   if (route.projectUID) intent.projectUID = route.projectUID
   if (route.issueUID) intent.selectedIssueUID = route.issueUID
-  // The board's Closed column pages closed issues on the server.
   if (route.board) intent.closedLimit = options.closedLimit ?? defaultDoneLimit
+  if (view === 'logbook' && options.logbookLimit !== 'all')
+    intent.closedLimit = options.logbookLimit ?? logbookPageSize
   if (route.filters.text) intent.text = route.filters.text
   if (intent.view === 'today') {
     intent.localDate = localDate(now, timeZone)
@@ -314,15 +315,44 @@ export function snapshotIntentForRoute(
   return intent
 }
 
+export function isOpenSubview(view: string | undefined): boolean {
+  return view === 'delegated' || view === 'today'
+}
+
 // The daemon's list for one project is its list for every project filtered to
 // that project, so the browser requests every project and filters locally.
-// Moving between projects then needs no request. Paged boards and text searches
+// Moving between projects then needs no request. Paged views and text searches
 // keep the project: the daemon pages its closed issues, and another project's
 // word matches must not stop its meaning search.
 export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotIntent {
-  if (intent.closedLimit !== undefined || intent.text) return { ...intent }
+  if (intent.view === 'logbook' || intent.closedLimit !== undefined || intent.text)
+    return { ...intent }
   const request = { ...intent }
   delete request.projectUID
+  return request
+}
+
+export function reuseOpenSnapshotIntent(
+  request: UISnapshotIntent,
+  loaded?: UISnapshotIntent,
+): UISnapshotIntent {
+  // Only the default open rows have the same membership in the browser and
+  // on the server. Keep the smaller server view on cold entry.
+  if (
+    loaded?.view === 'all-open' &&
+    isOpenSubview(request.view) &&
+    !request.selectedIssueUID &&
+    !request.text &&
+    request.closedLimit === undefined &&
+    !request.statuses.length &&
+    !request.owners.length &&
+    !request.labels.length &&
+    !request.relationships.length
+  ) {
+    const open = { ...request, view: 'all-open' }
+    delete open.localDate
+    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
+  }
   return request
 }
 

@@ -530,9 +530,13 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 				return
 			}
 			if scenario == "replacement fails after exec" {
-				output, err := f.restart(t, "--json", "--listen=127.0.0.1:bad")
+				listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, listener.Close()) })
+				address := listener.Addr().String()
+				output, err := f.restart(t, "--json", "--listen="+address)
 				require.Error(t, err)
-				assert.Contains(t, parseErrorEnvelope(t, []byte(output)).Error.Message, "unknown port")
+				assert.Contains(t, parseErrorEnvelope(t, []byte(output)).Error.Message, "listen tcp "+address)
 				assert.Zero(t, f.record().PID)
 				return
 			}
