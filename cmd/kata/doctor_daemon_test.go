@@ -141,13 +141,14 @@ func TestDoctorRootSigning(t *testing.T) {
 	flags = globalFlags{Workspace: workspace, Project: "example-project"}
 	keyFile := "/synthetic/federation-root.key"
 	ctx := doctorServerContext(t, map[string]string{
-		"/api/v1/health": fmt.Sprintf(`{"ok":true,"schema_version":28,"root_signing":{"key_file":%q,"key_loaded":false,"key_problem":"key file is missing","projects":["example-project"]}}`, keyFile),
+		"/api/v1/health": fmt.Sprintf(`{"ok":true,"schema_version":28,"root_signing":{"key_file":%q,"key_loaded":false,"key_problem":"key file is missing","projects":["example-project","another-project"]}}`, keyFile),
 	}, nil)
 	finding := doctorFinding(t, collectDoctor(ctx), "daemon.federation")
 	require.Equal(t, diagnostics.StatusWarn, finding.Status)
-	require.Contains(t, finding.Summary, "root signing key is unavailable")
-	require.Contains(t, strings.Join(finding.Details, " "), keyFile)
-	require.Contains(t, finding.Fix, "federation root-key repin")
+	output := finding.Summary + " " + strings.Join(finding.Details, " ") + " " + finding.Fix
+	require.Contains(t, output, "example-project, another-project")
+	require.Contains(t, output, keyFile)
+	require.Contains(t, output, "federation root-key repin")
 }
 
 func TestDoctorWarnsWhenScopedCatalogCannotConfirmProject(t *testing.T) {

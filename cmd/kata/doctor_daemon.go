@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/version"
@@ -339,23 +340,16 @@ func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
 }
 
 func doctorRootSigning(h *generated.RootSigningHealth) diagnostics.Check {
-	if h == nil {
-		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide root signing diagnostics; signing status is unknown"}
+	health := api.RootSigningHealth{KeyLoaded: h.KeyLoaded, Projects: h.Projects}
+	if h.KeyFile != nil {
+		health.KeyFile = *h.KeyFile
 	}
-	if h.KeyLoaded && len(h.Projects) == 0 {
-		return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Federation root signing key is available for all rooted projects"}
-	}
-	details := make([]string, 0, 2)
-	if h.KeyFile != nil && *h.KeyFile != "" {
-		details = append(details, "key file: "+*h.KeyFile)
-	}
-	if h.KeyProblem != nil && *h.KeyProblem != "" {
-		details = append(details, "reason: "+*h.KeyProblem)
+	if h.KeyProblem != nil {
+		health.KeyProblem = *h.KeyProblem
 	}
 	return diagnostics.Check{
 		Status:  diagnostics.StatusWarn,
-		Summary: "Federation root signing key is unavailable for one or more rooted projects",
-		Details: details,
-		Fix:     "Restore federation-root.key from an owner-only backup and restart the daemon, or run kata federation root-key repin --project <name>.",
+		Summary: daemon.RootSigningWarning(health),
+		Fix:     "Restore federation-root.key from an owner-only backup and restart the daemon before considering a repin.",
 	}
 }

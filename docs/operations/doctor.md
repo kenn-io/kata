@@ -112,8 +112,8 @@ declarative mapping reconciliation and does not assert hub connectivity or event
 replication health. Missing optional integration aggregates are informational,
 and a skipped prerequisite is also informational, never a successful diagnosis.
 
-When federation health reports an unavailable root-signing key, the finding is
-scoped to hub projects whose pinned authority the daemon cannot satisfy. It is
+When federation health reports an unavailable root-signing key, the finding
+names hub projects whose pinned authority the daemon cannot satisfy. It is
 not an inference that omitted or hidden federation diagnostics are healthy.
 Restore the owner-only key named by the finding and restart the daemon before
 using a signed rotation or repin; repinning without the previous key can strand
