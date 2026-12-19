@@ -71,8 +71,8 @@ func checkEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 		}
 	}
 
-	// No negotiated transcript feature. A peer that ignores the member must
-	// still retain the complete payload for the next hop.
+	// A same-version hub retains the complete payload for the next hop.
+	// The separately provisioned old-executable test covers version skew.
 	hub := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, hub.Close()) })
 	hp, err := hub.CreateProjectWithUID(ctx, project.Name, project.UID)
