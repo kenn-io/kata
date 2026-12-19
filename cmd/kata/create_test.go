@@ -890,7 +890,7 @@ func lookalikeOptionsDaemon(t *testing.T, env *testenv.Env, apiVersion string) (
 
 func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
-	old, creates := lookalikeOptionsDaemon(t, env, "0.132.0")
+	old, creates := lookalikeOptionsDaemon(t, env, "0.149.0")
 
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)

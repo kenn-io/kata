@@ -317,7 +317,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		sent    bool
-	}{{"0.132.0", false}, {"0.150.0", true}} {
+	}{{"0.149.0", false}, {"0.150.0", true}} {
 		t.Run(tc.version, func(t *testing.T) {
 			var creates [][]byte
 			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
