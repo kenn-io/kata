@@ -114,6 +114,9 @@ func TestQuickstartExplainsTeammateFlow(t *testing.T) {
 	out := string(executeRoot(t, newRootCmd(), "quickstart"))
 	for _, text := range []string{
 		"KATA_TEAMMATE=teammate-1",
+		"alice / claude",
+		"alice / codex",
+		"KATA_TEAMMATE= to opt out",
 		"KATA_INBOX_USER=coordinator/teammate-1",
 		"metadata.teammate",
 		"kata comment abc4 --body-stdin <<-'EOF'\n\tThe retry path reuses the original export ID.\n\tEOF\n",
