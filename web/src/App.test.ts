@@ -1825,7 +1825,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await waitFor(() => expect(referenceReads).toBe(1))
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() =>
       expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session'),
     )
@@ -1916,7 +1916,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-old'),
     )
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() => expect(rosterReads).toBe(2))
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-remote'),
@@ -1995,7 +1995,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Check that Kata is running, then try again.',
@@ -2064,7 +2064,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByText('Example issue')).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() => expect(rosterReads).toBe(2))
     expect(screen.getByText('Example issue')).not.toBeNull()
 
@@ -2491,7 +2491,7 @@ describe('App', () => {
     expect(new URLSearchParams(window.location.search).get('text')).toBe('abc4')
   })
 
-  it('keeps All open visible while the Delegated snapshot is pending', async () => {
+  it('keeps All open visible while the Logbook snapshot is pending', async () => {
     history.replaceState(null, '', '/kata?view=all-open')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -2513,7 +2513,7 @@ describe('App', () => {
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
           const view = target.searchParams.get('view')
           snapshotViews.push(view)
-          if (view === 'delegated') return new Promise<Response>(() => {})
+          if (view === 'logbook') return new Promise<Response>(() => {})
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
         }
         throw new Error(`Unexpected request: ${target.pathname}`)
@@ -2523,9 +2523,9 @@ describe('App', () => {
     render(App)
 
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
-    await waitFor(() => expect(snapshotViews).toEqual(['all-open', 'delegated']))
-    expect(window.location.search).toBe('?view=delegated')
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+    await waitFor(() => expect(snapshotViews).toEqual(['all-open', 'logbook']))
+    expect(window.location.search).toBe('?view=logbook')
     expect(screen.getByRole('heading', { name: 'All open' })).not.toBeNull()
   })
 
@@ -3710,6 +3710,121 @@ describe('App', () => {
     // Identity-mode authority attributes the write itself, so no actor is sent.
     expect(await create.json()).toEqual({ title: 'Write the board docs' })
     expect(create.headers.get('Idempotency-Key')).toBeTruthy()
+  })
+
+  it('retries a refused board card with force_new under the same key', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    const creates: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          creates.push(request.clone())
+          if (creates.length === 1) {
+            return Response.json(
+              {
+                error: {
+                  code: 'duplicate_candidates',
+                  detail: '1 existing issue matches',
+                  data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
+                },
+              },
+              { status: 409 },
+            )
+          }
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"snapshot"' },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add card to Open' }))
+    const input = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByRole('link', { name: /k-1\s+Buy milk/ })
+    expect(screen.queryByText(/duplicate_candidates/)).toBeNull()
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(creates).toHaveLength(2))
+    expect(await creates[0]!.json()).toEqual({ title: 'Buy milk' })
+    expect(await creates[1]!.json()).toEqual({ title: 'Buy milk', force_new: true })
+    expect(creates[1]!.headers.get('Idempotency-Key')).toBe(
+      creates[0]!.headers.get('Idempotency-Key'),
+    )
+  })
+
+  it('retries a refused duplicate with force_new under the same key', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    const requests: Request[] = []
+    let creates = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          if (++creates === 1) {
+            return Response.json(
+              {
+                error: {
+                  code: 'duplicate_candidates',
+                  detail: '1 existing issue matches',
+                  data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
+                },
+              },
+              { status: 409 },
+            )
+          }
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    expect(await within(dialog).findByRole('link', { name: /k-1\s+Buy milk/ })).toBeTruthy()
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    const retries = await waitFor(() => {
+      const found = requests.filter(
+        (request) => request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues'),
+      )
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(await retries[0]!.json()).toEqual({ title: 'Buy milk' })
+    expect(await retries[1]!.json()).toEqual({ title: 'Buy milk', force_new: true })
+    expect(retries[0]!.headers.get('Idempotency-Key')).toBeTruthy()
+    expect(retries[1]!.headers.get('Idempotency-Key')).toBe(
+      retries[0]!.headers.get('Idempotency-Key'),
+    )
   })
 
   it('clears attention and claims a card moved from Needs attention to In progress', async () => {
@@ -6302,7 +6417,7 @@ describe('App', () => {
           const path = target.pathname
           if (
             path.endsWith('/api/v1/ui/snapshot') &&
-            target.searchParams.get('view') === 'delegated'
+            target.searchParams.get('view') === 'logbook'
           ) {
             rejectedSnapshots += 1
             return new Response('', { status: 503 })
@@ -6327,7 +6442,7 @@ describe('App', () => {
       history.pushState(null, '', '/kata?view=today')
       window.dispatchEvent(new PopStateEvent('popstate'))
       await waitFor(() => expect(telemetry).toHaveLength(2))
-      history.pushState(null, '', '/kata?view=delegated')
+      history.pushState(null, '', '/kata?view=logbook')
       window.dispatchEvent(new PopStateEvent('popstate'))
       await waitFor(() => expect(rejectedSnapshots).toBeGreaterThan(0))
       await tick()

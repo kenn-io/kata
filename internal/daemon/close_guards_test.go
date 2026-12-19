@@ -454,7 +454,7 @@ func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
 
 func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := initLocalWorkspace(t, env, "-example project")
 	parent := createIssueViaHTTP(t, env, pid, "parent with many children")
 	// Create more children than the sample limit (10) so the suffix renders.
 	const totalChildren = 12
@@ -468,16 +468,16 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 		"Reviewed every child and confirmed all work is done.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
-	body := string(bs)
-	assert.Contains(t, body, "open children")
-	// 2 more = total - sample limit (12 - 10).
-	assert.Truef(t, strings.Contains(body, "2 more"),
-		"expected truncation suffix mentioning '2 more': %s", body)
-	// The hint should reference the user-facing parent ref so the
-	// suggested command is something the user can actually run.
-	parentHint := fmt.Sprintf("kata show %s --json", refForIssue(t, env, parent))
-	assert.Truef(t, strings.Contains(body, parentHint),
-		"expected suffix hint %q: %s", parentHint, body)
+	envErr := assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
+	parentRef := refForIssue(t, env, parent)
+	assert.Contains(t, envErr.Error.Message, "open children")
+	show := "kata show --json -- '-example project#" + parentRef + "'"
+	assert.Contains(t, envErr.Error.Message, show)
+	refs, suffix, ok := strings.Cut(envErr.Error.Hint, " (")
+	require.True(t, ok)
+	assert.Len(t, strings.Split(refs, ", "), 10)
+	assert.Contains(t, suffix, "2 more")
+	assert.Contains(t, suffix, show)
 }
 
 func TestCloseDuplicateOf_RejectsMissingTarget(t *testing.T) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 )
 
@@ -97,11 +99,52 @@ func portableAgentSetupExecutables(opts nativeAgentHookOptions) map[agentHookKin
 	return portable
 }
 
-func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
-	return agentSetupItemsWithWarnings(name, workspace, nil)
+// A foreign duplicate must not hide a stale owned registration from Kit's check.
+func healthyAgentSetupDuplicates(opts nativeAgentHookOptions, entries []agentHookEntry, portable map[agentHookKind]string) (map[agentHookKind]bool, error) {
+	healthy := make(map[agentHookKind]bool)
+	foreign := make(map[agentHookKind]bool)
+	for _, entry := range entries {
+		if entry.ForeignKind != "" {
+			foreign[entry.ForeignKind] = true
+		}
+	}
+	if len(foreign) == 0 {
+		return healthy, nil
+	}
+	dir, err := os.MkdirTemp("", "kata-setup-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ownedEntries := slices.DeleteFunc(slices.Clone(entries), func(entry agentHookEntry) bool { return entry.ForeignKind != "" })
+	contract, start, end := kitAgentHookConfigured(agenthook.Agent(opts.Agent), entries)
+	configured := map[agentHookKind]bool{contractHook: contract, attentionStartHook: start, attentionEndHook: end}
+	for kind := range foreign {
+		checkOpts := opts
+		if executable, ok := portable[kind]; ok {
+			checkOpts.Executable = executable
+		}
+		checkOpts.OwnershipMarkers = agentHookOwnershipMarkers(agenthook.Agent(opts.Agent), opts.ConfigPath, checkOpts.Executable, ownedEntries)
+		registration := kitAgentHookRegistration(checkOpts, kind)
+		registration.ConfigPath = filepath.Join(dir, string(kind))
+		result, err := agenthook.PlanInstall(agenthook.Agent(opts.Agent), registration)
+		if err != nil {
+			return nil, err
+		}
+		expected, err := parseAgentHookEntries(agenthook.Agent(opts.Agent), result.Data)
+		if err != nil {
+			return nil, err
+		}
+		healthy[kind] = configured[kind] && ownedAgentHookEntriesMatch(entries, expected, kind)
+	}
+	return healthy, nil
 }
 
-func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]agentsetup.Item, error) {
+func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
+	return agentSetupItemsWithWarnings(name, workspace, false, nil)
+}
+
+func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(string)) ([]agentsetup.Item, error) {
 	item := agentsetup.Item{Name: "hooks"}
 	if name != "claude" && name != "codex" {
 		capability, err := lookupAgentHookCapability(name)
@@ -135,9 +178,27 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		if status.State == agentsetup.StateOK || status.State == agentsetup.StateUntrusted {
 			return nil
 		}
-		plan, err := planKitAgentHooks(opts, false)
+		entries, err := inspectAgentHookEntries(agenthook.Agent(name), opts.ConfigPath)
 		if err != nil {
 			return err
+		}
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portableAgentSetupExecutables(opts))
+		if err != nil {
+			return err
+		}
+		repairOpts := opts
+		repairOpts.SkipKinds = make(map[agentHookKind]bool)
+		for _, entry := range entries {
+			if entry.ForeignKind != "" && healthy[entry.ForeignKind] {
+				repairOpts.SkipKinds[entry.ForeignKind] = true
+			}
+		}
+		plan, err := planKitAgentHooks(repairOpts, false)
+		if err != nil {
+			return err
+		}
+		if len(plan.Foreign) > 0 {
+			return fmt.Errorf("%w: hook managed by %s; use %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false))
 		}
 		if _, err := publishNativeAgentHookPlan(plan); err != nil {
 			return err
@@ -152,7 +213,25 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 	item.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		return checkAgentSetupWithOptions(ctx, name, workspace, opts, kinds)
 	}
-	return []agentsetup.Item{item}, nil
+	items := []agentsetup.Item{item}
+	if mcp {
+		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		install := mcpItem.Install
+		mcpItem.Install = func(ctx context.Context) (err error) {
+			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))
+			if err != nil {
+				return err
+			}
+			lock, err := lockNativeAgentFile(path)
+			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, lock.Unlock()) }()
+			return install(ctx)
+		}
+		items = append(items, mcpItem)
+	}
+	return items, nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
@@ -180,7 +259,7 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
 	status := agentsetup.Status{State: agentsetup.StateOK}
-	var missingKinds, outdatedKinds []agentHookKind
+	var missingKinds, outdatedKinds, foreignKinds []agentHookKind
 	var missingReason string
 	portable := portableAgentSetupExecutables(opts)
 	for _, kind := range kinds {
@@ -201,6 +280,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 		state := agentsetup.State(result.State)
 		if result.State == agenthook.CheckForeign {
+			foreignKinds = append(foreignKinds, kind)
 			state = agentsetup.StateOutdated
 		}
 		if state == agentsetup.StateUntrusted {
@@ -234,8 +314,10 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	}
 	var absentKinds []agentHookKind
-	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0) {
-		entries, err := inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
+	var entries []agentHookEntry
+	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0 || len(foreignKinds) > 0) {
+		var err error
+		entries, err = inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
@@ -251,6 +333,13 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			attentionStartHook: start,
 			attentionEndHook:   end,
 		}
+		// Kit may report a foreign duplicate before validating the owned entry.
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portable)
+		if err != nil {
+			return agentsetup.Status{}, err
+		}
+		outdatedKinds = slices.DeleteFunc(outdatedKinds, func(kind agentHookKind) bool { return healthy[kind] })
+		missingKinds = slices.DeleteFunc(missingKinds, func(kind agentHookKind) bool { return healthy[kind] })
 		for _, kind := range kinds {
 			if slices.Contains(missingKinds, kind) {
 				if owned[kind] {
@@ -266,6 +355,12 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	} else {
 		absentKinds = missingKinds
+	}
+	for _, entry := range entries {
+		if entry.ForeignKind != "" && (slices.Contains(absentKinds, entry.ForeignKind) || slices.Contains(outdatedKinds, entry.ForeignKind)) {
+			cmd := offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false) + " --replace"
+			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: cmd, ConfigPath: opts.ConfigPath}, nil
+		}
 	}
 	if len(outdatedKinds) > 0 {
 		return agentsetup.Status{
@@ -371,7 +466,11 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}
 	needsAttention := slices.Contains(absent, attentionStartHook) || slices.Contains(absent, attentionEndHook)
 	repairCmd := offlineAgentInstallCommand(capability, wantContract, needsAttention)
-	if hookCount > 0 && agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability) {
+	moved := agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability)
+	if entry, ok := offlineBlockingForeignHook(plan.Foreign, required, absent, moved || needsAttention); ok {
+		return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: repairCmd + " --replace", ConfigPath: plan.Path, HookCount: hookCount}, true, nil
+	}
+	if hookCount > 0 && moved {
 		return agentsetup.Status{
 			State:      agentsetup.StateOutdated,
 			Reason:     "Kata hooks need updating",
@@ -424,6 +523,17 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}, owned, nil
 }
 
+// offlineBlockingForeignHook returns another manager's hook that would stop the
+// advised repair. A full install writes every required hook, so any of them blocks it.
+func offlineBlockingForeignHook(foreign []agentHookEntry, required, absent []agentHookKind, fullInstall bool) (agentHookEntry, bool) {
+	for _, entry := range foreign {
+		if slices.Contains(absent, entry.ForeignKind) || (fullInstall && slices.Contains(required, entry.ForeignKind)) {
+			return entry, true
+		}
+	}
+	return agentHookEntry{}, false
+}
+
 func offlineAgentInstallCommand(capability agentHookCapability, wantContract, needsAttention bool) string {
 	cmd := "kata agent-hook install " + capability.Name
 	if capability.Contract && !wantContract {
@@ -438,7 +548,7 @@ func offlineAgentInstallCommand(capability agentHookCapability, wantContract, ne
 func offlineKitEntriesMissingExecutable(entries []agentHookStatusEntry, wantContract bool, capability agentHookCapability) bool {
 	for _, entry := range entries {
 		required := (entry.Kind == "contract" && wantContract) || (entry.Kind == "attention" && (capability.AttentionStart || capability.AttentionEnd))
-		if required && !entry.ExecutableExists {
+		if required && entry.ManagedBy == "" && !entry.ExecutableExists {
 			return true
 		}
 	}
@@ -539,18 +649,54 @@ func agentSetupHomePath(path string) string {
 	return path
 }
 
+func validateAgentSetupMCPWorkspace(workspace string) error {
+	if flags.Workspace == "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	current, err := discoverAgentHookWorkspace(cwd)
+	if err != nil {
+		return err
+	}
+	selected, err := discoverAgentHookWorkspace(workspace)
+	if err != nil {
+		return err
+	}
+	if !sameAgentHookFile(current, selected) {
+		return fmt.Errorf("MCP setup requires the current directory and --workspace to resolve to the same workspace; run setup from the selected directory")
+	}
+	return nil
+}
+
 func newAgentSetupCmd() *cobra.Command {
-	var check bool
-	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks", RunE: func(cmd *cobra.Command, args []string) error {
+	var check, mcp bool
+	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err
 		}
+		if mcp {
+			if err := validateAgentSetupMCPWorkspace(workspace); err != nil {
+				return err
+			}
+		}
+		setup := "kata agent setup"
+		repair := setup
+		if mcp {
+			setup += " --mcp"
+			repair = "" // Let Kit include the selected agents in the MCP repair command.
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: args, CheckOnly: check, SetupCommand: setup, RepairCommand: repair,
 			Items: func(name string) ([]agentsetup.Item, error) {
-				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
+				if mcp && len(args) > 0 && name != "claude" && name != "codex" {
+					return nil, fmt.Errorf("MCP setup is only supported for claude and codex; %s is unsupported", name)
+				}
+				items, err := agentSetupItemsWithWarnings(name, workspace, mcp, func(warning string) {
 					warnings = append(warnings, warning)
 				})
 				if err != nil || !check {
@@ -565,6 +711,15 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), "or pass --agent", "or name an agent"))
 		}
+		if mcp && !slices.ContainsFunc(report.Rows, func(row agentsetup.Row) bool { return row.Piece == "mcp kata" }) {
+			agent := report.Rows[0]
+			report.Rows = append(report.Rows, agentsetup.Row{
+				Agent: agent.Agent, AgentName: agent.AgentName, Piece: "mcp kata",
+				State:    agentsetup.StateMissing,
+				Reason:   "MCP setup requires Claude Code or Codex",
+				NextStep: "Install Claude Code or Codex, or name a supported agent",
+			})
+		}
 		for _, warning := range warnings {
 			cmd.PrintErrln(warning)
 		}
@@ -572,14 +727,25 @@ func newAgentSetupCmd() *cobra.Command {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
-			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
-				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
+			if mcp && row.NextStep == "kata agent setup" {
+				report.Rows[i].NextStep = setup
+				if len(args) > 0 {
+					report.Rows[i].NextStep += " " + strings.Join(args, " ")
+				}
+			}
+			if prefix, names, ok := strings.Cut(report.Rows[i].NextStep, setup+" --agent "); ok {
+				report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
+				report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
 			}
 		}
 		if currentOutputMode() == outputJSON {
 			err = emitJSON(cmd.OutOrStdout(), report)
 		} else {
-			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, "kata agent setup --check")
+			checkCommand := setup + " --check"
+			if mcp && len(args) > 0 {
+				checkCommand += " " + strings.Join(args, " ")
+			}
+			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, checkCommand)
 		}
 		if err != nil {
 			return err
@@ -589,7 +755,8 @@ func newAgentSetupCmd() *cobra.Command {
 		}
 		return nil
 	}}
-	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing hooks")
+	cmd.Flags().BoolVar(&check, "check", false, "Check readiness without installing anything")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also register or check kata mcp serve for Claude Code and Codex")
 	return cmd
 }
 

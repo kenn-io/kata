@@ -73,6 +73,10 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			return
 		}
 		if err := revalidateIssueScopedPrincipal(r.Context(), store); err != nil {
+			if api.IsClientCanceled(r.Context(), err) {
+				api.WriteClientClosed(w)
+				return
+			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
@@ -115,7 +119,15 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
+		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(r.Context()) {
+			api.WriteClientClosed(w)
+			return
+		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
+			if api.IsClientCanceled(r.Context(), err) && response.status < http.StatusInternalServerError {
+				api.WriteClientClosed(w)
+				return
+			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {

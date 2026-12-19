@@ -27,7 +27,13 @@ export type MutationState<TDraft = unknown> =
   | { kind: 'pending'; draft?: TDraft }
   | { kind: 'blocked'; draft?: TDraft }
   | { kind: 'revision-conflict'; code: string; detail: string; draft?: TDraft }
-  | { kind: 'domain-error'; code: string; detail: string; draft?: TDraft }
+  | {
+      kind: 'domain-error'
+      code: string
+      detail: string
+      data?: Record<string, unknown>
+      draft?: TDraft
+    }
   | { kind: 'uncertain'; draft?: TDraft }
 
 interface ControllerOptions {
@@ -39,6 +45,7 @@ interface ControllerOptions {
 interface MutationError {
   code: string
   detail: string
+  data?: Record<string, unknown>
 }
 
 export class MutationController {
@@ -107,7 +114,12 @@ export class MutationController {
         )
       } else if (result.status >= 400 && result.status < 500) {
         this.state = withDraft(
-          { kind: 'domain-error', code: error.code, detail: error.detail },
+          {
+            kind: 'domain-error',
+            code: error.code,
+            detail: error.detail,
+            ...(error.data ? { data: error.data } : {}),
+          },
           options.draft,
         )
       } else {
@@ -134,6 +146,7 @@ export class MutationController {
 
 function mutationError(error: unknown, status: number): MutationError {
   const source = objectValue(error, 'error') ?? asObject(error)
+  const data = objectValue(source, 'data')
   return {
     code: stringValue(source, 'code') ?? `http_${status}`,
     detail:
@@ -141,6 +154,7 @@ function mutationError(error: unknown, status: number): MutationError {
       stringValue(source, 'message') ??
       stringValue(source, 'title') ??
       `HTTP ${status}`,
+    ...(data ? { data } : {}),
   }
 }
 

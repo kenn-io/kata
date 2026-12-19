@@ -30,9 +30,7 @@ func TestIssueUIDPrefixGrowth(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, raw.Close()) })
 		raw.SetMaxOpenConns(1)
 		stores = append(stores, raw)
-		measured := *store
-		measured.DB = raw
-		return &measured
+		return store.WithSinglePoolForTest(raw)
 	}, func(t *testing.T, store db.Storage, size, offset int, prefix string, evenProject, oddProject int64) {
 		_, err := store.(*sqlitestore.Store).ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (
     VALUES(1+?) UNION ALL SELECT x+1 FROM n WHERE x<?

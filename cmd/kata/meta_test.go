@@ -82,6 +82,27 @@ func TestMetaAttentionValues(t *testing.T) {
 	assert.Len(t, issues, 1)
 }
 
+func TestMetaPRState(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "pull request")
+	for _, args := range [][]string{
+		{"create", "invalid state", "--meta", "work.pr_state=approved"},
+		{"meta", "set", ref, "work.pr_state", "approved"},
+		{"meta", "set", ref, "work.pr_state", "null", "--json-value"},
+	} {
+		_, stderr, err := runCLIWithErr(t, env, dir, args...)
+		_ = requireCLIError(t, err, ExitValidation)
+		assert.Contains(t, stderr, "open, merged, closed")
+	}
+
+	runCLI(t, env, dir, "meta", "set", ref, "work.pr_url", "opaque")
+	runCLI(t, env, dir, "meta", "set", ref, "work.pr_state", "merged")
+	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "open", "--meta", "work.pr_state=merged"), ref)
+	runCLI(t, env, dir, "meta", "unset", ref, "work.pr_state")
+	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
+	assert.JSONEq(t, `{"work.pr_url":"opaque"}`, string(issue.Issue.Metadata))
+}
+
 func TestMetaSetJSONValueObjectRoundTrips(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "metadata object issue")

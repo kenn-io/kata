@@ -100,6 +100,10 @@ func requireBearer(p authPolicy, tokenStores ...db.Storage) func(http.Handler) h
 					return
 				}
 				if !errors.Is(err, db.ErrNotFound) {
+					if api.IsClientCanceled(r.Context(), err) {
+						api.WriteClientClosed(w)
+						return
+					}
 					api.WriteEnvelope(w, http.StatusInternalServerError, "internal",
 						"token identity lookup failed")
 					return
@@ -188,6 +192,10 @@ func requireIdentityBearer(w http.ResponseWriter, r *http.Request, next http.Han
 	tok, err := tokenStore.ResolveAPIToken(r.Context(), presented)
 	if err != nil {
 		if !errors.Is(err, db.ErrNotFound) {
+			if api.IsClientCanceled(r.Context(), err) {
+				api.WriteClientClosed(w)
+				return
+			}
 			api.WriteEnvelope(w, http.StatusInternalServerError, "internal",
 				"token identity lookup failed")
 			return

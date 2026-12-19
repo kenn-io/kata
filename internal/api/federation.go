@@ -328,6 +328,35 @@ type RelayResetResponse struct {
 	Body                  db.RelayResetCheckpoint
 }
 
+// RelayRootKeyTransitionsRequest offers retained signed rotations to a restored root.
+type RelayRootKeyTransitionsRequest struct {
+	ProjectID     int64  `path:"project_id"`
+	Authorization string `header:"Authorization"`
+	Body          struct {
+		Transitions []RelayRootKeyTransition `json:"transitions"`
+	}
+}
+
+// RelayRootKeyPin identifies a root authority's public key.
+type RelayRootKeyPin struct {
+	ProjectUID   string `json:"project_uid"`
+	AuthorityUID string `json:"authority_uid"`
+	KeyID        string `json:"key_id"`
+	PublicKey    []byte `json:"public_key"`
+	Retired      bool   `json:"retired,omitzero"`
+}
+
+// RelayRootKeyTransition carries a signed change to a root authority's key.
+type RelayRootKeyTransition struct {
+	Version       int             `json:"version"`
+	PreviousKeyID string          `json:"previous_key_id"`
+	Next          RelayRootKeyPin `json:"next"`
+	Signature     []byte          `json:"signature,omitzero"`
+}
+
+// RelayRootKeyTransitionsResponse confirms that transitions were accepted.
+type RelayRootKeyTransitionsResponse struct{}
+
 // RelayOfferResponse returns the emitted prefix retained for retry.
 type RelayOfferResponse struct {
 	EventFeatures         string `header:"X-Kata-Event-Features"`
@@ -744,11 +773,12 @@ type ClaimStatusResponse struct {
 
 // ClaimStatusBody is the read-only claim status payload.
 type ClaimStatusBody struct {
-	Held   bool              `json:"held"`
-	Holder ClaimPrincipalOut `json:"holder"`
-	Lease  *IssueClaimOut    `json:"lease,omitempty"`
-	Claim  *IssueClaimOut    `json:"claim,omitempty"`
-	HubNow time.Time         `json:"hub_now"`
+	TimedClaimActor string            `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim."`
+	Held            bool              `json:"held"`
+	Holder          ClaimPrincipalOut `json:"holder"`
+	Lease           *IssueClaimOut    `json:"lease,omitempty"`
+	Claim           *IssueClaimOut    `json:"claim,omitempty"`
+	HubNow          time.Time         `json:"hub_now"`
 }
 
 // MirrorDeprecatedClaimFields copies the canonical Lease field onto its

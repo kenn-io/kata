@@ -46,6 +46,7 @@ type HealthResponse struct {
 		Uptime           string                  `json:"uptime"`
 		StartedAt        time.Time               `json:"started_at"`
 		Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
+		DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 		Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 		FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 		IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -96,6 +97,13 @@ type UISessionResponse struct {
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
+}
+
+// DocbankConfigHealth is separate from DocbankHealth because older clients
+// treat a present docbank block without an OK credential as a key failure.
+type DocbankConfigHealth struct {
+	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
+	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.
@@ -386,15 +394,16 @@ type AliasInput struct {
 //
 // Two modes:
 //
-// Exactly one of start_path or name must be set.
+// Supply start_path, name, or alias metadata. A local alias without name needs name_candidates.
 type InitProjectRequest struct {
 	Body struct {
-		StartPath string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
-		Name      string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if a git alias is supplied"`
-		Replace   bool        `json:"replace,omitempty,omitzero"`
-		Reassign  bool        `json:"reassign,omitempty,omitzero"`
-		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
-		Actor     string      `json:"actor,omitempty"`
+		StartPath      string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
+		Name           string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if alias metadata is supplied"`
+		Replace        bool        `json:"replace,omitempty,omitzero"`
+		Reassign       bool        `json:"reassign,omitempty,omitzero"`
+		Alias          *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
+		NameCandidates []string    `json:"name_candidates,omitempty" doc:"client-derived project names for a local alias, shortest first; path-free init without name takes the first available one"`
+		Actor          string      `json:"actor,omitempty"`
 	}
 }
 
@@ -856,6 +865,7 @@ type ShowIssueResponse struct {
 // this component as "ShowIssueResponseBody", so renaming the Go type renames
 // the published component and breaks every generated client.
 type ShowIssueResponseBody struct {
+	TimedClaimActor     string              `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim, when known."`
 	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitzero"`
 	CloseEventUID       string              `json:"close_event_uid,omitempty"`
 	Verification        *db.Verification    `json:"verification,omitempty"`

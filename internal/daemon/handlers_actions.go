@@ -163,9 +163,8 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
-			return nil, api.NewError(409, "parent_has_open_children",
-				scopedCloseRefusal(ctx, err.Error(), "issue has open children; close them before closing the parent"), "", nil)
+		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
+			return nil, parentCloseRefusal(ctx, err, hint)
 		}
 		now := time.Now()
 		if _, err := db.ResolveAttachmentEvidence(issue, dbEvidence); err != nil {
@@ -285,13 +284,11 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// one consistent error shape; recompute the listing for the
 			// friendlier message.
 			if errors.Is(err, db.ErrOpenChildren) {
-				detail := err.Error()
-				if listErr := CheckParentCloseCompleteness(ctx, cfg.DB,
-					issue.ID, issue.ShortID, issue.ProjectID); listErr != nil {
-					detail = listErr.Error()
+				hint, refusal := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID)
+				if refusal == nil {
+					refusal = err
 				}
-				return nil, api.NewError(409, "parent_has_open_children",
-					scopedCloseRefusal(ctx, detail, "issue has open children; close them before closing the parent"), "", nil)
+				return nil, parentCloseRefusal(ctx, refusal, hint)
 			}
 			if errors.Is(err, db.ErrIssueProjectChanged) {
 				return nil, api.NewError(409, "issue_moved",
@@ -516,6 +513,12 @@ func closeReceiptSubjectMatches(ctx context.Context, payload string) bool {
 	}
 	principal, ok := PrincipalFromContext(ctx)
 	return event.ActorSubject == "" || (ok && principal.Kind == PrincipalHost && principal.Subject == event.ActorSubject)
+}
+
+func parentCloseRefusal(ctx context.Context, refusal error, hint string) error {
+	return api.NewError(409, "parent_has_open_children",
+		scopedCloseRefusal(ctx, refusal.Error(), "issue has open children; close them before closing the parent"),
+		scopedCloseRefusal(ctx, hint, ""), nil)
 }
 
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {

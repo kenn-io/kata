@@ -2493,8 +2493,7 @@ func openReplicaServiceStore(t *testing.T) *sqlitestore.Store {
 	ctx := t.Context()
 	store, err := testfix.OpenSQLite(ctx, filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
-	// This fixture is discarded after the test; it needs no WAL checkpoint.
-	t.Cleanup(func() { require.NoError(t, store.DB.Close()) })
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	return store
 }
 

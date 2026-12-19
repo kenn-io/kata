@@ -539,6 +539,7 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 		{"synced-offset", "2026-10-01 10:00:00.2-07:00"}, // 17:00:00.2Z
 		{"tenth", "2026-10-01T17:00:00.1Z"},
 		{"hundredths", "2026-10-01T17:00:00.11Z"},
+		{"later ID", "2026-10-01T17:00:00.110Z"}, // Tied at the page boundary.
 		{"oldest", "2026-10-01T15:00:00Z"},
 	} {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
@@ -554,17 +555,23 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	require.NoError(t, err)
 	names[undated.UID] = "undated"
 
-	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
-	})
-	require.NoError(t, err)
-	var got []string
-	for _, issue := range data.Issues {
-		got = append(got, names[issue.UID])
+	for _, view := range []string{"all-open", "logbook"} {
+		t.Run(view, func(t *testing.T) {
+			query := db.UISnapshotQuery{View: view, ProjectUID: project.UID, ClosedLimit: 2}
+			if view == "all-open" {
+				query.Statuses = []string{"all"}
+			}
+			data, err := store.ReadUISnapshot(ctx, query)
+			require.NoError(t, err)
+			var got []string
+			for _, issue := range data.Issues {
+				got = append(got, names[issue.UID])
+			}
+			assert.ElementsMatch(t, []string{"synced-offset", "later ID"}, got)
+			require.NotNil(t, data.ClosedTotal)
+			assert.Equal(t, 7, *data.ClosedTotal)
+		})
 	}
-	assert.ElementsMatch(t, []string{"synced-offset", "hundredths"}, got)
-	require.NotNil(t, data.ClosedTotal)
-	assert.Equal(t, 6, *data.ClosedTotal)
 }
 
 func TestReadCronDeliveryConsistent(t *testing.T) {
