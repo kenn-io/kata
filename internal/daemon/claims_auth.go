@@ -218,6 +218,9 @@ func resolveLocalClaimPrincipal(
 			if errors.Is(err, db.ErrNotFound) {
 				return claimPrincipal{}, false, nil
 			}
+			if api.IsClientCanceled(ctx, err) {
+				return claimPrincipal{}, false, api.NewClientClosedError()
+			}
 			return claimPrincipal{}, false, api.NewError(http.StatusInternalServerError, "internal",
 				"token identity lookup failed", "", nil)
 		}

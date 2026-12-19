@@ -66,6 +66,9 @@ func requireHostAccessLease(ctx context.Context) error {
 				"long-lived access lease required", "", nil)
 		}
 		if err := state.decision.Revalidate(ctx); err != nil {
+			if api.IsClientCanceled(ctx, err) {
+				return api.NewClientClosedError()
+			}
 			return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
 		return nil
@@ -161,6 +164,10 @@ func withHostAccess(humaAPI huma.API, controller HostAccessController) {
 			writeHostAccessError(ctx, http.StatusNotFound, "not_found", "resource not found")
 			return
 		}
+		if api.IsClientCanceled(ctx.Context(), err) {
+			writeHostAccessError(ctx, api.StatusClientClosedRequest, api.CodeClientClosed, "client closed request")
+			return
+		}
 		if err != nil {
 			writeHostAccessError(ctx, http.StatusServiceUnavailable,
 				"access_unavailable", "access decision unavailable")
@@ -185,6 +192,9 @@ func withHostAccessState(ctx huma.Context, state *hostAccessState) huma.Context 
 		if err := state.decision.TransactionFence(fenceCtx, transaction); err != nil {
 			if errors.Is(err, ErrHostAccessDenied) {
 				return errors.Join(api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil), err)
+			}
+			if api.IsClientCanceled(fenceCtx, err) {
+				return err
 			}
 			return errors.Join(api.NewError(http.StatusServiceUnavailable,
 				"access_unavailable", "transaction access decision unavailable", "", nil), err)
@@ -226,6 +236,9 @@ func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (
 	if errors.Is(err, ErrHostAccessDenied) {
 		return ctx, projectAccessDenied()
 	}
+	if api.IsClientCanceled(ctx, err) {
+		return ctx, api.NewClientClosedError()
+	}
 	if err != nil || decision.TransactionFence == nil {
 		return ctx, api.NewError(http.StatusServiceUnavailable,
 			"access_unavailable", "transaction access decision unavailable", "", nil)
@@ -237,6 +250,9 @@ func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (
 		if err := decision.TransactionFence(fenceCtx, transaction); err != nil {
 			if errors.Is(err, ErrHostAccessDenied) {
 				return errors.Join(api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil), err)
+			}
+			if api.IsClientCanceled(fenceCtx, err) {
+				return err
 			}
 			return errors.Join(api.NewError(http.StatusServiceUnavailable,
 				"access_unavailable", "transaction access decision unavailable", "", nil), err)
@@ -257,6 +273,8 @@ func hostAccessAllowsProjectUID(ctx context.Context, projectUID string) (bool, e
 	probe.Operation.ProjectUIDs = append(slices.Clone(probe.Operation.ProjectUIDs), projectUID)
 	if _, err := state.controller.Authorize(ctx, probe); errors.Is(err, ErrHostAccessDenied) {
 		return false, nil
+	} else if api.IsClientCanceled(ctx, err) {
+		return false, api.NewClientClosedError()
 	} else if err != nil {
 		return false, api.NewError(http.StatusServiceUnavailable,
 			"access_unavailable", "access decision unavailable", "", nil)
@@ -284,7 +302,13 @@ func authorizeHostProjectScope(
 				continue
 			}
 			project, err := projectDecision.store.ProjectByID(ctx, id)
-			if err != nil || authorizeProjectTarget(ctx, project.UID) != nil {
+			if err != nil {
+				if api.IsClientCanceled(ctx, err) {
+					return ctx, api.NewClientClosedError()
+				}
+				return ctx, projectAccessDenied()
+			}
+			if authorizeProjectTarget(ctx, project.UID) != nil {
 				return ctx, projectAccessDenied()
 			}
 		}
@@ -327,6 +351,9 @@ func authorizeHostProjectScope(
 	decision, err := state.controller.Authorize(ctx, state.request)
 	if errors.Is(err, ErrHostAccessDenied) {
 		return ctx, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
+	}
+	if api.IsClientCanceled(ctx, err) {
+		return ctx, api.NewClientClosedError()
 	}
 	if err != nil {
 		return ctx, api.NewError(http.StatusServiceUnavailable,
@@ -393,6 +420,10 @@ func authorizeHostHTTP(
 		api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 		return false
 	}
+	if api.IsClientCanceled(r.Context(), err) {
+		api.WriteClientClosed(w)
+		return false
+	}
 	if err != nil {
 		api.WriteEnvelope(w, http.StatusServiceUnavailable,
 			"access_unavailable", "access decision unavailable")
@@ -435,7 +466,11 @@ func internalAPIError(err error) error {
 		return api.NewError(http.StatusServiceUnavailable, "access_unavailable",
 			"federation credential authorization is unavailable", "", nil)
 	}
-	return api.NewError(http.StatusInternalServerError, "internal", err.Error(), "", nil)
+	return api.NewInternalError(err)
+}
+
+func internalAPIErrorForContext(ctx context.Context, err error) error {
+	return api.ResolveClientCanceled(ctx, internalAPIError(err))
 }
 
 // rootSigningKeyAPIError keeps the project and recovery command when a write

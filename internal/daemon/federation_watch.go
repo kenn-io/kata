@@ -82,7 +82,7 @@ func outsideRequestScope(ctx context.Context, store db.Storage, projectID int64)
 		return true, nil
 	}
 	if err != nil {
-		return false, internalAPIError(err)
+		return false, internalAPIErrorForContext(ctx, err)
 	}
 	return !slices.Contains(decision.fixedUIDs, project.UID), nil
 }
@@ -104,8 +104,11 @@ func (e *federationWatchEntry) authorize(cfg ServerConfig, operation HostFederat
 func (e *federationWatchEntry) ready(cfg ServerConfig, features string) (bool, error) {
 	result, err := cfg.DB.ReadFederation(e.ctx, db.FederationReadParams{ProjectID: e.projectID, Features: features, AfterID: e.afterID, Limit: 1})
 	if err != nil {
+		if api.IsClientCanceled(e.ctx, err) {
+			return false, api.NewClientClosedError()
+		}
 		apiErr := federationFeatureError(err)
-		if status := apiStatus(apiErr); status >= 400 && status < 500 {
+		if status := apiStatus(apiErr); status >= 400 && status < 500 && status != api.StatusClientClosedRequest {
 			return true, nil
 		}
 		return false, apiErr
@@ -259,6 +262,9 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 		for waiter != nil && len(ready) == 0 && len(entries) > 0 && time.Now().Before(holdUntil) {
 			woken, err := waiter.wait(requestCtx, holdUntil)
 			if err != nil {
+				if api.IsClientCanceled(requestCtx, err) {
+					return nil, api.NewClientClosedError()
+				}
 				return nil, fmt.Errorf("held federation watch ended: %w", err)
 			}
 			if len(woken) == 0 {

@@ -24,7 +24,7 @@ func revalidateIssueScopedPrincipal(ctx context.Context, store db.Storage) error
 	}
 	current, err := store.APITokenByID(ctx, principal.TokenID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return internalAPIErrorForContext(ctx, err)
 	}
 	admitted := db.APIToken{ID: principal.TokenID, Actor: principal.Actor, Scope: principal.Scope, ExpiresAt: principal.ExpiresAt}
 	if err != nil || !db.ActiveAPITokenGrantMatches(current, admitted, now) {
@@ -47,21 +47,21 @@ func revalidateIssueScopedDomain(
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return internalAPIErrorForContext(ctx, err)
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		return unauthorized()
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return internalAPIErrorForContext(ctx, err)
 	}
 	root, err := store.IssueByUID(ctx, scope.RootIssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && root.ProjectID != project.ID) {
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return internalAPIErrorForContext(ctx, err)
 	}
 	return nil
 }
@@ -115,7 +115,19 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
+		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(r.Context()) {
+			api.WriteClientClosed(w)
+			return
+		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
+			if api.IsClientCanceled(r.Context(), err) || api.IsClientClosedError(err) {
+				if response.status >= http.StatusInternalServerError {
+					api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+					return
+				}
+				api.WriteClientClosed(w)
+				return
+			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
