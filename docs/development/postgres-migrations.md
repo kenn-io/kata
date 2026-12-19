@@ -689,4 +689,7 @@ token keeps its current access. Stop daemons and imports, back up the database,
 and run `kata storage postgres migrate` with schema-owner credentials. Adding
 the column takes a brief table lock. SQLite upgrades in place. Start the
 matching schema 63 binary after migration. Older binaries cannot open schema
-63; rollback requires the pre-upgrade backup and matching older binary.
+63; rollback requires the pre-upgrade backup and matching older binary. A
+read-only token is stored under a digest that an older daemon still running
+during the rollout does not look up, so that daemon refuses it rather than
+granting write access.

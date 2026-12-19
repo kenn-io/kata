@@ -262,6 +262,8 @@ func (d *Store) revokeAPIToken(ctx context.Context, id int64, adminActor string)
 // ResolveAPIToken resolves a plaintext bearer token to its active token row.
 func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
 	writeHash, readHash := db.APITokenLookupDigests(plaintext)
+	// A plaintext stored as both a write and a read token resolves to the read
+	// one: 'read' sorts first, so the lower privilege wins.
 	tok, err := scanAPIToken(d.QueryRowContext(ctx,
 		apiTokenSelect+` WHERE ((token_hash = ? AND access = 'write') OR (token_hash = ? AND access = 'read'))
 		AND revoked_at IS NULL

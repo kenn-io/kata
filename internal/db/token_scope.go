@@ -49,6 +49,8 @@ const readAPITokenDigestPrefix = "kata:api-token:read:v1\x00"
 // tokens keep the plain hex sha256 of the plaintext; read tokens store a
 // domain-separated digest, so a daemon from before read-only tokens, which
 // looks tokens up by the plain digest, cannot find them and fails closed.
+// The digest depends on access, so a token's access cannot change after
+// creation: that would need the plaintext to store the other digest.
 func APITokenDigest(plaintext string, access APITokenAccess) string {
 	if access == APITokenAccessRead {
 		sum := sha256.Sum256([]byte(readAPITokenDigestPrefix + plaintext))
