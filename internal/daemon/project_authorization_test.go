@@ -1179,8 +1179,10 @@ func TestProjectAccessHealthDiagnosticsRequireOwner(t *testing.T) {
 			assert.Equal(t, http.StatusOK, status, string(body))
 			if actor == "admin" {
 				assert.Contains(t, string(body), "db_path")
+				assert.Contains(t, string(body), "docbank_config")
 			} else {
 				assert.NotContains(t, string(body), "db_path")
+				assert.NotContains(t, string(body), "docbank_config")
 				assert.NotContains(t, string(body), "federation_config")
 				assert.NotContains(t, string(body), "embeddings")
 			}

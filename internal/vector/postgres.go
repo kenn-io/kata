@@ -115,7 +115,9 @@ func (p *postgresIndex) validate(ctx context.Context) error {
 	return nil
 }
 
-const maxPostgresHalfvecDimensions = 4000
+// Shared chunks use exact cosine search up to the halfvec storage limit,
+// including widths above the 4,000 dimensions supported by HNSW.
+const maxPostgresHalfvecDimensions = 16_000
 
 func (p *postgresIndex) activeGeneration(ctx context.Context) (string, bool, error) {
 	var key string

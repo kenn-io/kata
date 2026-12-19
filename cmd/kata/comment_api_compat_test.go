@@ -20,6 +20,7 @@ func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 		}{
 			{"reply", []string{"comment", "abc1", "--reply", "c:abcdef", "--body", "Answer"}},
 			{"thread", []string{"show", "abc1", "--thread", "c:abcdef"}},
+			{"brief", []string{"brief", "abc1"}},
 		} {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				var featureCalls atomic.Int32

@@ -153,6 +153,7 @@ func TestEventsAfterResolvesScopedReferencesWithOneConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	d = d.WithSinglePoolForTest(d.DB)
 	d.SetMaxOpenConns(1)
 	bounded, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()

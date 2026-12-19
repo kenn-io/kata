@@ -14,7 +14,7 @@ import (
 // In-process queue admission is bounded by the caller context instead.
 const sqliteBusyTimeout = 5 * time.Second
 
-// sqliteMaxOpenConns caps concurrent SQLite driver connections per Store.
+// sqliteMaxOpenConns caps concurrent SQLite driver connections per pool.
 // Writes serialize through writeQueue, while a small retained pool lets WAL
 // readers and export snapshots run concurrently without letting startup or
 // background-worker bursts open and immediately close a dozen modernc handles
@@ -323,8 +323,13 @@ func classifyStatement(query string) statementKind {
 		for word := ""; rest != ""; {
 			word, rest = nextSQLWord(rest)
 			switch strings.ToUpper(word) {
-			case "INSERT", "UPDATE", "DELETE", "REPLACE":
+			case "INSERT", "UPDATE", "DELETE":
 				return statementWrite
+			case "REPLACE":
+				// replace(...) is a scalar function. REPLACE INTO writes.
+				if !strings.HasPrefix(strings.TrimSpace(rest), "(") {
+					return statementWrite
+				}
 			}
 		}
 		return statementRead

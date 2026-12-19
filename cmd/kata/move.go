@@ -32,7 +32,7 @@ The issue keeps its UID, comments, history, and all of its links
 (parent, blocks/blocked-by, related) — relationships are never severed
 by a move and may span projects afterward. A fresh short_id is
 assigned in the target project.`,
-		Example: `  kata move abc4 example-project --dry --agent
+		Example: `  kata move abc4 example-project --dry-run --agent
   kata move source#abc4 source#def5 example-project
   kata move --refs-from routing.tsv --comment "routed"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -43,12 +43,12 @@ assigned in the target project.`,
 				return runMove(cmd, args[0], args[1], dryRun, single)
 			}
 			if dryRun {
-				return moveBatchUsage("--dry accepts one issue ref and a target project")
+				return moveBatchUsage("--dry-run accepts one issue ref and a target project")
 			}
 			return runMoveBatch(cmd, args, refsFrom)
 		},
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry", false, "validate and preview without mutating")
+	registerDryRunFlags(cmd, &dryRun, "validate and preview without mutating")
 	cmd.Flags().BoolVar(&single, "single", false, "move only the selected issue")
 	cmd.Flags().StringVar(&refsFrom, "refs-from", "", "read ref or ref<TAB>project per line from a file")
 	addCommentFlag(cmd)
@@ -87,7 +87,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		return err
 	}
 	if dryRun {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionMoveDryRun, "move --dry"); err != nil {
+		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionMoveDryRun, "move --dry-run"); err != nil {
 			return err
 		}
 	}
