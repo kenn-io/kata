@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Metadata
@@ -43,6 +43,20 @@ metadata as live state (see
 [Orchestration conventions](#orchestration-conventions-work-keys)), ignore it
 on closed issues. You can still read `work.pr_url` and `work.pr_state` to
 check which PR the issue links to and its last reported state.
+
+## Reading lists
+
+Store paths and URLs as JSON arrays of strings on the issue.
+
+```sh
+kata meta set abc4 context.paths '["README.md","docs/guide"]' --json-value
+kata meta set abc4 context.urls '["https://example.com/spec"]' --json-value
+```
+
+`kata brief` resolves local relative paths from the workspace containing
+`.kata.toml` when its project name matches the issue project. It reports
+whether each path exists. Paths for another project, paths outside that
+workspace, and paths it cannot check have unknown existence. Neither client downloads URLs.
 
 ## Reserved keys vs opaque pass-through
 

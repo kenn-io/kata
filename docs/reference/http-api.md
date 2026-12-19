@@ -472,6 +472,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
@@ -610,12 +611,14 @@ reject them on strict request objects.
 
 An unauthenticated `GET /api/v1/health` returns liveness and version fields.
 `db_path`, `embeddings`, `docbank`, `federation_config`, and `root_signing` are
-optional diagnostics that the daemon includes when configured, only for
-daemon-owner credentials and genuine owner-local transport. Public remote
-probes and scoped credentials do not receive them. An explicit scoped bearer
-stays scoped even over loopback, and an invalid bearer returns an
-authentication error. Your client must handle the public response without those
-fields. `idle_shutdown` keeps its availability rules from above.
+optional diagnostics that the daemon includes when configured. From API
+0.146.0, `docbank_config` is always included, even when Docbank is unconfigured.
+These diagnostics are only available to daemon-owner credentials and genuine
+owner-local transport. Public remote probes and scoped credentials do not
+receive them. An explicit scoped bearer stays scoped even over loopback, and an
+invalid bearer returns an authentication error. Your client must handle the
+public response without those fields. `idle_shutdown` keeps its availability
+rules from above.
 
 `root_signing` appears only when the daemon cannot sign root receipts for a hub
 project it roots:
@@ -626,6 +629,12 @@ project it roots:
 | `key_loaded` | Whether the daemon holds a usable signing key. |
 | `key_problem` | Why no key is loaded, such as `key file is missing`. |
 | `projects` | Hub projects whose pin the loaded key cannot satisfy. Signed writes to them return `409 root_signing_key_unavailable`. |
+
+From API 0.146.0, `docbank_config` reports the daemon's configuration without
+starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
+`local` (runtime discovery) or `remote` (a configured URL). Both configured
+modes report `configured: true` even when Docbank is unreachable. An absent
+block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the

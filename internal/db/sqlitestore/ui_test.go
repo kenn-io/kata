@@ -583,8 +583,9 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	uids := map[string]string{}
 	for _, closed := range []struct{ name, stamp string }{
 		{"ordinary", "2026-10-01T16:00:00.000Z"},
-		{"imported", "2026-10-01 10:00:00.5 -0700 PDT"}, // 17:00:00.5Z
+		{"earlier ID", "2026-10-01T17:00:00.500Z"},
 		{"finer", "2026-10-01T17:00:00.55Z"},
+		{"imported", "2026-10-01 10:00:00.5 -0700 PDT"}, // 17:00:00.5Z, tied at the page boundary.
 		{"oldest", "2026-10-01T15:00:00Z"},
 	} {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
@@ -600,17 +601,23 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	require.NoError(t, err)
 	uids[undated.UID] = "undated"
 
-	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
-	})
-	require.NoError(t, err)
-	var names []string
-	for _, issue := range data.Issues {
-		names = append(names, uids[issue.UID])
+	for _, view := range []string{"all-open", "logbook"} {
+		t.Run(view, func(t *testing.T) {
+			query := db.UISnapshotQuery{View: view, ProjectUID: project.UID, ClosedLimit: 2}
+			if view == "all-open" {
+				query.Statuses = []string{"all"}
+			}
+			data, err := store.ReadUISnapshot(ctx, query)
+			require.NoError(t, err)
+			var names []string
+			for _, issue := range data.Issues {
+				names = append(names, uids[issue.UID])
+			}
+			assert.ElementsMatch(t, []string{"finer", "imported"}, names)
+			require.NotNil(t, data.ClosedTotal)
+			assert.Equal(t, 6, *data.ClosedTotal)
+		})
 	}
-	assert.ElementsMatch(t, []string{"finer", "imported"}, names)
-	require.NotNil(t, data.ClosedTotal)
-	assert.Equal(t, 5, *data.ClosedTotal)
 }
 
 func TestReadCronDeliveryConsistent(t *testing.T) {
