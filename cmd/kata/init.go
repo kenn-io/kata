@@ -652,16 +652,10 @@ func warnAgentsUpdate(err error) {
 }
 
 func warnHooksUpdate(err error) {
-	if currentOutputMode() != outputHuman {
-		return
-	}
 	fmt.Fprintf(os.Stderr, "kata: warning: could not install attention hooks: %v\n", err)
 }
 
 func warnCodexHooksUpdate(err error) {
-	if currentOutputMode() != outputHuman {
-		return
-	}
 	fmt.Fprintf(os.Stderr, "kata: warning: could not install Codex attention hooks: %v\n", err)
 }
 

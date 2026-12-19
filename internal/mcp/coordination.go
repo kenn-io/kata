@@ -68,6 +68,7 @@ type StatusInput struct {
 
 // StatusOutput reports who holds an issue and who this server writes as.
 type StatusOutput struct {
+	TimedClaimActor     string          `json:"timed_claim_actor,omitempty" jsonschema:"Actor the hub assigns to a timed claim when known; the claim response gives the final owner"`
 	Project             ProjectIdentity `json:"project"`
 	Ref                 string          `json:"ref"`
 	QualifiedRef        string          `json:"qualified_ref"`
@@ -92,7 +93,7 @@ func registerCoordinationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	mutating := toolHints(false, true, false)
 	addContributionTool(server, handlers, "kata.assign", "Assign issue", "Make another actor the owner of an issue.", mutating, handlers.assign)
 	addTool(server, "kata.inbox", "Read inbox", "List open issues that ask an exact recipient for attention. Follow next_cursor until absent, including empty pages. Reading does not clear them. Native Events can signal changes.", read, handlers.inbox)
-	addContributionTool(server, handlers, "kata.notify", "Request attention", "Send or clear an exact-recipient inbox signal. Optional re requests a comment answer; broadcasts use the daemon's bounded audience and rate limit. Identical targeted retries are no-ops. This does not change work.attention.", mutating, handlers.notify)
+	addContributionTool(server, handlers, "kata.notify", "Request attention", "Send or clear an exact-recipient inbox signal. Optional re requests a comment answer; broadcasts use the daemon's bounded audience and rate limit. Identical targeted retries are no-ops unless no_replace is true, which returns a conflict. This does not change work.attention.", mutating, handlers.notify)
 	addTool(server, "kata.status", "Issue status", "Show who owns or holds an issue and which actor this server writes as.", read, handlers.status)
 	addContributionTool(server, handlers, "kata.unassign", "Unassign issue", "Clear an issue's owner, optionally only while an expected owner still holds it.", mutating, handlers.unassign)
 }
@@ -210,6 +211,9 @@ func (h toolHandlers) status(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		PendingLeaseCount:   len(shown.PendingLeases),
 		Actor:               h.options.Actor, ActorSource: "startup",
 		AuthKind: instance.Auth.Kind, Instance: instance.InstanceUID,
+	}
+	if shown.TimedClaimActor != nil {
+		output.TimedClaimActor = *shown.TimedClaimActor
 	}
 	if instance.Auth.Actor != nil && *instance.Auth.Actor != "" {
 		output.Actor, output.ActorSource = *instance.Auth.Actor, "daemon"

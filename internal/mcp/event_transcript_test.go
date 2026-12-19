@@ -106,7 +106,7 @@ func TestEventTranscriptTools(t *testing.T) {
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_comment", "old", source.Name, one)
 	call(a, "kata_create", "old-create", source.Name, one)
-	const warning = "mcp: transcript: requires daemon API 0.135.0 or newer; skipping attachment\n"
+	const warning = "mcp: transcript: requires daemon API 0.147.0 or newer; skipping attachment\n"
 	require.Equal(t, warning+warning, stderr.String())
 	stderr.Reset()
 	// Keep the old daemon so checking its version before project consent
@@ -188,5 +188,5 @@ func TestEventTranscriptForcedLookupFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, guard)
 	require.Nil(t, session)
-	require.Contains(t, stderr.String(), "0.135.0")
+	require.Contains(t, stderr.String(), "0.147.0")
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
 
@@ -23,13 +24,15 @@ var reULID = lazyre.New(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 // empty or null value is rejected here: at creation there is nothing to clear,
 // so a null value is a caller error. The rejection error wraps ErrInvalidValue
 // (as every validation error does) so callers can map it to a 400. Non-null
-// values delegate to Validate. Callers add their own framing/context; the
-// returned error carries only the "null values are not allowed at creation"
-// phrasing, no per-key prefix.
+// values delegate to Validate. Enumerated work keys name the accepted values
+// even when the caller supplies null.
 func ValidateCreateValue(registry map[string]Entry, key string, raw jsontext.Value) error {
 	if len(raw) == 0 || string(raw) == "null" {
-		if registry[key].Type == TypeAttention {
+		switch registry[key].Type {
+		case TypeAttention:
 			return validateAttention(raw)
+		case TypePRState:
+			return validatePRState(raw)
 		}
 		return fmt.Errorf("%w: null values are not allowed at creation", ErrInvalidValue)
 	}
@@ -66,6 +69,8 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 		return validateSchedule(raw)
 	case TypeAttention:
 		return validateAttention(raw)
+	case TypePRState:
+		return validatePRState(raw)
 	default:
 		return fmt.Errorf("no validator for type %d", entry.Type)
 	}
@@ -74,12 +79,23 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 // AttentionValuesMessage names the accepted work.attention values.
 const AttentionValuesMessage = "work.attention must be one of ok, needs-human, stuck"
 
+// PRStateValuesMessage names the accepted work.pr_state values.
+const PRStateValuesMessage = "work.pr_state must be one of open, merged, closed"
+
 func validateAttention(raw jsontext.Value) error {
+	return validateEnum(raw, AttentionValuesMessage, "ok", "needs-human", "stuck")
+}
+
+func validatePRState(raw jsontext.Value) error {
+	return validateEnum(raw, PRStateValuesMessage, "open", "merged", "closed")
+}
+
+func validateEnum(raw jsontext.Value, message string, allowed ...string) error {
 	var value string
-	if err := json.Unmarshal(raw, &value); err == nil && (value == "ok" || value == "needs-human" || value == "stuck") {
-		return nil
+	if err := json.Unmarshal(raw, &value); err != nil || !slices.Contains(allowed, value) {
+		return fmt.Errorf("%w: %s", ErrInvalidValue, message)
 	}
-	return fmt.Errorf("%w: %s", ErrInvalidValue, AttentionValuesMessage)
+	return nil
 }
 
 func validateSchedule(raw jsontext.Value) error {

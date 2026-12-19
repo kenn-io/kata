@@ -47,13 +47,13 @@ func TestEventTranscriptRequests(t *testing.T) {
 	}{
 		{name: "default off", wantRequests: 1},
 		{name: "enabled", override: "true", attach: true},
-		{name: "old daemon", override: "auto", oldDaemon: true, warning: "0.135.0"},
+		{name: "old daemon", override: "auto", oldDaemon: true, warning: "0.147.0"},
 		{name: "opted out", config: "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", healthFails: true, wantNoHealth: true},
 		{name: "no session", config: "[close.transcript.project.example]\nenabled='auto'", clearSession: true, wantRequests: 1},
 		{name: "bound", config: projectOn, attach: true, wantProjectID: 1},
 		{name: "failed lookup", config: projectOn, lookupFails: true, skipCreate: true, warning: "project unavailable", wantNoHealth: true},
 		{name: "forced lookup", config: projectURL, override: "true", lookupFails: true, skipCreate: true, warning: "project unavailable", attach: true},
-		{name: "forced lookup old daemon", config: projectURL, override: "true", lookupFails: true, skipCreate: true, oldDaemon: true, warning: "0.135.0"},
+		{name: "forced lookup old daemon", config: projectURL, override: "true", lookupFails: true, skipCreate: true, oldDaemon: true, warning: "0.147.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transcriptProjectConfig(t, tc.config)
@@ -77,7 +77,7 @@ func TestEventTranscriptRequests(t *testing.T) {
 						_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.134.0"}`))
 						return
 					}
-					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.135.0"}`))
+					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.147.0"}`))
 				case r.URL.Path == "/api/v1/projects/resolve":
 					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example"}}`))
 				case !tc.lookupFails && r.URL.Path == "/api/v1/projects/1/issues/abc1":

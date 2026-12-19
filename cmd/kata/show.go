@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -91,8 +92,12 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if opts.Selectors != (commentref.Options{}) {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionCommentLinks, "comment selectors"); err != nil {
+	if opts.Selectors != (commentref.Options{}) || agentOperation == "brief" {
+		feature := "comment selectors"
+		if agentOperation == "brief" {
+			feature = "brief"
+		}
+		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionCommentLinks, feature); err != nil {
 			return err
 		}
 	}
@@ -116,10 +121,33 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return err
 	}
 	recurrence := showRecurrenceFor(ctx, apiClient, bs)
+	var packet *brief.Context
+	var displayRef string
+	subjectProject := ref.ProjectName
+	if agentOperation == "brief" {
+		var identity struct {
+			Issue issueIdentityForOutput `json:"issue"`
+		}
+		if err := json.Unmarshal(bs, &identity); err != nil {
+			return err
+		}
+		var currentProject string
+		displayRef, currentProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName, identity.Issue)
+		if err != nil {
+			return err
+		}
+		if currentProject != "" {
+			subjectProject = currentProject
+		}
+		packet, err = buildBrief(ctx, apiClient, bs, currentProject, ref.ProjectName)
+		if err != nil {
+			return err
+		}
+	}
 	mode := currentOutputMode()
 	if mode == outputJSON {
-		if recurrence != nil {
-			if bs, err = withRecurrence(bs, recurrence); err != nil {
+		if recurrence != nil || packet != nil {
+			if bs, err = withShowContext(bs, recurrence, packet); err != nil {
 				return err
 			}
 		}
@@ -145,19 +173,33 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			return err
 		}
 	}
-	b.Issue.ShortID, err = issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
-		issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
-	if err != nil {
-		return err
+	if agentOperation == "brief" {
+		b.Issue.ShortID = displayRef
+	} else {
+		var currentProject string
+		b.Issue.ShortID, currentProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
+			issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
+		if err != nil {
+			return err
+		}
+		if currentProject != "" {
+			subjectProject = currentProject
+		}
 	}
 	b.Recurrence = recurrence
-	if mode == outputAgent {
-		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation)
-	}
 	out := cmd.OutOrStdout()
+	if mode == outputAgent {
+		if err := printShowAgent(out, b, subjectProject, agentOperation); err != nil {
+			return err
+		}
+		return printBrief(out, packet)
+	}
 	terminal, shouldRender := outputTerminal(out)
 	if !opts.Render || !shouldRender {
-		return printShowHuman(out, b, ref.ProjectName, nil)
+		if err := printShowHuman(out, b, subjectProject, nil); err != nil {
+			return err
+		}
+		return printBrief(out, packet)
 	}
 
 	display, err := config.ReadDisplayConfig()
@@ -168,7 +210,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := terminalWidth(terminal)
 	renderer := configuredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width,
+		cmd.Context(), rows.downsample(out), b, subjectProject, renderer, width,
 	)
 }
 
@@ -353,9 +395,10 @@ func compactJSON(raw jsontext.Value) string {
 // response. It is shared by both the human and agent renderers; the
 // federation lease fields are zero when the issue is not federated.
 type showResponseForCLI struct {
-	Verification  *db.Verification `json:"verification"`
-	CloseEvidence []db.Evidence    `json:"close_evidence"`
-	Issue         struct {
+	TimedClaimActor string           `json:"timed_claim_actor"`
+	Verification    *db.Verification `json:"verification"`
+	CloseEvidence   []db.Evidence    `json:"close_evidence"`
+	Issue           struct {
 		ProjectID    int64            `json:"project_id"`
 		ShortID      string           `json:"short_id"`
 		UID          string           `json:"uid"`
@@ -954,4 +997,30 @@ func verificationSummary(v db.Verification) string {
 		return "no confirmed claims or open refutations"
 	}
 	return strings.Join(parts, "; ")
+}
+
+// Keep unrecognized daemon fields when enriching the raw show response.
+func withShowContext(showBody []byte, rec *recurrenceView, packet *brief.Context) ([]byte, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(showBody, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]jsontext.Value{}
+	}
+	if rec != nil {
+		encoded, err := json.Marshal(rec)
+		if err != nil {
+			return nil, err
+		}
+		fields["recurrence"] = encoded
+	}
+	if packet != nil {
+		encoded, err := json.Marshal(packet)
+		if err != nil {
+			return nil, err
+		}
+		fields["context"] = encoded
+	}
+	return json.Marshal(fields, json.Deterministic(true))
 }

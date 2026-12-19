@@ -355,6 +355,23 @@ func DirectLinkPeers(event FoldEvent) (map[string]bool, error) {
 		add(uid)
 		return false
 	})
+	if err != nil {
+		return nil, err
+	}
+	if event.Type == "issue.snapshot" {
+		parents, err := directParentAssignments(event)
+		if err != nil {
+			return nil, err
+		}
+		for _, parent := range parents {
+			if parent.ToUID == event.IssueUID {
+				// A snapshot with an incoming parent link sets the child's
+				// parent. That needs ordinary authority over the child,
+				// even when another link in the snapshot names the child.
+				delete(peers, parent.FromUID)
+			}
+		}
+	}
 	if event.Type == "issue.links_changed" || event.Type == "issue.unlinked" {
 		payload := PayloadMap(event.Payload)
 		if event.Type == "issue.links_changed" {
@@ -370,14 +387,14 @@ func DirectLinkPeers(event FoldEvent) (map[string]bool, error) {
 			add(map[string]string{child: parent, parent: child}[event.IssueUID])
 		}
 	}
-	return peers, err
+	return peers, nil
 }
 
-// directLinkAdditionEligible requires a parent link's primary issue to be the
-// child. A parent-primary event needs ordinary authority for the child.
+// directLinkAdditionEligible requires standalone parent links to name the child
+// as the primary issue. Otherwise, the event needs ordinary authority for the child.
 func directLinkAdditionEligible(event FoldEvent) bool {
 	switch event.Type {
-	case "issue.created", "issue.links_changed":
+	case "issue.created", "issue.links_changed", "issue.snapshot":
 		return true
 	case "issue.linked":
 	default:

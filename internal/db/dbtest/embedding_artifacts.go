@@ -102,12 +102,12 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	}
 	_, err = artifacts.RetainEmbeddingArtifact(hidden, artifact)
 	require.ErrorIs(t, err, db.ErrNotFound)
-	// Valid vectors above PostgreSQL's halfvec dimension limit remain portable.
-	wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
+	// Vectors above PostgreSQL's halfvec storage limit remain portable.
+	wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 16_001})
 	require.NoError(t, err)
 	identity, err = wideClient.ArtifactIdentity(project.UID, issue.UID, store.InstanceUID())
 	require.NoError(t, err)
-	vectors := [][]float32{make([]float32, 4001), make([]float32, 4001)}
+	vectors := [][]float32{make([]float32, identity.Dimensions), make([]float32, identity.Dimensions)}
 	large, err := embedding.NewArtifact(identity, input, vectors)
 	require.NoError(t, err)
 	durable, err = artifacts.RetainEmbeddingArtifact(ctx, large)

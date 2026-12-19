@@ -11,7 +11,7 @@ import (
 )
 
 // EventAPIVersion is the first daemon API accepting sessions on create and comment.
-const EventAPIVersion = "0.135.0"
+const EventAPIVersion = "0.147.0"
 
 var agentPattern = lazyre.New(`^[a-z0-9][a-z0-9-]*$`)
 
