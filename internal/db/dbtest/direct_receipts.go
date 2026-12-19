@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json/jsontext"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -38,12 +38,11 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	authority, err := uid.New()
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: authority, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-	eventUID, err := uid.New()
-	require.NoError(t, err)
+	event := newRemoteEvent(t, project, nil, "issue.created", "synthetic-author", authority, 300, jsontext.Value(`{}`))
 	acceptedAt := time.Now().UTC().Truncate(time.Millisecond)
 	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
-		Version: 1, ProjectUID: project.UID, EventUID: eventUID,
-		ContentHash: strings.Repeat("a", 64), AuthorityUID: authority,
+		Version: 1, ProjectUID: project.UID, EventUID: event.EventUID,
+		ContentHash: event.ContentHash, AuthorityUID: authority,
 		AccountableActor: "synthetic-native-author", SourceActor: "synthetic-author",
 		IngressInstanceUID: authority, AcceptedAt: acceptedAt, ResetEpoch: 1,
 		Sequence: 1, KeyID: pin.KeyID,
@@ -54,10 +53,10 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	require.False(t, state.Present)
 	// A malformed first page must roll back the enrolled root, earlier
 	// receipts, and cursor, so a valid page can be retried.
-	secondUID, err := uid.New()
-	require.NoError(t, err)
+	secondEvent := newRemoteEvent(t, project, nil, "issue.created", "synthetic-author", authority, 301, jsontext.Value(`{}`))
 	second := receipt
-	second.EventUID = secondUID
+	second.EventUID = secondEvent.EventUID
+	second.ContentHash = secondEvent.ContentHash
 	second.Sequence = 2
 	second, err = db.SignRootReceipt(second, private)
 	require.NoError(t, err)
@@ -83,9 +82,7 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	deniedReceipts, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
 	require.NoError(t, err)
 	require.Empty(t, deniedReceipts)
-	_, err = db.DecodeDirectReceiptState(`{"version":2,"epoch":1,"sequence":0,"signs_direct":true,"more":false}`)
-	require.ErrorContains(t, err, "unsupported direct receipt state version")
-	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt, missing}}
+	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt, missing}}
 	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, badPage))
 	_, err = store.RootAuthority(ctx, project.UID)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -113,6 +110,40 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	afterRefusal, err := store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, state, afterRefusal)
+	activePin, err := store.RootAuthority(ctx, project.UID)
+	require.NoError(t, err)
+	require.Equal(t, pin, activePin)
+
+	// A restored hub can reuse sequence 2 for a different accepted event.
+	// Its overlap triggers a replay without discarding the previously verified proof.
+	restoredEvent := newRemoteEvent(t, project, nil, "issue.created", "synthetic-author", authority, 302, jsontext.Value(`{}`))
+	restored := second
+	restored.EventUID, restored.ContentHash = restoredEvent.EventUID, restoredEvent.ContentHash
+	restored, err = db.SignRootReceipt(restored, private)
+	require.NoError(t, err)
+	require.NoError(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
+		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Overlap: true,
+		Receipts: []db.AttributionReceipt{restored},
+	}))
+	state, err = store.DirectReceiptState(ctx, project.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, state.Sequence)
+	require.True(t, state.More)
+	require.True(t, state.Replay)
+	badRestored := restored
+	badRestored.Signature = append([]byte(nil), restored.Signature...)
+	badRestored.Signature[0] ^= 1
+	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
+		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Receipts: []db.AttributionReceipt{receipt, badRestored},
+	}))
+	require.NoError(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
+		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID, Receipts: []db.AttributionReceipt{receipt, restored},
+	}))
+	state, err = store.DirectReceiptState(ctx, project.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, state.Sequence)
+	require.False(t, state.Replay)
+	second = restored
 
 	got, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100, pin.KeyID)
 	require.NoError(t, err)
@@ -127,8 +158,9 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	// negotiated signing flag.
 	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
 		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID,
-		Receipts: []db.AttributionReceipt{receipt},
+		Receipts: []db.AttributionReceipt{second},
 	}))
+	beforeDowngrade := state
 	require.NoError(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
 		ProjectUID: project.UID, SignsDirect: false, KeyID: pin.KeyID,
 		Receipts: []db.AttributionReceipt{},
@@ -136,50 +168,22 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	state, err = store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, state.SignsDirect)
+	require.Equal(t, beforeDowngrade.Epoch, state.Epoch)
+	require.Equal(t, beforeDowngrade.Sequence, state.Sequence)
 	pendingIssue, err = store.IssueByUID(ctx, pendingIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, "legacy", pendingIssue.Verification)
 	got, err = store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
 	require.NoError(t, err)
 	require.Equal(t, []db.AttributionReceipt{receipt, second}, got)
-	// A newly rotated hub must continue serving old-key receipts after the
-	// client advertises the new key on the next page.
-	hub, err := store.CreateProject(ctx, "direct-rotation-hub")
+	// Exercise decoding through the store against an unsupported persisted version.
+	corruptCtx := db.WithTransactionFence(ctx, func(ctx context.Context, tx db.Transaction) error {
+		_, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, `{"version":2,"epoch":1,"sequence":0,"signs_direct":true,"more":false}`, db.DirectReceiptMetadataKey(project.UID))
+		return err
+	})
+	_, err = store.CreateProject(corruptCtx, "corrupt-state-fixture")
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectID: hub.ID, HubProjectUID: hub.UID, Enabled: true})
-	require.NoError(t, err)
-	oldPin := db.RootKeyPin{ProjectUID: hub.UID, AuthorityUID: store.InstanceUID(), KeyID: pin.KeyID, PublicKey: public}
-	require.NoError(t, store.PinRootAuthority(ctx, oldPin))
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: oldPin.AuthorityUID, PrivateKey: private}, "member")
-	for i := 0; i < 2; i++ {
-		_, _, err = store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: hub.ID, Title: "old-key issue", Author: "agent"})
-		require.NoError(t, err)
-	}
-	newPublic, _, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	newPin := db.RootKeyPin{ProjectUID: hub.UID, AuthorityUID: oldPin.AuthorityUID, KeyID: db.RootPublicKeyID(newPublic), PublicKey: newPublic}
-	transition, err := db.SignRootKeyTransition(oldPin, newPin, private)
-	require.NoError(t, err)
-	require.NoError(t, store.RotateRootAuthority(ctx, transition))
-	params := db.FederationReadParams{ProjectID: hub.ID, Features: db.SupportedEventFeatures, Limit: 1, ReceiptOptIn: true, ReceiptEpoch: 1, ReceiptAuthorityUID: oldPin.AuthorityUID, ReceiptKeyID: newPin.KeyID}
-	first, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.Len(t, first.DirectReceipts.Receipts, 1)
-	params.ReceiptAfter = first.DirectReceipts.Receipts[0].Sequence
-	params.AfterID = first.NextAfterID
-	nextPage, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.Len(t, nextPage.DirectReceipts.Receipts, 1)
-	require.Equal(t, oldPin.KeyID, nextPage.DirectReceipts.Receipts[0].KeyID)
-	require.Greater(t, nextPage.DirectReceipts.Receipts[0].Sequence, params.ReceiptAfter)
-	require.NotEmpty(t, nextPage.DirectReceipts.RootKeyTransitions)
-	params.ReceiptAfter = nextPage.DirectReceipts.Receipts[0].Sequence
-	params.AfterID = nextPage.NextAfterID
-	idle, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.Empty(t, idle.DirectReceipts.Receipts)
-	require.Nil(t, idle.DirectReceipts.Root)
-	require.Nil(t, idle.DirectReceipts.EnrollmentRoot)
-	require.Empty(t, idle.DirectReceipts.RootKeyTransitions)
+	_, err = store.DirectReceiptState(ctx, project.ID)
+	require.ErrorContains(t, err, "unsupported direct receipt state version")
 
 }

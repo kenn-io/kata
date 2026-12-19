@@ -906,6 +906,9 @@ func pullDirectSpoke(
 	if receiptCursor.Sequence < 0 {
 		receiptCursor.Sequence = 0
 	}
+	if receiptCursor.Sequence > 0 {
+		receiptCursor.Sequence--
+	}
 	receiptKeyID := ""
 	if pin, pinErr := store.RootAuthority(ctx, binding.HubProjectUID); pinErr == nil {
 		receiptKeyID = pin.KeyID
@@ -1217,6 +1220,9 @@ func pullDirectSpoke(
 	}
 	if body.DirectReceipts != nil || legacyReceiptHub {
 		page := body.DirectReceipts
+		if page != nil && receiptState.Sequence > 0 {
+			page.Overlap = true
+		}
 		if page == nil {
 			page = &db.DirectReceiptPage{ProjectUID: binding.HubProjectUID, Receipts: []db.AttributionReceipt{}}
 		}

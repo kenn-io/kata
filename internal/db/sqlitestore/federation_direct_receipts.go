@@ -98,7 +98,12 @@ func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID str
 func directRootTransitionChainTx(ctx context.Context, tx *sql.Tx, active db.RootKeyPin, transitions []db.RootKeyTransition) (db.RootKeyPin, []db.RootKeyTransition, error) {
 	root := active
 	var chain []db.RootKeyTransition
+	seen := make(map[string]bool)
 	for {
+		if seen[root.KeyID] {
+			return db.RootKeyPin{}, nil, errors.New("cyclic root key transition chain")
+		}
+		seen[root.KeyID] = true
 		var found *db.RootKeyTransition
 		for i := range transitions {
 			if transitions[i].Next.KeyID == root.KeyID {
@@ -239,7 +244,7 @@ func (d *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 		if err != nil {
 			return err
 		}
-		if stored.Present != state.Present || (stored.Present && (stored.Epoch != state.Epoch || stored.Sequence != state.Sequence || stored.SignsDirect != state.SignsDirect || stored.More != state.More)) {
+		if stored.Present != state.Present || (stored.Present && (stored.Epoch != state.Epoch || stored.Sequence != state.Sequence || stored.SignsDirect != state.SignsDirect || stored.More != state.More || stored.EventUID != state.EventUID || stored.Signature != state.Signature || stored.Replay != state.Replay)) {
 			return errors.New("direct receipt cursor changed while applying page")
 		}
 		if len(page.Receipts) > 1000 {
@@ -251,6 +256,31 @@ func (d *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 		}
 		if next.Sequence < 0 {
 			return errors.New("invalid direct receipt cursor")
+		}
+
+		if page.Overlap {
+			// The overlap is only a continuity probe; never use a divergent page as proof.
+			previousEpoch, previousSequence := state.Epoch, state.Sequence-1
+			for _, receipt := range page.Receipts {
+				if receipt.ProjectUID != page.ProjectUID || receipt.ResetEpoch < previousEpoch || (receipt.ResetEpoch == previousEpoch && receipt.Sequence <= previousSequence) {
+					return errors.New("malformed direct receipt overlap page")
+				}
+				previousEpoch, previousSequence = receipt.ResetEpoch, receipt.Sequence
+			}
+			if len(page.Receipts) == 0 || page.Receipts[0].ResetEpoch != state.Epoch || page.Receipts[0].Sequence != state.Sequence || state.EventUID == "" || page.Receipts[0].EventUID != state.EventUID || base64.StdEncoding.EncodeToString(page.Receipts[0].Signature) != state.Signature {
+				next.Epoch, next.Sequence = 1, 0
+				next.EventUID, next.Signature = "", ""
+				next.Replay, next.More, next.Present = true, true, true
+				raw, err := directReceiptStateJSON(next)
+				if err != nil {
+					return err
+				}
+				_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.DirectReceiptMetadataKey(page.ProjectUID), raw)
+				return err
+			}
+			pageCopy := *page
+			pageCopy.Receipts = page.Receipts[1:]
+			page = &pageCopy
 		}
 
 		if page.Root != nil {
@@ -341,15 +371,24 @@ func (d *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
+			if next.Replay {
+				if err := replaceRelayReceiptsTx(ctx, tx, receipt); err != nil {
+					return err
+				}
+			}
 			if err := persistReceiptTx(ctx, tx, receipt, refs, true); err != nil {
 				return err
 			}
 			next.Epoch, next.Sequence = receipt.ResetEpoch, receipt.Sequence
+			next.EventUID, next.Signature = receipt.EventUID, base64.StdEncoding.EncodeToString(receipt.Signature)
 		}
 		next.SignsDirect = page.SignsDirect
 		next.More = page.More
+		if !page.More {
+			next.Replay = false
+		}
 		next.Present = true
-		if state.Present && next.Epoch == state.Epoch && next.Sequence == state.Sequence && next.SignsDirect == state.SignsDirect && next.More == state.More {
+		if state.Present && next.Epoch == state.Epoch && next.Sequence == state.Sequence && next.SignsDirect == state.SignsDirect && next.More == state.More && next.Replay == state.Replay && next.EventUID == state.EventUID && next.Signature == state.Signature {
 			return nil
 		}
 		if !page.SignsDirect {

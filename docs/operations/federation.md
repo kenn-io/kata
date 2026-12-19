@@ -2684,7 +2684,8 @@ When the daemon starts:
   same way.
 
 While the key is unavailable, signed writes to each affected hub project fail
-with `409 root_signing_key_unavailable`. The error names the project and the
+with `409 root_signing_key_unavailable` for native writes and `503` with the
+same error code for direct-spoke ingest. The error names the project and the
 recovery command. Standalone projects, spoke replicas, and other writes that
 need no root receipt keep working. The condition appears in:
 

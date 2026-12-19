@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -17,122 +18,119 @@ import (
 // pre-upgrade source labels unsigned.
 func TestRelayLegacySpokeDelivery(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRelayMatrixNode(t, backend, "root-member")
-			project, err := root.store.CreateProject(ctx, "shared-project")
-			require.NoError(t, err)
-			root.project = project
-			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{
-				ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID,
-				HubProjectUID: project.UID, Enabled: true,
-			})
-			require.NoError(t, err)
-			public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
-			require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{
-				ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(),
-				KeyID: db.RootPublicKeyID(public), PublicKey: public,
-			}))
-			direct := newRelayMatrixNode(t, backend, "direct-member")
-			enrollLegacyRelaySpoke(t, root, direct)
-			syncRelayMatrixNode(t, direct)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			leaf := newRelayMatrixNode(t, backend, "leaf-member")
-			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
-			syncRelayMatrixNode(t, relay)
-			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
-			syncRelayMatrixNode(t, leaf)
-
-			issue, source, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{
-				ProjectID: direct.project.ID, Title: "Direct spoke task", Author: "source-member",
-			})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, direct)
-			rootIssue, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			_, err = root.store.PatchIssueMetadata(db.WithRootAttribution(ctx, root.signer, root.account), db.PatchIssueMetadataIn{
-				IssueID: rootIssue.ID, Actor: "system", Patch: map[string]jsontext.Value{"notify.member": jsontext.Value(`"Scheduled date reached"`)},
-			})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
-			syncRelayMatrixNode(t, leaf)
-			for _, node := range []*relayMatrixNode{relay, leaf} {
-				mirrored, err := node.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+		for _, pinned := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/pinned=%t", backend, pinned), func(t *testing.T) {
+				ctx := t.Context()
+				root := newRelayMatrixNode(t, backend, "root-member")
+				project, err := root.store.CreateProject(ctx, "shared-project")
 				require.NoError(t, err)
-				require.Equal(t, issue.Title, mirrored.Title)
-				require.Equal(t, issue.Author, mirrored.Author)
-				require.JSONEq(t, `{"notify.member":"Scheduled date reached"}`, string(mirrored.Metadata))
-				require.Equal(t, "verified", mirrored.Verification)
-				require.Equal(t, root.account, mirrored.AccountableActor)
-				receipt, err := node.store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+				root.project = project
+				_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
 				require.NoError(t, err)
-				require.Equal(t, direct.store.InstanceUID(), receipt.IngressInstanceUID)
-				events, err := node.store.EventsByUIDs(ctx, node.project.ID, []string{source.UID})
-				require.NoError(t, err)
-				require.Len(t, events, 1)
-				require.Equal(t, source.ContentHash, events[0].ContentHash)
-				require.Equal(t, direct.store.InstanceUID(), events[0].OriginInstanceUID)
-			}
-		})
-	}
-}
+				if pinned {
+					public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
+					require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{
+						ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(),
+						KeyID: db.RootPublicKeyID(public), PublicKey: public,
+					}))
+					direct := newRelayMatrixNode(t, backend, "direct-member")
+					enrollLegacyRelaySpoke(t, root, direct)
+					syncRelayMatrixNode(t, direct)
+					relay := newRelayMatrixNode(t, backend, "relay-member")
+					leaf := newRelayMatrixNode(t, backend, "leaf-member")
+					enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+					syncRelayMatrixNode(t, relay)
+					enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+					syncRelayMatrixNode(t, leaf)
 
-func TestDirectSpokeCreationPendingThenVerified(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRelayMatrixNode(t, backend, "root-member")
-			project, err := root.store.CreateProject(ctx, "direct-project")
-			require.NoError(t, err)
-			root.project = project
-			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{
-				ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID,
-				HubProjectUID: project.UID, Enabled: true,
+					issue, source, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{
+						ProjectID: direct.project.ID, Title: "Direct spoke task", Author: "source-member",
+					})
+					require.NoError(t, err)
+					syncRelayMatrixNode(t, direct)
+					rootIssue, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+					require.NoError(t, err)
+					_, err = root.store.PatchIssueMetadata(db.WithRootAttribution(ctx, root.signer, root.account), db.PatchIssueMetadataIn{
+						IssueID: rootIssue.ID, Actor: "system", Patch: map[string]jsontext.Value{"notify.member": jsontext.Value(`"Scheduled date reached"`)},
+					})
+					require.NoError(t, err)
+					syncRelayMatrixNode(t, relay)
+					syncRelayMatrixNode(t, leaf)
+					for _, node := range []*relayMatrixNode{relay, leaf} {
+						mirrored, err := node.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+						require.NoError(t, err)
+						require.Equal(t, issue.Title, mirrored.Title)
+						require.Equal(t, issue.Author, mirrored.Author)
+						require.JSONEq(t, `{"notify.member":"Scheduled date reached"}`, string(mirrored.Metadata))
+						require.Equal(t, "verified", mirrored.Verification)
+						require.Equal(t, root.account, mirrored.AccountableActor)
+						receipt, err := node.store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+						require.NoError(t, err)
+						require.Equal(t, direct.store.InstanceUID(), receipt.IngressInstanceUID)
+						require.Equal(t, source.UID, receipt.EventUID)
+						require.Equal(t, source.ContentHash, receipt.ContentHash)
+						events, err := node.store.EventsByUIDs(ctx, node.project.ID, []string{source.UID})
+						require.NoError(t, err)
+						require.Len(t, events, 1)
+						require.Equal(t, source.ContentHash, events[0].ContentHash)
+						require.Equal(t, direct.store.InstanceUID(), events[0].OriginInstanceUID)
+					}
+				} else {
+					direct := newRelayMatrixNode(t, backend, "direct-member")
+					enrollLegacyRelaySpoke(t, root, direct)
+					// The first ordinary pull negotiates the direct receipt stream before
+					// this device creates local work.
+					syncRelayMatrixNode(t, direct)
+
+					issue, issueEvent, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{
+						ProjectID: direct.project.ID, Title: "Pending direct task", Author: "device-author",
+					})
+					require.NoError(t, err)
+					comment, commentEvent, err := direct.store.CreateComment(ctx, db.CreateCommentParams{
+						IssueID: issue.ID, Author: "device-author", Body: "Pending direct comment",
+					})
+					require.NoError(t, err)
+					pendingIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+					require.NoError(t, err)
+					require.Equal(t, "pending", pendingIssue.Verification)
+					pendingComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
+					require.NoError(t, err)
+					require.Len(t, pendingComments, 1)
+					require.Equal(t, "pending", pendingComments[0].Verification)
+
+					syncRelayMatrixNode(t, direct)
+					verifiedIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+					require.NoError(t, err)
+					require.Equal(t, "verified", verifiedIssue.Verification)
+					require.Equal(t, root.account, verifiedIssue.AccountableActor)
+					verifiedComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
+					require.NoError(t, err)
+					require.Len(t, verifiedComments, 1)
+					require.Equal(t, comment.UID, verifiedComments[0].UID)
+					require.Equal(t, "verified", verifiedComments[0].Verification)
+					require.Equal(t, root.account, verifiedComments[0].AccountableActor)
+
+					rootIssue, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+					require.NoError(t, err)
+					require.Equal(t, "verified", rootIssue.Verification)
+					rootComments, err := root.store.CommentsByIssue(ctx, rootIssue.ID)
+					require.NoError(t, err)
+					require.Len(t, rootComments, 1)
+					require.Equal(t, "verified", rootComments[0].Verification)
+					require.Equal(t, root.account, rootComments[0].AccountableActor)
+					for _, item := range []struct{ kind, entity, event, hash string }{
+						{"issue", issue.UID, issueEvent.UID, issueEvent.ContentHash},
+						{"comment", comment.UID, commentEvent.UID, commentEvent.ContentHash},
+					} {
+						proof, err := direct.store.EntityAttribution(ctx, project.UID, item.kind, item.entity)
+						require.NoError(t, err)
+						require.Equal(t, item.event, proof.EventUID)
+						require.Equal(t, item.hash, proof.ContentHash)
+					}
+
+				}
 			})
-			require.NoError(t, err)
-			direct := newRelayMatrixNode(t, backend, "direct-member")
-			enrollLegacyRelaySpoke(t, root, direct)
-			// The first ordinary pull negotiates the direct receipt stream before
-			// this device creates local work.
-			syncRelayMatrixNode(t, direct)
-
-			issue, _, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{
-				ProjectID: direct.project.ID, Title: "Pending direct task", Author: "device-author",
-			})
-			require.NoError(t, err)
-			comment, _, err := direct.store.CreateComment(ctx, db.CreateCommentParams{
-				IssueID: issue.ID, Author: "device-author", Body: "Pending direct comment",
-			})
-			require.NoError(t, err)
-			pendingIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			require.Equal(t, "pending", pendingIssue.Verification)
-			pendingComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
-			require.NoError(t, err)
-			require.Len(t, pendingComments, 1)
-			require.Equal(t, "pending", pendingComments[0].Verification)
-
-			syncRelayMatrixNode(t, direct)
-			verifiedIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			require.Equal(t, "verified", verifiedIssue.Verification)
-			require.Equal(t, root.account, verifiedIssue.AccountableActor)
-			verifiedComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
-			require.NoError(t, err)
-			require.Len(t, verifiedComments, 1)
-			require.Equal(t, comment.UID, verifiedComments[0].UID)
-			require.Equal(t, "verified", verifiedComments[0].Verification)
-			require.Equal(t, root.account, verifiedComments[0].AccountableActor)
-
-			rootIssue, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			require.Equal(t, "verified", rootIssue.Verification)
-			rootComments, err := root.store.CommentsByIssue(ctx, rootIssue.ID)
-			require.NoError(t, err)
-			require.Len(t, rootComments, 1)
-			require.Equal(t, "verified", rootComments[0].Verification)
-			require.Equal(t, root.account, rootComments[0].AccountableActor)
-		})
+		}
 	}
 }
 

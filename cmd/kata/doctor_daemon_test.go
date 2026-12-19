@@ -119,6 +119,7 @@ func TestDoctorDaemonAndProjectChecks(t *testing.T) {
 		{"embedding transport error", "/api/v1/health", `{"ok":true,"schema_version":28,"embeddings":{"configured":true,"error_present":true}}`, "daemon.embeddings", "warn", 0},
 		{"embedding credential missing", "/api/v1/health", `{"ok":true,"schema_version":28,"embeddings":{"configured":true,"credential":"missing"}}`, "daemon.embeddings", "warn", 0},
 		{"embedding credential rejected", "/api/v1/health", `{"ok":true,"schema_version":28,"embeddings":{"configured":true,"credential":"rejected"}}`, "daemon.embeddings", "warn", 0},
+		{"root signing", "/api/v1/health", `{"ok":true,"schema_version":28,"root_signing":{"key_file":"/synthetic/federation-root.key","key_loaded":false,"key_problem":"key file is missing","projects":["another-project","example-project"]}}`, "daemon.federation", "warn", 0},
 		{"federation conflict", "/api/v1/health", `{"ok":true,"schema_version":28,"federation_config":{"configured":1,"conflicted":1}}`, "daemon.federation", "warn", 0},
 		{"federation converged", "/api/v1/health", `{"ok":true,"schema_version":28,"federation_config":{"configured":1,"reconciled":1}}`, "daemon.federation", "ok", 0},
 		{"federation incomplete", "/api/v1/health", `{"ok":true,"schema_version":28,"federation_config":{"configured":1,"reconciled":0}}`, "daemon.federation", "warn", 0},
@@ -129,26 +130,18 @@ func TestDoctorDaemonAndProjectChecks(t *testing.T) {
 			ctx := doctorServerContext(t, map[string]string{tc.path: tc.body}, map[string]int{tc.path: tc.code})
 			r := collectDoctor(ctx)
 			require.EqualValues(t, tc.status, doctorFinding(t, r, tc.id).Status)
+			if tc.name == "root signing" {
+				finding := doctorFinding(t, r, tc.id)
+				output := finding.Summary + " " + strings.Join(finding.Details, " ") + " " + finding.Fix
+				require.Contains(t, output, "another-project, example-project")
+				require.Contains(t, output, "/synthetic/federation-root.key")
+				require.Contains(t, output, "federation root-key repin")
+			}
 			for _, check := range r.Checks {
 				require.NotContains(t, fmt.Sprintf("%+v", check), "secret-token")
 			}
 		})
 	}
-}
-
-func TestDoctorRootSigning(t *testing.T) {
-	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
-	keyFile := "/synthetic/federation-root.key"
-	ctx := doctorServerContext(t, map[string]string{
-		"/api/v1/health": fmt.Sprintf(`{"ok":true,"schema_version":28,"root_signing":{"key_file":%q,"key_loaded":false,"key_problem":"key file is missing","projects":["example-project","another-project"]}}`, keyFile),
-	}, nil)
-	finding := doctorFinding(t, collectDoctor(ctx), "daemon.federation")
-	require.Equal(t, diagnostics.StatusWarn, finding.Status)
-	output := finding.Summary + " " + strings.Join(finding.Details, " ") + " " + finding.Fix
-	require.Contains(t, output, "example-project, another-project")
-	require.Contains(t, output, keyFile)
-	require.Contains(t, output, "federation root-key repin")
 }
 
 func TestDoctorWarnsWhenScopedCatalogCannotConfirmProject(t *testing.T) {

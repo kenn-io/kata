@@ -24,6 +24,7 @@ type RootAttributionSigner struct {
 // direct-spoke event poll. Root material is included when the receiver may need
 // to enroll or walk a signed key-rotation chain before applying receipts.
 type DirectReceiptPage struct {
+	Overlap            bool                 `json:"-"`
 	ProjectUID         string               `json:"project_uid"`
 	SignsDirect        bool                 `json:"signs_direct"`
 	More               bool                 `json:"more"`
@@ -39,12 +40,15 @@ type DirectReceiptPage struct {
 // epoch-one cursor used for a negotiated but empty stream.
 // Persisted format version 1 is strict; incompatible changes require a new version.
 type DirectReceiptState struct {
-	Version     int   `json:"version"`
-	Epoch       int64 `json:"epoch"`
-	Sequence    int64 `json:"sequence"`
-	SignsDirect bool  `json:"signs_direct"`
-	More        bool  `json:"more"`
-	Present     bool  `json:"-"`
+	EventUID    string `json:"event_uid,omitempty"`
+	Signature   string `json:"signature,omitempty"`
+	Replay      bool   `json:"replay,omitempty"`
+	Version     int    `json:"version"`
+	Epoch       int64  `json:"epoch"`
+	Sequence    int64  `json:"sequence"`
+	SignsDirect bool   `json:"signs_direct"`
+	More        bool   `json:"more"`
+	Present     bool   `json:"-"`
 }
 
 // DecodeDirectReceiptState validates persisted negotiation state.
@@ -80,7 +84,7 @@ func ClearDirectReceiptNegotiationTx(ctx context.Context, tx interface {
 }, projectUID string) error {
 	pending := PendingCreationMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
-		WHERE key=$1 OR substr(key,1,length($2))=$2`, DirectReceiptMetadataKey(projectUID), pending)
+		WHERE key=$1 OR (key >= $2 AND key < $3)`, DirectReceiptMetadataKey(projectUID), pending, PendingCreationMetadataPrefix+projectUID+"/")
 	return err
 }
 

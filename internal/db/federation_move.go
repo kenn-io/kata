@@ -265,8 +265,8 @@ func CheckFederationKeptIssueMove(ctx context.Context, q moveQuery, from, to int
 }
 
 // KeepFederationEventLocalTx records the hub's refusal for an old-actor event.
-func KeepFederationEventLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, `EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND b.bound_actor<>e.actor) AND e.type IN (`+FederationPushEventTypesSQL()+`)`)
+func KeepFederationEventLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, reset func(context.Context, Transaction, int64) error) (bool, error) {
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, `EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND b.bound_actor<>e.actor) AND e.type IN (`+FederationPushEventTypesSQL()+`)`, reset)
 }
 
 func federationKeptDependentSQL(postgres bool) string {
@@ -278,13 +278,13 @@ func federationKeptDependentSQL(postgres bool) string {
 }
 
 // KeepFederationDependentLocalTx records a hub refusal for local-only history.
-func KeepFederationDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationKeptDependentSQL(postgres))
+func KeepFederationDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool, reset func(context.Context, Transaction, int64) error) (bool, error) {
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationKeptDependentSQL(postgres), reset)
 }
 
 // KeepFederationCommentDependentLocalTx retains edits and replies to local comments.
-func KeepFederationCommentDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationCommentDependentSQL(postgres))
+func KeepFederationCommentDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool, reset func(context.Context, Transaction, int64) error) (bool, error) {
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationCommentDependentSQL(postgres), reset)
 }
 
 func federationCommentDependentSQL(postgres bool) string {
@@ -307,7 +307,7 @@ func federationCommentDependentSQL(postgres bool) string {
 	return condition
 }
 
-func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin, condition string) (bool, error) {
+func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin, condition string, reset func(context.Context, Transaction, int64) error) (bool, error) {
 	//nolint:gosec // G202: SQL fragments use fixed aliases; values are bound.
 	res, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value)
  SELECT $1 || p.uid || '.' || e.uid,'local' FROM events e JOIN projects p ON p.id=e.project_id
@@ -321,7 +321,7 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 	if err != nil || n == 0 {
 		return false, err
 	}
-	if err := ClearFederationPendingCreationForEventTx(ctx, tx, projectID, eventID); err != nil {
+	if err := ClearFederationPendingCreationForEventTx(ctx, tx, projectID, eventID, reset); err != nil {
 		return false, err
 	}
 	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)

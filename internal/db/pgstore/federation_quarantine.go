@@ -133,7 +133,7 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE project_id=$2`, quarantine.LastEventID, quarantine.ProjectID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		if err := db.ClearFederationPendingCreationForEventUIDsTx(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs); err != nil {
+		if err := db.ClearFederationPendingCreationForEventUIDsTx(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs, reserveFederationResetTx); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_quarantine SET skipped_at=$1,

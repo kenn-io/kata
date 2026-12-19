@@ -16,7 +16,7 @@ func (d *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, d.InstanceUID())
+		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), reserveFederationResetTx)
 		return err
 	})
 	return kept, err
@@ -27,7 +27,7 @@ func (d *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
+		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false, reserveFederationResetTx)
 		return err
 	})
 	return kept, err
@@ -43,7 +43,7 @@ func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
+		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false, reserveFederationResetTx)
 		return err
 	})
 	return kept, err
