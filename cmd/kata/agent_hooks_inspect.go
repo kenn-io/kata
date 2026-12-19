@@ -233,11 +233,15 @@ func agentHookWorkspacePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	discovered, err := config.DiscoverPaths(cwd)
+	return discoverAgentHookWorkspace(cwd)
+}
+
+func discoverAgentHookWorkspace(path string) (string, error) {
+	discovered, err := config.DiscoverPaths(path)
 	if err != nil {
 		return "", err
 	}
-	return config.WriteDestination(discovered, cwd), nil
+	return config.WriteDestination(discovered, path), nil
 }
 
 func sameAgentHookFile(a, b string) bool {

@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Semantic search
@@ -72,7 +72,9 @@ start when the server's app list includes Kata and Kata has no provider of its
 own.
 Kata sends Kit requests to `/embed`, marking issue chunks as documents and
 searches as queries. It supplies the role prefixes Kit describes for each known
-model. For another model that needs prefixes, such as Gemini Embedding 2, set
+model, including the
+[Nemotron 3.5 Embed 8B preset](../reference/configuration.md#nemotron-35-embed-8b).
+For another model that needs prefixes, such as Gemini Embedding 2, set
 `base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata.
 Prefix settings alone are ignored for a named server with an unknown model.
 A provider configured in Kata takes precedence over both. PostgreSQL requires

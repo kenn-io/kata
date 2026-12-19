@@ -37,9 +37,12 @@ Don't take over sibling issues or metadata. If blocked, say what you need.
 
 ` + MCPCommentRules + `
 
-Close verified work with kata_close: reason "done", a message of 40+ characters,
+` + MCPCloseRules + `Never call kata_delete or kata_purge without explicit user authorization for
+that exact action and issue. Use returned web_url values when linking issues.
+`
+
+// MCPCloseRules gives the completion rules in tool terms.
+const MCPCloseRules = `Close verified work with kata_close: reason "done", a message of 40+ characters,
 and typed evidence. An open child prevents parent closure. Before stopping, close
 completed work or update both attention fields.
-Never call kata_delete or kata_purge without explicit user authorization for
-that exact action and issue. Use returned web_url values when linking issues.
 `
