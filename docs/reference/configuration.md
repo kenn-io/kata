@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-12
+last_edited: 2026-12-16
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry` validates without writing an event or
+it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -1195,6 +1195,19 @@ lookback and defaults to `"60s"`; use Go duration syntax such as `"30s"`,
 `"2m"`, or `"1h"`. When Kata refuses a sibling-burst close, the error message
 reports the resolved window.
 
+Normal CLI and API close paths still run the parent-completeness refusal,
+message-substance checks, and evidence checks. The TUI close path skips the
+message-substance and evidence checks only when the daemon accepts the request
+over an owner-local Unix socket or direct loopback TCP connection with no
+forwarding headers, because an interactive human confirms each close. Users of
+a forwarded or non-loopback TUI, including a TUI authenticated with an
+issue-scoped credential, see a completion form for the substantive message and
+typed evidence required by the normal close contract. The TUI discovers that
+requirement from `/instance` and does not trust its own `source=tui` marker to
+widen authority. Structural guards still apply to every transport.
+
+## File evidence
+
 Configure allowed local roots for file close evidence under
 `[file_evidence.sources.<alias>]` in `<KATA_HOME>/config.toml`:
 
@@ -1210,16 +1223,10 @@ closing with `file:<alias>:<relative-path>`. Kata reads files through the
 configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
 and fails capture if the file changes during the read.
 
-Normal CLI and API close paths still run the parent-completeness refusal,
-message-substance checks, and evidence checks. The TUI close path skips the
-message-substance and evidence checks only when the daemon accepts the request
-over an owner-local Unix socket or direct loopback TCP connection with no
-forwarding headers, because an interactive human confirms each close. Users of
-a forwarded or non-loopback TUI, including a TUI authenticated with an
-issue-scoped credential, see a completion form for the substantive message and
-typed evidence required by the normal close contract. The TUI discovers that
-requirement from `/instance` and does not trust its own `source=tui` marker to
-widen authority. Structural guards still apply to every transport.
+Choose a narrow directory whose contents you can share with issue readers.
+A user who can close an issue can cite a file under that root with
+`--file docs:runbooks/restore.md`. Readers with access to the evidence on the
+origin daemon can request the current contents with `kata evidence --content`.
 
 ## MCP Events
 
@@ -1326,6 +1333,7 @@ Kata refuses usage from other API versions until their contracts are supported.
 [agentsview]
 url = "https://agentsview.example/archive"
 browser_url = "https://agentsview.example" # optional; defaults to url
+former_urls = ["https://old.example/archive"] # optional
 token_file = "/etc/kata/agentsview-token"   # optional
 token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
@@ -1335,19 +1343,26 @@ AgentsView for those sessions. A different valid agent reports an agent mismatch
 check the recorded agent. An invalid producer identity reports usage as
 unavailable.
 
-An empty `url` turns usage off, even when other keys are set; Kata does not
+An empty `url` turns usage off, even when other keys are set. Kata does not
 resolve the token in that case. The URL may contain a base path, but no
 credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
 private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
+Set `former_urls` to previous AgentsView base URLs to rebuild matching close
+history links against `browser_url` from the recorded agent and session ID.
+Other recorded URLs remain unchanged, and stored events are never modified.
+List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
+You must set `browser_url` in that case.
+
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential for the same API and browser URLs. Changing
-either URL or turning the source on or off requires a daemon restart; reload
-keeps the running source. Startup logs the source state and origin host, never
-the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
+credential for the same API and browser URLs. Changing either URL, the former
+URLs, or turning the source on or off requires a daemon restart. Reload keeps the running source. Startup logs the source state and
+origin host, never the token. [Doctor](../operations/doctor.md) probes the
+selected daemon's source.
 
 ## Semantic search
 
@@ -1381,6 +1396,11 @@ reuses installed files. On SQLite, a saved stock built-in configuration or a
 recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
+
+Set `off = true` in `[search.embeddings]` and restart the daemon to use word
+matching. This overrides saved, environment, and shared providers while keeping
+their settings. Turn on search by meaning to remove `off` and restore the
+provider. Older Kata releases reject the `off` key.
 
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
@@ -1449,6 +1469,50 @@ and Kata reuses stored vectors. Setting any affix or enabling dimension requests
 creates a separate generation. `dims` always validates response width, while
 `request_dimensions` also sends that width as the request's `dimensions` field.
 Kata never slices vectors to fit.
+
+### Nemotron 3.5 Embed 8B
+
+To use the `Q4_K_M` artifact on an external Kennembed server, replace the
+example URL with the server's `/v1` base and restart the daemon.
+
+```toml
+[search.embeddings]
+local = false
+base_url = "http://127.0.0.1:8080/v1"
+model = "maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M"
+dims = 4096
+request_dimensions = false
+query_prefix = "query: "
+document_prefix = "passage: "
+batch_size = 8
+timeout_seconds = 300
+```
+
+Keep the trailing spaces. Kata joins the issue title and body with two
+newlines, splits the text into 2,000-rune chunks with 200 runes of overlap,
+then prefixes each chunk once. It prefixes each query once. Send plain text
+to Kata and leave server-side prefixing off. The 300-second timeout allows
+for long indexing batches. If a cold model takes more than three seconds to
+embed a query, automatic search falls back to keyword matches.
+
+An explicit provider takes precedence over a shared choice. If a named
+Kennembed server lists Kata and advertises this exact model at 4,096
+dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
+unless you override them. If the server advertises a different width for
+this model, Kata logs the mismatch and keeps keyword search active without
+switching to a built-in model.
+Named servers running other models known to Kit get their model's prefixes,
+but not these batch and timeout defaults.
+
+Named servers receive the role and width at `/embed`. The example above
+uses `/embeddings` without `dimensions`. Switching APIs triggers a
+[rebuild](../guide/semantic-search.md#change-the-model) because the fingerprint
+includes the API, model ID, width and text recipe. Change `fingerprint_salt`
+if the weights change under the same model ID.
+
+On PostgreSQL, [prepare pgvector](../operations/postgres.md#create-the-roles)
+and configure the endpoint explicitly as shown above. Kata uses all 4,096
+dimensions for exact cosine search. Attachment content and vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 
@@ -1711,7 +1775,7 @@ the shared-vault trust boundary. Shared projects use the root daemon's configura
 | `api_key_env` | empty | Name of the environment variable containing the key. |
 | `folder` | `/kata` | Clean absolute Docbank folder; uploads go under a project-UID subfolder. |
 | `local` | `false` | Use the Docbank running on this machine, found through its runtime record. |
-| `trust_private_network` | `false` | Allow plain HTTP `url` to a private, link-local, or carrier-grade NAT address, or to a host name such as a container name (`http://docbank:8485`). Public IP literals stay refused; host names are not resolved to check their addresses. |
+| `trust_private_network` | `false` | Allow plain HTTP `url` to a private, link-local, or carrier-grade NAT address, or to a host name such as a container name (`http://docbank:8485`). Public IP literals stay refused; host names are not resolved to check their addresses. `kata docbank setup --trust-private-network` writes it. |
 
 A configured URL requires a key source. If the selected source cannot supply a
 key, Kata does not fall back to another source and sends nothing to Docbank;

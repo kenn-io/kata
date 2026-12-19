@@ -12,7 +12,7 @@
       "name": "@kenn-io/kata-ui",
       "version": "0.1.0",
       "dependencies": {
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#d3487817a854e13ed7d17a8b5d9e9125f7fadf0d",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#b3f064838f3537e283ec2fba799d57060a6ae497",
       },
       "devDependencies": {
         "@eslint/js": "9.39.2",
@@ -40,7 +40,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@kenn-io/kata-ui": "workspace:*",
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#d3487817a854e13ed7d17a8b5d9e9125f7fadf0d",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#b3f064838f3537e283ec2fba799d57060a6ae497",
         "@lucide/svelte": "1.21.0",
         "@xyflow/svelte": "1.6.1",
         "elkjs": "0.11.1",
@@ -227,7 +227,7 @@
 
     "@kenn-io/kata-web": ["@kenn-io/kata-web@workspace:web"],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#d348781", { "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-d348781", "sha512-/mmyuIKCxOFXKh8z5b4FPHhpziaNmlPV4qNxbOTXN0s+3DOFyq3zUd2eJs4ZrGrJ6EJlPmRhupOa1aVaJDGEcQ=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#b3f0648", { "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-b3f0648", "sha512-5uQOe3WsZ4RjyMe3jj+nQBJvHTrL9eJZP6cf9y0EmuaZSEMwdNTReJHAGdYxMppoLFfmw38Ce8UG3P5C1DHQog=="],
 
     "@lit-labs/ssr-dom-shim": ["@lit-labs/ssr-dom-shim@1.6.0", "", {}, "sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ=="],
 

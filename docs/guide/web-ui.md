@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-11
+last_edited: 2026-12-17
 ---
 
 # Web UI
@@ -12,7 +12,7 @@ ledger that the CLI and TUI use.
 - [Open the application](#open-the-application): launch `kata ui` or open a
   specific issue directly.
 - [Projects, lists, and collections](#navigate-projects-and-collections):
-  Inbox, Today, Scheduled, Delegated, All open, Logbook, and Settings.
+  Inbox, Scheduled, Delegated, All open, Logbook, and Settings.
 - [Needs attention](#needs-attention): open work waiting on a human (`stuck`,
   `needs-human`, `kata notify` requests, and `needs-review`).
 - [Work on a board](#work-on-a-board): switch any project or **All open** to
@@ -67,7 +67,7 @@ while the standalone `kata ui` command keeps its existing route.
 
 ![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
 
-The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
+The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
   `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
@@ -92,22 +92,36 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
-- **Today** shows tasks whose start date or deadline has arrived.
-- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
+- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
-  active and completed work.
+  active and completed work. Logbook starts with the 100 most recently closed
+  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
+  choose **Load all** to reach the rest of the matching history.
+  Open an older child directly from its parent's **Child** links in the detail
+  panel. To expand it inline, use **Show more** or **Load all** until both rows
+  are loaded in the same group.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
-- **Settings** contains **General** (theme, and default time zone on a local
-  daemon), **Search by meaning**, **Backups** (on a local daemon), and
-  **Access** (for administrators). It opens on **Search by meaning**. Sections
-  use `?view=settings&section=…`.
+- **Settings** shows category pills across the top for **General** (theme, and
+  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  local daemon), **Attachments** (on a local daemon, to
+  [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
+  (for administrators). It opens on **Search by meaning**. Sections use
+  `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
+
+To see tasks whose start date or deadline has arrived, open `?view=today`
+directly. **Today** has no separate sidebar entry.
+
+When the browser already has the full list of open tasks, you can switch
+between **Inbox**, **Delegated**, and **Today** without downloading the list
+again. Opening a direct link, filtering the list, or selecting a task still
+requests that view from the daemon.
 
 ### Needs attention
 
@@ -125,7 +139,7 @@ grouped by urgency:
   still shows.
 - **Needs review**: the task carries the `needs-review` label, which the
   default agent contract asks agents to add when they stop before the work is
-  done.
+  done. The agent's `work.attention_msg` appears with the reason when present.
 
 A task appears once, in its most urgent group, and each group keeps its own
 sort. Rows that need attention also carry a small badge in every list; its
@@ -196,7 +210,7 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
 | Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
-| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
+| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lets you browse the full history | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the
@@ -397,6 +411,11 @@ read-only, unavailable, connecting, reconnecting, or disconnected. The summary
 keeps project context and adds the status and hub. The account
 appears only for read-only connections; every other attention state shows a
 dash, including Reconnecting and Disconnected.
+
+When the web connection is unavailable, or the workspace may be out of date
+while reconnecting, select **Retry** in the summary to reload the workspace.
+If the server isn't set up for browser sign-in, fix its setup and select
+**Check again** to reload the sign-in page.
 
 Account-bound credentials show their canonical actor, and a connection without
 an account identity shows how it authenticated instead. The web summary uses

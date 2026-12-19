@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1500,6 +1501,312 @@ func TestRelayCheckpointKeepsCloseOmittedFromHistory(t *testing.T) {
 			got, err := relay.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			require.Equal(t, "closed", got.Status)
+		})
+	}
+}
+
+func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
+	for _, scenario := range []struct {
+		backend   string
+		interrupt bool
+	}{{"sqlite", false}, {"sqlite", true}, {"postgres", false}, {"postgres", true}} {
+		t.Run(fmt.Sprintf("%s/interrupt-%t", scenario.backend, scenario.interrupt), func(t *testing.T) {
+			backend := scenario.backend
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			initialBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			initialEpoch := initialBinding.RelayConfig.ResetEpoch
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			var issues []db.Issue
+			var events []string
+			for i := range 3 {
+				issue, event, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: fmt.Sprintf("Edit %d", i), Author: relay.account})
+				require.NoError(t, err)
+				issues = append(issues, issue)
+				events = append(events, event.UID)
+				syncRelayMatrixNode(t, relay)
+				if i < 2 {
+					binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+					require.NoError(t, err)
+					require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+					syncRelayMatrixNode(t, relay)
+					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					require.Equal(t, initialEpoch+int64(i)+1, binding.RelayConfig.ResetEpoch)
+				}
+			}
+			installed := relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			if !scenario.interrupt {
+				queued, event, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
+				require.NoError(t, err)
+				issues = append(issues, queued)
+				events = append(events, event.UID)
+				first, err := relay.store.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				_, _, err = relay.store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.account, Body: "Dependent comment"})
+				require.NoError(t, err)
+			}
+			interrupted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			for range 8 {
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				if err := federation.SyncFederationOnce(ctx, interrupted, binding, relay.credential); err != nil {
+					if errors.Is(err, errInterruptedRewind) {
+						grant, grantErr := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+						require.NoError(t, grantErr)
+						require.Equal(t, initialEpoch+1, grant.RelayResetEpoch)
+					} else {
+						require.ErrorContains(t, err, "root hub lost")
+					}
+				}
+			}
+			require.Equal(t, scenario.interrupt, interrupted.failed)
+			for i, issue := range issues {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				proof, err := restored.EntityAttribution(ctx, root.project.UID, "issue", issue.UID)
+				require.NoError(t, err)
+				require.Equal(t, relay.account, proof.SourceActor)
+				require.Equal(t, events[i], proof.EventUID)
+			}
+			counts := make(map[string]int)
+			for event, err := range restored.ExportEvents(ctx, db.ExportFilter{ProjectID: &root.project.ID}) {
+				require.NoError(t, err)
+				counts[event.UID]++
+			}
+			for _, uid := range events {
+				require.Equal(t, 1, counts[uid])
+			}
+			if !scenario.interrupt {
+				first, err := restored.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				comments, err := restored.CommentsByIssue(ctx, first.ID)
+				require.NoError(t, err)
+				require.Len(t, comments, 1)
+			}
+			require.Equal(t, installed, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID))
+			grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+			require.NoError(t, err)
+			require.Equal(t, initialEpoch+2, grant.RelayResetEpoch)
+			quarantines, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Empty(t, quarantines)
+		})
+	}
+}
+
+func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, field := range []string{"authority", "binding"} {
+			t.Run(backend+"/"+field, func(t *testing.T) {
+				ctx := t.Context()
+				root := newRecoveryRoot(t, backend)
+				relay := newRelayMatrixNode(t, backend, "relay-member")
+				var corrupt, corrupted atomic.Bool
+				upstream := root.http.Config.Handler
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !corrupt.Load() || !strings.HasSuffix(r.URL.Path, "/federation/relay/reset") {
+						upstream.ServeHTTP(w, r)
+						return
+					}
+					recorder := httptest.NewRecorder()
+					r.Header.Set("Accept-Encoding", "identity")
+					upstream.ServeHTTP(recorder, r)
+					if recorder.Code != http.StatusOK {
+						w.WriteHeader(recorder.Code)
+						_, _ = w.Write(recorder.Body.Bytes())
+						return
+					}
+					var checkpoint db.RelayResetCheckpoint
+					if err := json.Unmarshal(recorder.Body.Bytes(), &checkpoint); err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					if field == "authority" {
+						checkpoint.Manifest.AuthorityUID = "00000000000000000000000001"
+					} else {
+						checkpoint.Translation.Authority.BindingUID = "00000000000000000000000001"
+					}
+					body, err := json.Marshal(checkpoint)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					corrupted.Store(true)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(body)
+				}))
+				t.Cleanup(proxy.Close)
+				root.http = proxy
+				enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+				syncRelayMatrixNode(t, relay)
+				records := collectPreparedRelayBackupRecords(t, root.store)
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				syncRelayMatrixNode(t, relay)
+				_, _, err = relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				checkpoint, err = root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				syncRelayMatrixNode(t, relay)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				intermediateEpoch := binding.RelayConfig.ResetEpoch - 1
+				nextEpochState := func() []db.ImportRecord {
+					var state []db.ImportRecord
+					for record, err := range relay.store.ExportRelayState(ctx) {
+						require.NoError(t, err)
+						switch row := record.(type) {
+						case *db.RelayCursorExport:
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == intermediateEpoch {
+								state = append(state, row)
+							}
+						case *db.RelayOutboxExport:
+							if row.BindingUID == binding.RelayConfig.BindingUID && row.ResetEpoch == intermediateEpoch {
+								state = append(state, row)
+							}
+						}
+					}
+					return state
+				}
+				before := nextEpochState()
+				require.NotEmpty(t, before)
+				installedBefore := relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID)
+				require.NotEmpty(t, installedBefore)
+				restored := newRelayBackupRestoreStore(t, backend)
+				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+				root.store = restored
+				root.serve(t)
+				grantBefore, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+				require.NoError(t, err)
+				corrupt.Store(true)
+				counted := &failRelayRewind{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage), RelayResetStore: relay.store.(db.RelayResetStore)}
+				syncErr := federation.SyncFederationOnce(ctx, counted, binding, relay.credential)
+				if field == "authority" {
+					require.ErrorContains(t, syncErr, "root reset does not match pinned authority")
+				} else {
+					require.ErrorContains(t, syncErr, "relay reset translation does not match authenticated hop and root checkpoint")
+				}
+				require.ErrorContains(t, syncErr, "root hub lost 1 acknowledged relay edit; resending")
+				require.True(t, corrupted.Load(), "sync error: %v", syncErr)
+				require.Equal(t, 1, counted.calls, "recovery rewinds deliveries before attempting activation")
+				grantAfter, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+				require.NoError(t, err)
+				require.Equal(t, grantBefore.RelayResetEpoch, grantAfter.RelayResetEpoch, "a rejected checkpoint must not activate the upstream reset generation")
+				bindingAfter, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, binding.RelayConfig.ResetEpoch, bindingAfter.RelayConfig.ResetEpoch, "a rejected checkpoint must not replace the installed snapshot")
+				require.Equal(t, installedBefore, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID), "a rejected checkpoint must not replace the installed snapshot")
+				expected := make([]db.ImportRecord, 0, len(before))
+				for _, record := range before {
+					switch row := record.(type) {
+					case *db.RelayCursorExport:
+						copied := *row
+						if copied.Stream == db.RelayStreamEvent {
+							copied.EmittedThrough = 0
+							copied.AcknowledgedThrough = 0
+						}
+						expected = append(expected, &copied)
+					case *db.RelayOutboxExport:
+						copied := *row
+						if copied.Stream == db.RelayStreamEvent {
+							copied.Emitted = false
+							copied.Acknowledged = false
+						}
+						expected = append(expected, &copied)
+					}
+				}
+				after := nextEpochState()
+				require.Equal(t, expected, after)
+			})
+		}
+	}
+}
+
+var errInterruptedRewind = errors.New("interrupted rewind")
+
+// The wrapper also exposes the reset interface implemented by both stores.
+type failRelayRewind struct {
+	db.Storage
+	db.RelayArtifactStorage
+	db.RelayResetStore
+	epoch   int64
+	enabled bool
+	failed  bool
+	calls   int
+}
+
+func (s *failRelayRewind) RewindRelayDeliveries(ctx context.Context, binding string, epoch, through int64) (int, error) {
+	s.calls++
+	if s.enabled && !s.failed && epoch == s.epoch && through == 0 {
+		s.failed = true
+		return 0, errInterruptedRewind
+	}
+	return s.Storage.RewindRelayDeliveries(ctx, binding, epoch, through)
+}
+
+func TestRelayCheckpointRestoresParentLinks(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures)
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-parent-project", true)
+			syncRelayMatrixNode(t, relay)
+			parentProject := root.project
+			rootCtx := db.WithRootAttribution(ctx, root.signer, root.account)
+
+			childProject, err := root.store.CreateProject(ctx, "child-project")
+			require.NoError(t, err)
+			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: childProject.ID, Role: db.FederationRoleHub, HubProjectID: childProject.ID, HubProjectUID: childProject.UID, Enabled: true})
+			require.NoError(t, err)
+			childRoot := &relayMatrixNode{http: root.http, userToken: root.userToken, project: childProject}
+			childRelay := &relayMatrixNode{store: relay.store, account: relay.account, credentials: relay.credentials}
+			enrollRelayMatrixReplica(t, childRoot, childRelay, "relay-child-project", true)
+
+			parent, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: parentProject.ID, Title: "Parent", Author: root.account})
+			require.NoError(t, err)
+			child, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: childProject.ID, Title: "Child in another project", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, childRelay)
+
+			_, err = root.store.EditIssueAtomic(rootCtx, db.EditIssueAtomicParams{IssueID: child.ID, Actor: root.account, SetParent: &parent.ID})
+			require.NoError(t, err)
+			sameProjectChild, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: parentProject.ID, Title: "Child in the same project", Author: root.account, Links: []db.InitialLink{{Type: "parent", ToNumber: parent.ID}}})
+			require.NoError(t, err)
+
+			// Install only the parent's checkpoint. The other project hasn't
+			// received the event that set its child's parent.
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+
+			for _, uid := range []string{child.UID, sameProjectChild.UID} {
+				localChild, err := relay.store.IssueByUID(ctx, uid, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				link, err := relay.store.ParentOf(ctx, localChild.ID)
+				require.NoError(t, err, "checkpoint must restore the link for child %s", uid)
+				require.Equal(t, parent.UID, link.ToIssueUID)
+			}
 		})
 	}
 }

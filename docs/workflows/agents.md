@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-18
 ---
 
 # Agent workflows
@@ -35,8 +35,10 @@ guide's [sync explanation](../guide/project-relays.md#what-sync-means-for-your-w
 For consumer Muse, you can generate standing instructions, a Kata skill, and a
 recurring poll specification. This support requires Kata 0.19.0 or later.
 
+The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
+
 ```sh
-kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry --json
+kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent
 kata agent-hook instructions status muse --home /path/to/muse-home
 kata agent-hook instructions uninstall muse --home /path/to/muse-home
@@ -47,7 +49,7 @@ directory, the installer manages a block in `AGENTS.md`,
 `workspace/custom-skills/kata/SKILL.md`, and
 `workspace/custom-skills/kata/POLL.md`, all carrying the canonical hook
 contract, plus a block in `workspace/custom-skills/kata/skill.yaml`. Pass
-`--dry` to inspect existing files and print the proposed contents without
+`--dry-run` to inspect existing files and print the proposed contents without
 writing files or creating directories.
 
 In the reported consumer Muse deployment, custom skills are discovered in
@@ -173,7 +175,7 @@ Dedicated agent configuration directories count as evidence, while `.github/`
 and `.agents/` alone do not. `--all` uses the same discovery. You can also name
 agents explicitly to select them even before their configuration exists.
 
-Add `--dry` to install or uninstall to preview the
+Add `--dry-run` to install or uninstall to preview the
 selected changes without writing or prompting. OpenCode install previews still
 probe `opencode --version`. Muse previews need `--managed-attention` to include
 the user-wide forwarding policy change.
@@ -195,12 +197,14 @@ attention. `--local` is shorthand for `--scope project`. Automatic local setup
 can use configured user agents as evidence and selects only project-capable
 targets. Conflicting scope or component flags fail before writing anything.
 
+For Kit-backed agents, a hook tagged by another manager is left in place. Install leaves the requested bundle unchanged and reports the owner; uninstall still removes Kata's own hooks. Use `kata agent-hook install <agent> --replace` to take over selected components, or pass `--replace` to uninstall to remove them. With `--contract=false`, foreign contract hooks remain in place even when `--replace` is set. Status shows `managed_by`; setup and doctor show `foreign` and the takeover command. Untagged copies of Kata commands remain Kata-owned.
+
 If a script only needs the contract, pass `--contract-only` or
 `--attention=false` (`--attention` remains accepted). If another plugin or tool
 already supplies Kata's contract and you only want Kata's attention hooks, pass
 `--contract=false`: on install it writes or updates attention hooks, removes
 Kata's owned contract hook while keeping foreign hooks, and in default user
-scope (without `--local`, `--config`, or `--dry`) records
+scope (without `--local`, `--config`, or `--dry-run`) records
 `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
 `kata agent setup`, `kata agent setup --check`, and `kata doctor` accept
 attention-only hooks (`ok` with `contract supplied elsewhere`) without
@@ -286,7 +290,8 @@ kata agent-hook status pi --json
 A pi child leaves attention to its lead when both sessions run in the same
 working directory, use the same `KATA_REF`, and reach the same daemon (as
 reported by `kata daemon locate`). In that case, the child does not mark the
-lead's issue as needing a human. The refs must match exactly: `abc4` and
+lead's issue as needing a human. While the lead is alive, the child also skips
+the lead's contract and inbox on each prompt. The refs must match exactly: `abc4` and
 `spoke-project#abc4` count as different issues. Otherwise the child tracks its
 own attention, because a different directory can select a different project for
 a bare ref. Rerun `kata agent-hook install pi` and restart pi to pick up the
@@ -358,6 +363,14 @@ launching environment must still supply `KATA_REF` and the usual Kata routing
 and identity variables. Project Muse hooks use launcher attention. Because
 native project discovery for Hermes, Kimi CLI, Kimi Code, and ZCode is
 unverified, Kata rejects `--scope project` for them.
+
+The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and links them to the agents doing
+the work. The plugin supports oh-my-pi, pi, OpenCode, Claude Code, Codex,
+dsh (the DeepSeek Harness), Antigravity, and Hermes Agent.
+On OpenCode, the plugin builds on `kata agent-hook install opencode`.
+See the plugin README for each host’s setup requirements.
+Kata does not ship or support the plugin.
 
 ### Inspect, customize and remove
 
@@ -565,9 +578,11 @@ launcher-provided `KATA_REF` and intentionally do nothing when it is absent.
 
 For Codex CLI workspaces, `kata init --with-codex-hooks` installs attention and,
 when needed, contract `SessionStart` hooks in `.codex/hooks.json`. The contract
-hook injects the canonical briefing on startup, resume, clear, and context
+hook injects the canonical briefing on startup, resume, clear, fork, and context
 compaction. The attention hook runs `kata attention-hook start` on startup,
-resume, and clear (not compaction), using the same launcher-provided `KATA_REF`.
+resume, clear, and fork (not compaction), using the same launcher-provided
+`KATA_REF`. To update an older user install that skips forks, rerun
+`kata agent-hook install codex` and review the updated hooks in Codex.
 The init command also installs `kata attention-hook end` on genuine SessionEnd.
 Older Codex runtimes without that event need launcher cleanup; see
 [agent orchestration](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
@@ -765,8 +780,8 @@ and readers only see authorized comments and links.
 
 ```sh
 kata show abc4 --thread c:xbzxrq
-kata show abc4 --inbound coordinator
-kata show abc4 --inbound coordinator --kind refute
+kata show abc4 --inbound=coordinator
+kata show abc4 --inbound=coordinator --kind refute
 kata show abc4 --since c:xbzxrq
 ```
 
@@ -774,8 +789,9 @@ kata show abc4 --since c:xbzxrq
 project in chronological order. It is cycle-safe, caps output at 50 comments,
 and states when results are truncated. `--inbound [<actor>[/<teammate>]]` finds
 comments anywhere in the project that link to that author's comments on this
-issue. Combine either view with `--kind <reply|confirm|refute|supersede>` to
-filter by kind.
+issue. The actor is optional: use `--inbound` for your own actor, or attach
+an explicit actor with `=`, for example `--inbound=coordinator`. Combine
+either view with `--kind <reply|confirm|refute|supersede>` to filter by kind.
 
 `--since <cref>` reads comments after that handle in `(created_at, uid)` order.
 A late federated comment can sort before the handle, so use the inbox to learn
@@ -868,7 +884,7 @@ and the coordinator reads its exact inbox and inbound links:
 kata inbox --for coordinator
 kata wait abc4 --until reply --timeout 5m
 kata inbox --for coordinator
-kata show abc4 --inbound coordinator
+kata show abc4 --inbound=coordinator
 ```
 
 `wait --until reply` watches for changes to the waiter's notification slot after
@@ -935,8 +951,21 @@ daemons.
 
 ## Use Kata through MCP
 
-Agents with an MCP client can start Kata as a stdio server bound to the current
-workspace's project:
+To register `kata mcp serve` alongside the hooks for installed Claude Code and
+Codex clients, run these commands from a Kata workspace. The second command
+checks the hooks and server without installing anything.
+
+```sh
+kata agent setup --mcp
+kata agent setup --mcp --check
+```
+
+To select one client, add its name, as in `kata agent setup --mcp claude` or
+`kata agent setup --mcp codex`. See the [agent setup reference](../reference/cli.md#agent-setup)
+for workspace and configuration details.
+
+Other MCP clients can launch the same stdio server for the current workspace's
+project with this command.
 
 ```sh
 kata mcp serve
@@ -955,7 +984,7 @@ kata mcp serve \
 ```
 
 The server starts with issue discovery and mutation tools, `kata_close`, and
-`kata_projects`. Section loaders add
+`kata_projects`, plus `kata_project_create` with `--all`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the
@@ -1099,7 +1128,7 @@ Use `--related` only for context.
 
 ## Close only when verified
 
-Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done.
+Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done. Before replacing the URL, clear `work.pr_state`; the tool with forge access records the new state as `open`, including for drafts and queued PRs.
 
 Do not close an issue because you attempted the work. Close it only when the
 requested work is complete and freshly verified:
@@ -1183,5 +1212,5 @@ asks for that exact operation and issue ref. `delete` is reversible, while
 4. Comment with findings a later reader needs; keep status in `work.attention_msg`.
 5. Implement and verify.
 6. Commit repository changes.
-7. Record an open PR in `work.pr_url` and close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
+7. Record an open PR in `work.pr_url`; before replacing the URL, clear `work.pr_state`, then have the tool with forge access record `open` for the new PR. Close verified work with `--pr <url>` when it has a PR, or other evidence otherwise.
 8. Move to the next ready issue.

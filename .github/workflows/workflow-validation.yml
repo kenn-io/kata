@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/actions/**"
       - ".dockerignore"
       - ".goreleaser.yaml"
       - "docker-bake.hcl"
@@ -79,7 +80,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -118,6 +119,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Configure Docker Hub mirror
+        uses: ./.github/actions/configure-docker-mirror
+
       - name: Set up image emulation
         uses: step-security/setup-qemu-action@v4.4.0
 
@@ -125,6 +129,9 @@ jobs:
         uses: step-security/setup-buildx-action@v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       # Build the per-platform OCI archive targets that releases publish, then
       # load the native image for the runtime checks.

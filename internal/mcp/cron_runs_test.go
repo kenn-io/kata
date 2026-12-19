@@ -34,7 +34,7 @@ func TestCronRunObserveReplayAndRevision(t *testing.T) {
 	args := cronObservation(id, job)
 	first := cronOK(t, f.session, "cron_run_observe", args)
 	require.Equal(t, false, first["replayed"])
-	require.Equal(t, float64(1), first["run"].(map[string]any)["revision"])
+	require.Equal(t, json.Number("1"), first["run"].(map[string]any)["revision"])
 	replay := cronOK(t, f.session, "cron_run_observe", args)
 	require.Equal(t, true, replay["replayed"])
 	require.Equal(t, first["run"], replay["run"])
@@ -43,7 +43,7 @@ func TestCronRunObserveReplayAndRevision(t *testing.T) {
 	args["expected_revision"] = 1
 	updated := cronOK(t, f.session, "cron_run_observe", args)
 	require.Equal(t, false, updated["replayed"])
-	require.Equal(t, float64(2), updated["run"].(map[string]any)["revision"])
+	require.Equal(t, json.Number("2"), updated["run"].(map[string]any)["revision"])
 	shown := cronRecord(t, f.session, "cron_run", map[string]any{"uid": id}, "run")
 	require.Equal(t, updated["run"], shown)
 	require.Equal(t, "succeeded", shown["status"])
@@ -224,12 +224,12 @@ func TestCronRunStats(t *testing.T) {
 	args["ended_at"] = "2026-10-18T12:01:00Z"
 	cronOK(t, f.session, "cron_run_observe", args)
 	result = cronOK(t, f.session, "cron_run_stats", map[string]any{"job_uid": job["uid"], "bucket": "day", "until": "2026-11-01T00:00:00Z"})
-	require.Equal(t, float64(1), result["scanned"])
-	require.Equal(t, float64(1), result["success_rate"])
+	require.Equal(t, json.Number("1"), result["scanned"])
+	require.Equal(t, json.Number("1"), result["success_rate"])
 	require.Len(t, result["buckets"], 1)
-	require.Equal(t, float64(60), result["duration_seconds"].(map[string]any)["median"])
+	require.Equal(t, json.Number("60"), result["duration_seconds"].(map[string]any)["median"])
 	result = cronOK(t, f.session, "cron_run_stats", map[string]any{"job_uid": "01J00000000000000000000010", "until": "2026-11-01T00:00:00Z"})
-	require.Equal(t, float64(0), result["scanned"])
+	require.Equal(t, json.Number("0"), result["scanned"])
 	require.NotContains(t, result, "buckets")
 }
 
@@ -259,7 +259,7 @@ func TestCronRunSessionsPassThrough(t *testing.T) {
 	shown := cronRecord(t, f.session, "cron_run", map[string]any{"uid": id}, "run")
 	require.Equal(t, recorded["summary"], shown["summary"])
 	wantSummary := map[string]any{
-		"version": float64(1),
+		"version": json.Number("1"),
 		"sessions": []any{
 			map[string]any{
 				"agent":      "codex",
@@ -385,9 +385,9 @@ func TestCronRunSummaryRoundTrip(t *testing.T) {
 	f := newCronFixture(t)
 	job := cronTestJob(t, f)
 	for _, summary := range []map[string]any{
-		{"version": float64(1), "steps": []any{}},
-		{"version": float64(1), "trigger": "request"},
-		{"version": float64(1), "reason": "agent_quota", "usage": map[string]any{"model": "model-large", "cost_micros": float64(0), "currency": "USD"}, "steps": []any{map[string]any{"key": "review", "status": "failed", "exit_code": float64(0), "started_at": "2026-11-03T01:00:00-08:00"}}, "log_ref": "urn:example:run"},
+		{"version": json.Number("1"), "steps": []any{}},
+		{"version": json.Number("1"), "trigger": "request"},
+		{"version": json.Number("1"), "reason": "agent_quota", "usage": map[string]any{"model": "model-large", "cost_micros": json.Number("0"), "currency": "USD"}, "steps": []any{map[string]any{"key": "review", "status": "failed", "exit_code": json.Number("0"), "started_at": "2026-11-03T01:00:00-08:00"}}, "log_ref": "urn:example:run"},
 	} {
 		args := cronObservation(cronNewUID(t, f.session), job)
 		args["summary"] = summary

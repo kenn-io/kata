@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"time"
 
@@ -49,6 +50,13 @@ const EventSelectForTest = eventSelect
 
 var ScanEventForTest = scanEvent
 
+// WithSinglePoolForTest directs all reads and writes through a test's
+// instrumented or connection-limited pool.
+func (d Store) WithSinglePoolForTest(pool *sql.DB) *Store {
+	d.DB, d.readPool, d.readQ = pool, nil, pool
+	return &d
+}
+
 // CountStatementsForTest wraps the SQLite driver used by stores opened after
 // this call, so they count statements run under a sqlcount.Counter context.
 func CountStatementsForTest() func() {
@@ -73,4 +81,10 @@ func SetLookalikeLargeStoreThresholdForTest(store *Store, threshold int) {
 // LabelsByIssues so tests can exercise multi-chunk merging with small fixtures.
 func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
 	store.labelsByIssuesChunkSize = chunkSize
+}
+
+// ProjectIssueMutationIdempotencyQueryForTest exposes the project-scoped
+// receipt lookup so plan tests explain the exact statement the store runs.
+func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, error) {
+	return issueMutationIdempotencyQuery("e.project_id", eventType)
 }

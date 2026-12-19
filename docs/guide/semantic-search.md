@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-07
+last_edited: 2026-12-16
 ---
 
 # Semantic search
@@ -70,12 +70,13 @@ next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata and Kata has no provider of its
 own.
-Kata sends it Kit embedding requests at `/embed`, marking tasks as documents
-and searches as queries.
-A named server gets no document or query prefixes. To use a model that
-requires them, such as Gemini Embedding 2, configure it directly in Kata with
-the model's `document_prefix` and `query_prefix`; see
-[Configuration](../reference/configuration.md#semantic-search).
+Kata sends Kit requests to `/embed`, marking issue chunks as documents and
+searches as queries. It supplies the role prefixes Kit describes for each known
+model, including the
+[Nemotron 3.5 Embed 8B preset](../reference/configuration.md#nemotron-35-embed-8b).
+For another model that needs prefixes, such as Gemini Embedding 2, set
+`base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata.
+Prefix settings alone are ignored for a named server with an unknown model.
 A provider configured in Kata takes precedence over both. PostgreSQL requires
 explicit setup in Kata. A saved built-in setting also starts with installed
 files. If those files are missing, SQLite downloads them for a saved stock

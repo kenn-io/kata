@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-11
+last_edited: 2026-12-16
 ---
 
 # Issue attachments
@@ -88,6 +88,18 @@ kata docbank setup --url https://docbank.example --key-file /path/to/docbank-key
 Setup reads the key from `--key-file` (allowed only with `--url`), checks it
 with an authenticated read of the Docbank's root folder, and adds `[docbank]`
 with `url`, `api_key_file`, and `folder`.
+
+To use a Docbank over plain HTTP on a trusted private network, add
+`--trust-private-network` (allowed only with `--url`). Setup then also writes
+`trust_private_network = true`:
+
+```sh
+kata docbank setup --url http://192.168.1.5:8080 --key-file /path/to/docbank-key --trust-private-network
+```
+
+Plain HTTP sends the API key and file contents unencrypted across that network.
+Public IP addresses stay refused, but host names are not resolved, so the flag
+trusts any host name; use it only for a Docbank on a network you trust.
 
 Setup changes nothing while `KATA_DOCBANK_URL`, `KATA_DOCBANK_API_KEY_FILE`, `KATA_DOCBANK_FOLDER`, or `KATA_DOCBANK_TRUST_PRIVATE_NETWORK` is set, when `config.toml` already has a different `[docbank]` section, or when the Docbank check fails.
 
@@ -279,8 +291,8 @@ kata close abc4 --done -m "Delivered the report and checked its final contents."
 The close checks the reference inside the same transaction and needs no Docbank
 connection. A successful keyed retry accepts the original full ID even after
 its reference is removed; resolve suffixes before removal. `--docbank` cannot
-combine with `--dry`, `--if-match`, or `--idempotency-key`, and is available
-only for `done`.
+combine with `--dry-run` (`--dry` on Kata 0.27.0), `--if-match`, or
+`--idempotency-key`, and is available only for `done`.
 
 `kata tui` offers the same citation in its close form. Press `V` on an issue in
 the list or detail view to open the form on any daemon. `x` closes at once and

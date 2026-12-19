@@ -163,9 +163,8 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
-			return nil, api.NewError(409, "parent_has_open_children",
-				scopedCloseRefusal(ctx, err.Error(), "issue has open children; close them before closing the parent"), "", nil)
+		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
+			return nil, parentCloseRefusal(ctx, err, hint)
 		}
 		now := time.Now()
 		if _, err := db.ResolveAttachmentEvidence(issue, dbEvidence); err != nil {
@@ -285,13 +284,11 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// one consistent error shape; recompute the listing for the
 			// friendlier message.
 			if errors.Is(err, db.ErrOpenChildren) {
-				detail := err.Error()
-				if listErr := CheckParentCloseCompleteness(ctx, cfg.DB,
-					issue.ID, issue.ShortID, issue.ProjectID); listErr != nil {
-					detail = listErr.Error()
+				hint, refusal := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID)
+				if refusal == nil {
+					refusal = err
 				}
-				return nil, api.NewError(409, "parent_has_open_children",
-					scopedCloseRefusal(ctx, detail, "issue has open children; close them before closing the parent"), "", nil)
+				return nil, parentCloseRefusal(ctx, refusal, hint)
 			}
 			if errors.Is(err, db.ErrIssueProjectChanged) {
 				return nil, api.NewError(409, "issue_moved",
@@ -518,6 +515,12 @@ func closeReceiptSubjectMatches(ctx context.Context, payload string) bool {
 	return event.ActorSubject == "" || (ok && principal.Kind == PrincipalHost && principal.Subject == event.ActorSubject)
 }
 
+func parentCloseRefusal(ctx context.Context, refusal error, hint string) error {
+	return api.NewError(409, "parent_has_open_children",
+		scopedCloseRefusal(ctx, refusal.Error(), "issue has open children; close them before closing the parent"),
+		scopedCloseRefusal(ctx, hint, ""), nil)
+}
+
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {
 	_, restricted := db.AuthorizedProjects(ctx)
 	if restricted || issueScopeFromContext(ctx) != nil {
@@ -684,11 +687,10 @@ func closeIdempotencyFingerprint(
 }
 
 // resolveEvidenceTargets resolves duplicate-of and superseded-by issue
-// refs in the same project and rejects targets that are missing or that
-// point at the issue being closed. ValidateCloseInput already checks that
-// the issue ref is non-empty; this is the database-backed half of the
-// check that the pure-function validator (used by unit tests) intentionally
-// omits.
+// refs and rejects targets that are unavailable or that point at the issue
+// being closed. Bare refs resolve in the request project, while qualified
+// refs and ULIDs may name an issue in another project. The pure validator
+// checks the ref shape; this check needs the database.
 //
 // Errors are plain so the caller can wrap them in the 400 validation
 // envelope alongside the other shape-check errors.
@@ -706,13 +708,12 @@ func resolveEvidenceTargets(
 		// closeIssue requires complete AllProjects host authority before
 		// dispatch, including targets reached through historical references.
 		// The issue/token boundary still needs the per-issue check below.
-		target, err := resolveIssueRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
-		if err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
-				i, e.Type, e.IssueRef)
+		target, err := resolveLinkTargetRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
+		if err == nil && target.ProjectID != projectID {
+			_, err = activeProjectByID(ctx, store, target.ProjectID)
 		}
-		if err := authorizeIssueScopedIssue(ctx, store, target); err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
+		if err != nil || authorizeIssueScopedIssue(ctx, store, target) != nil {
+			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist or is unavailable",
 				i, e.Type, e.IssueRef)
 		}
 		if target.ID == closing.ID {

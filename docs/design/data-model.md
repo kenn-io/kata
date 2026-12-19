@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-07
+last_edited: 2026-12-14
 ---
 
 # Data model and durability
@@ -249,7 +249,9 @@ version in place on SQLite, without changing tables or indexes. Schema 57 adds
 `accepted_upstream` to `pending_claim_requests`, schema 58 sets aside pending
 claims at upgrade, and schema 59 rebuilds `cron_runs` without its status check
 constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
-partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`.
+partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
+schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
+and schema 62 adds the partial index `idx_events_close_idempotency`.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
@@ -342,7 +344,9 @@ back. Without it, SQLite's busy handler leaves blocked writers sleeping and
 polling, so a long transaction that restarts immediately, such as federation
 materialization, can starve paced local writes, and the reverse.
 
-- Read-only transactions and autocommit reads never wait for the queue.
+- Read-only transactions, export snapshots and autocommit reads use a separate
+  read-only pool so queued writers cannot take every connection a reader needs.
+  Each pool opens up to four SQLite connections on demand and retains them for reuse.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.

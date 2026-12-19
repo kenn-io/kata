@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-07
+last_edited: 2026-12-16
 ---
 
 # PostgreSQL operations
@@ -226,8 +226,15 @@ can record `skipped` and adds `idx_cron_runs_project_skipped`; see the
 Schema 60 adds the partial indexes `idx_events_cron_summary_v2` and
 `idx_cron_runs_summary_v2` for structured cron run evidence; see the
 [schema 60 migration requirements](../development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
-Schemas 56 through 60 add no new tables, sequences, or functions, so existing
-runtime role grants remain sufficient when upgrading from schema 50 or later.
+Schema 61 adds the `cron_access_policies` and `cron_access_teams` tables; see the
+[schema 61 migration requirements](../development/postgres-migrations.md#schema-61-cron-access-policy-tables).
+Schema 62 adds the partial index `idx_events_close_idempotency` so a keyed
+close checks its key without reading the project's event history; see the
+[schema 62 migration requirements](../development/postgres-migrations.md#schema-62-close-idempotency-index).
+An upgrade from schema 60 or earlier needs runtime role grants on the two
+schema 61 tables; the default privileges below cover them if you set those
+before migrating. Schemas 56 through 60 and schema 62 add no new tables,
+sequences, or functions.
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
@@ -324,10 +331,10 @@ When pgvector is installed and `[search.embeddings]` is configured, Kata stores
 vectors in `halfvec` tables inside the selected Kata schema. Configuring
 embeddings without pgvector fails with a feature-unavailable error, while core
 storage and lexical search stay available. The runtime still needs only the
-table and sequence grants above. The first implementation runs a bounded exact
-cosine scan rather than creating model-dimension-specific ANN indexes, so model
-changes require no runtime DDL. pgvector's `halfvec` supports up to 4,000
-dimensions.
+table and sequence grants above. Kata uses a bounded exact cosine scan over
+shared `halfvec` rows and supports up to 16,000 dimensions. The 4,000-dimension
+limit applies to `halfvec` HNSW indexes. Kata creates no such index, so model
+changes require no runtime DDL.
 
 Before starting the service, check the runtime credential:
 

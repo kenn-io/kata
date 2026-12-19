@@ -1,6 +1,6 @@
 package agentguide
 
-const mcpScope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create requires project. Pass project only when the tool schema permits it. Use listed tools; if a needed tool is absent, call its section loader and refresh the tool list. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
+const mcpScope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create defaults to the linked repository on a local stdio connection when it is in scope, and otherwise requires project. Pass project only when the tool schema permits it. Use listed tools; if a needed tool is absent, call its section loader and refresh the tool list. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
 
 // MCPCronSteps follows the shared cron authoring page in the MCP cron guide.
 // It maps that page's CLI steps to native tools; the page owns the advice.
@@ -138,7 +138,8 @@ atomic claim guard. ttl_seconds may bound a claim from 60 to 86400 seconds.
 ` + call("kata_unassign", `{"ref":"spoke-project#abc4","expected_owner":"example-agent"}`) + `
 Maintain your own work.attention (ok, stuck, needs-human) and work.attention_msg.
 Read sibling work.* without writing it. On closed issues, ignore work.* except
-work.pr_url.
+work.pr_url and work.pr_state (open, merged, closed). Leave any
+refresh after close to the designated tool with forge access.
 `, true
 	case "closing":
 		return "# Close with evidence\n\n" + scope + `
@@ -172,6 +173,9 @@ If kata_inbox is absent, load kata_load_coordination and refresh to read pending
 ` + call("kata_inbox", `{"for":"example-agent/worker-1","project":"spoke-project"}`) + `
 Inbox requests are separate from work.attention. Omitting project aggregates
 within the server's startup scope. Send or clear requests with kata_notify.
+Use no_replace on direct sends to preserve a held request. When clearing, use
+if_from with the exact sender actor: take from_address and remove the trailing
+/teammate when teammate is present. The displayed from may be shortened.
 Use kata_wait with until=attention to wait for closure or attention. Report
 timeout distinctly. Read delegated attention; never overwrite it.
 `, true

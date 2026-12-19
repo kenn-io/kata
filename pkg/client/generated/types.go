@@ -771,6 +771,9 @@ type ClaimStatusBody struct {
 	Holder ClaimPrincipalOut `json:"holder"`
 	HubNow time.Time         `json:"hub_now" validate:"required"`
 	Lease  *IssueClaimOut    `json:"lease,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim.
+	TimedClaimActor *string `json:"timed_claim_actor,omitempty"`
 }
 
 func (c ClaimStatusBody) Validate() error {
@@ -3107,6 +3110,27 @@ type DisconnectRelayResponseBody struct {
 	Revoked bool `json:"revoked"`
 }
 
+type DocbankConfigHealth struct {
+	// Configured Whether a Docbank integration is configured for this daemon.
+	Configured bool `json:"configured"`
+
+	// State Docbank configuration mode, independent of reachability.
+	State DocbankConfigHealthState `json:"state" validate:"required"`
+}
+
+func (d DocbankConfigHealth) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DocbankDescriptor struct {
 	Attachment Attachment `json:"attachment"`
 	ProjectUID string     `json:"project_uid" validate:"required"`
@@ -4608,6 +4632,7 @@ type HealthResponseBody struct {
 	DBPath           *string                 `json:"db_path,omitempty"`
 	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
+	DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 	Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
 	FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 	IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -4625,6 +4650,13 @@ func (h HealthResponseBody) Validate() error {
 		if v, ok := any(h.Docbank).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Docbank", err)
+			}
+		}
+	}
+	if h.DocbankConfig != nil {
+		if v, ok := any(h.DocbankConfig).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("DocbankConfig", err)
 			}
 		}
 	}
@@ -4942,10 +4974,13 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
-	Name     *string `json:"name,omitempty"`
-	Reassign *bool   `json:"reassign,omitempty"`
-	Replace  *bool   `json:"replace,omitempty"`
+	// Name project name; when start_path is empty it may be omitted only if alias metadata is supplied
+	Name *string `json:"name,omitempty"`
+
+	// NameCandidates client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+	NameCandidates []string `json:"name_candidates,omitempty"`
+	Reassign       *bool    `json:"reassign,omitempty"`
+	Replace        *bool    `json:"replace,omitempty"`
 
 	// StartPath absolute path on the daemon's filesystem; omit for path-free init
 	StartPath *string `json:"start_path,omitempty"`
@@ -6195,6 +6230,7 @@ type LocalEmbeddingsJob struct {
 	ErrorData  *string `json:"error,omitempty"`
 	State      string  `json:"state" validate:"required"`
 	Total      int64   `json:"total"`
+	TurningOff *bool   `json:"turning_off,omitempty"`
 }
 
 func (l LocalEmbeddingsJob) Validate() error {
@@ -6204,6 +6240,7 @@ func (l LocalEmbeddingsJob) Validate() error {
 type LocalEmbeddingsStatus struct {
 	CanChange         bool                          `json:"can_change"`
 	CanRestart        *bool                         `json:"can_restart,omitempty"`
+	CanTurnOff        *bool                         `json:"can_turn_off,omitempty"`
 	Dimensions        *int64                        `json:"dimensions,omitempty"`
 	DownloadBytes     int64                         `json:"download_bytes"`
 	Endpoint          *string                       `json:"endpoint,omitempty"`
@@ -8257,6 +8294,63 @@ func (r RelayResetTranslation) Validate() error {
 	return errors
 }
 
+type RelayRootKeyPin struct {
+	AuthorityUID string `json:"authority_uid" validate:"required"`
+	KeyID        string `json:"key_id" validate:"required"`
+	ProjectUID   string `json:"project_uid" validate:"required"`
+	PublicKey    string `json:"public_key" validate:"required"`
+	Retired      *bool  `json:"retired,omitempty"`
+}
+
+func (r RelayRootKeyPin) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RelayRootKeyTransition struct {
+	Next          RelayRootKeyPin `json:"next"`
+	PreviousKeyID string          `json:"previous_key_id" validate:"required"`
+	Signature     *string         `json:"signature,omitempty"`
+	Version       int64           `json:"version"`
+}
+
+func (r RelayRootKeyTransition) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(r.Next).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Next", err)
+		}
+	}
+	if err := typesValidator.Var(r.PreviousKeyID, "required"); err != nil {
+		errors = errors.Append("PreviousKeyID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RelayRootKeyTransitionsRequestBody struct {
+	Transitions []RelayRootKeyTransition `json:"transitions" validate:"required"`
+}
+
+func (r RelayRootKeyTransitionsRequestBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Transitions, "required"); err != nil {
+		errors = errors.Append("Transitions", err)
+	}
+	for i, item := range r.Transitions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Transitions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RelayStreamCursors struct {
 	Artifacts int64 `json:"artifacts"`
 	Events    int64 `json:"events"`
@@ -9297,7 +9391,10 @@ type ShowIssueResponseBody struct {
 	Parent              *IssueRef           `json:"parent,omitempty"`
 	PendingClaims       []PendingClaimOut   `json:"pending_claims,omitempty"`
 	PendingLeases       []PendingClaimOut   `json:"pending_leases,omitempty"`
-	Verification        *Verification       `json:"verification,omitempty"`
+
+	// TimedClaimActor Actor the hub assigns to a forwarded timed claim, when known.
+	TimedClaimActor *string       `json:"timed_claim_actor,omitempty"`
+	Verification    *Verification `json:"verification,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -9887,6 +9984,42 @@ func (u UICapabilities) Validate() error {
 	return errors
 }
 
+type UIDescendants struct {
+	// Issues Every readable descendant of a collection issue that is not itself in collection, whatever its status. An issue the principal cannot read hides its own descendants too.
+	Issues []UIIssue `json:"issues" validate:"required"`
+
+	// Links The parent link of each issue in issues: from_issue_uid is the descendant and to_issue_uid its parent, in collection or in issues.
+	Links []UILink `json:"links" validate:"required"`
+}
+
+func (u UIDescendants) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Issues, "required"); err != nil {
+		errors = errors.Append("Issues", err)
+	}
+	for i, item := range u.Issues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Issues[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Links, "required"); err != nil {
+		errors = errors.Append("Links", err)
+	}
+	for i, item := range u.Links {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Links[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type UIFolder struct {
 	Name string `json:"name" validate:"required"`
 	Path string `json:"path" validate:"required"`
@@ -10019,6 +10152,7 @@ type UIHistoryEvent struct {
 	RelatedIssueID      *int64    `json:"related_issue_id,omitempty"`
 	RelatedIssueShortID *string   `json:"related_issue_short_id,omitempty"`
 	RelatedIssueUID     *string   `json:"related_issue_uid,omitempty"`
+	TranscriptURL       *string   `json:"transcript_url,omitempty"`
 	Type                string    `json:"type" validate:"required"`
 	UID                 string    `json:"uid" validate:"required"`
 }
@@ -10367,6 +10501,7 @@ type UISnapshotResponseBody struct {
 	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
 	ContractVersion string               `json:"contract_version" validate:"required"`
 	Cursor          int64                `json:"cursor"`
+	Descendants     *UIDescendants       `json:"descendants,omitempty"`
 	Graph           *UIGraph             `json:"graph,omitempty"`
 	Origin          string               `json:"origin" validate:"required"`
 	OriginStable    bool                 `json:"origin_stable"`
@@ -10412,6 +10547,13 @@ func (u UISnapshotResponseBody) Validate() error {
 	}
 	if err := typesValidator.Var(u.ContractVersion, "required"); err != nil {
 		errors = errors.Append("ContractVersion", err)
+	}
+	if u.Descendants != nil {
+		if v, ok := any(u.Descendants).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Descendants", err)
+			}
+		}
 	}
 	if u.Graph != nil {
 		if v, ok := any(u.Graph).(runtime.Validator); ok {

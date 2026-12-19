@@ -2,7 +2,9 @@ package dbtest
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"runtime"
 	"slices"
@@ -519,6 +521,160 @@ func RunUISnapshotChildLinkContract(t *testing.T, open func(*testing.T) db.Stora
 	})
 }
 
+// RunUISnapshotDescendantsContract verifies that IncludeDescendants adds every
+// readable descendant of the returned collection issues, at any depth and in
+// any project, whatever the collection's filters, with the parent link of each.
+func RunUISnapshotDescendantsContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok, "storage backend must implement db.UIStore")
+	ctx := t.Context()
+	primary, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	spoke, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	archived, err := store.CreateProject(ctx, "archived-project")
+	require.NoError(t, err)
+
+	epic := createCursorIssue(ctx, t, store, primary.ID, "Epic")
+	subEpic := createCursorIssue(ctx, t, store, primary.ID, "Sub epic")
+	openChild, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: primary.ID, Title: "Open child", Author: "user-a",
+		Metadata: map[string]jsontext.Value{
+			// Both cross midnight into the previous day in Los Angeles.
+			"scheduled_on": jsontext.Value(`"2026-08-01T00:30:00Z"`),
+			"deadline_on":  jsontext.Value(`"2026-08-01T03:00"`),
+		},
+	})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: openChild.ID, Author: "user-a", Body: "A comment on the child",
+	})
+	require.NoError(t, err)
+	closedChild := createCursorIssue(ctx, t, store, spoke.ID, "Closed spoke child")
+	grandchild := createCursorIssue(ctx, t, store, primary.ID, "Grandchild under closed child")
+	subChild := createCursorIssue(ctx, t, store, primary.ID, "Sub epic child")
+	_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+		IssueID: subChild.ID,
+		Recurrence: db.CreateRecurrenceIn{
+			ProjectID: primary.ID, Actor: "user-a", Rule: "FREQ=DAILY;COUNT=2",
+			DTStart: "2026-08-01", Timezone: "America/Los_Angeles",
+			Template: db.RecurrenceTemplate{Title: subChild.Title},
+		},
+	})
+	require.NoError(t, err)
+	// A legacy local schedule without its own zone is read in the
+	// recurrence's zone, not the daemon's UTC.
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: subChild.ID, Actor: "user-a",
+		Patch: map[string]jsontext.Value{
+			"scheduled_on": jsontext.Value(`"2026-08-01T03:00"`),
+			"timezone":     jsontext.Value(`null`),
+		},
+	})
+	require.NoError(t, err)
+	deletedChild := createCursorIssue(ctx, t, store, primary.ID, "Deleted child")
+	underDeleted := createCursorIssue(ctx, t, store, primary.ID, "Under deleted child")
+	archivedChild := createCursorIssue(ctx, t, store, archived.ID, "Archived child")
+	underArchived := createCursorIssue(ctx, t, store, primary.ID, "Under archived child")
+	unrelated := createCursorIssue(ctx, t, store, primary.ID, "Unrelated")
+	for _, link := range []struct {
+		from, to db.Issue
+		kind     string
+	}{
+		{subEpic, epic, "parent"}, {openChild, epic, "parent"}, {closedChild, epic, "parent"},
+		{subChild, subEpic, "parent"},
+		{deletedChild, epic, "parent"}, {underDeleted, deletedChild, "parent"},
+		{archivedChild, epic, "parent"}, {underArchived, archivedChild, "parent"},
+		{unrelated, epic, "blocks"},
+	} {
+		createCursorLink(ctx, t, store, link.from, link.to, link.kind)
+	}
+	_, _, changed, err := store.CloseIssue(ctx, closedChild.ID, "done", "user-a", "Completed", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+	// An issue with open children refuses to close, so the open grandchild
+	// joins after the close.
+	createCursorLink(ctx, t, store, grandchild, closedChild, "parent")
+	// A link between two descendants that is not their parent link.
+	createCursorLink(ctx, t, store, grandchild, openChild, "blocks")
+	_, _, changed, err = store.SoftDeleteIssue(ctx, deletedChild.ID, "user-a", "")
+	require.NoError(t, err)
+	require.True(t, changed)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "user-a", Force: true})
+	require.NoError(t, err)
+	addCursorLabel(ctx, t, store, epic, "epic")
+	addCursorLabel(ctx, t, store, subEpic, "epic")
+
+	epics := db.UISnapshotQuery{
+		View: "all-open", Labels: []string{"epic"}, IncludeDescendants: true,
+		TimeZone: "America/Los_Angeles", DefaultTimezone: "UTC",
+	}
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		query db.UISnapshotQuery
+		want  []string
+		links [][2]string
+	}{
+		{"every depth and project", ctx, epics,
+			[]string{openChild.UID, closedChild.UID, grandchild.UID, subChild.UID},
+			[][2]string{
+				{openChild.UID, epic.UID}, {closedChild.UID, epic.UID},
+				{grandchild.UID, closedChild.UID}, {subChild.UID, subEpic.UID},
+			}},
+		{"authorized projects", db.WithAuthorizedProjects(ctx, []string{primary.UID}), epics,
+			[]string{openChild.UID, subChild.UID},
+			[][2]string{{openChild.UID, epic.UID}, {subChild.UID, subEpic.UID}}},
+		{"allowlist", ctx, func() db.UISnapshotQuery {
+			query := epics
+			query.AllowedIssueIDs = []int64{epic.ID, subEpic.ID, closedChild.ID, grandchild.ID}
+			return query
+		}(), []string{closedChild.UID, grandchild.UID},
+			[][2]string{{closedChild.UID, epic.UID}, {grandchild.UID, closedChild.UID}}},
+		{"returned rows only", ctx, func() db.UISnapshotQuery {
+			query := epics
+			query.Text = "sub epic"
+			return query
+		}(), []string{subChild.UID}, [][2]string{{subChild.UID, subEpic.UID}}},
+		// The sub epic was labelled last, so it is the newest row and the
+		// only one a limit of 1 returns.
+		{"limited collection", ctx, func() db.UISnapshotQuery {
+			query := epics
+			query.Limit = 1
+			return query
+		}(), []string{subChild.UID}, [][2]string{{subChild.UID, subEpic.UID}}},
+		{"not requested", ctx, db.UISnapshotQuery{View: "all-open", Labels: []string{"epic"}}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap, readErr := uiStore.ReadUISnapshot(tc.ctx, tc.query)
+			require.NoError(t, readErr)
+			require.Contains(t, uiIssueUIDs(snap.Issues), subEpic.UID)
+			require.ElementsMatch(t, tc.want, uiIssueUIDs(snap.DescendantIssues))
+			links := make([][2]string, 0, len(snap.DescendantLinks))
+			for _, link := range snap.DescendantLinks {
+				require.Equal(t, "parent", link.Type)
+				links = append(links, [2]string{link.FromIssueUID, link.ToIssueUID})
+			}
+			require.ElementsMatch(t, tc.links, links)
+			for _, issue := range snap.DescendantIssues {
+				switch issue.UID {
+				case closedChild.UID:
+					require.Equal(t, "spoke-project#"+closedChild.ShortID, issue.QualifiedID)
+				case openChild.UID:
+					// Descendant rows carry the dates and comment count collection rows do.
+					require.Equal(t, "2026-07-31", issue.ScheduledOnDate)
+					require.Equal(t, "2026-07-31", issue.DeadlineOnDate)
+					require.Equal(t, int64(1), issue.CommentCount)
+				case subChild.UID:
+					require.Equal(t, "2026-08-01", issue.ScheduledOnDate)
+				}
+			}
+		})
+	}
+}
+
 // uiParentLinkCounts counts a parent's children from snapshot links the way a
 // client would: open children have an open from-status.
 func uiParentLinkCounts(links []db.UILink, parentUID string) db.ChildCounts {
@@ -590,6 +746,9 @@ func RunUISnapshotReadyAssignmentExpiryContract(t *testing.T, open func(*testing
 	require.NotNil(t, byUID[active.UID].AssignmentExpiresOn)
 }
 
+//go:embed testdata/ui_view_parity.json
+var uiViewParityFixture []byte
+
 // RunUISnapshotViewScopeContract verifies that database-side view predicates
 // run before the collection limit and that detail recurrences stay scoped to
 // the selected issue's project.
@@ -627,6 +786,71 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.Equal(t, []string{matching.UID}, uiIssueUIDs(snapshot.Issues))
+	})
+
+	t.Run("browser view parity", func(t *testing.T) {
+		var fixture struct {
+			Rows []struct {
+				Title           string                    `json:"title"`
+				Metadata        map[string]jsontext.Value `json:"metadata"`
+				ScheduledOnDate string                    `json:"scheduled_on_date"`
+				DeadlineOnDate  string                    `json:"deadline_on_date"`
+				Closed          bool                      `json:"closed"`
+			} `json:"rows"`
+			Cases []struct {
+				View   string   `json:"view"`
+				Date   string   `json:"date"`
+				Open   []string `json:"open"`
+				All    []string `json:"all"`
+				Closed []string `json:"closed"`
+			} `json:"cases"`
+		}
+		require.NoError(t, json.Unmarshal(uiViewParityFixture, &fixture))
+		store := open(t)
+		uiStore := store.(db.UIStore)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		for _, row := range fixture.Rows {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: row.Title, Author: "user-a", Metadata: row.Metadata,
+			})
+			require.NoError(t, err)
+			if row.Closed {
+				_, _, changed, err := store.CloseIssue(ctx, issue.ID, "done", "user-a", "Completed", nil)
+				require.NoError(t, err)
+				require.True(t, changed)
+			}
+		}
+		for _, tc := range fixture.Cases {
+			for status, want := range map[string][]string{"": tc.Open, "all": tc.All, "closed": tc.Closed} {
+				query := db.UISnapshotQuery{View: tc.View, LocalDate: tc.Date, TimeZone: "America/Los_Angeles"}
+				if status != "" {
+					query.Statuses = []string{status}
+				}
+				snapshot, err := uiStore.ReadUISnapshot(ctx, query)
+				require.NoError(t, err)
+				titles := []string{}
+				for _, row := range snapshot.Issues {
+					titles = append(titles, row.Title)
+				}
+				require.ElementsMatch(t, want, titles, "%s %s %s", tc.View, tc.Date, status)
+			}
+		}
+		snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", TimeZone: "America/Los_Angeles"})
+		require.NoError(t, err)
+		byTitle := make(map[string]db.UIIssue, len(snapshot.Issues))
+		for _, issue := range snapshot.Issues {
+			byTitle[issue.Title] = issue
+		}
+		for _, row := range fixture.Rows {
+			if row.Closed {
+				continue
+			}
+			issue, found := byTitle[row.Title]
+			require.True(t, found, row.Title)
+			require.Equal(t, row.ScheduledOnDate, issue.ScheduledOnDate)
+			require.Equal(t, row.DeadlineOnDate, issue.DeadlineOnDate)
+		}
 	})
 
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
@@ -713,6 +937,17 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Len(t, today.Issues, 1)
 		require.Equal(t, previousDay.UID, today.Issues[0].UID)
 		require.Equal(t, "2026-07-31", today.Issues[0].ScheduledOnDate)
+
+		openList, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "all-open", TimeZone: "America/Los_Angeles",
+		})
+		require.NoError(t, err)
+		dates := make(map[string]string)
+		for _, row := range openList.Issues {
+			dates[row.UID] = row.ScheduledOnDate
+		}
+		require.Equal(t, today.Issues[0].ScheduledOnDate, dates[previousDay.UID])
+		require.Equal(t, "2026-08-01", dates[nextDay.UID])
 
 		upcoming, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 			View: "upcoming", LocalDate: "2026-07-31", TimeZone: "America/Los_Angeles", Limit: 1,
@@ -1249,6 +1484,17 @@ func RunUISnapshotClosedPageContract(t *testing.T, open func(*testing.T) db.Stor
 		require.NotNil(t, closed.ClosedAt)
 		waitPastMillisecond(*closed.ClosedAt)
 	}
+
+	t.Run("logbook counts allowed closes", func(t *testing.T) {
+		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "logbook", ProjectUID: project.UID, ClosedLimit: 1,
+			AllowedIssueIDs: []int64{openA.ID, closedFirst.ID, closedMiddle.ID, otherClosed.ID},
+		})
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{closedFirst.UID}, uiIssueUIDs(data.Issues))
+		require.NotNil(t, data.ClosedTotal)
+		require.Equal(t, 2, *data.ClosedTotal)
+	})
 
 	t.Run("pages closed issues newest first and counts them all", func(t *testing.T) {
 		data, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{

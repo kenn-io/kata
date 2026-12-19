@@ -128,6 +128,9 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	require.NoError(t, err)
 	assert.Greater(t, postMergeIssue.ID, mergedPurgedIssueID,
 		"a post-merge issue must not reuse the imported tombstone's numeric ID")
+	require.NoError(t, merged.Close())
+
+	requireProjectMergeUIDConflict(t, input, dsn, importedProject.UID)
 }
 
 func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T) {
