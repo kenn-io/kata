@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kata/internal/db"
 )
 
 // OptionalInt is a Huma-compatible query param wrapper for optional integers.
@@ -98,11 +99,12 @@ type PollEventsGlobalRequest struct {
 
 // PollEventsBody is the response body for both polling endpoints.
 type PollEventsBody struct {
-	ResetRequired          bool            `json:"reset_required"`
-	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
-	Events                 []EventEnvelope `json:"events"`        // always non-nil; empty array on no rows
-	NextAfterID            int64           `json:"next_after_id"` // = max events.id in response, after_id if empty, or ResetAfterID on reset
-	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
+	ResetRequired          bool                  `json:"reset_required"`
+	ResetAfterID           int64                 `json:"reset_after_id,omitzero"`
+	Events                 []EventEnvelope       `json:"events"`        // always non-nil; empty array on no rows
+	NextAfterID            int64                 `json:"next_after_id"` // = max events.id in response, after_id if empty, or ResetAfterID on reset
+	EffectiveCloseEventUID string                `json:"effective_close_event_uid,omitempty"`
+	DirectReceipts         *db.DirectReceiptPage `json:"direct_receipts,omitempty"`
 }
 
 // PollEventsResponse is the response for both polling endpoints. ResetRequired

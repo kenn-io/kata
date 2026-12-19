@@ -43,6 +43,12 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	if err != nil {
 		return err
 	}
+	if err := db.ClearDirectReceiptNegotiationTx(ctx, execer, projectUID); err != nil {
+		return err
+	}
+	if err := db.ClearDirectLinksTx(ctx, execer, projectUID); err != nil {
+		return err
+	}
 	return db.ClearDisplacedRelayReceipts(ctx, execer, projectUID)
 }
 

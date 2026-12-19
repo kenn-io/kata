@@ -183,6 +183,14 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
+		if binding.IsDirectSpoke() {
+			if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, project.UID); err != nil {
+				return err
+			}
+		}
+		if err := reserveAttributionUIResetTx(ctx, tx, project.UID); err != nil {
+			return err
+		}
 		if err := db.RetainFederationHeldCursor(ctx, tx, projectID, project.UID, s.InstanceUID()); err != nil {
 			return mapSQLError(err, nil)
 		}

@@ -95,6 +95,14 @@ func (c *Client) PollProjectEvents(
 	return body, err
 }
 
+// pollProjectEventsWithReceipt polls an ordinary project page and negotiates
+// the optional direct receipt cursor in the same request.
+func (c *Client) pollProjectEventsWithReceipt(
+	ctx context.Context, hubProjectID, afterID int64, limit int, state db.DirectReceiptState, keyID string,
+) (api.PollEventsBody, hubPollAdvertisement, error) {
+	return c.pollProjectEventsWithState(ctx, hubProjectID, "", afterID, limit, 0, keyID, &state)
+}
+
 // PollIssueEvents reads retained history for an issue currently owned by the
 // authenticated hub project, independently of that project's polling cursor.
 func (c *Client) PollIssueEvents(ctx context.Context, hubProjectID int64, issueUID string, afterID int64, limit int) (api.PollEventsBody, error) {
@@ -127,6 +135,12 @@ func parseHubPollAdvertisement(header http.Header) hubPollAdvertisement {
 func (c *Client) pollProjectEvents(
 	ctx context.Context, hubProjectID int64, issueUID string, afterID int64, limit int, wait time.Duration,
 ) (api.PollEventsBody, hubPollAdvertisement, error) {
+	return c.pollProjectEventsWithState(ctx, hubProjectID, issueUID, afterID, limit, wait, "", nil)
+}
+
+func (c *Client) pollProjectEventsWithState(
+	ctx context.Context, hubProjectID int64, issueUID string, afterID int64, limit int, wait time.Duration, keyID string, receipt *db.DirectReceiptState,
+) (api.PollEventsBody, hubPollAdvertisement, error) {
 	httpClient := c.client
 	if wait > 0 {
 		httpClient = noRedirects(httpClient)
@@ -144,6 +158,20 @@ func (c *Client) pollProjectEvents(
 	}
 	if wait > 0 {
 		query.Wait = new(int64(wait / time.Second))
+	}
+	if receipt != nil {
+		epoch, sequence := receipt.Epoch, receipt.Sequence
+		if epoch <= 0 {
+			epoch = 1
+		}
+		if sequence < 0 {
+			sequence = 0
+		}
+		query.ReceiptEpoch = &epoch
+		query.ReceiptAfter = &sequence
+		if keyID != "" {
+			query.ReceiptKeyID = &keyID
+		}
 	}
 	response, callErr := apiClient.PollFederationProjectEventsWithResponse(ctx, &generated.PollFederationProjectEventsRequestOptions{PathParams: &generated.PollFederationProjectEventsPath{ProjectID: hubProjectID}, Query: query})
 	var body api.PollEventsBody

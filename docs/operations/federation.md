@@ -1182,6 +1182,15 @@ existing pin and signed forward transitions and cannot inject unknown
 historical keys. Private signing keys never travel with enrollment or normal
 backups.
 
+Direct spokes negotiate their receipt epoch and sequence independently from
+the event cursor. They read receipt pages on ordinary non-waiting polls, verify
+the root pin and signed transition chain before applying them, and retain
+existing proof data if the hub temporarily cannot sign. A legacy `404`, or a
+successful old-hub response that omits the page, clears only pending local
+creation state; it never downgrades on a network error and never backfills
+receipts from a snapshot. The accountable actor comes from the enrolled actor
+claim, not the source label.
+
 For a negotiated replica, pending push counts local sources waiting for an
 exact root receipt; an immediate-hop acknowledgement does not clear that count.
 Compaction keeps pending intent in the relay outbox, and a compacted source has
@@ -2650,6 +2659,12 @@ daemon's namespace data directory, `<KATA_HOME>/runtime/<storage-id>/`. JSONL
 backups never include this file, so back it up with your other secrets. Every
 daemon process that serves the same database needs the same key file.
 
+Fresh direct-spoke pushes use the same accepting transaction as local root
+writes: event storage, root pin creation, and the signed receipt commit
+together. The rule applies to both SQLite and PostgreSQL. If another key is
+already pinned, an attempted replacement is a no-op and the write fails rather
+than silently changing the project's authority.
+
 After restoring a database backup from before a key rotation, a relay directly
 connected to the root that holds the signed chain from the root's pinned key to
 its loaded key returns that chain on its next sync. The root recovers, and
@@ -2669,7 +2684,8 @@ When the daemon starts:
   same way.
 
 While the key is unavailable, signed writes to each affected hub project fail
-with `409 root_signing_key_unavailable`. The error names the project and the
+with `409 root_signing_key_unavailable` for native writes and `503` with the
+same error code for direct-spoke ingest. The error names the project and the
 recovery command. Standalone projects, spoke replicas, and other writes that
 need no root receipt keep working. The condition appears in:
 
@@ -2703,7 +2719,12 @@ Recover in this order:
    active relay enrollments, the command refuses with
    `409 root_repin_strands_relays` and changes nothing. Pass `--strand-relays`
    to accept that those relays can no longer sync the project. The repin
-   reports their count and never revokes them.
+   reports their count and never revokes them. Direct spokes with the old pin
+   also reject the new receipts: event progress may commit while receipt progress
+   stops. Restore the previous key or use a signed rotation whenever possible.
+   If the previous key is permanently lost, preserve each spoke’s local history
+   and create a fresh replica to trust the new key; rejoining the existing
+   replica does not replace its retained pin.
 
 Run the command with `--preflight` first. Without changing state, the preview
 reports whether `method` is `signed_rotation`, `unsigned_repin`, or `pin`,

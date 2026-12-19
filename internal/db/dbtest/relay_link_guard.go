@@ -46,11 +46,15 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
 	var sequence int64
+	var deferred db.RemoteEvent
 	for _, peer := range []string{foreignPeer, localPeer} {
 		sequence++
 		event := newRemoteEvent(t, project, &source.UID, "issue.linked", "relay-member", peerInstanceUID, 500+sequence, jsontext.Value(`{"issue_uid":"`+source.UID+`","from_uid":"`+source.UID+`","to_uid":"`+peer+`","type":"blocks"}`))
 		event.RelatedIssueUID = &peer
 		event.ContentHash = remoteEventHash(t, event)
+		if peer == foreignPeer {
+			deferred = event
+		}
 		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
 		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peerInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peerInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
@@ -92,6 +96,26 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 	require.Equal(t, []string{localPeer}, linkTargets(), "an incremental ingest does not resolve the sibling-project peer either")
 
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, grant.Enrollment.ID))
+	// The same peer can retry the same bytes over direct transport. A duplicate
+	// must not change the route of the original relay acceptance.
+	retry, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
+		ProjectID: project.ID, SpokeInstanceUID: peerInstanceUID, BoundActor: "relay-member",
+		DirectSigner: &db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private},
+		Events:       []db.FederationIngestEvent{{SourceEventID: 1, Event: deferred}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, retry.Duplicates)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
-	require.Equal(t, []string{localPeer}, linkTargets(), "after revocation the sibling-project peer still does not resolve")
+	require.Equal(t, []string{localPeer}, linkTargets(), "retrying over direct transport preserves the original relay route")
+
+	// A project-scoped import cannot plant local evidence for a different
+	// project's event even if it knows the exact signed hash.
+	importUID, err := uid.New()
+	require.NoError(t, err)
+	require.NoError(t, store.ImportReplay(ctx, []db.ImportRecord{
+		&db.ProjectExport{ID: 1, UID: importUID, Name: "imported-project", CreatedAt: "2026-01-01T00:00:00.000Z", Metadata: []byte(`{}`), Revision: 1},
+		&db.MetaKV{Key: db.DirectLinkMetadataKey(project.UID, deferred.EventUID), Value: deferred.ContentHash},
+	}, db.ImportOptions{MergeProject: true}))
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.Equal(t, []string{localPeer}, linkTargets(), "project merge cannot authorize the deferred crossing")
 }

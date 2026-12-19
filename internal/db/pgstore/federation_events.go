@@ -218,6 +218,9 @@ func (s *Store) insertRemoteEventTx(
 	if err != nil {
 		return false, err
 	}
+	if err := db.RecordPulledDirectLinkTx(ctx, tx, remote); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 

@@ -11,6 +11,9 @@ import (
 // ReadFederation reads a consistent federation projection and cursor.
 func (s *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) (db.FederationReadResult, error) {
 	if out, quiet, err := db.QuietFederationPoll(ctx, s, in, true); quiet || err != nil {
+		if quiet && err == nil && in.ReceiptOptIn {
+			out.DirectReceipts, err = s.readDirectReceiptPage(ctx, in)
+		}
 		return out, err
 	}
 	var out db.FederationReadResult
@@ -45,6 +48,9 @@ func (s *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 			return db.ReadFederationMoveHistory(ctx, tx, afterID, limit, readPage)
 		}
 		out, err = db.ReadFederationTransaction(ctx, tx, in, project, binding, refresh, readEvents, true)
+		if err == nil && in.ReceiptOptIn && in.IssueUID == "" && !in.Metadata && out.ResetAfterID == 0 && out.Binding.Role == db.FederationRoleHub && out.Binding.Enabled {
+			out.DirectReceipts, err = s.readDirectReceiptPageTx(ctx, tx, project, in)
+		}
 		return err
 	}
 	runTx := s.withSerializableTx
@@ -55,4 +61,27 @@ func (s *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 	}
 	err := runTx(ctx, run)
 	return out, err
+}
+
+func (s *Store) readDirectReceiptPage(ctx context.Context, in db.FederationReadParams) (*db.DirectReceiptPage, error) {
+	if page, err := db.QuietDirectReceiptPage(ctx, s, in); page != nil || err != nil {
+		return page, err
+	}
+	var page *db.DirectReceiptPage
+	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
+		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1 AND deleted_at IS NULL`, in.ProjectID))
+		if err != nil {
+			return err
+		}
+		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, in.ProjectID))
+		if err != nil {
+			return err
+		}
+		if binding.Role != db.FederationRoleHub || !binding.Enabled {
+			return nil
+		}
+		page, err = s.readDirectReceiptPageTx(ctx, tx, project, in)
+		return err
+	})
+	return page, err
 }

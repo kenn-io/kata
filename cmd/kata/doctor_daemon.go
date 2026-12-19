@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/version"
@@ -89,7 +90,17 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		return doctorFederation(health.FederationConfig)
+		check := doctorFederation(health.FederationConfig)
+		if health.RootSigning != nil {
+			signing := doctorRootSigning(health.RootSigning)
+			if check.Status == diagnostics.StatusOK || check.Status == diagnostics.StatusInfo {
+				return signing
+			}
+			check.Details = append(check.Details, signing.Summary)
+			check.Details = append(check.Details, signing.Details...)
+			check.Fix += " " + signing.Fix
+		}
+		return check
 	})
 	s.hookChecks(ctx, apiClient)
 }
@@ -326,4 +337,19 @@ func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
 		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "Inspect federation configuration and kata daemon logs on the daemon host; verify mapping and credential origins."}
 	}
 	return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Declarative federation mappings report convergence; replication and hub connectivity are not probed"}
+}
+
+func doctorRootSigning(h *generated.RootSigningHealth) diagnostics.Check {
+	health := api.RootSigningHealth{KeyLoaded: h.KeyLoaded, Projects: h.Projects}
+	if h.KeyFile != nil {
+		health.KeyFile = *h.KeyFile
+	}
+	if h.KeyProblem != nil {
+		health.KeyProblem = *h.KeyProblem
+	}
+	return diagnostics.Check{
+		Status:  diagnostics.StatusWarn,
+		Summary: daemon.RootSigningWarning(health),
+		Fix:     "Restore federation-root.key from an owner-only backup and restart the daemon before considering a repin.",
+	}
 }

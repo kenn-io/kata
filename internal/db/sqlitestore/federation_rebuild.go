@@ -155,7 +155,7 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		p := &result.projects[i]
 		m := &p.materialization
 		events := p.linkEvents
-		if slices.ContainsFunc(p.linkEvents, m.relayOrigins.relaySourced) {
+		if slices.ContainsFunc(p.linkEvents, m.relayOrigins.RelaySourced) {
 			owners, err := relayLinkEndpointProjects(ctx, tx, p.linkEvents)
 			if err != nil {
 				return preparedFederationRebuild{}, err

@@ -34,6 +34,8 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	original, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
+	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "root-member"), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Second historical proof"})
+	require.NoError(t, err)
 	nextPublic, nextPrivate, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
@@ -54,6 +56,27 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	current, err = store.RootAuthority(ctx, project.UID)
 	require.NoError(t, err)
 	require.Equal(t, next, current)
+	params := db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, Limit: 1, ReceiptOptIn: true, ReceiptEpoch: 1, ReceiptAuthorityUID: pin.AuthorityUID, ReceiptKeyID: pin.KeyID}
+	first, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, first.DirectReceipts.Receipts, 1)
+	require.Equal(t, []db.RootKeyTransition{transition}, first.DirectReceipts.RootKeyTransitions)
+	params.ReceiptKeyID = next.KeyID
+	params.ReceiptAfter = first.DirectReceipts.Receipts[0].Sequence
+	params.AfterID = first.NextAfterID
+	page, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, page.DirectReceipts.Receipts, 1)
+	require.Equal(t, pin.KeyID, page.DirectReceipts.Receipts[0].KeyID)
+	require.Greater(t, page.DirectReceipts.Receipts[0].Sequence, params.ReceiptAfter)
+	params.ReceiptAfter = page.DirectReceipts.Receipts[0].Sequence
+	params.AfterID = page.NextAfterID
+	idle, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Empty(t, idle.DirectReceipts.Receipts)
+	require.Nil(t, idle.DirectReceipts.Root)
+	require.Nil(t, idle.DirectReceipts.EnrollmentRoot)
+	require.Empty(t, idle.DirectReceipts.RootKeyTransitions)
 	oldKey, err := store.RootAuthorityKey(ctx, project.UID, pin.KeyID)
 	require.NoError(t, err)
 	retiredPin := pin

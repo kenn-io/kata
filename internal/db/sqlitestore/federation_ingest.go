@@ -427,6 +427,7 @@ func (d *Store) ingestFederationEventsOnce(
 	if materialization.needsOwnershipFence && !hasOwnershipFence && anyFreshPrepared(prepared) {
 		return db.FederationIngestResult{}, errNeedsOwnershipFence
 	}
+	var receipts directReceiptBatch
 	for _, in := range prepared {
 		if in.Duplicate {
 			continue
@@ -439,6 +440,9 @@ func (d *Store) ingestFederationEventsOnce(
 		if !inserted {
 			result.Duplicates++
 			continue
+		}
+		if err := d.issueDirectRootReceiptTx(ctx, tx, &receipts, p, ev); err != nil {
+			return db.FederationIngestResult{}, err
 		}
 		// claim.violated is best-effort audit metadata evaluated against
 		// current hub claim state at ingest time. It is not a causally precise

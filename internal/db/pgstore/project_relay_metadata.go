@@ -36,6 +36,12 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	if err != nil {
 		return mapSQLError(err, nil)
 	}
+	if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, projectUID); err != nil {
+		return err
+	}
+	if err := db.ClearDirectLinksTx(ctx, tx, projectUID); err != nil {
+		return err
+	}
 	return db.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
 }
 

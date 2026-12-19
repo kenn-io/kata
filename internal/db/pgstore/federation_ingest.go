@@ -388,6 +388,7 @@ func (s *Store) IngestFederationEvents(
 				issueScope = append(issueScope, uid)
 			}
 		}
+		var receipts directReceiptBatch
 		for _, input := range prepared {
 			if input.duplicate {
 				continue
@@ -401,6 +402,9 @@ func (s *Store) IngestFederationEvents(
 			if !inserted {
 				result.Duplicates++
 				continue
+			}
+			if err := s.issueDirectRootReceiptTx(ctx, tx, &receipts, params, input.event); err != nil {
+				return err
 			}
 			result.Accepted++
 			if db.FederationEventAffectsLinks(input.event.Type) {

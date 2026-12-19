@@ -150,6 +150,18 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 		if err := db.CheckRelayBindingUpdate(previous, input); err != nil {
 			return err
 		}
+		if db.DirectReceiptBindingChanged(previous, input) {
+			var projectUID string
+			if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, input.ProjectID).Scan(&projectUID); err != nil {
+				return err
+			}
+			if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, projectUID); err != nil {
+				return err
+			}
+			if err := reserveAttributionUIResetTx(ctx, tx, projectUID); err != nil {
+				return err
+			}
+		}
 		if input.PushEnabled && input.Enabled && input.RelayConfig == nil {
 			var prior int64
 			if previous != nil {
@@ -203,7 +215,7 @@ func (s *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, s.InstanceUID())
+		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), reserveFederationResetTx)
 		return err
 	})
 	return kept, err
@@ -214,7 +226,7 @@ func (s *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
+		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true, reserveFederationResetTx)
 		return err
 	})
 	return kept, err
@@ -230,7 +242,7 @@ func (s *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
+		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true, reserveFederationResetTx)
 		return err
 	})
 	return kept, err

@@ -316,6 +316,10 @@ var storageScenarios = []scenario{
 		RunUpstreamAttribution(t, store)
 		return nil
 	}},
+	{name: "direct receipts", methods: []string{"CreateProject", "UpsertFederationBinding", "PinRootAuthority", "DirectReceiptState", "ApplyDirectReceiptPage", "AttributionReceiptsAfter"}, run: func(t *testing.T, store db.Storage) error {
+		RunDirectReceiptConformance(t, store)
+		return nil
+	}},
 	{name: "project access", methods: []string{"CreateTeam", "TeamByUID", "ListTeams", "DeleteTeam", "TeamMembers", "SetTeamMembership", "MigrateTeamActor", "ProjectAccessPolicy", "SetProjectAccessPolicy", "AccessibleProjectUIDs", "ProjectAccessibleToActor", "AnonymousAccessibleProjectUIDs", "AnonymousProjectAccess", "ProjectAccessRevision", "ProjectAccessTransactionFence", "ExportProjectAccess"}, run: func(t *testing.T, store db.Storage) error {
 		RunProjectAccessMergeIsolation(t, store)
 		RunProjectAccessConformance(t, store)

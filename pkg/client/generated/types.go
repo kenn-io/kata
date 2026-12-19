@@ -312,6 +312,27 @@ func (a Attachment) Validate() error {
 	return errors
 }
 
+type AttributionReceipt struct {
+	AcceptedAt         time.Time `json:"accepted_at" validate:"required"`
+	AccountableActor   string    `json:"accountable_actor" validate:"required"`
+	AuthorityUID       string    `json:"authority_uid" validate:"required"`
+	ContentHash        string    `json:"content_hash" validate:"required"`
+	EventUID           string    `json:"event_uid" validate:"required"`
+	IngressInstanceUID string    `json:"ingress_instance_uid" validate:"required"`
+	KeyID              string    `json:"key_id" validate:"required"`
+	ProjectUID         string    `json:"project_uid" validate:"required"`
+	ResetEpoch         int64     `json:"reset_epoch"`
+	Sequence           int64     `json:"sequence"`
+	Signature          *string   `json:"signature,omitempty"`
+	SourceActor        string    `json:"source_actor" validate:"required"`
+	Teammate           string    `json:"teammate" validate:"required"`
+	Version            int64     `json:"version"`
+}
+
+func (a AttributionReceipt) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
 type AuditCloseRow struct {
 	Actor         string   `json:"actor" validate:"required"`
 	EventID       int64    `json:"event_id"`
@@ -3089,6 +3110,59 @@ type DigestTotals struct {
 	Unblocked       int64 `json:"unblocked"`
 	Unlabeled       int64 `json:"unlabeled"`
 	Unlinked        int64 `json:"unlinked"`
+}
+
+type DirectReceiptPage struct {
+	EnrollmentRoot     *RootKeyPin          `json:"enrollment_root,omitempty"`
+	KeyID              *string              `json:"key_id,omitempty"`
+	More               bool                 `json:"more"`
+	ProjectUID         string               `json:"project_uid" validate:"required"`
+	Receipts           []AttributionReceipt `json:"receipts" validate:"required"`
+	Root               *RootKeyPin          `json:"root,omitempty"`
+	RootKeyTransitions []RootKeyTransition  `json:"root_key_transitions,omitempty"`
+	SignsDirect        bool                 `json:"signs_direct"`
+}
+
+func (d DirectReceiptPage) Validate() error {
+	var errors runtime.ValidationErrors
+	if d.EnrollmentRoot != nil {
+		if v, ok := any(d.EnrollmentRoot).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("EnrollmentRoot", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.ProjectUID, "required"); err != nil {
+		errors = errors.Append("ProjectUID", err)
+	}
+	if err := typesValidator.Var(d.Receipts, "required"); err != nil {
+		errors = errors.Append("Receipts", err)
+	}
+	for i, item := range d.Receipts {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Receipts[%d]", i), err)
+			}
+		}
+	}
+	if d.Root != nil {
+		if v, ok := any(d.Root).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Root", err)
+			}
+		}
+	}
+	for i, item := range d.RootKeyTransitions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("RootKeyTransitions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DisableIssueSyncRequestBody = map[string]any
@@ -6938,15 +7012,23 @@ func (p PingResponseBody) Validate() error {
 }
 
 type PollEventsBody struct {
-	EffectiveCloseEventUID *string         `json:"effective_close_event_uid,omitempty"`
-	Events                 []EventEnvelope `json:"events" validate:"required"`
-	NextAfterID            int64           `json:"next_after_id"`
-	ResetAfterID           *int64          `json:"reset_after_id,omitempty"`
-	ResetRequired          bool            `json:"reset_required"`
+	DirectReceipts         *DirectReceiptPage `json:"direct_receipts,omitempty"`
+	EffectiveCloseEventUID *string            `json:"effective_close_event_uid,omitempty"`
+	Events                 []EventEnvelope    `json:"events" validate:"required"`
+	NextAfterID            int64              `json:"next_after_id"`
+	ResetAfterID           *int64             `json:"reset_after_id,omitempty"`
+	ResetRequired          bool               `json:"reset_required"`
 }
 
 func (p PollEventsBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if p.DirectReceipts != nil {
+		if v, ok := any(p.DirectReceipts).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("DirectReceipts", err)
+			}
+		}
+	}
 	if err := typesValidator.Var(p.Events, "required"); err != nil {
 		errors = errors.Append("Events", err)
 	}

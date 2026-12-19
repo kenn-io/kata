@@ -13,4 +13,16 @@ export type PollFederationProjectEventsParams = {
    * Seconds the hub may hold a caught-up project poll until an event commits. The hub caps it at the value in X-Kata-Federation-Poll-Wait-Max and answers at once when it cannot hold the request.
    */
   wait?: number
+  /**
+   * Direct receipt reset epoch cursor; must be paired with receipt_after.
+   */
+  receipt_epoch?: number
+  /**
+   * Direct receipt sequence cursor; must be paired with receipt_epoch.
+   */
+  receipt_after?: number
+  /**
+   * Active direct receipt signing key ID known by the spoke.
+   */
+  receipt_key_id?: string
 }

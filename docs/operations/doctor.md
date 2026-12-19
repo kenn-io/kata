@@ -71,7 +71,7 @@ from the selected daemon.
 | `daemon.agentsview` | Selected daemon’s on-demand AgentsView usage probe | Check the daemon’s source URL and token; usage supports AgentsView v0.47.0 and v0.48.0. |
 | `daemon.embeddings` | Existing reconciler error and backlog aggregate | Check model/provider credentials and daemon logs. |
 | `daemon.docbank` | The daemon can resolve its `[docbank]` API key, and Docbank answers one read-only request and accepts that key. With API 0.146.0 or newer, Doctor distinguishes local runtime discovery from an unconfigured daemon. Neither needs a key check. Daemons older than API 0.54.0 resolve the key without contacting Docbank. A daemon that has the probe route but cannot answer it also warns | Fix the key source the check names on the daemon host, the `[docbank]` url, or the key Docbank issued; see the [key file rules](../reference/configuration.md#credentials-and-batching). |
-| `daemon.federation` | Declarative mapping convergence | Resolve pending/conflicting mappings and credential origin problems. |
+| `daemon.federation` | Declarative mapping convergence and local root-signing readiness | Resolve pending/conflicting mappings and credential origin problems. If an affected hub cannot load its owner-only `federation-root.key`, restore that exact key and restart before repinning; a replacement key can strand pinned spokes. |
 
 When federation signing or ingress validation fails, `config.daemon` includes
 the reason in `details`. Reports omit other configuration errors, parser text,
@@ -111,6 +111,13 @@ hidden, embedding configuration stays unknown. Federation health covers
 declarative mapping reconciliation and does not assert hub connectivity or event
 replication health. Missing optional integration aggregates are informational,
 and a skipped prerequisite is also informational, never a successful diagnosis.
+
+When federation health reports an unavailable root-signing key, the finding
+names hub projects whose pinned authority the daemon cannot satisfy. It is
+not an inference that omitted or hidden federation diagnostics are healthy.
+Restore the owner-only key named by the finding and restart the daemon before
+using a signed rotation or repin; repinning without the previous key can strand
+downstream spokes.
 
 The AgentsView check verifies the API version and makes one synthetic usage
 request through the selected daemon. It reports off, ok, unreachable,

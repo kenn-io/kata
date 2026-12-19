@@ -1020,9 +1020,34 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		receiptOptIn := in.ReceiptEpoch.IsSet || in.ReceiptAfter.IsSet || in.ReceiptKeyID != ""
+		if receiptOptIn {
+			if !in.ReceiptEpoch.IsSet || !in.ReceiptAfter.IsSet {
+				return nil, api.NewError(http.StatusBadRequest, "validation", "receipt_epoch and receipt_after must be provided together", "start direct receipt negotiation at receipt_epoch=1 and receipt_after=0", nil)
+			}
+			if in.ReceiptEpoch.Value <= 0 || in.ReceiptAfter.Value < 0 {
+				return nil, api.NewError(http.StatusBadRequest, "validation", "receipt_epoch must be positive and receipt_after must be non-negative", "start direct receipt negotiation at receipt_epoch=1 and receipt_after=0", nil)
+			}
+			if in.IssueUID != "" || wait > 0 {
+				return nil, api.NewError(http.StatusBadRequest, "validation", "direct receipts require an ordinary non-waiting project poll", "omit issue_uid and wait while negotiating direct receipts", nil)
+			}
+			if in.ReceiptKeyID != "" && len(in.ReceiptKeyID) != 64 {
+				return nil, api.NewError(http.StatusBadRequest, "validation", "receipt_key_id must be a 64-character key ID", "use the key_id returned by direct_receipts", nil)
+			}
+		}
 		holdUntil := time.Now().Add(wait)
 		read := func(readCtx context.Context) (db.FederationReadResult, error) {
-			result, err := cfg.DB.ReadFederation(readCtx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, IssueUID: in.IssueUID, Limit: limit})
+			params := db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, IssueUID: in.IssueUID, Limit: limit}
+			if receiptOptIn {
+				params.ReceiptOptIn = true
+				params.ReceiptEpoch = int64(in.ReceiptEpoch.Value)
+				params.ReceiptAfter = int64(in.ReceiptAfter.Value)
+				params.ReceiptKeyID = in.ReceiptKeyID
+				if cfg.RootSigning != nil {
+					params.ReceiptAuthorityUID = cfg.RootSigning.Signer().AuthorityUID
+				}
+			}
+			result, err := cfg.DB.ReadFederation(readCtx, params)
 			if err != nil {
 				return result, federationFeatureError(err)
 			}
@@ -1060,7 +1085,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return &api.FederationPollEventsResponse{
 			EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
 			PollWaitMax: int(federationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
-			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
+			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID, DirectReceipts: result.DirectReceipts},
 		}, nil
 	})
 
@@ -1118,6 +1143,10 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			AdoptionBaseline:                 in.Body.AdoptionBaseline,
 			AdoptionBaselineEndSourceEventID: in.Body.AdoptionBaselineEndEventID,
 			Events:                           federationIngestEventsToDB(in.Body.Events),
+		}
+		if cfg.RootSigning != nil {
+			signer := cfg.RootSigning.Signer()
+			params.DirectSigner = &signer
 		}
 		if hasReference {
 			params.AuthorizeReference = func(ctx context.Context, tx db.Transaction, grant db.FederationEnrollment, project db.Project) error {
@@ -1217,6 +1246,7 @@ func federationIngestEventsToDB(events []api.FederationIngestEventEnvelope) []db
 }
 
 func federationIngestError(err error) error {
+	var keyErr *db.RootSigningKeyError
 	if errors.Is(err, db.ErrCronPermissionDenied) {
 		return cronPermissionAPIError(err, http.StatusBadRequest)
 	}
@@ -1243,6 +1273,9 @@ func federationIngestError(err error) error {
 		return api.NewError(http.StatusConflict, "remote_event_conflict", err.Error(), "", nil)
 	case errors.Is(err, db.ErrRemoteEventHashMismatch), errors.Is(err, db.ErrFederationIngestValidation):
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+	case errors.As(err, &keyErr):
+		return api.NewError(http.StatusServiceUnavailable, "root_signing_key_unavailable", err.Error(),
+			"restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project "+keyErr.Project, nil)
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(http.StatusNotFound, "federation_not_found", err.Error(), "", nil)
 	default:

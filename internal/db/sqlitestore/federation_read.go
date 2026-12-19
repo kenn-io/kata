@@ -43,6 +43,9 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 			return db.ReadFederationMoveHistory(ctx, tx, afterID, limit, readPage)
 		}
 		out, err = db.ReadFederationTransaction(ctx, tx, in, project, binding, refresh, readEvents, false)
+		if err == nil && in.ReceiptOptIn && in.IssueUID == "" && !in.Metadata && out.ResetAfterID == 0 && out.Binding.Role == db.FederationRoleHub && out.Binding.Enabled {
+			out.DirectReceipts, err = d.readDirectReceiptPageTx(ctx, tx, project, in)
+		}
 		return err
 	}
 	err := d.RetryTransient(ctx, func() error {
@@ -50,6 +53,9 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 		var err error
 		out, quiet, err = db.QuietFederationPoll(ctx, d, in, false)
 		if quiet || err != nil {
+			if quiet && err == nil && in.ReceiptOptIn {
+				out.DirectReceipts, err = d.readDirectReceiptPage(ctx, in)
+			}
 			return err
 		}
 		tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: !in.Metadata})
@@ -63,4 +69,31 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 		return tx.Commit()
 	})
 	return out, err
+}
+
+func (d *Store) readDirectReceiptPage(ctx context.Context, in db.FederationReadParams) (*db.DirectReceiptPage, error) {
+	if page, err := db.QuietDirectReceiptPage(ctx, d, in); page != nil || err != nil {
+		return page, err
+	}
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1 AND deleted_at IS NULL`, in.ProjectID))
+	if err != nil {
+		return nil, err
+	}
+	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, in.ProjectID))
+	if err != nil {
+		return nil, err
+	}
+	if binding.Role != db.FederationRoleHub || !binding.Enabled {
+		return nil, nil
+	}
+	page, err := d.readDirectReceiptPageTx(ctx, tx, project, in)
+	if err != nil {
+		return nil, err
+	}
+	return page, tx.Commit()
 }

@@ -22,66 +22,70 @@ func (d *Store) RotateRootAuthority(ctx context.Context, transition db.RootKeyTr
 	if !db.ProjectAttributionVisible(ctx, transition.Next.ProjectUID) {
 		return db.ErrNotFound
 	}
+	return d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
+		return d.rotateRootAuthorityTx(ctx, tx, transition)
+	})
+}
+
+func (d *Store) rotateRootAuthorityTx(ctx context.Context, tx *sql.Tx, transition db.RootKeyTransition) error {
 	raw, err := json.Marshal(transition)
 	if err != nil {
 		return err
 	}
-	return d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
-		var projectID int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE uid=$1 AND deleted_at IS NULL`, transition.Next.ProjectUID).Scan(&projectID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return db.ErrNotFound
-			}
+	var projectID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE uid=$1 AND deleted_at IS NULL`, transition.Next.ProjectUID).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.ErrNotFound
+		}
+		return err
+	}
+	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID))
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return err
+	}
+	if err == nil && binding.RelayConfig != nil {
+		if _, err := d.upstreamRelayGrantTx(ctx, tx, binding.RelayConfig.BindingUID); err != nil {
 			return err
 		}
-		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID))
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
+	}
+	current, err := rootPinTx(ctx, tx, transition.Next.ProjectUID, "")
+	if err != nil {
+		return err
+	}
+	key := db.RootKeyTransitionMetadataKey(transition)
+	if current.KeyID == transition.Next.KeyID {
+		var retained string
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&retained); err != nil {
 			return err
 		}
-		if err == nil && binding.RelayConfig != nil {
-			if _, err := d.upstreamRelayGrantTx(ctx, tx, binding.RelayConfig.BindingUID); err != nil {
-				return err
-			}
+		if retained != string(raw) {
+			return errors.New("root transition retry differs from retained authorization")
 		}
-		current, err := rootPinTx(ctx, tx, transition.Next.ProjectUID, "")
+		previous, err := rootPinTx(ctx, tx, transition.Next.ProjectUID, transition.PreviousKeyID)
 		if err != nil {
 			return err
 		}
-		key := db.RootKeyTransitionMetadataKey(transition)
-		if current.KeyID == transition.Next.KeyID {
-			var retained string
-			if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&retained); err != nil {
-				return err
-			}
-			if retained != string(raw) {
-				return errors.New("root transition retry differs from retained authorization")
-			}
-			previous, err := rootPinTx(ctx, tx, transition.Next.ProjectUID, transition.PreviousKeyID)
-			if err != nil {
-				return err
-			}
-			return db.VerifyRootKeyTransition(previous, transition)
-		}
-		if err := db.VerifyRootKeyTransition(current, transition); err != nil {
-			return err
-		}
-		// Retired keys are historical verification material, never automatic fallback.
-		_, err = rootPinTx(ctx, tx, transition.Next.ProjectUID, transition.Next.KeyID)
-		if err == nil {
-			return errors.New("replacement root key was already retained")
-		}
-		if !errors.Is(err, db.ErrNotFound) {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE federation_root_keys SET active=0 WHERE project_uid=$1 AND key_id=$2 AND active=1`, current.ProjectUID, current.KeyID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES($1,$2,$3,$4,1)`, transition.Next.ProjectUID, transition.Next.AuthorityUID, transition.Next.KeyID, base64.StdEncoding.EncodeToString(transition.Next.PublicKey)); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, string(raw))
+		return db.VerifyRootKeyTransition(previous, transition)
+	}
+	if err := db.VerifyRootKeyTransition(current, transition); err != nil {
 		return err
-	})
+	}
+	// Retired keys are historical verification material, never automatic fallback.
+	_, err = rootPinTx(ctx, tx, transition.Next.ProjectUID, transition.Next.KeyID)
+	if err == nil {
+		return errors.New("replacement root key was already retained")
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE federation_root_keys SET active=0 WHERE project_uid=$1 AND key_id=$2 AND active=1`, current.ProjectUID, current.KeyID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES($1,$2,$3,$4,1)`, transition.Next.ProjectUID, transition.Next.AuthorityUID, transition.Next.KeyID, base64.StdEncoding.EncodeToString(transition.Next.PublicKey)); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, string(raw))
+	return err
 }
 
 // RepinRootAuthority replaces a local root project's active pin without a

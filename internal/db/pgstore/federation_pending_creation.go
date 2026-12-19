@@ -26,8 +26,20 @@ func (d *Store) retainPendingCreationTx(ctx context.Context, tx *sql.Tx, event d
 	if err != nil {
 		return err
 	}
-	if binding.Role != db.FederationRoleSpoke || binding.RelayConfig == nil {
+	if binding.Role != db.FederationRoleSpoke {
 		return nil
+	}
+	if binding.RelayConfig == nil {
+		if !binding.Enabled || !binding.PushEnabled {
+			return nil
+		}
+		state, err := readDirectReceiptStateTx(ctx, tx, event.ProjectID)
+		if err != nil {
+			return err
+		}
+		if !state.Present || !state.SignsDirect {
+			return nil
+		}
 	}
 	for _, ref := range refs {
 		value, err := json.Marshal(struct {

@@ -106,6 +106,9 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 				return fmt.Errorf("clear replacement metadata: %w", err)
 			}
 		}
+		if err := db.ClearDirectLinksTx(ctx, tx, ""); err != nil {
+			return err
+		}
 		if err := db.DeleteAllCronAccessPoliciesTx(ctx, tx); err != nil {
 			return err
 		}
