@@ -100,7 +100,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-if opts.Selectors.Findings != "" {
+	if opts.Selectors.Findings != "" {
 		if opts.Selectors.Findings != commentref.FindingsOpen && opts.Selectors.Findings != commentref.FindingsAll {
 			return &cliError{Message: "--findings must be open or all", Kind: kindUsage, ExitCode: ExitUsage}
 		}
