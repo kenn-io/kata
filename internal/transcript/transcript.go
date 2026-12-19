@@ -10,6 +10,9 @@ import (
 	"go.kenn.io/kata/internal/lazyre"
 )
 
+// EventAPIVersion is the first daemon API accepting sessions on create and comment.
+const EventAPIVersion = "0.147.0"
+
 var agentPattern = lazyre.New(`^[a-z0-9][a-z0-9-]*$`)
 
 var sessionIDPattern = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)

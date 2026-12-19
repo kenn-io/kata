@@ -42,6 +42,9 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 		if err != nil {
 			return err
 		}
+		if params.ExpectedProjectID != 0 && issue.ProjectID != params.ExpectedProjectID {
+			return db.ErrIssueProjectChanged
+		}
 		if err := ensureProjectWritableTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
@@ -72,26 +75,7 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 			`UPDATE issues SET updated_at = $1 WHERE id = $2`, createdAt, issue.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			ReplyToUID             string `json:"reply_to_uid,omitempty"`
-			ReplyKind              string `json:"reply_kind,omitempty"`
-			CommentUID             string `json:"comment_uid"`
-			Author                 string `json:"author"`
-			Teammate               string `json:"teammate,omitempty"`
-			Body                   string `json:"body"`
-			CreatedAt              string `json:"created_at"`
-			IdempotencyKey         string `json:"idempotency_key,omitempty"`
-			IdempotencyFingerprint string `json:"idempotency_fingerprint,omitempty"`
-		}{
-			ReplyToUID: params.ReplyToUID, ReplyKind: params.ReplyKind,
-			CommentUID:             comment.UID,
-			Author:                 comment.Author,
-			Teammate:               comment.Teammate,
-			Body:                   comment.Body,
-			CreatedAt:              createdAt,
-			IdempotencyKey:         params.IdempotencyKey,
-			IdempotencyFingerprint: params.IdempotencyFingerprint,
-		})
+		payload, err := localParams.MarshalEventPayload(comment.UID, createdAt)
 		if err != nil {
 			return fmt.Errorf("marshal comment payload: %w", err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notification"
@@ -67,6 +69,10 @@ type Options struct {
 	ProjectID         int64
 	ProjectName       string
 	Teammate          string
+	Transcript        config.CloseTranscriptConfig
+	// RejectTranscripts prevents silently discarding explicit sessions where caller preferences are unavailable.
+	RejectTranscripts bool
+	Stderr            io.Writer
 	Actor             string
 	Version           string
 	StorageAdmin      *storageadmin.Admin
@@ -894,6 +900,13 @@ type ShowInput struct {
 	CommentLimit int    `json:"comment_limit,omitempty" jsonschema:"Maximum newest comments from 1 through 100; omit for 20"`
 }
 
+// TranscriptInput identifies the calling session. Only client configuration
+// can supply the optional AgentsView locator.
+type TranscriptInput struct {
+	Agent     string `json:"agent"`
+	SessionID string `json:"session_id"`
+}
+
 // CreateInput creates one issue and its initial relationships.
 type CreateInput struct {
 	Teammate       *string        `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
@@ -912,6 +925,8 @@ type CreateInput struct {
 	BlockedBy      []string       `json:"blocked_by,omitempty" jsonschema:"Issues that block this new issue"`
 	Related        []string       `json:"related,omitempty" jsonschema:"Related issue references"`
 	IdempotencyKey string         `json:"idempotency_key" jsonschema:"Stable unique key for safe retries"`
+
+	Transcript *TranscriptInput `json:"transcript,omitempty" jsonschema:"Calling session to record when transcript attachment is enabled"`
 }
 
 // EditInput applies issue field and relationship deltas atomically.
@@ -949,6 +964,8 @@ type CommentInput struct {
 	Ref            string  `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Body           string  `json:"body" jsonschema:"Comment body"`
 	IdempotencyKey string  `json:"idempotency_key" jsonschema:"Stable unique key for safe retries"`
+
+	Transcript *TranscriptInput `json:"transcript,omitempty" jsonschema:"Calling session to record when transcript attachment is enabled"`
 }
 
 // ClaimInput claims an issue, optionally replacing its current owner.

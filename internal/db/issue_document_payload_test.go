@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 const documentIssueUID = "01HZZZZZZZZZZZZZZZZZZZZZZA"
@@ -102,7 +103,7 @@ func TestRemoteEventIssueUIDRejectsIssueDocumentValuesNoWriterSends(t *testing.T
 func TestIssueDocumentPayloadMarshalsInWireOrder(t *testing.T) {
 	text := func(s string) *string { return &s }
 	priority := int64(2)
-	payload, err := json.Marshal(IssueDocumentPayload{
+	doc := IssueDocumentPayload{
 		UID: documentIssueUID, ShortID: "zzza", Title: "Example issue", Body: "text", Author: "worker",
 		Owner: text("owner"), AssignmentExpiresOn: text("2026-05-30"), Priority: &priority,
 		Status: "closed", ClosedReason: text("done"), ClosedAt: text("2026-05-24T12:00:00.000Z"),
@@ -120,7 +121,8 @@ func TestIssueDocumentPayloadMarshalsInWireOrder(t *testing.T) {
 		CreatedAt: "2026-05-23T12:00:00.000Z", UpdatedAt: "2026-05-26T12:00:00.000Z", Revision: 7,
 		IdempotencyKey: "key", IdempotencyFingerprint: "fingerprint", RecurrenceUID: "01HZZZZZZZZZZZZZZZZZZZZZZR",
 		OccurrenceKey: "occurrence", Source: "importer", ExternalID: "external-1",
-	})
+	}
+	payload, err := json.Marshal(doc)
 	require.NoError(t, err)
 	assert.Equal(t, `{"uid":"01HZZZZZZZZZZZZZZZZZZZZZZA","short_id":"zzza","title":"Example issue","body":"text","author":"worker",`+
 		`"owner":"owner","assignment_expires_on":"2026-05-30","priority":2,"status":"closed","closed_reason":"done",`+
@@ -132,4 +134,15 @@ func TestIssueDocumentPayloadMarshalsInWireOrder(t *testing.T) {
 		`"created_at":"2026-05-23T12:00:00.000Z","updated_at":"2026-05-26T12:00:00.000Z","revision":7,"idempotency_key":"key",`+
 		`"idempotency_fingerprint":"fingerprint","recurrence_uid":"01HZZZZZZZZZZZZZZZZZZZZZZR","occurrence_key":"occurrence",`+
 		`"source":"importer","external_id":"external-1"}`, string(payload))
+	doc.Transcript = &transcript.Transcript{Agent: "example", SessionID: "one"}
+	withSession, err := json.Marshal(doc)
+	require.NoError(t, err)
+	require.Equal(t, string(payload[:len(payload)-1])+`,"transcript":{"agent":"example","session_id":"one"}}`, string(withSession))
+}
+
+func TestIssueDocumentTranscriptShape(t *testing.T) {
+	fields := fullIssueDocument()
+	fields["transcript"] = jsontext.Value(`"invalid"`)
+	_, err := RemoteEventIssueUID(issueDocumentEvent(t, "issue.created", fields))
+	require.ErrorIs(t, err, ErrFederationIngestValidation)
 }

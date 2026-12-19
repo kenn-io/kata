@@ -295,7 +295,7 @@ before project fanout. Paginated `kata_list` and explicit single-project
 lexical `kata_search` require API `0.27.0`, and the CLI checks that same
 version before using new list options or explicit lexical pagination.
 
-Close requests may include an explicit `transcript`. See the
+Create, comment and close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
 agent names, session IDs, and daemon API compatibility:
 
@@ -316,12 +316,22 @@ agent names, session IDs, and daemon API compatibility:
 `agent` is required and names the coding agent. `session_id` follows the session
 ID rules in the configuration reference, and `url` is an optional absolute
 HTTP(S) URL without credentials, a query string, or a fragment. For namespaced
-imported archives, supply a verified locator. The daemon stores `transcript`
-separately from evidence in the close event and does not fetch or verify the
-chat. `agent` and `session_id` are part of retry identity, while `url` is not,
-and the object stays intact in scoped responses and history. Automatic capture
-is a [CLI client preference](configuration.md#closing-session-transcripts), not
-daemon-side session discovery; see that reference for AgentsView compatibility.
+imported archives, supply a verified locator. The daemon records the object on
+`issue.created`, `issue.commented` or `issue.closed` without fetching the chat.
+
+Starting in API `0.147.0`, create and comment validate the transcript even
+on retries. The session does not affect their idempotency fingerprints.
+A matching retry returns `changed: false`, `event: null` and, when the caller
+can read it, `original_event` with the original session. A comment with a
+transcript can include a positive `transcript_project_id` to bind consent
+to the issue's current project. A fresh write returns HTTP 409
+`issue_moved` if the project changed. A retry can still match after a move.
+
+Scoped responses and history keep the transcript on visible events. The
+daemon omits a comment's original event if the caller cannot see its former
+project or reply target. For closes, retry identity includes `agent` and
+`session_id` and ignores `url`. The [client settings](configuration.md#closing-session-transcripts)
+control automatic capture and AgentsView links.
 
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
@@ -472,6 +482,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Create and comment accept transcripts. Comment retries can return the original event. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |

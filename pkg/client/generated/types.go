@@ -1072,9 +1072,13 @@ type CommentRequestBody struct {
 	Force *bool   `json:"force,omitempty"`
 
 	// Kind reply is a general response; confirm asserts verification or reproduction
-	Kind     *CommentRequestBodyKind `json:"kind,omitempty"`
-	ReplyTo  *string                 `json:"reply_to,omitempty"`
-	Teammate *string                 `json:"teammate,omitempty"`
+	Kind       *CommentRequestBodyKind `json:"kind,omitempty"`
+	ReplyTo    *string                 `json:"reply_to,omitempty"`
+	Teammate   *string                 `json:"teammate,omitempty"`
+	Transcript *Transcript             `json:"transcript,omitempty"`
+
+	// TranscriptProjectID Project whose transcript settings the client applied, including an opt-out.
+	TranscriptProjectID *int64 `json:"transcript_project_id,omitempty" validate:"omitempty,gte=1"`
 }
 
 func (c CommentRequestBody) Validate() error {
@@ -1089,6 +1093,18 @@ func (c CommentRequestBody) Validate() error {
 			}
 		}
 	}
+	if c.Transcript != nil {
+		if v, ok := any(c.Transcript).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Transcript", err)
+			}
+		}
+	}
+	if c.TranscriptProjectID != nil {
+		if err := typesValidator.Var(c.TranscriptProjectID, "omitempty,gte=1"); err != nil {
+			errors = errors.Append("TranscriptProjectID", err)
+		}
+	}
 	if len(errors) == 0 {
 		return nil
 	}
@@ -1096,10 +1112,11 @@ func (c CommentRequestBody) Validate() error {
 }
 
 type CommentResponseBody struct {
-	Changed bool    `json:"changed"`
-	Comment Comment `json:"comment"`
-	Event   Event   `json:"event"`
-	Issue   Issue   `json:"issue"`
+	Changed       bool    `json:"changed"`
+	Comment       Comment `json:"comment"`
+	Event         Event   `json:"event"`
+	Issue         Issue   `json:"issue"`
+	OriginalEvent *Event  `json:"original_event,omitempty"`
 }
 
 func (c CommentResponseBody) Validate() error {
@@ -1117,6 +1134,13 @@ func (c CommentResponseBody) Validate() error {
 	if v, ok := any(c.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if c.OriginalEvent != nil {
+		if v, ok := any(c.OriginalEvent).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("OriginalEvent", err)
+			}
 		}
 	}
 	if len(errors) == 0 {
@@ -1329,15 +1353,16 @@ func (c CreateInitialLinkBody) Validate() error {
 }
 
 type CreateIssueRequestBody struct {
-	Actor    *string                 `json:"actor,omitempty"`
-	Body     *string                 `json:"body,omitempty"`
-	ForceNew *bool                   `json:"force_new,omitempty"`
-	Labels   []string                `json:"labels,omitempty"`
-	Links    []CreateInitialLinkBody `json:"links,omitempty"`
-	Metadata map[string]any          `json:"metadata,omitempty"`
-	Owner    *string                 `json:"owner,omitempty"`
-	Priority *int64                  `json:"priority,omitempty"`
-	Title    string                  `json:"title" validate:"required"`
+	Actor      *string                 `json:"actor,omitempty"`
+	Body       *string                 `json:"body,omitempty"`
+	ForceNew   *bool                   `json:"force_new,omitempty"`
+	Labels     []string                `json:"labels,omitempty"`
+	Links      []CreateInitialLinkBody `json:"links,omitempty"`
+	Metadata   map[string]any          `json:"metadata,omitempty"`
+	Owner      *string                 `json:"owner,omitempty"`
+	Priority   *int64                  `json:"priority,omitempty"`
+	Title      string                  `json:"title" validate:"required"`
+	Transcript *Transcript             `json:"transcript,omitempty"`
 }
 
 func (c CreateIssueRequestBody) Validate() error {
@@ -1351,6 +1376,13 @@ func (c CreateIssueRequestBody) Validate() error {
 	}
 	if err := typesValidator.Var(c.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
+	}
+	if c.Transcript != nil {
+		if v, ok := any(c.Transcript).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Transcript", err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

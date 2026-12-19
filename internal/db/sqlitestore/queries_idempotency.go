@@ -209,6 +209,9 @@ func (d *Store) lookupIssueMutationIdempotency(
 	if err != nil {
 		return nil, fmt.Errorf("issue mutation idempotency match issue: %w", err)
 	}
+	if eventType == "issue.created" {
+		evt.IssueShortID = &issue.ShortID
+	}
 	return &db.IdempotencyMatch{
 		IssueID:      issue.ID,
 		IssueUID:     issue.UID,
@@ -228,25 +231,14 @@ func (d *Store) LookupCommentIdempotency(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	const q = `
-		SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, p.uid, e.project_name,
-		       e.issue_id, e.issue_uid,
-		       e.related_issue_id, e.related_issue_uid, e.type, e.actor, e.payload,
-		       e.hlc_physical_ms, e.hlc_counter, e.content_hash, e.created_at
-		FROM events e
-		JOIN projects p ON p.id = e.project_id
+	const q = eventSelect + `
 		WHERE e.type = 'issue.commented'
 		  AND e.issue_uid = ?
 		  AND json_extract(e.payload, '$.idempotency_key') = ?
 		  AND e.created_at >= ?
 		ORDER BY e.id DESC
 		LIMIT 1`
-	row := tx.QueryRowContext(ctx, q, issueUID, key, since.UTC().Format(sqliteTimeFormat))
-
-	var evt db.Event
-	err = row.Scan(&evt.ID, &evt.UID, &evt.OriginInstanceUID, &evt.ProjectID, &evt.ProjectUID, &evt.ProjectName,
-		&evt.IssueID, &evt.IssueUID, &evt.RelatedIssueID, &evt.RelatedIssueUID, &evt.Type, &evt.Actor,
-		&evt.Payload, &evt.HLCPhysicalMS, &evt.HLCCounter, &evt.ContentHash, &evt.CreatedAt)
+	evt, err := scanEvent(tx.QueryRowContext(ctx, q, issueUID, key, since.UTC().Format(sqliteTimeFormat)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

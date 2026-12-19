@@ -21,10 +21,12 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/transcript"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -568,6 +570,91 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	}, nil
 }
 
+func (h toolHandlers) warnTranscript(message string) {
+	if h.options.Stderr != nil {
+		_, _ = fmt.Fprintln(h.options.Stderr, "mcp: transcript:", message)
+	}
+}
+
+// eventTranscript uses only the calling tool's explicit session. A comment
+// may be routed through a former project, so bind project-specific consent
+// to the current project before submitting the write.
+func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInput, project ProjectIdentity, ref string) (*generated.Transcript, *int64, error) {
+	if input == nil {
+		return nil, nil, nil
+	}
+	if h.options.RejectTranscripts {
+		return nil, nil, errors.New("transcript recording is unavailable on the daemon MCP mount; use kata mcp serve with transcript attachment enabled")
+	}
+	session := transcript.Transcript{Agent: input.Agent, SessionID: input.SessionID}
+	if err := session.Validate(); err != nil {
+		return nil, nil, err
+	}
+	cfg := h.options.Transcript
+	if !cfg.AnyEnabled() {
+		return nil, nil, nil
+	}
+	target := cfg.Target(project.Name)
+	var projectID *int64
+	if ref != "" && len(cfg.Project) > 0 {
+		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
+			PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
+		})
+		if err == nil {
+			project, err = h.currentIssueProject(ctx, project, issueFromShow(shown.Issue))
+		}
+		if err != nil || project.ID == 0 || project.Name == "" {
+			if !cfg.ForceEnabled() {
+				h.warnTranscript("project unavailable; skipping attachment")
+				return nil, nil, nil
+			}
+			h.warnTranscript("project unavailable; omitting the AgentsView URL")
+			target.AgentsViewURL = ""
+		} else {
+			target = cfg.Target(project.Name)
+			projectID = &project.ID
+		}
+	}
+	if *target.Mode == config.CloseTranscriptOff {
+		if projectID == nil {
+			return nil, nil, nil
+		}
+		ok, err := h.daemonSupportsAPIVersion(ctx, transcript.EventAPIVersion)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			h.warnTranscript("daemon availability check failed; skipping project guard")
+			return nil, nil, nil
+		}
+		if !ok {
+			return nil, nil, nil
+		}
+		return nil, projectID, nil
+	}
+	ok, err := h.daemonSupportsAPIVersion(ctx, transcript.EventAPIVersion)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		h.warnTranscript("daemon availability check failed; skipping attachment")
+		return nil, nil, nil
+	}
+	if !ok {
+		h.warnTranscript("requires daemon API " + transcript.EventAPIVersion + " or newer; skipping attachment")
+		return nil, nil, nil
+	}
+	out := &generated.Transcript{Agent: generated.TranscriptAgent(session.Agent), SessionID: session.SessionID}
+	if target.AgentsViewURL != "" {
+		if link, err := session.Link(target.AgentsViewURL); err == nil {
+			out.URL = &link
+		} else {
+			h.warnTranscript("AgentsView URL invalid; attaching the session identifier only")
+		}
+	}
+	return out, projectID, nil
+}
+
 func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, input CreateInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
 	handle, err := teammate.Resolve(input.Teammate, h.options.Teammate)
 	if err != nil {
@@ -589,6 +676,10 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	session, _, err := h.eventTranscript(ctx, input.Transcript, project, "")
+	if err != nil {
+		return nil, MutationOutput{}, err
+	}
 	links, err := h.createLinks(ctx, project, input)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -602,13 +693,14 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		return nil, MutationOutput{}, err
 	}
 	body := generated.CreateIssueBody{
-		Actor:    &h.options.Actor,
-		Title:    title,
-		Labels:   compactStrings(input.Labels),
-		Links:    links,
-		Metadata: issueMetadata,
-		Priority: input.Priority,
-		ForceNew: optionalTrue(input.ForceNew),
+		Transcript: session,
+		Actor:      &h.options.Actor,
+		Title:      title,
+		Labels:     compactStrings(input.Labels),
+		Links:      links,
+		Metadata:   issueMetadata,
+		Priority:   input.Priority,
+		ForceNew:   optionalTrue(input.ForceNew),
 	}
 	if input.Body != "" {
 		body.Body = &input.Body
@@ -624,7 +716,11 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
-	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, &response.Event)
+	event := &response.Event
+	if response.OriginalEvent != nil {
+		event = response.OriginalEvent
+	}
+	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
 }
 
 func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input EditInput) (*sdkmcp.CallToolResult, EditOutput, error) {
@@ -785,6 +881,10 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 		return nil, CommentOutput{}, errors.New("idempotency_key must not be empty")
 	}
 	body := &generated.CreateCommentBody{Actor: &h.options.Actor, Body: input.Body, Teammate: optionalString(handle), ReplyTo: optionalString(input.ReplyTo), Kind: optionalCommentEnum[generated.CommentRequestBodyKind](input.Kind)}
+	body.Transcript, body.TranscriptProjectID, err = h.eventTranscript(ctx, input.Transcript, project, ref)
+	if err != nil {
+		return nil, CommentOutput{}, err
+	}
 	if input.Force {
 		body.Force = &input.Force
 	}
@@ -800,13 +900,17 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, CommentOutput{}, err
 	}
+	event := &response.Event
+	if response.OriginalEvent != nil {
+		event = response.OriginalEvent
+	}
 	return successResult(), CommentOutput{
 		Project: project,
 		Issue:   h.summaryFromIssue(project, response.Issue),
 		Comment: commentSummary(response.Comment),
 		Changed: response.Changed,
 		Reused:  optionalTrue(!response.Changed),
-		Event:   eventSummary(&response.Event),
+		Event:   eventSummary(event),
 	}, nil
 }
 

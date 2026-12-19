@@ -145,7 +145,8 @@ stays unset.
 			return err
 		}
 		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
-		project, err := prepareProjectMutation(cmd, a, start, withLinks)
+		cfg, session := discoverTranscript(cmd)
+		project, err := prepareProjectMutation(cmd, a, start, withLinks || (session != nil && len(cfg.Project) > 0))
 		if err != nil {
 			return err
 		}
@@ -153,6 +154,10 @@ stays unset.
 		actor, _ := resolveActor(ctx, flags.As, nil)
 
 		req := &generated.CreateIssueBody{Actor: &actor, Title: title, Body: &body, Priority: initialPriority}
+		req.Transcript, _, err = prepareEventTranscript(a.ctx, cmd, project, nil, cfg, session)
+		if err != nil {
+			return err
+		}
 		if cmd.Flags().Changed("owner") {
 			req.Owner = &owner
 		}

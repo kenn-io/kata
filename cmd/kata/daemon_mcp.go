@@ -62,7 +62,8 @@ func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	newServer := func(events bool) (*sdkmcp.Server, error) {
 		return mcpserver.New(mcpserver.Options{
 			Client: apiClient, LongRunningClient: longRunningClient,
-			Scope: scope, Actor: cfg.Actor, Version: version.Version,
+			RejectTranscripts: true,
+			Scope:             scope, Actor: cfg.Actor, Version: version.Version,
 			StartupSections: cfg.StartupSections, ObserveToolCall: observe,
 			Events: events, Admission: admission,
 		})

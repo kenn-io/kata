@@ -1,12 +1,15 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,14 +23,18 @@ import (
 
 type mcpMoveBeforeWriteStore struct {
 	db.Storage
-	client      *kataclient.Client
-	beforeWrite func()
-	afterRead   func()
+	client        *kataclient.Client
+	beforeWrite   func()
+	beforeComment func()
+	afterRead     func()
 	// requests records "METHOD path" for each daemon request.
 	requestsMu sync.Mutex
 	requests   []string
 	// healthAPIVersion, when set, replaces the API version /api/v1/health reports.
 	healthAPIVersion string
+	failIssueShow    bool
+	failHealth       bool
+	strictOldComment bool
 }
 
 func (s *mcpMoveBeforeWriteStore) EditIssueAtomic(ctx context.Context, p db.EditIssueAtomicParams) (db.EditIssueAtomicResult, error) {
@@ -38,6 +45,15 @@ func (s *mcpMoveBeforeWriteStore) EditIssueAtomic(ctx context.Context, p db.Edit
 	}
 	return s.Storage.EditIssueAtomic(ctx, p)
 }
+func (s *mcpMoveBeforeWriteStore) CreateComment(ctx context.Context, p db.CreateCommentParams) (db.Comment, db.Event, error) {
+	if s.beforeComment != nil {
+		fn := s.beforeComment
+		s.beforeComment = nil
+		fn()
+	}
+	return s.Storage.CreateComment(ctx, p)
+}
+
 func (s *mcpMoveBeforeWriteStore) ReadCommentGraph(ctx context.Context, q db.CommentGraphQuery) (db.CommentGraphData, error) {
 	result, err := s.Storage.ReadCommentGraph(ctx, q)
 	if err == nil && s.afterRead != nil {
@@ -69,7 +85,35 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 		wrapped.requestsMu.Lock()
 		wrapped.requests = append(wrapped.requests, r.Method+" "+r.URL.Path)
 		version := wrapped.healthAPIVersion
+		failShow := wrapped.failIssueShow
+		failHealth := wrapped.failHealth
+		strictOld := wrapped.strictOldComment
 		wrapped.requestsMu.Unlock()
+		if strictOld && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(body, &payload); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, unknown := payload["transcript_project_id"]; unknown {
+				http.Error(w, "unknown field transcript_project_id", http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		if failHealth && r.URL.Path == "/api/v1/health" {
+			http.Error(w, "health unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if failShow && r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/api/v1/projects/%d/issues/%s", source.ID, issue.ShortID) {
+			http.Error(w, "lookup failed", http.StatusServiceUnavailable)
+			return
+		}
 		if version == "" || r.URL.Path != "/api/v1/health" {
 			handler.ServeHTTP(w, r)
 			return

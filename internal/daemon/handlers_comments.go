@@ -36,6 +36,11 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		if in.Body.Transcript != nil {
+			if err := in.Body.Transcript.Validate(); err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
 		var issue db.Issue
 		resolved := false
 		fingerprint := ""
@@ -86,6 +91,9 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 		}
+		if id := in.Body.TranscriptProjectID; id != 0 && id != issue.ProjectID {
+			return nil, commentProjectChanged()
+		}
 		replyUID := ""
 		if (in.Body.ReplyTo == "") != (in.Body.Kind == "") || (in.Body.Kind != "" && !commentref.ValidKind(in.Body.Kind)) {
 			return nil, api.NewError(400, "validation", "reply_to and a valid kind must be supplied together", "", nil)
@@ -110,11 +118,13 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var committedEvents []db.Event
 		ctx = db.WithCommentMetadataHook(ctx, commentNotificationHook(), &committedEvents)
 		c, evt, err := cfg.DB.CreateComment(ctx, db.CreateCommentParams{
-			IssueID:    issue.ID,
-			Author:     actor,
-			Teammate:   handle,
-			Body:       in.Body.Body,
-			ReplyToUID: replyUID, ReplyKind: in.Body.Kind, ValidateReply: true, Force: in.Body.Force,
+			Transcript:        in.Body.Transcript,
+			ExpectedProjectID: in.Body.TranscriptProjectID,
+			IssueID:           issue.ID,
+			Author:            actor,
+			Teammate:          handle,
+			Body:              in.Body.Body,
+			ReplyToUID:        replyUID, ReplyKind: in.Body.Kind, ValidateReply: true, Force: in.Body.Force,
 			IdempotencyKey:         in.IdempotencyKey,
 			IdempotencyFingerprint: fingerprint,
 		})
@@ -123,6 +133,9 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			cfg.Publish().Event(event.ProjectID, event)
 		}
 		if err != nil {
+			if errors.Is(err, db.ErrIssueProjectChanged) {
+				return nil, commentProjectChanged()
+			}
 			if duplicate, ok := errors.AsType[*db.DuplicateCommentReplyError](err); ok {
 				data := map[string]any{}
 				const duplicateMessage = "a reply of this kind already exists for this author and teammate"
@@ -331,11 +344,30 @@ func replayComment(
 		return nil, err
 	}
 	out := &api.CommentResponse{}
+	// The issue can move independently of the project that owns its receipt.
+	// Do not re-expose a redacted reply target through the immutable payload.
+	visible := comment.ReplyToUID == match.Comment.ReplyToUID && db.ProjectAttributionVisible(ctx, match.Event.ProjectUID)
+	if visible && match.Event.ProjectUID != currentProject.UID {
+		visible, err = hostAccessAllowsProjectUID(ctx, match.Event.ProjectUID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if visible {
+		out.Body.OriginalEvent, err = scopedMutationEvent(ctx, cfg.DB, &match.Event)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out.Body.Issue = current
 	out.Body.Comment = comment
 	out.Body.Event = nil
 	out.Body.Changed = false
 	return out, nil
+}
+
+func commentProjectChanged() error {
+	return api.NewError(409, "issue_moved", "issue moved to another project before the comment", "resolve the issue in its current project and retry", nil)
 }
 
 func projectCommentMutationResponse(ctx context.Context, store db.Storage, comment db.Comment) (db.Comment, error) {

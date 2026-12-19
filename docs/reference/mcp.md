@@ -311,6 +311,22 @@ unavailable successor is omitted. Bound and allowlisted servers also omit a
 successor outside their active startup project scope, using its current project.
 Reopened issues omit both.
 
+## Session transcripts
+
+To identify the session that opened an issue or added a comment, pass
+`"transcript": {"agent": "example", "session_id": "session-1"}` to
+`kata_create` or `kata_comment`. Supply both fields and omit `url`.
+The server validates the pair and never infers a session from its environment.
+
+`kata mcp serve` reads [transcript settings](configuration.md#closing-session-transcripts)
+once at startup. With `true` or `"auto"` it uses the configured AgentsView
+base for the destination project. Comment settings follow the issue across
+moves. Attachment is off by default and always off on the daemon's built-in
+`/mcp` mount, which rejects explicit transcripts and directs callers to
+`kata mcp serve`. If the daemon predates API `0.147.0`, `kata mcp serve` warns on
+stderr and writes without the session. Tool replies summarize events without
+the transcript. A keyed retry preserves the original session.
+
 ## Exhaustive issue discovery
 
 `kata_list` returns `issues`, `complete`, `truncated`, and `next_cursor` when

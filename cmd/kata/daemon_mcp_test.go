@@ -241,6 +241,22 @@ all_projects = true
 						wantActor = "token-agent"
 					}
 					require.Equal(t, wantActor, issue["author"])
+					for _, tc := range []struct {
+						tool string
+						args map[string]any
+					}{
+						{"kata_create", map[string]any{"project": "example-project", "title": "Session issue", "idempotency_key": "session-create"}},
+						{"kata_comment", map[string]any{"ref": issue["qualified_ref"], "body": "Session comment", "idempotency_key": "session-comment"}},
+					} {
+						tc.args["transcript"] = map[string]string{"agent": "example", "session_id": "session-one"}
+						result, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+						require.NoError(t, err)
+						require.True(t, result.IsError, "%v", result.Content)
+						require.NotEmpty(t, result.Content)
+						content, ok := result.Content[0].(*sdkmcp.TextContent)
+						require.True(t, ok)
+						require.Contains(t, content.Text, "transcript recording is unavailable")
+					}
 					//nolint:kennlint // sleeptest: Tool-use reporting finishes asynchronously through the daemon REST API.
 					require.Eventually(t, func() bool {
 						capture.mu.Lock()

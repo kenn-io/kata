@@ -186,7 +186,8 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 			return err
 		}
 		payload, err := json.Marshal(db.IssueDocumentPayload{
-			UID: issueUID, ShortID: shortIDValue, Title: params.Title, Body: params.Body,
+			Transcript: params.Transcript,
+			UID:        issueUID, ShortID: shortIDValue, Title: params.Title, Body: params.Body,
 			Author: effectiveActor, Owner: owner, Priority: params.Priority, Status: "open",
 			Metadata: metadataBlob, Labels: labels, Links: linkPayloads, CreatedAt: createdAt,
 			IdempotencyKey: params.IdempotencyKey, IdempotencyFingerprint: params.IdempotencyFingerprint,

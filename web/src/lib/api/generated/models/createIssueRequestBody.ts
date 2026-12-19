@@ -3,6 +3,7 @@
  */
 import type { CreateInitialLinkBody } from './createInitialLinkBody.ts'
 import type { CreateIssueRequestBodyMetadata } from './createIssueRequestBodyMetadata.ts'
+import type { Transcript } from './transcript.ts'
 
 export interface CreateIssueRequestBody {
   actor?: string
@@ -14,4 +15,5 @@ export interface CreateIssueRequestBody {
   owner?: string
   priority?: number
   title: string
+  transcript?: Transcript
 }

@@ -136,6 +136,11 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		if in.Body.Transcript != nil {
+			if err := in.Body.Transcript.Validate(); err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
@@ -230,6 +235,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		var archivedTarget *db.LinkTargetArchivedError
 		issue, evt, err := cfg.DB.CreateIssue(ctx, db.CreateIssueParams{
+			Transcript:             in.Body.Transcript,
 			ProjectID:              in.ProjectID,
 			Title:                  in.Body.Title,
 			Body:                   in.Body.Body,
