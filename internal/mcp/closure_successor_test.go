@@ -31,7 +31,11 @@ func TestMCPClosureSuccessors(t *testing.T) {
 			require.True(t, changed)
 			check := func(t *testing.T, session *sdkmcp.ClientSession, closed bool, mode ScopeMode) {
 				t.Helper()
-				for _, call := range closureReadCalls(project.Name, old.ShortID, old.Title) {
+				calls := closureReadCalls(project.Name, old.ShortID, old.Title)
+				if mode == ScopeAll {
+					calls = append(calls, closureCall{"kata_search", map[string]any{"query": old.Title, "mode": "lexical", "all": true}})
+				}
+				for _, call := range calls {
 					issue := closureReadIssue(t, session, call, old.UID)
 					if closed {
 						require.Equal(t, reason, issue["closed_reason"], call.name)
@@ -64,6 +68,8 @@ func TestMCPClosureSuccessors(t *testing.T) {
 			require.True(t, changed)
 			session := connectTestServerWithOptions(t, Options{Client: client, Scope: bound, Actor: "agent", Version: "test"})
 			check(t, session, false, bound.Mode())
+			session = connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "agent", Version: "test"})
+			check(t, session, false, ScopeAll)
 		})
 	}
 }

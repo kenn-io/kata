@@ -128,7 +128,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for _, hit := range page.Results {
 			summary := h.summaryFromIssue(ProjectIdentity{Name: hit.ProjectName}, hit.Issue)
 			summary.WebURL = hit.WebURL
-			results = append(results, SearchHit{Issue: IssueReadSummary{IssueSummary: summary}, Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn), DeletedAt: formatOptionalTime(hit.Issue.DeletedAt)})
+			results = append(results, SearchHit{Issue: IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)}, Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn), DeletedAt: formatOptionalTime(hit.Issue.DeletedAt)})
 		}
 		var project *ProjectIdentity
 		var outputProjects []ProjectIdentity
