@@ -46,7 +46,7 @@ const (
 	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
 	apiVersionCronReap                  = "0.108.0"
 	apiVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion
-	apiVersionReadOnlyTokens            = "0.133.0"
+	apiVersionReadOnlyTokens            = "0.151.0"
 	// Inbox watch requires compact issue rows and complete cursor pagination.
 	apiVersionInboxWatch = "0.43.0"
 	// apiVersionMCPServer is the oldest daemon the native MCP server can

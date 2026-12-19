@@ -565,7 +565,7 @@ func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
 		var cliErr *cliError
 		require.ErrorAs(t, err, &cliErr, args)
 		assert.Equal(t, "daemon_api_too_old", cliErr.Code, args)
-		assert.Contains(t, cliErr.Message, "read-only tokens requires daemon API 0.133.0")
+		assert.Contains(t, cliErr.Message, "read-only tokens requires daemon API 0.151.0")
 		assert.False(t, created, "refuse before sending the access level")
 	}
 }
@@ -577,7 +577,7 @@ func TestTokensCreateCommand_RevokesScopedWriteTokenForReadOnly(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/health":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.133.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.151.0"}`))
 		case "/api/v1/tokens":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"plaintext":%q,"token":{"id":7,"actor":"worker-a","access":"write","scope":{"kind":"issue_subtree","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","root_issue_uid":"01HZNQ7VFPK1XGD8R5MABCD5YZ"},"created_at":"2026-09-15T10:00:00Z","expires_at":"2026-09-15T11:00:00Z"}}`, secret)

@@ -28,7 +28,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   administration, and cannot change issues, projects, tokens or settings; the
   TUI and web UI show the connection as read-only. Token listings show each
   token's access. Existing tokens keep write access (schema `63`, API
-  `0.133.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
+  `0.151.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
