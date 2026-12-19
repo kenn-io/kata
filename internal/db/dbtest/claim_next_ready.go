@@ -21,6 +21,28 @@ func nextClaim(store db.Storage, actor string) db.ClaimNextReadyParams {
 	}
 }
 
+// NextClaimReceiptWindow returns the event IDs immediately before and after
+// a hidden receipt so event consumers can test their pagination limits.
+func NextClaimReceiptWindow(t *testing.T, store db.Storage, projectID int64) (assignmentID, visibleID int64) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := createFixtureIssue(ctx, store, projectID, "claimed", "worker", nil)
+	require.NoError(t, err)
+	claim, err := store.ClaimNextReady(ctx, projectID, db.ClaimNextReadyParams{
+		Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, claim.Event)
+	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: "visible", Author: "worker"})
+	require.NoError(t, err)
+	rows, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: projectID, AfterID: claim.Event.ID, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, db.NextClaimResolved, rows[0].Type)
+	require.Equal(t, visible.ID, rows[1].ID)
+	return claim.Event.ID, visible.ID
+}
+
 func checkClaimNextConcurrent(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "concurrent-queue")

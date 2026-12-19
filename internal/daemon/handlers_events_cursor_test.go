@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -537,20 +538,13 @@ func TestNextClaimReceiptDoesNotConsumeSSEDrainLimit(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
-	require.NoError(t, err)
-	claim, err := store.ClaimNextReady(ctx, project.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request"})
-	require.NoError(t, err)
-	// The receipt follows the assignment in the same transaction.
-	after := claim.Event.ID
-	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "visible", Author: "worker"})
-	require.NoError(t, err)
+	after, visibleID := dbtest.NextClaimReceiptWindow(t, store, project.ID)
 	for _, pid := range []int64{0, project.ID} {
-		rows, next, reset, err := readVisibleEvents(ctx, store, after, pid, visible.ID, 1)
+		rows, next, reset, err := readVisibleEvents(ctx, store, after, pid, visibleID, 1)
 		require.NoError(t, err)
 		require.Zero(t, reset)
 		require.Len(t, rows, 1)
-		require.Equal(t, visible.ID, rows[0].ID)
-		require.Equal(t, visible.ID, next)
+		require.Equal(t, visibleID, rows[0].ID)
+		require.Equal(t, visibleID, next)
 	}
 }

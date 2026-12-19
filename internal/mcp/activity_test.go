@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -186,17 +186,10 @@ func TestNextClaimReceiptDoesNotBlockScopedPoll(t *testing.T) {
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{Client: client, Scope: scope}}
 	ctx := t.Context()
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: "claimed", Author: "worker"})
-	require.NoError(t, err)
-	claim, err := store.ClaimNextReady(ctx, spoke.ID, db.ClaimNextReadyParams{Actor: "worker", TTL: time.Hour, IdempotencyKey: "key", IdempotencyFingerprint: "request"})
-	require.NoError(t, err)
-	// The receipt follows the assignment in the same transaction.
-	after := claim.Event.ID
-	_, visible, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: "visible", Author: "worker"})
-	require.NoError(t, err)
+	after, visibleID := dbtest.NextClaimReceiptWindow(t, store, spoke.ID)
 	out, err := handlers.pollScopedEvents(ctx, "", after, 1)
 	require.NoError(t, err)
 	require.Len(t, out.Events, 1)
-	require.Equal(t, visible.ID, out.Events[0].EventID)
-	require.Equal(t, visible.ID, out.NextAfterID)
+	require.Equal(t, visibleID, out.Events[0].EventID)
+	require.Equal(t, visibleID, out.NextAfterID)
 }

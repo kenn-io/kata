@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
+import parity from '../../../../internal/db/dbtest/testdata/ui_view_parity.json'
+
 import { buildKataTaskView, httpURL } from './view'
 import type { KataProjectSummary, KataTaskSummary } from './types'
 
@@ -118,6 +120,26 @@ describe('kata task view builder', () => {
         },
       ],
     })
+  })
+
+  test.each(parity.cases)('matches store view $view on $date for default open rows', (scenario) => {
+    const issues = parity.rows
+      .filter((row) => !('closed' in row && row.closed))
+      .map((row) => ({
+        ...issue(row.title, row.title, 'project-health', row.metadata),
+        ...('scheduled_on_date' in row ? { scheduled_on_date: row.scheduled_on_date } : {}),
+        ...('deadline_on_date' in row ? { deadline_on_date: row.deadline_on_date } : {}),
+      }))
+    const view = buildKataTaskView({
+      view: scenario.view as 'today' | 'delegated',
+      issues,
+      projects,
+      today: scenario.date,
+      fetched_at: fetchedAt,
+    })
+    expect(view.groups.flatMap((group) => group.issues.map((item) => item.title)).sort()).toEqual(
+      [...scenario.open].sort(),
+    )
   })
 
   test('sorts visible issues by priority before title', () => {

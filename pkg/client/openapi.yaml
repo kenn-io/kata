@@ -2701,6 +2701,22 @@ components:
       required:
         - revoked
       type: object
+    DocbankConfigHealth:
+      properties:
+        configured:
+          description: Whether a Docbank integration is configured for this daemon.
+          type: boolean
+        state:
+          description: Docbank configuration mode, independent of reachability.
+          enum:
+            - unconfigured
+            - local
+            - remote
+          type: string
+      required:
+        - configured
+        - state
+      type: object
     DocbankDescriptor:
       properties:
         attachment:
@@ -4378,6 +4394,8 @@ components:
           type: string
         docbank:
           $ref: "#/components/schemas/DocbankHealth"
+        docbank_config:
+          $ref: "#/components/schemas/DocbankConfigHealth"
         embeddings:
           $ref: "#/components/schemas/EmbeddingsHealth"
         federation_config:
@@ -9923,7 +9941,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.137.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

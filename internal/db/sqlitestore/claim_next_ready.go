@@ -9,28 +9,31 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// ClaimNextReady selects and assigns one issue under the same write lock.
+// ClaimNextReady selects and assigns one issue in the same transaction.
 func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
-	// An empty keyless read linearizes at its read snapshot. If it finds
-	// work, start over under the writer lock, including authorization.
-	if p.IdempotencyKey == "" {
-		found, err := d.probeNextReady(ctx, projectID, p)
-		if err != nil || !found {
-			return db.ClaimResult{}, err
-		}
-	}
+	// A keyless poll can finish without writing, but its project access
+	// check may need a write lock. Let the first write join the queue and
+	// retry under the lock if another writer invalidates the snapshot.
+	optimistic := p.IdempotencyKey == ""
 	return retryWrite1(ctx, d, func() (db.ClaimResult, error) {
-		tx, err := d.BeginTx(ctx, nil)
+		txCtx := ctx
+		lockFirst := !optimistic
+		if optimistic {
+			txCtx = withOptimisticWrite(ctx)
+			optimistic = false
+		}
+		tx, err := d.BeginTx(txCtx, nil)
 		if err != nil {
 			return db.ClaimResult{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
-		// Acquire the writer before reading readiness or the federation binding.
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=$1`, projectID); err != nil {
-			return db.ClaimResult{}, err
+		if lockFirst {
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=$1`, projectID); err != nil {
+				return db.ClaimResult{}, err
+			}
 		}
 		result, err := d.claimNextReadyTx(ctx, tx, projectID, p)
 		if err != nil {
@@ -41,19 +44,6 @@ func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimN
 		}
 		return result, nil
 	})
-}
-
-func (d *Store) probeNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (bool, error) {
-	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, _, err := nextClaimAuthority(ctx, tx, projectID, p.Principal); err != nil {
-		return false, err
-	}
-	rows, err := readyIssues(ctx, tx, projectID, 1, p.ReadyFilter(db.ClaimNow(p.Now)))
-	return len(rows) > 0, err
 }
 
 func nextClaimAuthority(ctx context.Context, tx *sql.Tx, projectID int64, principal db.ClaimPrincipal) (db.Project, bool, error) {

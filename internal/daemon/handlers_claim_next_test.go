@@ -291,6 +291,11 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	require.Equal(t, "worker-a", *out.Issue.Owner)
 	require.NotNil(t, out.Event)
 	require.Empty(t, out.Event.ContentHash)
+	// With the only visible issue claimed, a keyless request must leave
+	// the ready issue outside the token's subtree alone.
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.JSONEq(t, `{"issue":null,"changed":false,"held":false,"events":[]}`, string(raw))
 	resp, raw = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0&limit=100", nil, headers)
 	require.Equal(t, 200, resp.StatusCode)
 	require.Contains(t, string(raw), "issue.assigned")
