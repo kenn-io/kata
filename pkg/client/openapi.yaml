@@ -3733,6 +3733,9 @@ components:
           type: string
         credential_status:
           type: string
+        direct_spoke:
+          description: True for a spoke binding without negotiated relay configuration.
+          type: boolean
         embedding:
           $ref: "#/components/schemas/FederationEmbeddingStatus"
         enabled:
@@ -9772,7 +9775,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

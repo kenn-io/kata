@@ -154,6 +154,7 @@ type FederationStatusBody struct {
 
 // FederationProjectStatus summarizes one local project's federation health.
 type FederationProjectStatus struct {
+	DirectSpoke                 bool                                  `json:"direct_spoke,omitempty" doc:"True for a spoke binding without negotiated relay configuration."`
 	Embedding                   *FederationEmbeddingStatus            `json:"embedding,omitempty"`
 	ProjectID                   int64                                 `json:"project_id"`
 	ProjectUID                  string                                `json:"project_uid"`

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,48 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 )
+
+func TestFederationStatusDirectSpokeCreationProof(t *testing.T) {
+	for _, tc := range []struct {
+		name, role   string
+		direct, want bool
+	}{
+		{"direct", "spoke", true, true},
+		{"relay", "spoke", false, false},
+		{"hub", "hub", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			require.NoError(t, printFederationStatus(cmd, api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{Role: tc.role, DirectSpoke: tc.direct}}}))
+			if tc.want {
+				require.Contains(t, out.String(), "creation proof: none (direct spoke; a bridge connection receives root receipts)")
+			} else {
+				require.NotContains(t, out.String(), "creation proof:")
+			}
+		})
+	}
+}
+
+func TestFederationStatusAgentDirectSpoke(t *testing.T) {
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	require.NoError(t, printFederationStatusAgent(cmd, api.FederationStatusBody{Statuses: []api.FederationProjectStatus{
+		{ProjectName: "direct", Role: "spoke", DirectSpoke: true},
+		{ProjectName: "relay", Role: "spoke"},
+		{ProjectName: "hub", Role: "hub"},
+	}}))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 4)
+	require.Contains(t, lines[1], "direct_spoke=true")
+	require.Contains(t, lines[1], "creation_proof=none")
+	require.NotContains(t, lines[2], "direct_spoke=")
+	require.NotContains(t, lines[2], "creation_proof=")
+	require.NotContains(t, lines[3], "direct_spoke=")
+	require.NotContains(t, lines[3], "creation_proof=")
+}
 
 func TestFederationStatusSyncRetryPresentation(t *testing.T) {
 	next := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)

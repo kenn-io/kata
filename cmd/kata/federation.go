@@ -2392,6 +2392,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
 		}
+		if status.DirectSpoke {
+			lines = append(lines, "creation proof: none (direct spoke; a bridge connection receives root receipts)")
+		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2605,6 +2608,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
 			retryNext = retry.NextAttemptAt.UTC().Format(time.RFC3339)
 		}
+		var directSpoke, creationProof string
+		if status.DirectSpoke {
+			directSpoke, creationProof = "true", "none"
+		}
 		recState, recError, recStatus, recNext := federationReconciliationAgentFields(status.Reconciliation)
 		if err := writeAgentKVRow(out,
 			agentRowField("project", status.ProjectName),
@@ -2627,6 +2634,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentOptionalRowField("reconciliation_error", &recError),
 			agentOptionalRowField("reconciliation_status", &recStatus),
 			agentOptionalRowField("reconciliation_next_attempt", &recNext),
+			agentOptionalRowField("direct_spoke", &directSpoke),
+			agentOptionalRowField("creation_proof", &creationProof),
 			agentOptionalRowField("sync_retry", &retryReason),
 			agentOptionalRowField("sync_retry_status", &retryStatus),
 			agentOptionalRowField("sync_retry_failures", &retryFailures),
