@@ -74,6 +74,7 @@ The issue list loads up to 2000 issues by default. Set [tui] limit in
 				InitialIssueRef:  initialIssueRef,
 				ProjectName:      strings.TrimSpace(flags.Project),
 				Workspace:        workspace,
+				OpenURL:          platformOpenTarget,
 			})
 		},
 	}

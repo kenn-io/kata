@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
@@ -277,6 +278,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.next", "Next issue", "Select the highest-priority ready issue.", read, handlers.next)
 	addTool(server, "kata.ready", "List ready issues", "List open issues with no open blocking predecessor in the selected project scope.", read, handlers.ready)
 	addTool(server, "kata.search", "Search issues", "Search titles, bodies, and comments before creating duplicate work. Lexical results contain every query word, so use one or two distinctive words.", searchRead, handlers.search)
+	addTool(server, "kata.brief", "Brief issue", "Read an issue with parent, blockers, related issues and handoff guidance.", read, handlers.brief)
 	addTool(server, "kata.show", "Show issue", "Read one issue with its body, metadata, relationships, and a bounded comment history.", read, handlers.show)
 }
 
@@ -500,6 +502,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		forbidTrueWith("unowned", "owner")
 	case "kata.cron_job_history":
 		setNumberBounds("limit", 1, maximumResultLimit)
+	case "kata.brief":
+		setStringBounds("ref", 1, 256)
+		setNumberBounds("comment_limit", 1, maximumResultLimit)
 	case "kata.show":
 		setEnum("kind", "reply", "confirm", "refute", "supersede", "accept_risk")
 		setEnum("findings", "open", "all")
@@ -1182,6 +1187,20 @@ type IssueDetail struct {
 	Metadata map[string]any   `json:"metadata"`
 	Links    []LinkSummary    `json:"links"`
 	Comments []CommentSummary `json:"comments"`
+}
+
+// BriefInput selects a task and the number of newest comments to include.
+type BriefInput struct {
+	Ref           string `json:"ref" jsonschema:"Issue reference, qualified in multi-project scope"`
+	CommentLimit  int    `json:"comment_limit,omitempty" jsonschema:"Newest comments, default 20"`
+	CommentOffset int    `json:"comment_offset,omitempty" jsonschema:"Number of newest comments to skip; nonnegative"`
+}
+
+// BriefOutput adds task context to the existing issue read.
+type BriefOutput struct {
+	ShowOutput
+	Context           brief.Context `json:"context"`
+	NextCommentOffset *int          `json:"next_comment_offset,omitempty" jsonschema:"Offset for the next older comment window"`
 }
 
 // ShowOutput wraps one issue with its project identity.

@@ -82,10 +82,8 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if diagnostics && cfg.Docbank != nil {
-			if checked, err := cfg.Docbank.CheckKey(); checked {
-				out.Body.Docbank = docbankHealth(err)
-			}
+		if diagnostics {
+			out.Body.DocbankConfig, out.Body.Docbank = docbankHealth(cfg.Docbank)
 		}
 		if diagnostics && cfg.FederationConfigHealth != nil {
 			health := cfg.FederationConfigHealth()
@@ -137,15 +135,29 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func docbankHealth(err error) *api.DocbankHealth {
+func docbankHealth(client *docbank.Client) (*api.DocbankConfigHealth, *api.DocbankHealth) {
+	state := "unconfigured"
+	var checked bool
+	var err error
+	if client != nil {
+		checked, err = client.CheckKey()
+		state = "local"
+		if checked {
+			state = "remote"
+		}
+	}
+	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state}
+	if !checked {
+		return cfg, nil
+	}
 	if err == nil {
-		return &api.DocbankHealth{Credential: "ok"}
+		return cfg, &api.DocbankHealth{Credential: "ok"}
 	}
 	h := &api.DocbankHealth{Credential: "missing", CredentialReason: err.Error()}
 	if e, ok := errors.AsType[*config.CredentialSourceError](err); ok {
 		h.CredentialSource, h.CredentialReason = e.Source, e.Reason
 	}
-	return h
+	return cfg, h
 }
 
 const docbankProbeTimeout = 5 * time.Second

@@ -16,9 +16,9 @@ func TestMCPCommentFindingFields(t *testing.T) {
 		severity string
 		wantErr  string
 	}{
-		{name: "current daemon", version: "0.145.0", severity: "blocker"},
-		{name: "older daemon", version: "0.134.0", severity: "blocker", wantErr: "review findings requires daemon API 0.145.0"},
-		{name: "older daemon, scope and key only", version: "0.134.0", wantErr: "review findings requires daemon API 0.145.0"},
+		{name: "current daemon", version: "0.147.0", severity: "blocker"},
+		{name: "older daemon", version: "0.134.0", severity: "blocker", wantErr: "review findings requires daemon API 0.147.0"},
+		{name: "older daemon, scope and key only", version: "0.134.0", wantErr: "review findings requires daemon API 0.147.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent map[string]any
@@ -60,7 +60,7 @@ func TestMCPShowFindingsAndCloseWarning(t *testing.T) {
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
-			writeJSON(w, map[string]any{"api_schema_version": "0.145.0"})
+			writeJSON(w, map[string]any{"api_schema_version": "0.147.0"})
 		case "/api/v1/projects":
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 		case "/api/v1/projects/1/issues/aaaa":
@@ -127,7 +127,7 @@ func TestMCPAcceptRiskRequiresFindingsAPI(t *testing.T) {
 	require.NoError(t, err)
 	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
 	_, _, err = h.comment(t.Context(), nil, CommentInput{Ref: "example-project#aaaa", Body: "Only the retired importer reaches this path; we keep the risk.", IdempotencyKey: "accept-key", ReplyTo: "c:aaaaaa", Kind: "accept_risk"})
-	require.ErrorContains(t, err, "review findings requires daemon API 0.145.0")
+	require.ErrorContains(t, err, "review findings requires daemon API 0.147.0")
 	require.False(t, sent, "an older daemon must not receive the request")
 }
 
@@ -135,7 +135,7 @@ func TestMCPShowFindingsPaging(t *testing.T) {
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
-			writeJSON(w, map[string]any{"api_schema_version": "0.145.0"})
+			writeJSON(w, map[string]any{"api_schema_version": "0.147.0"})
 		case "/api/v1/projects":
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 		case "/api/v1/projects/1/issues/aaaa":

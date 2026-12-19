@@ -1501,7 +1501,7 @@ creates a separate generation. `dims` always validates response width, while
 `request_dimensions` also sends that width as the request's `dimensions` field.
 Kata never slices vectors to fit.
 
-### Nemotron 3.5 Embed 8B on SQLite
+### Nemotron 3.5 Embed 8B
 
 To use the `Q4_K_M` artifact on an external Kennembed server, replace the
 example URL with the server's `/v1` base and restart the daemon.
@@ -1541,9 +1541,9 @@ uses `/embeddings` without `dimensions`. Switching APIs triggers a
 includes the API, model ID, width and text recipe. Change `fingerprint_salt`
 if the weights change under the same model ID.
 
-Kata's PostgreSQL vector guard rejects this generation because the `halfvec`
-index limit is 4,000 dimensions. Kata never truncates vectors. Attachment
-content and vectors stay in Docbank.
+On PostgreSQL, [prepare pgvector](../operations/postgres.md#create-the-roles)
+and configure the endpoint explicitly as shown above. Kata uses all 4,096
+dimensions for exact cosine search. Attachment content and vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 
