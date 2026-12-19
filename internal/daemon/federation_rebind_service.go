@@ -206,7 +206,9 @@ func RebindFederationReplica(
 	}
 	targetCredential := credential
 	targetCredential.HubURL, targetCredential.AllowInsecure = targetURL, false
-	targetCredential.HubCatalog = p.HubCatalog.Name
+	if !localState.credentialTarget || !localState.bindingTarget {
+		targetCredential.HubCatalog = p.HubCatalog.Name
+	}
 	finishOperation := federationReplicaTransitions.registerHubOperation(key)
 	ensureFederationReplicaMu.Unlock()
 	defer finishOperation()
