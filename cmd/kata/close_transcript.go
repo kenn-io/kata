@@ -2,59 +2,45 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/transcript"
 )
 
-func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) (*transcript.Transcript, *api.TranscriptSelection, bool) {
+func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) client.CloseTranscript {
 	cfg, err := config.ReadCloseTranscriptConfig()
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	if err != nil {
 		warn(fmt.Sprintf("configuration unavailable (%v); skipping attachment", err))
-		return nil, nil, false
+		return client.CloseTranscript{}
 	}
 	if !cfg.AnyEnabled() {
-		return nil, nil, false
+		return client.CloseTranscript{}
 	}
 	ref := closeTranscript(cmd, cfg)
 	if ref == nil {
-		return nil, nil, false
+		return client.CloseTranscript{}
 	}
-	target := cfg.Target(issue.ProjectName)
-	var selection *api.TranscriptSelection
-	unconfigured := false
 	if len(cfg.Project) > 0 {
-		hydrated, err := hydrateRefWithQualified(ctx, baseURL, pid, issue, includeDeleted)
+		issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, includeDeleted)
 		if err != nil {
-			record := cfg.ForceEnabled()
-			if record {
+			issue = resolvedIssueRef{}
+			if cfg.ForceEnabled() {
 				warn("project unavailable; a new close can record only the session identifier")
 			} else {
 				warn("project unavailable; a new close will omit the transcript")
 			}
-			return ref, &api.TranscriptSelection{Record: record}, false
-		}
-		_, configured := cfg.Project[hydrated.ProjectName]
-		unconfigured = !configured
-		target = cfg.Target(hydrated.ProjectName)
-		selection = &api.TranscriptSelection{ProjectID: hydrated.CurrentProjectID, Record: *target.Mode != config.CloseTranscriptOff}
-	}
-	if target.AgentsViewURL != "" && (selection == nil || selection.Record) {
-		link, err := ref.Link(target.AgentsViewURL)
-		if err != nil {
-			warn("AgentsView URL invalid; attaching the session identifier only")
-		} else {
-			ref.URL = link
 		}
 	}
-	return ref, selection, unconfigured
+	candidate, err := client.SelectCloseTranscript(cfg, *ref, issue.CurrentProjectID, issue.ProjectName)
+	if err != nil {
+		warn("AgentsView URL invalid; attaching the session identifier only")
+	}
+	return candidate
 }
 
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {
@@ -98,48 +84,4 @@ func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *tran
 		return nil
 	}
 	return ref
-}
-
-// dropUnsupportedTranscript keeps provenance optional when a daemon predates
-// the supplied transcript shape.
-func dropUnsupportedTranscript(
-	ctx context.Context, cmd *cobra.Command, client *http.Client, baseURL string, body map[string]any, unconfigured bool,
-) error {
-	ref, ok := body["transcript"].(*transcript.Transcript)
-	if !ok || ref == nil {
-		return nil
-	}
-	required := apiVersionOtherAgentCloseTranscript
-	if ref.Agent == "claude" || ref.Agent == "codex" {
-		required = apiVersionCloseTranscript
-	}
-	if body["transcript_selection"] != nil {
-		err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionTranscriptSelection, "close transcript")
-		if err == nil {
-			return nil
-		}
-		tooOld, ok := errors.AsType[*cliError](err)
-		if !ok || tooOld.Code != "daemon_api_too_old" {
-			return err
-		}
-		if !unconfigured || !body["transcript_selection"].(*api.TranscriptSelection).Record {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+tooOld.Message+"; skipping attachment")
-			delete(body, "transcript")
-			delete(body, "transcript_selection")
-			return nil
-		}
-		delete(body, "transcript_selection")
-	}
-	err := requireDaemonAPIVersion(ctx, client, baseURL, required, "close transcript")
-	if err == nil {
-		return nil
-	}
-	tooOld, ok := errors.AsType[*cliError](err)
-	if !ok || tooOld.Code != "daemon_api_too_old" {
-		return err
-	}
-	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+tooOld.Message+"; skipping attachment")
-	delete(body, "transcript")
-	delete(body, "transcript_selection")
-	return nil
 }

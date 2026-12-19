@@ -43,7 +43,7 @@ type CloseTranscriptTarget struct {
 }
 
 // closeTranscriptFile is [close.transcript] as written. The daemon decodes it
-// only to accept its keys; enabled stays raw so only kata close checks it.
+// only to accept its keys. The invoking client validates enabled.
 type closeTranscriptFile struct {
 	Enabled       any                                  `toml:"enabled"`
 	AgentsViewURL string                               `toml:"agentsview_url"`
