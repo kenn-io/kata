@@ -4616,6 +4616,47 @@ func (g GetIssueMetadataResponseBody) Validate() error {
 	return errors
 }
 
+type GlobalSearchHit struct {
+	Issue       Issue     `json:"issue"`
+	MatchedIn   []string  `json:"matched_in" validate:"required"`
+	ProjectName string    `json:"project_name" validate:"required"`
+	QualifiedID string    `json:"qualified_id" validate:"required"`
+	Score       float64   `json:"score"`
+	Successor   *IssueRef `json:"successor,omitempty"`
+
+	// WebURL Browser URL for this issue in the owning daemon.
+	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (g GlobalSearchHit) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(g.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if err := typesValidator.Var(g.MatchedIn, "required"); err != nil {
+		errors = errors.Append("MatchedIn", err)
+	}
+	if err := typesValidator.Var(g.ProjectName, "required"); err != nil {
+		errors = errors.Append("ProjectName", err)
+	}
+	if err := typesValidator.Var(g.QualifiedID, "required"); err != nil {
+		errors = errors.Append("QualifiedID", err)
+	}
+	if g.Successor != nil {
+		if v, ok := any(g.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type HLC struct {
 	Counter           int64  `json:"counter"`
 	OriginInstanceUID string `json:"origin_instance_uid" validate:"required"`
@@ -8968,6 +9009,40 @@ func (s SchedulePreview) Validate() error {
 	}
 	if err := typesValidator.Var(s.Zone, "required"); err != nil {
 		errors = errors.Append("Zone", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type SearchAllResponseBody struct {
+	Complete   bool              `json:"complete"`
+	Mode       string            `json:"mode" validate:"required"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+	Query      string            `json:"query" validate:"required"`
+	Results    []GlobalSearchHit `json:"results" validate:"required"`
+	Total      *int64            `json:"total,omitempty"`
+	Truncated  bool              `json:"truncated"`
+}
+
+func (s SearchAllResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Mode, "required"); err != nil {
+		errors = errors.Append("Mode", err)
+	}
+	if err := typesValidator.Var(s.Query, "required"); err != nil {
+		errors = errors.Append("Query", err)
+	}
+	if err := typesValidator.Var(s.Results, "required"); err != nil {
+		errors = errors.Append("Results", err)
+	}
+	for i, item := range s.Results {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Results[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

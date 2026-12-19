@@ -231,7 +231,7 @@ started in. To widen that boundary, pass an explicit startup flag:
 
 In multi-project mode, issue reads and writes use `project#ref`, and issue results return `ref` in that form.
 Project-list tools can read all projects in scope. Multi-project results carry
-a `projects` list and omit the singular `project` field. Multi-project search
+a `projects` list and omit the singular `project` field. By default, multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
 modes. On a local stdio connection started in a linked repository, issue creation
@@ -337,8 +337,20 @@ exact-priority filter, and `max_priority` excludes issues with no priority.
 
 A single-project `kata_search` with explicit `mode: "lexical"` supports the
 same `cursor`, `next_cursor`, and `complete` fields in oldest-creation order
-and requires API `0.27.0`. Other search modes and multi-project searches
-return ranked, bounded results without continuation. Check `complete` before
+and requires API `0.27.0`.
+
+In all-project or allowlist scope, call `kata_search` with
+`{"query":"Retry-After","mode":"lexical","all":true}` to page through all
+visible active projects in scope in one oldest-first order. Omit `project`.
+Set `include_deleted: true` on an `all: true` search to include deleted issues,
+whose hits carry `deleted_at`; archived projects remain excluded. Unrestricted global searches omit project-scope
+metadata because the project catalog can change while the search runs.
+Pass the returned `next_cursor` as `cursor` on the next call. This requires
+daemon API `0.147.0` or newer. A bound server, an older daemon, or an
+issue-scoped token returns an error.
+
+Other search modes and multi-project searches without `all: true` return
+ranked, bounded results without continuation. Check `complete` before
 treating those results as exhaustive; truncation or degraded retrieval sets it
 to `false`. Against daemons older than API `0.27.0`, searches without
 continuation keep the legacy extra-row probe to report truncation.

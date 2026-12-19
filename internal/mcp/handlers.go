@@ -55,6 +55,19 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
+	if input.IncludeDeleted && !input.All {
+		return nil, SearchOutput{}, errors.New("include_deleted requires all=true")
+	}
+	if input.All {
+		switch {
+		case input.Mode != "lexical":
+			return nil, SearchOutput{}, errors.New("all requires mode=lexical")
+		case input.Project != "":
+			return nil, SearchOutput{}, errors.New("all and project are mutually exclusive")
+		case h.options.Scope.Mode() == ScopeBound:
+			return nil, SearchOutput{}, errors.New("all requires all or allowlist project scope")
+		}
+	}
 	var mode *generated.SearchIssuesQueryMode
 	if input.Mode != "" {
 		value := generated.SearchIssuesQueryMode(input.Mode)
@@ -80,19 +93,57 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		reported = strings.TrimSpace(*health.APISchemaVersion)
 	}
 	validVersion := semver.IsValid("v" + reported)
+	if input.All && (!validVersion || semver.Compare("v"+reported, "v0.147.0") < 0) {
+		return nil, SearchOutput{}, errors.New("all-projects search requires daemon API 0.147.0 or newer")
+	}
 	if status != nil && (!validVersion || semver.Compare("v"+reported, "v0.20.0") < 0) {
 		return nil, SearchOutput{}, fmt.Errorf("status-filtered search requires daemon API 0.20.0 or newer; this daemon reports %q; upgrade the daemon", reported)
 	}
 	// Older supported daemons omit complete. Preserve their extra-row probe
 	// contract instead of treating an absent bool as explicit incompleteness.
 	pageMetadata := validVersion && semver.Compare("v"+reported, "v0.27.0") >= 0
-	projects, err := h.readProjects(ctx, input.Project)
+	projects, err := h.searchProjects(ctx, input)
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
+	if input.All {
+		params := &generated.SearchAllIssuesQuery{
+			Q: query, Mode: generated.SearchAllIssuesQueryModeLexical,
+			Limit: new(int64(limit)), Cursor: optionalString(input.Cursor), IncludeDeleted: new(input.IncludeDeleted),
+			Label: compactStrings(input.Labels), ExcludeLabel: compactStrings(input.ExcludeLabels),
+		}
+		if status != nil {
+			params.Status = new(generated.SearchAllIssuesQueryStatus(*status))
+		}
+		if h.options.Scope.Mode() == ScopeAllowlist {
+			for _, project := range projects {
+				params.ProjectIds = append(params.ProjectIds, project.ID)
+			}
+		}
+		page, err := h.options.Client.SearchAllIssues(ctx, &generated.SearchAllIssuesRequestOptions{Query: params})
+		if err != nil {
+			return nil, SearchOutput{}, err
+		}
+		results := make([]SearchHit, 0, len(page.Results))
+		for _, hit := range page.Results {
+			summary := h.summaryFromIssue(ProjectIdentity{Name: hit.ProjectName}, hit.Issue)
+			summary.WebURL = hit.WebURL
+			results = append(results, SearchHit{Issue: IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)}, Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn), DeletedAt: formatOptionalTime(hit.Issue.DeletedAt)})
+		}
+		var project *ProjectIdentity
+		var outputProjects []ProjectIdentity
+		if h.options.Scope.Mode() == ScopeAllowlist {
+			project, outputProjects = outputProjectScope(projects)
+		}
+		return successResult(), SearchOutput{
+			Project: project, Projects: outputProjects, Query: query, Mode: page.Mode, Results: results,
+			Complete: page.Complete, Truncated: !page.Complete, NextCursor: page.NextCursor,
+			Hints: searchhint.EmptyLexical(query, page.Mode, len(results), input.Cursor == ""),
+		}, nil
+	}
 	stable := len(projects) == 1 && input.Mode == "lexical"
 	if input.Cursor != "" && !stable {
-		return nil, SearchOutput{}, errors.New("cursor requires single-project explicit lexical search")
+		return nil, SearchOutput{}, errors.New("cursor requires single-project explicit lexical search or all=true with mode=lexical")
 	}
 	if stable && !pageMetadata {
 		return nil, SearchOutput{}, errors.New("paginated discovery requires daemon API 0.27.0 or newer")
@@ -1210,6 +1261,15 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 		return []ProjectIdentity{project}, nil
 	}
 	return h.options.Scope.Projects(ctx, h.options.Client, false)
+}
+
+// searchProjects skips the catalog for unrestricted global search, which
+// reports no project scope; allowlists and project searches still resolve it.
+func (h toolHandlers) searchProjects(ctx context.Context, input SearchInput) ([]ProjectIdentity, error) {
+	if input.All && h.options.Scope.Mode() == ScopeAll {
+		return nil, nil
+	}
+	return h.readProjects(ctx, input.Project)
 }
 
 func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

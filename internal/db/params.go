@@ -314,6 +314,10 @@ type ReadyIssuesFilter struct {
 // status and label filters run inside the backend's SQL, before LIMIT, so a narrow
 // filter still fills the requested number of rows.
 type SearchFTSParams struct {
+	// SearchFTS with ProjectID zero searches active projects. Nil allows all,
+	// empty allows none. Omit nil to preserve single-project cursor hashes.
+	AllowedProjectIDs []int64 `json:",omitzero"`
+
 	StableOrder bool // creation ascending, before candidate LIMIT
 	After       *pagination.Position
 

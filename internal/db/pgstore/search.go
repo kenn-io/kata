@@ -43,7 +43,14 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	predicateArgs := []any{string(words)}
 	bind := numberedArg(&predicateArgs)
 	var rowFilter strings.Builder
-	rowFilter.WriteString("i.project_id = " + bind(request.params.ProjectID))
+	if request.any || request.params.ProjectID != 0 {
+		rowFilter.WriteString("i.project_id = " + bind(request.params.ProjectID))
+	} else {
+		rowFilter.WriteString("i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)")
+		if ids := request.params.AllowedProjectIDs; ids != nil {
+			rowFilter.WriteString(" AND i.project_id = ANY(" + bind(ids) + "::bigint[])")
+		}
+	}
 	if !request.params.IncludeDeleted {
 		rowFilter.WriteString("\n   AND i.deleted_at IS NULL")
 	}

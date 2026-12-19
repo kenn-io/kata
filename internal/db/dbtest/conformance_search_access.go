@@ -37,6 +37,23 @@ func checkRestrictedSearchReads(t *testing.T, store db.Storage) error {
 	}
 	onlyVisible := db.WithAuthorizedProjects(ctx, []string{visible.UID})
 	onlyHidden := db.WithAuthorizedProjects(ctx, []string{hidden.UID})
+	global := params(0, "runnerrefused")
+	global.StableOrder, global.Limit = true, 1
+	hits, err := store.SearchFTS(onlyHidden, global)
+	require.NoError(t, err)
+	require.Equal(t, []int64{hiddenIssue.ID}, searchCandidateIDs(hits))
+
+	global.AllowedProjectIDs = []int64{hidden.ID}
+	hits, err = store.SearchFTS(ctx, global)
+	require.NoError(t, err)
+	require.Equal(t, []int64{hiddenIssue.ID}, searchCandidateIDs(hits))
+	for _, ids := range [][]int64{{visible.ID}, {}} {
+		global.AllowedProjectIDs = ids
+		hits, err = store.SearchFTS(onlyHidden, global)
+		require.NoError(t, err)
+		require.Empty(t, hits)
+	}
+
 	for name, search := range map[string]func(context.Context, db.SearchFTSParams) ([]db.SearchCandidate, error){"all": store.SearchFTS, "any": store.SearchFTSAny} {
 		t.Run(name, func(t *testing.T) {
 			query := "runnerrefused"

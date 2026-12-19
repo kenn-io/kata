@@ -1421,6 +1421,39 @@ func (r ReadyIssuesGlobalQuerySort) Validate() error {
 	}
 }
 
+type SearchAllIssuesQueryMode string
+
+const (
+	SearchAllIssuesQueryModeLexical SearchAllIssuesQueryMode = "lexical"
+)
+
+// Validate checks if the SearchAllIssuesQueryMode value is valid
+func (s SearchAllIssuesQueryMode) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryModeLexical:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryMode value, got: %v", s))
+	}
+}
+
+type SearchAllIssuesQueryStatus string
+
+const (
+	SearchAllIssuesQueryStatusClosed SearchAllIssuesQueryStatus = "closed"
+	SearchAllIssuesQueryStatusOpen   SearchAllIssuesQueryStatus = "open"
+)
+
+// Validate checks if the SearchAllIssuesQueryStatus value is valid
+func (s SearchAllIssuesQueryStatus) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryStatusClosed, SearchAllIssuesQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryStatus value, got: %v", s))
+	}
+}
+
 type ReadUISnapshotQueryRelationship string
 
 const (

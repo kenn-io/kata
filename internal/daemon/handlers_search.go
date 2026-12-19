@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -205,6 +206,92 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		return out, nil
 	})
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "searchAllIssues",
+		Description: "Search active projects visible to the caller, oldest issues first. Only lexical search is supported.",
+		Errors:      []int{400, 401, 403},
+		Responses:   map[string]*huma.Response{"default": {Description: "Error"}},
+		Method:      "GET",
+		Path:        "/api/v1/search",
+	}, func(ctx context.Context, in *api.SearchAllRequest) (*api.SearchAllResponse, error) {
+		if strings.TrimSpace(in.Query) == "" {
+			return nil, api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
+		}
+		ids, err := normalizeProjectIDs(in.ProjectIDs)
+		if err != nil {
+			return nil, err
+		}
+		ctx, err = authorizeHostProjectScope(ctx, ids, nil, len(ids) == 0)
+		if err != nil {
+			return nil, err
+		}
+		limit := in.Limit
+		if limit == 0 {
+			limit = 20
+		}
+		probe, err := pageProbeLimit(limit)
+		if err != nil {
+			return nil, err
+		}
+		params := db.SearchFTSParams{
+			Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted,
+			Labels: normalizePageStrings(in.Labels, true), ExcludeLabels: normalizePageStrings(in.ExcludeLabels, true),
+			AllowedProjectIDs: ids, StableOrder: true,
+		}
+		authorized, _ := db.AuthorizedProjects(ctx)
+		slices.Sort(authorized)
+		hash := pagination.Fingerprint(struct {
+			Operation, Instance string
+			Authorized          []string
+			Filters             db.SearchFTSParams
+		}{"global-search", cfg.DB.InstanceUID(), authorized, params})
+		params.After, err = pagination.Decode(in.Cursor, hash)
+		if err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		params.Limit = probe
+		hits, err := cfg.DB.SearchFTS(ctx, params)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		out := &api.SearchAllResponse{}
+		more := len(hits) > limit
+		out.Body.PageMetadata = api.PageMetadata{Complete: !more, Truncated: more}
+		if more {
+			hits = hits[:limit]
+			last := hits[limit-1].Issue
+			out.Body.NextCursor = pagination.Encode(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}, hash)
+		}
+		out.Body.Query, out.Body.Mode = in.Query, in.Mode
+		out.Body.Results = make([]api.GlobalSearchHit, 0, len(hits))
+		names := &projectNames{store: cfg.DB}
+		for _, hit := range hits {
+			name, err := names.name(ctx, hit.Issue.ProjectID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			successor, err := closeSuccessor(ctx, cfg.DB, names, hit.Issue)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			out.Body.Results = append(out.Body.Results, api.GlobalSearchHit{
+				Issue: hit.Issue, Successor: successor, WebURL: issueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn,
+				ProjectName: name, QualifiedID: qualifiedID(name, hit.Issue.ShortID),
+			})
+		}
+		return out, nil
+	})
+}
+
+func normalizeProjectIDs(ids []int64) ([]int64, error) {
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
+		}
+	}
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }
 
 // markEmbeddingUnavailable labels an auto search that ran lexically because
