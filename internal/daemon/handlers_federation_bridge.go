@@ -247,7 +247,9 @@ func relayTransportError(err error) error {
 			return api.NewError(http.StatusServiceUnavailable, "access_unavailable", "relay storage or authorization is unavailable", "", nil)
 		}
 	}
-	return api.NewInternalErrorWithMessage(err, "relay storage is unavailable")
+	apiErr := api.NewInternalError(err)
+	apiErr.Message = "relay storage is unavailable"
+	return apiErr
 }
 
 // relayCrossProjectLinksAPIError intentionally omits endpoints: a project

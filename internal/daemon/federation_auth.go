@@ -178,7 +178,7 @@ func evaluateFederationRequestForCapabilities(
 			break
 		}
 		if !errors.Is(err, db.ErrNotFound) {
-			return federationAuthorization{}, internalAPIErrorForContext(ctx, err)
+			return federationAuthorization{}, internalAPIError(err)
 		}
 	}
 	if capability == "" {
@@ -200,7 +200,7 @@ func evaluateFederationRequestForCapabilities(
 		if errors.Is(err, db.ErrNotFound) || (err == nil && project.DeletedAt != nil) {
 			err = api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 		} else if err != nil {
-			err = internalAPIErrorForContext(ctx, err)
+			err = internalAPIError(err)
 		}
 	}
 	if err != nil {
@@ -216,7 +216,7 @@ func evaluateFederationRequestForCapabilities(
 	}
 	allowed, err := cfg.DB.ProjectAccessibleToActor(accessCtx, enrollment.Actor, project.UID)
 	if err != nil {
-		return federationAuthorization{}, internalAPIErrorForContext(ctx, err)
+		return federationAuthorization{}, internalAPIError(err)
 	}
 	if !allowed {
 		return federationAuthorization{}, projectAccessDenied()
@@ -281,9 +281,6 @@ func evaluateFederationRequestForCapabilities(
 			}
 			fenced, err := authorizeFederationPeerHost(checkCtx, cfg, tx, HostFederationAccessRequest{Enrollment: enrollment, EnrollmentProjectUID: project.UID, Project: peer, Capability: capability, Operation: operation})
 			if fenced && err != nil {
-				if api.IsClientCanceled(checkCtx, err) {
-					return err
-				}
 				return &peerFenceRejection{err: err}
 			}
 			if errors.Is(err, ErrHostAccessDenied) {
@@ -466,14 +463,14 @@ func authenticateFederationMoveSources(ctx context.Context, cfg ServerConfig, pr
 			continue
 		}
 		if err != nil {
-			return nil, false, internalAPIErrorForContext(ctx, err)
+			return nil, false, internalAPIError(err)
 		}
 		grant, err := cfg.DB.AuthorizeFederationToken(lookupCtx, token, project.ID, "push")
 		if errors.Is(err, db.ErrNotFound) {
 			continue
 		}
 		if err != nil {
-			return nil, false, internalAPIErrorForContext(ctx, err)
+			return nil, false, internalAPIError(err)
 		}
 		if grant.RelayProtocolVersion != 0 || grant.SpokeInstanceUID != principal.SpokeInstanceUID {
 			continue

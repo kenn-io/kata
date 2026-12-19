@@ -9,9 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,75 +20,59 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 type cancelFaultStore struct {
 	db.Storage
+	revCalls atomic.Int32
+	tokCalls atomic.Int32
+	fault    map[string]func(context.Context) error
+	onRead   chan struct{}
+}
 
-	mu                     sync.Mutex
-	onProjectAccessRev     func(ctx context.Context, call int) error
-	projectAccessRevCalls  int
-	onAnonymousProjAccess  func(ctx context.Context) error
-	onAuthorizeFedToken    func(ctx context.Context) error
-	onReadFederation       func(ctx context.Context) error
-	onProjectByID          func(ctx context.Context) error
-	onListProjects         func(ctx context.Context) error
-	readFederationReturned chan struct{}
+func (s *cancelFaultStore) fail(ctx context.Context, op string) error {
+	if fn := s.fault[op]; fn != nil {
+		return fn(ctx)
+	}
+	return nil
 }
 
 func (s *cancelFaultStore) ProjectAccessRevision(ctx context.Context) (int64, error) {
-	s.mu.Lock()
-	s.projectAccessRevCalls++
-	call := s.projectAccessRevCalls
-	hook := s.onProjectAccessRev
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx, call); err != nil {
-			return 0, err
-		}
+	if err := s.fail(ctx, fmt.Sprintf("ProjectAccessRevision#%d", s.revCalls.Add(1))); err != nil {
+		return 0, err
 	}
 	return s.Storage.ProjectAccessRevision(ctx)
 }
 
+func (s *cancelFaultStore) APITokenByID(ctx context.Context, id int64) (db.APIToken, error) {
+	if err := s.fail(ctx, fmt.Sprintf("APITokenByID#%d", s.tokCalls.Add(1))); err != nil {
+		return db.APIToken{}, err
+	}
+	return s.Storage.APITokenByID(ctx, id)
+}
+
 func (s *cancelFaultStore) AnonymousProjectAccess(ctx context.Context, projectID int64) (string, bool, error) {
-	s.mu.Lock()
-	hook := s.onAnonymousProjAccess
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx); err != nil {
-			return "", false, err
-		}
+	if err := s.fail(ctx, "AnonymousProjectAccess"); err != nil {
+		return "", false, err
 	}
 	return s.Storage.AnonymousProjectAccess(ctx, projectID)
 }
 
 func (s *cancelFaultStore) AuthorizeFederationToken(ctx context.Context, token string, projectID int64, capability string) (db.FederationEnrollment, error) {
-	s.mu.Lock()
-	hook := s.onAuthorizeFedToken
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx); err != nil {
-			return db.FederationEnrollment{}, err
-		}
+	if err := s.fail(ctx, "AuthorizeFederationToken"); err != nil {
+		return db.FederationEnrollment{}, err
 	}
 	return s.Storage.AuthorizeFederationToken(ctx, token, projectID, capability)
 }
 
 func (s *cancelFaultStore) ReadFederation(ctx context.Context, params db.FederationReadParams) (db.FederationReadResult, error) {
-	s.mu.Lock()
-	hook := s.onReadFederation
-	returned := s.readFederationReturned
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx); err != nil {
-			return db.FederationReadResult{}, err
-		}
+	if err := s.fail(ctx, "ReadFederation"); err != nil {
+		return db.FederationReadResult{}, err
 	}
 	result, err := s.Storage.ReadFederation(ctx, params)
-	if returned != nil {
+	if err == nil && len(result.Events) == 0 && result.ResetAfterID == 0 && s.onRead != nil {
 		select {
-		case returned <- struct{}{}:
+		case s.onRead <- struct{}{}:
 		default:
 		}
 	}
@@ -97,73 +80,115 @@ func (s *cancelFaultStore) ReadFederation(ctx context.Context, params db.Federat
 }
 
 func (s *cancelFaultStore) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
-	s.mu.Lock()
-	hook := s.onProjectByID
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx); err != nil {
-			return db.Project{}, err
-		}
+	if err := s.fail(ctx, "ProjectByID"); err != nil {
+		return db.Project{}, err
 	}
 	return s.Storage.ProjectByID(ctx, id)
 }
 
 func (s *cancelFaultStore) ListProjects(ctx context.Context) ([]db.Project, error) {
-	s.mu.Lock()
-	hook := s.onListProjects
-	s.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx); err != nil {
-			return nil, err
-		}
+	if err := s.fail(ctx, "ListProjects"); err != nil {
+		return nil, err
 	}
 	return s.Storage.ListProjects(ctx)
 }
 
-type funcHostAccess struct {
-	authorize func(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error)
+func (s *cancelFaultStore) IssueScopedMembers(ctx context.Context, scope db.APITokenScope) ([]db.Issue, error) {
+	if err := s.fail(ctx, "IssueScopedMembers"); err != nil {
+		return nil, err
+	}
+	return s.Storage.IssueScopedMembers(ctx, scope)
 }
+
+type funcHostAccess func(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error)
 
 func (f funcHostAccess) Authorize(ctx context.Context, req daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return f.authorize(ctx, req)
+	return f(ctx, req)
 }
 
-type funcHostFederationAccess struct {
-	authorize func(context.Context, daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error)
-}
+type funcHostFederationAccess func(context.Context, daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error)
 
 func (f funcHostFederationAccess) AuthorizeFederation(ctx context.Context, req daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-	return f.authorize(ctx, req)
+	return f(ctx, req)
 }
 
-func openCancelTestStore(t *testing.T) (*sqlitestore.Store, db.Project, string) {
-	t.Helper()
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
+type cancelFixture struct {
+	store     db.Storage
+	project   db.Project
+	scoped    daemon.Principal
+	token     string
+	cursor    int64
+	watchPath string
+	watchBody string
+}
 
+func newCancelFixture(t *testing.T) cancelFixture {
+	t.Helper()
+	store := openTestDB(t).db
 	project, err := store.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(t.Context(), project.ID, "tester")
 	require.NoError(t, err)
-	const token = "cancel-test-federation-token" //nolint:gosec // test-only bearer token
-	_, err = store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
-		Token:            token,
-		SpokeInstanceUID: federationTestSpokeUID,
-		ProjectID:        &project.ID,
-		Capabilities:     "pull",
-		Actor:            "tester",
+	root, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Root", Author: "tester"})
+	require.NoError(t, err)
+	expires := time.Now().UTC().Add(time.Hour)
+	apiTok, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "cancel-test-scoped-token", Actor: "tester", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID},
+		ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	return store, project, token
+	const token = "cancel-test-federation-token" //nolint:gosec // test-only bearer token
+	_, err = store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
+		Token: token, SpokeInstanceUID: federationTestSpokeUID,
+		ProjectID: &project.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	caughtUp, err := store.ReadFederation(t.Context(), db.FederationReadParams{ProjectID: project.ID, Limit: 100})
+	require.NoError(t, err)
+	return cancelFixture{
+		store: store, project: project, token: token, cursor: caughtUp.NextAfterID,
+		scoped: daemon.Principal{
+			Kind: daemon.PrincipalDBToken, Actor: apiTok.Actor, TokenID: apiTok.ID,
+			Scope: apiTok.Scope, ExpiresAt: apiTok.ExpiresAt,
+		},
+		watchPath: fmt.Sprintf("/api/v1/projects/%d/federation/events:watch?wait=", project.ID),
+		watchBody: fmt.Sprintf(`{"after_id":%d,"projects":[]}`, caughtUp.NextAfterID),
+	}
 }
 
-func newWatchHTTPRequest(ctx context.Context, projectID int64, token, wait string) *http.Request {
-	body := bytes.NewReader([]byte(`{"after_id":0,"projects":[]}`))
-	path := fmt.Sprintf("/api/v1/projects/%d/federation/events:watch?wait=%s", projectID, wait)
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, body)
-	req.Header.Set("Authorization", "Bearer "+token)
+func waitRecv[T any](t *testing.T, ch <-chan T, label string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", label)
+		var zero T
+		return zero
+	}
+}
+
+func (f cancelFixture) fedReq(ctx context.Context, method, target, body string) *http.Request {
+	req, _ := http.NewRequestWithContext(ctx, method, target, bytes.NewReader([]byte(body)))
+	req.Header.Set("Authorization", "Bearer "+f.token)
 	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+func (f cancelFixture) request(ctx context.Context, path string, kind daemon.PrincipalKind, scopeHeader string) *http.Request {
+	req := f.fedReq(ctx, http.MethodPost, f.watchPath+"0", f.watchBody)
+	if path != "" {
+		req = httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	}
+	if scopeHeader != "" {
+		req.Header.Set("X-Kata-Project-Scope", scopeHeader)
+	}
+	if kind == daemon.PrincipalDBToken {
+		req = req.WithContext(daemon.WithPrincipal(req.Context(), f.scoped))
+	} else if kind != "" {
+		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{Kind: kind, Subject: "sub-1", Actor: "tester"}))
+	}
 	return req
 }
 
@@ -173,616 +198,174 @@ func assertErrorEnvelope(t *testing.T, rec *httptest.ResponseRecorder, wantStatu
 	var env api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env), "body: %s", rec.Body.String())
 	assert.Equal(t, wantStatus, env.Status)
-	if wantCode != "" {
-		assert.Equal(t, wantCode, env.Error.Code)
+	assert.Equal(t, wantCode, env.Error.Code)
+}
+
+type cancelScenario struct {
+	name        string
+	op          string
+	path        string
+	principal   daemon.PrincipalKind
+	scope       string
+	err         error
+	cause       error
+	cancelFirst bool
+	cancelOp2   string
+	wantStatus  int
+	wantCode    string
+	forbidBody  string
+}
+
+func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var reqCtx context.Context
+			var cancel context.CancelFunc
+			if tc.cause == context.DeadlineExceeded {
+				reqCtx, cancel = context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			} else {
+				var cancelCause context.CancelCauseFunc
+				reqCtx, cancelCause = context.WithCancelCause(t.Context())
+				cancel = func() { cancelCause(tc.cause) }
+			}
+			defer cancel()
+
+			inject := func(ctx context.Context) error {
+				if tc.err != nil {
+					if tc.cancelFirst {
+						cancel()
+					}
+					return tc.err
+				}
+				cancel()
+				return fmt.Errorf("%s: %w", tc.op, ctx.Err())
+			}
+			faults := map[string]func(context.Context) error{}
+			if tc.cancelOp2 != "" {
+				faults[tc.cancelOp2] = func(ctx context.Context) error { cancel(); return ctx.Err() }
+			}
+			cfg := daemon.ServerConfig{DB: &cancelFaultStore{Storage: f.store, fault: faults}}
+			switch tc.op {
+			case "HostAccess":
+				cfg.HostAccess = funcHostAccess(func(ctx context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+					return daemon.HostAccessDecision{}, inject(ctx)
+				})
+			case "HostFederationAccess":
+				cfg.HostFederationAccess = funcHostFederationAccess(func(ctx context.Context, _ daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
+					return daemon.HostFederationAccessDecision{}, inject(ctx)
+				})
+			default:
+				faults[tc.op] = inject
+			}
+
+			srv := daemon.NewServer(cfg)
+			t.Cleanup(func() { _ = srv.Close() })
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, f.request(reqCtx, tc.path, tc.principal, tc.scope))
+			if tc.wantCode != "" {
+				assertErrorEnvelope(t, rec, tc.wantStatus, tc.wantCode)
+			} else {
+				assert.GreaterOrEqual(t, rec.Code, tc.wantStatus, "body: %s", rec.Body.String())
+			}
+			if tc.forbidBody != "" {
+				assert.NotContains(t, rec.Body.String(), tc.forbidBody)
+			}
+		})
 	}
 }
 
 func TestFederationWatchClientCancelMapsTo499AcrossAuthAndHold(t *testing.T) {
-	t.Run("held watch canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		faultStore := &cancelFaultStore{
-			Storage:                baseStore,
-			readFederationReturned: make(chan struct{}, 1),
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		rec := httptest.NewRecorder()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "30"))
-		}()
-
-		<-faultStore.readFederationReturned
-		cancel()
-		<-done
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("held poll canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		faultStore := &cancelFaultStore{
-			Storage:                baseStore,
-			readFederationReturned: make(chan struct{}, 1),
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet,
-			fmt.Sprintf("/api/v1/projects/%d/federation/events?after_id=0&wait=30", project.ID), nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-
-		rec := httptest.NewRecorder()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			srv.Handler().ServeHTTP(rec, req)
-		}()
-
-		<-faultStore.readFederationReturned
-		cancel()
-		<-done
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("watch ReadFederation canceled by client does not mark project ready", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onReadFederation: func(ctx context.Context) error {
-				cancel()
-				return ctx.Err()
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("watch authorization token lookup canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onAuthorizeFedToken: func(ctx context.Context) error {
-				cancel()
-				return ctx.Err()
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("watch HostFederationAccess canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostFederationAccess: funcHostFederationAccess{
-				authorize: func(ctx context.Context, _ daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-					cancel()
-					return daemon.HostFederationAccessDecision{}, ctx.Err()
-				},
-			},
+	f := newCancelFixture(t)
+	for _, held := range []struct{ name, method, path, body string }{
+		{"held watch canceled by client", http.MethodPost, f.watchPath + "30", f.watchBody},
+		{"held poll canceled by client", http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/events?after_id=%d&wait=30", f.project.ID, f.cursor), ""},
+	} {
+		t.Run(held.name, func(t *testing.T) {
+			faultStore := &cancelFaultStore{Storage: f.store, onRead: make(chan struct{}, 1)}
+			srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
+			t.Cleanup(func() { _ = srv.Close() })
+			reqCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rec := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				srv.Handler().ServeHTTP(rec, f.fedReq(reqCtx, held.method, held.path, held.body))
+			}()
+			waitRecv(t, faultStore.onRead, "caught-up federation read")
+			cancel()
+			waitRecv(t, done, "held handler completion")
+			assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
 		})
-		t.Cleanup(func() { _ = srv.Close() })
+	}
 
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("withProjectAuthorization pre-handler revision read canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onProjectAccessRev: func(ctx context.Context, call int) error {
-				if call == 1 {
-					cancel()
-					return ctx.Err()
-				}
-				return nil
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("withProjectAuthorization admitURLProject canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onAnonymousProjAccess: func(ctx context.Context) error {
-				cancel()
-				return ctx.Err()
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("requestProjectScope canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onProjectByID: func(ctx context.Context) error {
-				cancel()
-				return ctx.Err()
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := newWatchHTTPRequest(reqCtx, project.ID, token, "0")
-		req.Header.Set("X-Kata-Project-Scope", `["id:`+strconv.FormatInt(project.ID, 10)+`"]`)
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
+	f.run(t, []cancelScenario{
+		{name: "watch ReadFederation canceled does not mark ready", op: "ReadFederation", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "watch AuthorizeFederationToken canceled", op: "AuthorizeFederationToken", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "watch HostFederationAccess canceled", op: "HostFederationAccess", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "withProjectAuthorization pre-handler revision canceled", op: "ProjectAccessRevision#1", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "withProjectAuthorization admitURLProject canceled", op: "AnonymousProjectAccess", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "requestProjectScope canceled", op: "ProjectByID", scope: `["id:` + strconv.FormatInt(f.project.ID, 10) + `"]`, wantStatus: 499, wantCode: api.CodeClientClosed},
 	})
 }
 
 func TestMiddlewareAndHandlerClientCancelAndFailClosedInvariant(t *testing.T) {
-	t.Run("preauthorizeHostFederationBody canceled by client", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostAccess: funcHostAccess{
-				authorize: func(ctx context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-					cancel()
-					return daemon.HostAccessDecision{}, ctx.Err()
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := newWatchHTTPRequest(reqCtx, project.ID, token, "0")
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("withHostAccess canceled by client", func(t *testing.T) {
-		baseStore, _, _ := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostAccess: funcHostAccess{
-				authorize: func(ctx context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-					cancel()
-					return daemon.HostAccessDecision{}, ctx.Err()
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/v1/projects", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("authorizeHostHTTP canceled by client", func(t *testing.T) {
-		baseStore, _, _ := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostAccess: funcHostAccess{
-				authorize: func(ctx context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-					cancel()
-					return daemon.HostAccessDecision{}, ctx.Err()
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/openapi.yaml", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("ordinary handler store read canceled by client", func(t *testing.T) {
-		baseStore, _, _ := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onListProjects: func(ctx context.Context) error {
-				cancel()
-				return fmt.Errorf("list projects: %w", ctx.Err())
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/v1/projects", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalTrustedProxy, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-	})
-
-	t.Run("revalidateRelease cancel withholds 200 response body fail-closed", func(t *testing.T) {
-		baseStore, project, _ := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onProjectAccessRev: func(ctx context.Context, call int) error {
-				if call == 2 {
-					// Cancel during post-handler revalidateRelease after GET /api/v1/projects succeeded.
-					cancel()
-					return ctx.Err()
-				}
-				return nil
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/v1/projects", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalTrustedProxy, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, api.StatusClientClosedRequest, api.CodeClientClosed)
-		assert.NotContains(t, rec.Body.String(), project.Name, "un-revalidated 200 payload must never be released")
+	f := newCancelFixture(t)
+	f.run(t, []cancelScenario{
+		{name: "preauthorizeHostFederationBody canceled", op: "HostAccess", principal: daemon.PrincipalHost, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "withHostAccess canceled", op: "HostAccess", path: "/api/v1/projects", principal: daemon.PrincipalHost, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "authorizeHostHTTP canceled", op: "HostAccess", path: "/openapi.yaml", principal: daemon.PrincipalHost, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "ordinary handler store read canceled", op: "ListProjects", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "revalidateRelease cancel withholds 200 body fail-closed", op: "ProjectAccessRevision#2", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, wantStatus: 499, wantCode: api.CodeClientClosed, forbidBody: f.project.Name},
+		{name: "scoped pre-handler revalidation canceled", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "scoped release cancel withholds 200 body fail-closed", op: "APITokenByID#2", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, wantStatus: 499, wantCode: api.CodeClientClosed, forbidBody: f.project.Name},
 	})
 }
 
 func TestNonClientCancelFailuresStay5xx(t *testing.T) {
-	t.Run("server deadline exceeded on held watch stays 500", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onReadFederation: func(context.Context) error {
-				return context.DeadlineExceeded
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		// Already-expired deadline simulates a server-side deadline expiry.
-		reqCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-		defer cancel()
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "deadline exceeded must stay 5xx: %s", rec.Body.String())
-	})
-
-	t.Run("server deadline exceeded in HostFederationAccess stays 503", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		var deadlineCancel context.CancelFunc
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostFederationAccess: funcHostFederationAccess{
-				authorize: func(_ context.Context, _ daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-					return daemon.HostFederationAccessDecision{}, context.DeadlineExceeded
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		reqCtx, cancel := context.WithTimeout(t.Context(), time.Hour)
-		deadlineCancel = cancel
-		defer deadlineCancel()
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assertErrorEnvelope(t, rec, http.StatusServiceUnavailable, "access_unavailable")
+	f := newCancelFixture(t)
+	f.run(t, []cancelScenario{
+		{name: "server deadline exceeded on watch request", op: "ReadFederation", cause: context.DeadlineExceeded, err: context.DeadlineExceeded, wantStatus: 500},
+		{name: "server deadline exceeded in HostFederationAccess", op: "HostFederationAccess", err: context.DeadlineExceeded, wantStatus: 503, wantCode: "access_unavailable"},
+		{name: "custom cancel cause in HostFederationAccess", op: "HostFederationAccess", cause: errors.New("embedding host shutdown"), wantStatus: 500},
+		{name: "mixed joined error on client cancel", op: "AuthorizeFederationToken", err: errors.Join(errors.New("disk I/O"), context.Canceled), cancelFirst: true, wantStatus: 500},
+		{name: "real HostFederationAccess error before disconnect", op: "HostFederationAccess", err: errors.New("policy down"), cancelOp2: "ProjectAccessRevision#2", wantStatus: 500},
+		{name: "real DB error before disconnect", op: "ReadFederation", err: errors.New("sqlite busy"), cancelFirst: true, wantStatus: 500},
+		{name: "withHostAccess deadline exceeded", op: "HostAccess", path: "/api/v1/projects", principal: daemon.PrincipalHost, err: context.DeadlineExceeded, wantStatus: 503, wantCode: "access_unavailable"},
+		{name: "real HostAccess error before disconnect", op: "HostAccess", path: "/api/v1/projects", principal: daemon.PrincipalHost, err: errors.New("host policy down"), cancelOp2: "ProjectAccessRevision#2", wantStatus: 500},
+		{name: "scoped real 5xx before release disconnect stays 5xx", op: "IssueScopedMembers", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: errors.New("db down"), cancelOp2: "APITokenByID#2", wantStatus: 500},
 	})
 
 	t.Run("custom cancel cause on BaseContext stays 500 on held watch", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		faultStore := &cancelFaultStore{
-			Storage:                baseStore,
-			readFederationReturned: make(chan struct{}, 1),
-		}
+		faultStore := &cancelFaultStore{Storage: f.store, onRead: make(chan struct{}, 1)}
 		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
 		t.Cleanup(func() { _ = srv.Close() })
 
 		hostShutdownErr := errors.New("embedding host shutdown")
 		baseCtx, cancelBase := context.WithCancelCause(t.Context())
-		defer cancelBase(nil)
-
 		statusCh := make(chan int, 1)
-		wrappedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rec := &statusCaptureWriter{ResponseWriter: w}
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
 			srv.Handler().ServeHTTP(rec, r)
-			statusCh <- rec.status
-		})
-
-		var lc net.ListenConfig
-		ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		httpSrv := &http.Server{
-			Handler:           wrappedHandler,
-			ReadHeaderTimeout: 5 * time.Second,
-			BaseContext:       func(net.Listener) context.Context { return baseCtx },
-		}
-		serveDone := make(chan struct{})
-		go func() {
-			defer close(serveDone)
-			_ = httpSrv.Serve(ln)
-		}()
-		t.Cleanup(func() {
-			cancelBase(hostShutdownErr)
-			_ = httpSrv.Shutdown(context.WithoutCancel(t.Context()))
-			<-serveDone
-		})
+			statusCh <- rec.Code
+			w.WriteHeader(rec.Code)
+		}))
+		ts.Config.BaseContext = func(net.Listener) context.Context { return baseCtx }
+		ts.Start()
+		t.Cleanup(func() { cancelBase(hostShutdownErr); ts.Close() })
 
 		clientDone := make(chan struct{})
 		go func() {
 			defer close(clientDone)
-			url := fmt.Sprintf("http://%s/api/v1/projects/%d/federation/events:watch?wait=30", ln.Addr().String(), project.ID)
-			req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader([]byte(`{"after_id":0,"projects":[]}`)))
-			if reqErr != nil {
-				return
-			}
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("Content-Type", "application/json")
-			resp, doErr := http.DefaultClient.Do(req) //nolint:gosec // test-owned loopback listener
-			if doErr == nil {
+			if resp, err := ts.Client().Do(f.fedReq(t.Context(), http.MethodPost, ts.URL+f.watchPath+"30", f.watchBody)); err == nil { //nolint:gosec // test-owned loopback server
 				_ = resp.Body.Close()
 			}
 		}()
 
-		<-faultStore.readFederationReturned
+		waitRecv(t, faultStore.onRead, "caught-up watch read")
 		cancelBase(hostShutdownErr)
-
-		status := <-statusCh
-		<-clientDone
-		assert.GreaterOrEqual(t, status, 500, "custom BaseContext cancel cause must stay 5xx, got %d", status)
+		assert.GreaterOrEqual(t, waitRecv(t, statusCh, "held watch status"), 500)
+		waitRecv(t, clientDone, "client request completion")
 	})
-
-	t.Run("custom cancel cause in HostFederationAccess stays 5xx", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		hostShutdownErr := errors.New("embedding host shutdown")
-		reqCtx, cancelCustom := context.WithCancelCause(t.Context())
-		defer cancelCustom(nil)
-
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostFederationAccess: funcHostFederationAccess{
-				authorize: func(ctx context.Context, _ daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-					cancelCustom(hostShutdownErr)
-					return daemon.HostFederationAccessDecision{}, ctx.Err()
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "custom cancel cause must stay 5xx: %s", rec.Body.String())
-	})
-
-	t.Run("mixed joined error on client cancel stays 5xx", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		dbErr := errors.New("disk I/O error")
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onAuthorizeFedToken: func(ctx context.Context) error {
-				cancel()
-				return errors.Join(dbErr, ctx.Err())
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "mixed joined error must stay 5xx: %s", rec.Body.String())
-	})
-
-	t.Run("real HostFederationAccess error followed by client disconnect stays 5xx", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onProjectAccessRev: func(ctx context.Context, call int) error {
-				if call == 2 {
-					// Simulate client disconnecting right before post-handler revalidateRelease runs.
-					cancel()
-					return ctx.Err()
-				}
-				return nil
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: faultStore,
-			HostFederationAccess: funcHostFederationAccess{
-				authorize: func(_ context.Context, _ daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-					return daemon.HostFederationAccessDecision{}, errors.New("policy backend down")
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "real host error before client disconnect must stay 5xx: %s", rec.Body.String())
-	})
-
-	t.Run("real DB error followed by client disconnect stays 5xx", func(t *testing.T) {
-		baseStore, project, token := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onReadFederation: func(_ context.Context) error {
-				// Real DB error occurs, then client disconnects before revalidateRelease runs.
-				cancel()
-				return errors.New("sqlite busy")
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{DB: faultStore})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, newWatchHTTPRequest(reqCtx, project.ID, token, "0"))
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "real DB error before client disconnect must stay 5xx: %s", rec.Body.String())
-	})
-
-	t.Run("withHostAccess deadline exceeded stays 503", func(t *testing.T) {
-		baseStore, _, _ := openCancelTestStore(t)
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: baseStore,
-			HostAccess: funcHostAccess{
-				authorize: func(_ context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-					return daemon.HostAccessDecision{}, context.DeadlineExceeded
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/projects", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assertErrorEnvelope(t, rec, http.StatusServiceUnavailable, "access_unavailable")
-	})
-
-	t.Run("real HostAccess error followed by client disconnect stays 5xx", func(t *testing.T) {
-		baseStore, _, _ := openCancelTestStore(t)
-		reqCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		faultStore := &cancelFaultStore{
-			Storage: baseStore,
-			onProjectAccessRev: func(ctx context.Context, call int) error {
-				if call == 2 {
-					cancel()
-					return ctx.Err()
-				}
-				return nil
-			},
-		}
-		srv := daemon.NewServer(daemon.ServerConfig{
-			DB: faultStore,
-			HostAccess: funcHostAccess{
-				authorize: func(_ context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-					return daemon.HostAccessDecision{}, errors.New("host policy service down")
-				},
-			},
-		})
-		t.Cleanup(func() { _ = srv.Close() })
-
-		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/v1/projects", nil)
-		req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "sub-1", Actor: "tester",
-		}))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-
-		assert.GreaterOrEqual(t, rec.Code, 500, "real HostAccess error before client disconnect must stay 5xx: %s", rec.Body.String())
-	})
-}
-
-type statusCaptureWriter struct {
-	http.ResponseWriter
-	status int
-}
-
-func (w *statusCaptureWriter) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusCaptureWriter) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.ResponseWriter.Write(b)
 }

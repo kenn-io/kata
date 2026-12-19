@@ -2,159 +2,101 @@ package api_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
 )
 
+func cancelTestContexts(t *testing.T) (canceled, deadline, customCause, wrappedCause context.Context) {
+	t.Helper()
+	canceled, cancelPlain := context.WithCancel(t.Context())
+	cancelPlain()
+	deadline, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(cancelDeadline)
+	customCause, cancelCustom := context.WithCancelCause(t.Context())
+	cancelCustom(errors.New("host shutting down"))
+	wrappedCause, cancelWrapped := context.WithCancelCause(t.Context())
+	cancelWrapped(fmt.Errorf("host shutdown: %w", context.Canceled))
+	return canceled, deadline, customCause, wrappedCause
+}
+
+type opaqueIsError struct{ cause error }
+
+func (opaqueIsError) Error() string          { return "opaque sql error" }
+func (e opaqueIsError) Is(target error) bool { return errors.Is(e.cause, target) }
+
 func TestIsClientCanceled(t *testing.T) {
 	dbErr := errors.New("database unreachable")
-	hostShutdownErr := errors.New("host shutting down")
+	canceled, deadline, customCause, wrappedCause := cancelTestContexts(t)
 
-	canceledCtx, cancelPlain := context.WithCancel(t.Context())
-	cancelPlain()
-
-	deadlineCtx, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancelDeadline()
-
-	customCauseCtx, cancelCustom := context.WithCancelCause(t.Context())
-	cancelCustom(hostShutdownErr)
-
-	wrappedCauseCtx, cancelWrapped := context.WithCancelCause(t.Context())
-	cancelWrapped(fmt.Errorf("host shutdown: %w", context.Canceled))
-
-	tests := []struct {
+	for _, tc := range []struct {
 		name string
 		ctx  context.Context
 		err  error
 		want bool
 	}{
-		{
-			name: "plain cancel with raw context.Canceled",
-			ctx:  canceledCtx,
-			err:  context.Canceled,
-			want: true,
-		},
-		{
-			name: "plain cancel with wrapped context.Canceled",
-			ctx:  canceledCtx,
-			err:  fmt.Errorf("reading revision: %w", context.Canceled),
-			want: true,
-		},
-		{
-			name: "plain cancel with joined pure cancellations",
-			ctx:  canceledCtx,
-			err:  errors.Join(context.Canceled, fmt.Errorf("second: %w", context.Canceled)),
-			want: true,
-		},
-		{
-			name: "plain cancel with nil error",
-			ctx:  canceledCtx,
-			err:  nil,
-			want: false,
-		},
-		{
-			name: "plain cancel with mixed joined db error and context.Canceled",
-			ctx:  canceledCtx,
-			err:  errors.Join(dbErr, context.Canceled),
-			want: false,
-		},
-		{
-			name: "plain cancel with wrapped mixed joined error",
-			ctx:  canceledCtx,
-			err:  fmt.Errorf("outer: %w", errors.Join(context.Canceled, dbErr)),
-			want: false,
-		},
-		{
-			name: "plain cancel with real db error",
-			ctx:  canceledCtx,
-			err:  dbErr,
-			want: false,
-		},
-		{
-			name: "active context with internal context.Canceled",
-			ctx:  t.Context(),
-			err:  context.Canceled,
-			want: false,
-		},
-		{
-			name: "server deadline exceeded",
-			ctx:  deadlineCtx,
-			err:  context.DeadlineExceeded,
-			want: false,
-		},
-		{
-			name: "server deadline exceeded with context.Canceled error",
-			ctx:  deadlineCtx,
-			err:  context.Canceled,
-			want: false,
-		},
-		{
-			name: "custom cancel cause on context",
-			ctx:  customCauseCtx,
-			err:  context.Canceled,
-			want: false,
-		},
-		{
-			name: "custom cancel cause wrapping context.Canceled",
-			ctx:  wrappedCauseCtx,
-			err:  context.Canceled,
-			want: false,
-		},
-	}
-
-	for _, tc := range tests {
+		{"plain cancel raw", canceled, context.Canceled, true},
+		{"plain cancel wrapped", canceled, fmt.Errorf("reading revision: %w", context.Canceled), true},
+		{"plain cancel joined pure", canceled, errors.Join(nil, context.Canceled, fmt.Errorf("second: %w", context.Canceled)), true},
+		{"plain cancel internal api error", canceled, api.NewInternalError(context.Canceled), true},
+		{"plain cancel internal api error wrapped", canceled, api.NewInternalError(fmt.Errorf("query: %w", context.Canceled)), true},
+		{"plain cancel internal api error mixed", canceled, api.NewInternalError(errors.Join(dbErr, context.Canceled)), false},
+		{"plain cancel opaque Is mixed", canceled, opaqueIsError{errors.Join(dbErr, context.Canceled)}, false},
+		{"plain cancel nil error", canceled, nil, false},
+		{"plain cancel mixed joined", canceled, errors.Join(dbErr, context.Canceled), false},
+		{"plain cancel wrapped mixed joined", canceled, fmt.Errorf("outer: %w", errors.Join(context.Canceled, dbErr)), false},
+		{"plain cancel real db error", canceled, dbErr, false},
+		{"active context with canceled err", t.Context(), context.Canceled, false},
+		{"server deadline exceeded", deadline, context.DeadlineExceeded, false},
+		{"server deadline with canceled err", deadline, context.Canceled, false},
+		{"custom cancel cause", customCause, context.Canceled, false},
+		{"custom cancel cause wrapping canceled", wrappedCause, context.Canceled, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, api.IsClientCanceled(tc.ctx, tc.err))
 		})
 	}
 }
 
-func TestResolveClientCanceledAndEnsureCancelled(t *testing.T) {
-	dbErr := errors.New("storage failure")
-	hostShutdownErr := errors.New("host shutting down")
+func TestTransformHumaErrorClientCancel(t *testing.T) {
+	canceled, _, customCause, _ := cancelTestContexts(t)
 
-	canceledCtx, cancelPlain := context.WithCancel(t.Context())
-	cancelPlain()
+	mux := http.NewServeMux()
+	cfg := huma.DefaultConfig("test", "1")
+	cfg.Transformers = append(cfg.Transformers, api.TransformHumaError)
+	humaAPI := huma.NewAPI(cfg, api.WrapErrorAdapter(humago.NewAdapter(mux, "")))
+	huma.Get(humaAPI, "/op", func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		return nil, api.NewInternalError(ctx.Err())
+	})
 
-	customCauseCtx, cancelCustom := context.WithCancelCause(t.Context())
-	cancelCustom(hostShutdownErr)
+	for _, tc := range []struct {
+		ctx        context.Context
+		wantStatus int
+		wantCode   string
+	}{
+		{canceled, api.StatusClientClosedRequest, api.CodeClientClosed},
+		{customCause, http.StatusInternalServerError, "internal"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(tc.ctx, http.MethodGet, "/op", nil))
+		var env api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+		assert.Equal(t, tc.wantStatus, rec.Code)
+		assert.Equal(t, tc.wantCode, env.Error.Code)
+	}
 
-	deadlineCtx, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancelDeadline()
-
-	resolved := api.ResolveClientCanceled(canceledCtx, api.NewInternalError(fmt.Errorf("query: %w", context.Canceled)))
-	var apiErr *api.APIError
-	require.ErrorAs(t, resolved, &apiErr)
-	assert.Equal(t, api.StatusClientClosedRequest, apiErr.Status)
-	assert.Equal(t, api.CodeClientClosed, apiErr.Code)
-
-	mixed := api.ResolveClientCanceled(canceledCtx, api.NewInternalError(errors.Join(dbErr, context.Canceled)))
-	require.ErrorAs(t, mixed, &apiErr)
-	assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
-
-	customResolved := api.ResolveClientCanceled(customCauseCtx, api.NewInternalError(context.Canceled))
-	require.ErrorAs(t, customResolved, &apiErr)
-	assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
-
-	ensurePlain := api.EnsureCancelled(canceledCtx)
-	require.ErrorAs(t, ensurePlain, &apiErr)
-	assert.Equal(t, api.StatusClientClosedRequest, apiErr.Status)
-
-	ensureCustom := api.EnsureCancelled(customCauseCtx)
-	require.ErrorIs(t, ensureCustom, context.Canceled)
-	assert.False(t, api.IsClientClosedError(ensureCustom))
-
-	ensureDeadline := api.EnsureCancelled(deadlineCtx)
-	require.ErrorIs(t, ensureDeadline, context.DeadlineExceeded)
-	assert.False(t, api.IsClientClosedError(ensureDeadline))
-
-	assert.NoError(t, api.EnsureCancelled(t.Context()))
+	rec := httptest.NewRecorder()
+	api.WriteClientClosed(rec)
+	assert.Equal(t, api.StatusClientClosedRequest, rec.Code)
 }

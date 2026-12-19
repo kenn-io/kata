@@ -32,7 +32,7 @@ func activeProjectByID(ctx context.Context, store db.Storage, id int64) (db.Proj
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Project{}, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
-		return db.Project{}, internalAPIErrorForContext(ctx, err)
+		return db.Project{}, internalAPIError(err)
 	}
 	if p.DeletedAt != nil {
 		return db.Project{}, archivedProjectError(ctx, p)

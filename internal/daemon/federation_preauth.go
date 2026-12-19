@@ -83,15 +83,8 @@ func preauthorizeHostFederationBody(
 		},
 	}
 	decision, err := controller.Authorize(ctx, request)
-	if errors.Is(err, ErrHostAccessDenied) {
-		return ctx, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
-	}
-	if api.IsClientCanceled(ctx, err) {
-		return ctx, api.NewClientClosedError()
-	}
 	if err != nil || decision.TransactionFence == nil {
-		return ctx, api.NewError(http.StatusServiceUnavailable, "access_unavailable",
-			"access decision unavailable", "", nil)
+		return ctx, hostAccessError(ctx, err, "access decision unavailable")
 	}
 	state := &hostAccessState{
 		controller: controller, request: request, decision: decision, authorized: true,
@@ -144,7 +137,10 @@ func federationIngestProjectID(method, path string) (projectID int64, matched, v
 }
 
 func writeFederationPreauthorizationError(ctx context.Context, w http.ResponseWriter, err error) {
-	err = api.ResolveClientCanceled(ctx, err)
+	if api.IsClientCanceled(ctx, err) {
+		api.WriteClientClosed(w)
+		return
+	}
 	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 		if apiErr.Status == http.StatusTooManyRequests {
 			w.Header().Set("Retry-After", "5")

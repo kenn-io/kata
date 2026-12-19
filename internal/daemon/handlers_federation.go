@@ -1024,7 +1024,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		read := func(readCtx context.Context) (db.FederationReadResult, error) {
 			result, err := cfg.DB.ReadFederation(readCtx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, IssueUID: in.IssueUID, Limit: limit})
 			if err != nil {
-				return result, api.ResolveClientCanceled(readCtx, federationFeatureError(err))
+				return result, federationFeatureError(err)
 			}
 			return result, nil
 		}

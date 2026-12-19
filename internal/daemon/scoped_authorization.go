@@ -24,7 +24,7 @@ func revalidateIssueScopedPrincipal(ctx context.Context, store db.Storage) error
 	}
 	current, err := store.APITokenByID(ctx, principal.TokenID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIErrorForContext(ctx, err)
+		return internalAPIError(err)
 	}
 	admitted := db.APIToken{ID: principal.TokenID, Actor: principal.Actor, Scope: principal.Scope, ExpiresAt: principal.ExpiresAt}
 	if err != nil || !db.ActiveAPITokenGrantMatches(current, admitted, now) {
@@ -47,21 +47,21 @@ func revalidateIssueScopedDomain(
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIErrorForContext(ctx, err)
+		return internalAPIError(err)
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		return unauthorized()
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIErrorForContext(ctx, err)
+		return internalAPIError(err)
 	}
 	root, err := store.IssueByUID(ctx, scope.RootIssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && root.ProjectID != project.ID) {
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIErrorForContext(ctx, err)
+		return internalAPIError(err)
 	}
 	return nil
 }
@@ -73,6 +73,10 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			return
 		}
 		if err := revalidateIssueScopedPrincipal(r.Context(), store); err != nil {
+			if api.IsClientCanceled(r.Context(), err) {
+				api.WriteClientClosed(w)
+				return
+			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
@@ -120,11 +124,7 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			return
 		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
-			if api.IsClientCanceled(r.Context(), err) || api.IsClientClosedError(err) {
-				if response.status >= http.StatusInternalServerError {
-					api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
-					return
-				}
+			if api.IsClientCanceled(r.Context(), err) && response.status < http.StatusInternalServerError {
 				api.WriteClientClosed(w)
 				return
 			}

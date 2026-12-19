@@ -232,6 +232,10 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 						api.WriteClientClosed(w)
 						return
 					}
+					if !errors.Is(err, db.ErrNotFound) {
+						api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+						return
+					}
 					api.WriteEnvelope(w, http.StatusForbidden, "auth_invalid", "federation enrollment revoked")
 					return
 				}
@@ -298,7 +302,7 @@ func evaluateRelaySelfRevocation(
 		return federationAuthorization{}, federationCredentialDenied()
 	}
 	if err != nil {
-		return federationAuthorization{}, internalAPIErrorForContext(ctx, err)
+		return federationAuthorization{}, internalAPIError(err)
 	}
 	return federationAuthorization{principal: federationPrincipal{
 		EnrollmentID: enrollmentID, ScopedProjectID: projectID,
