@@ -118,10 +118,37 @@ type scopedLoggingStore struct {
 }
 
 func (s *scopedLoggingStore) APITokenByID(ctx context.Context, id int64) (db.APIToken, error) {
+	if s.fail == "canceled" {
+		return db.APIToken{}, context.Canceled
+	}
+	if s.fail == "deadline" {
+		return db.APIToken{}, context.DeadlineExceeded
+	}
 	if s.fail == "token" {
 		return db.APIToken{}, errAuthorizationFailure
 	}
 	return s.Storage.APITokenByID(ctx, id)
+}
+
+func TestScopedAuthorizationCancellationIsNotLogged(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	for _, mode := range []string{"canceled", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			handler := withScopedPrincipalRevalidation(logger, &scopedLoggingStore{Storage: store, fail: mode}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected handler call") }))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/issues", nil))
+			require.Equal(t, http.StatusInternalServerError, response.Code)
+			require.Empty(t, logs.String())
+		})
+	}
 }
 func (s *scopedLoggingStore) ProjectByUID(ctx context.Context, uid string) (db.Project, error) {
 	s.projects++

@@ -25,7 +25,7 @@ func revalidateIssueScopedPrincipal(ctx context.Context, store db.Storage) error
 	}
 	current, err := store.APITokenByID(ctx, principal.TokenID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return scopedInternalAPIError(err)
 	}
 	admitted := db.APIToken{ID: principal.TokenID, Actor: principal.Actor, Scope: principal.Scope, ExpiresAt: principal.ExpiresAt}
 	if err != nil || !db.ActiveAPITokenGrantMatches(current, admitted, now) {
@@ -48,23 +48,31 @@ func revalidateIssueScopedDomain(
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return scopedInternalAPIError(err)
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		return unauthorized()
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return scopedInternalAPIError(err)
 	}
 	root, err := store.IssueByUID(ctx, scope.RootIssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && root.ProjectID != project.ID) {
 		return unauthorized()
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return scopedInternalAPIError(err)
 	}
 	return nil
+}
+
+func scopedInternalAPIError(err error) error {
+	apiErr := internalAPIError(err)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return errors.Join(apiErr, err)
+	}
+	return apiErr
 }
 
 func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next http.Handler) http.Handler {
