@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -54,28 +55,12 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 			if !allowed {
 				access.deniedProjectID = target.ID
 			}
-			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
-			t.Cleanup(func() { _ = server.Close() })
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
-				})
-				server.Handler().ServeHTTP(w, r.WithContext(ctx))
-			}))
-			t.Cleanup(ts.Close)
-
-			get := func(path string) []byte {
-				t.Helper()
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
-				require.NoError(t, err)
-				resp, err := ts.Client().Do(req) //nolint:gosec // G704: test request to httptest server URL
-				require.NoError(t, err)
-				defer func() { _ = resp.Body.Close() }()
-				body, err := io.ReadAll(resp.Body)
-				require.NoError(t, err)
-				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-				return body
+			get := closeHostReader(t, dbh, access.deniedProjectID)
+			var closeHits struct {
+				Results []successorProbe `json:"results"`
 			}
+			require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(source.ID, 10)+"/search?q=replaced"), &closeHits))
+			require.Len(t, closeHits.Results, 1, "only the close with same-project evidence is visible")
 			base := issueURLRef(source.ID, closing.ShortID, "")
 			var show struct {
 				Issue successorProbe `json:"issue"`
@@ -144,28 +129,7 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now,
-		HostAccess: closeEvidenceHostAccess{deniedProjectID: oldProject.ID}})
-	t.Cleanup(func() { _ = server.Close() })
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
-		})
-		server.Handler().ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(ts.Close)
-	get := func(path string) []byte {
-		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
-		require.NoError(t, err)
-		resp, err := ts.Client().Do(req) //nolint:gosec // G704: test request to httptest server URL
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-		return body
-	}
+	get := closeHostReader(t, dbh, oldProject.ID)
 	var show struct {
 		Issue successorProbe `json:"issue"`
 	}
@@ -184,4 +148,78 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(newProject.ID, 10)+"/search?q=zebrafish"), &search))
 	require.Len(t, search.Results, 1)
 	assert.Nil(t, search.Results[0].Successor, "search")
+	for _, suffix := range []string{"", "&mode=lexical&sort=oldest"} {
+		require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(newProject.ID, 10)+"/search?q=newer"+suffix), &search))
+		assert.Empty(t, search.Results, "pre-move close must not match through the destination")
+	}
+}
+
+func closeHostReader(t *testing.T, dbh testDBHandle, denied int64) func(string) []byte {
+	t.Helper()
+	server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now,
+		HostAccess: closeEvidenceHostAccess{deniedProjectID: denied}})
+	t.Cleanup(func() { _ = server.Close() })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
+			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		})
+		server.Handler().ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	return func(path string) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
+		require.NoError(t, err)
+		resp, err := ts.Client().Do(req) //nolint:gosec // G704: test request to httptest server URL
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		return body
+	}
+}
+
+type moveAfterCloseSearch struct {
+	db.Storage
+	after func()
+}
+
+func (s moveAfterCloseSearch) SearchFTS(ctx context.Context, params db.SearchFTSParams) ([]db.SearchCandidate, error) {
+	hits, err := s.Storage.SearchFTS(ctx, params)
+	if err == nil && len(hits) != 0 {
+		s.after()
+	}
+	return hits, err
+}
+
+func TestHostSearchWithholdsCloseWhenEvidenceMovesBeforeRelease(t *testing.T) {
+	dbh := openTestDB(t)
+	ctx := t.Context()
+	project, err := dbh.db.CreateProject(ctx, "source-project")
+	require.NoError(t, err)
+	denied, err := dbh.db.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	issue, _, err := dbh.db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "First", Author: "agent"})
+	require.NoError(t, err)
+	peer, _, err := dbh.db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Second", Author: "agent"})
+	require.NoError(t, err)
+	_, _, _, err = dbh.db.CloseIssue(ctx, issue.ID, "duplicate", "agent", "Consolidated", []db.Evidence{{Type: "duplicate-of", IssueRef: peer.UID}})
+	require.NoError(t, err)
+	_, _, _, err = dbh.db.ReopenIssue(ctx, issue.ID, "agent")
+	require.NoError(t, err)
+	moved := false
+	store := moveAfterCloseSearch{dbh.db, func() {
+		_, err := dbh.db.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: project.ID, ToProjectID: denied.ID, IfMatchRev: peer.Revision, Actor: "agent", Single: true})
+		require.NoError(t, err)
+		moved = true
+	}}
+	server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: dbh.now, HostAccess: closeEvidenceHostAccess{deniedProjectID: denied.ID}})
+	t.Cleanup(func() { _ = server.Close() })
+	ctx = daemon.WithPrincipal(ctx, daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent"})
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/search?q=consolidated&mode=lexical&sort=oldest", nil)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, req)
+	require.True(t, moved)
+	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
 }

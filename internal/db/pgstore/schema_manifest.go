@@ -13,12 +13,12 @@ import (
 const (
 	canonicalColumnFingerprint     = "d7e30b0e2a16a96bcace31618683856f5dc8caaf70aa8ba944932a3948b6c8b0"
 	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
-	canonicalIndexFingerprint      = "922244450d7b1bbda1bd3eed8ac6263ebd45409216829c20b7e3e0c7b0cf75cb"
+	canonicalIndexFingerprint      = "4fc626d1f09e29a41a00f9085d986988b5c06cb1e9e77f724cf4f516b7077a02"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "be74ea17e4c0192144ab7f75740b168dc1eb7cc45de15a34aaf3a69c1ffdb7f8"
+	canonicalFunctionFingerprint   = "b6d77880e4eacca771b57f01540f9f945b67a60e0e5db7b3414be964b5f4da22"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
@@ -89,7 +89,7 @@ uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issu
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
 idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
 idx_events_issue_uid idx_events_issue_uid_id idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
-idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency
+idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency idx_events_close_message_search
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
 idx_purge_log_project_uid idx_purge_log_origin_instance idx_purge_log_short_id
 idx_project_purge_log_reset idx_project_purge_log_project_reset idx_federation_bindings_role_enabled
@@ -113,6 +113,7 @@ enforce_links_uid_consistency()
 enforce_uid_immutable()
 rewrite_project_uid_for_adoption(bigint,text)
 enforce_issue_sync_binding_immutable()
+close_message_terms(text)
 rebuild_issue_search(bigint)
 issues_search_trigger_on_issue()`)
 

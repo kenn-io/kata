@@ -59,14 +59,16 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	for _, label := range request.params.ExcludeLabels {
 		rowFilter.WriteString("\n   AND NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = " + bind(strings.ToLower(label)) + ")")
 	}
+	var scopeFilter strings.Builder
 	if allowed, ok := allowedIssueIDsPredicate(request.params.AllowedIssueIDs, bind); ok {
-		rowFilter.WriteString("\n   AND " + allowed)
+		scopeFilter.WriteString("\n   AND " + allowed)
 	}
 	rowFilter.WriteString("\n   AND " + authorizedIssuePredicateWith(ctx, "i.project_id", bind))
 	if scope := request.params.IssueScope; scope != nil {
 		// Reuse the project parameter wherever the members CTE needs it.
-		rowFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
+		scopeFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
 	}
+	rowFilter.WriteString(scopeFilter.String())
 	if after := request.params.After; after != nil {
 		rowFilter.WriteString("\n   AND (i.created_at,i.id) > (" + bind(formatStoredTime(after.CreatedAt)) + "," + bind(after.ID) + ")")
 	}
@@ -74,13 +76,30 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	if request.any {
 		minimum = "1"
 	}
-	commentHits := ""
+	historyHits := ""
 	if !request.any {
-		commentHits = fmt.Sprintf(`
+		// Historical closes stay in their source project after a move.
+		// Apply the same structured reference checks as event history.
+		eventFilter := "p.name <> " + bind(db.SystemProjectName) + " AND " + authorizedEventPredicate(ctx, &predicateArgs)
+		if request.params.IssueScope != nil {
+			eventFilter += " AND e.project_id = i.project_id"
+		}
+		if scopeFilter.Len() != 0 {
+			eventFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
+ OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
+		}
+		historyHits = fmt.Sprintf(`
  UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true
+ SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true, NULL
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %s`, rowFilter.String())
+ WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %[1]s
+ UNION ALL
+ SELECT i.id, terms.word, NULL, false, e.uid
+ FROM terms CROSS JOIN events e
+ JOIN projects p ON p.id = e.project_id
+ JOIN issues i ON i.id = coalesce(e.issue_id, (SELECT id FROM issues WHERE uid = e.issue_uid))
+ WHERE e.type = 'issue.closed' AND jsonb_typeof(e.payload::jsonb -> 'message') = 'string'
+   AND close_message_terms(e.payload::jsonb ->> 'message') @> ARRAY[terms.word] AND %[1]s AND %[2]s`, rowFilter.String(), eventFilter)
 	}
 
 	order := "candidates.score DESC, i.id DESC"
@@ -89,6 +108,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
+	// A word found only in closes has no score. Give the whole issue zero
+	// in that case so lexical merges can defer it without a new wire field.
 	// Quote normalized lexemes directly so punctuation and URLs survive without
 	// a second parse through the text-search dictionary.
 	query := fmt.Sprintf(`WITH words AS (
@@ -97,14 +118,16 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 ), terms AS (
  SELECT word, quote_literal(word)::tsquery AS q FROM words
 ), hits AS (
- SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
+ SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments, NULL::text AS close_uid
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s%s
 ), word_hits AS (
- SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments,
+        string_agg(close_uid, ',') AS close_uids
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
- SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) ELSE 0 END AS score,
+        bool_or(in_comments) AS in_comments, coalesce(string_agg(close_uids, ','), '') AS close_uids
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
@@ -113,27 +136,27 @@ SELECT `+issueColumns+`,
        candidates.score,
        EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.title) @@ terms.q) AS in_title,
        EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.body) @@ terms.q) AS in_body,
-       candidates.in_comments
+       candidates.in_comments, candidates.close_uids
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
-	args := predicateArgs
-
-	rows, err := s.QueryContext(ctx, query, args...)
+ ORDER BY %s`, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), order)
+	rows, err := s.QueryContext(ctx, query, predicateArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", mapSQLError(err, nil))
 	}
 	defer func() { _ = rows.Close() }()
 
 	var candidates []db.SearchCandidate
+	var closes []string
 	for rows.Next() {
 		var issue db.Issue
 		var assignmentExpiresOn, closedAt, deletedAt storedNullTime
 		var score float64
 		var inTitle, inBody, inComments bool
+		var closeUIDs string
 		destinations := append(issueDestinations(&issue, &assignmentExpiresOn, &closedAt, &deletedAt),
-			&score, &inTitle, &inBody, &inComments)
+			&score, &inTitle, &inBody, &inComments, &closeUIDs)
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, fmt.Errorf("scan search candidate: %w", mapSQLError(err, nil))
 		}
@@ -143,7 +166,7 @@ SELECT `+issueColumns+`,
 		handle, _ := db.IssueTeammate(issue.Metadata)
 		issue.SourceFallback(issue.Author, handle)
 		db.RecordExposedIssue(ctx, issue.ID)
-		matchedIn := make([]string, 0, 3)
+		matchedIn := make([]string, 0, 4)
 		if inTitle {
 			matchedIn = append(matchedIn, "title")
 		}
@@ -153,12 +176,17 @@ SELECT `+issueColumns+`,
 		if inComments {
 			matchedIn = append(matchedIn, "comments")
 		}
-		candidates = append(candidates, db.SearchCandidate{
-			Issue: issue, Score: score, MatchedIn: matchedIn,
-		})
+		if closeUIDs != "" {
+			closes = append(closes, strings.Split(closeUIDs, ",")...)
+			matchedIn = append(matchedIn, "close_message")
+		}
+		candidates = append(candidates, db.SearchCandidate{Issue: issue, Score: score, MatchedIn: matchedIn})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate search candidates: %w", mapSQLError(err, nil))
 	}
-	return candidates, nil
+	err = eventIssueLookup(ctx, s).RecordSearchCloses(ctx, closes, func(ctx context.Context, uids []string) ([]db.Event, error) {
+		return eventsByUIDsAnyProject(ctx, s, uids)
+	})
+	return candidates, err
 }

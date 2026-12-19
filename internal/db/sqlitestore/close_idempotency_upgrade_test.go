@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // Contract: schema 61 upgrades to 62 in place by building the close
@@ -42,6 +43,7 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	require.NotEmpty(t, fresh)
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency`)
 	require.NoError(t, err)
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='61' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -60,4 +62,11 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	require.NotNil(t, match)
 	require.Equal(t, issue.ID, match.IssueID)
 	require.Equal(t, "fingerprint", match.Fingerprint)
+}
+
+// Restore the schema shared by upgrade fixtures before version 63.
+func dropCloseMessageSearch(t *testing.T, d *sqlitestore.Store) {
+	t.Helper()
+	_, err := d.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL)
+	require.NoError(t, err)
 }

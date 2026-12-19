@@ -1017,8 +1017,23 @@ command keeps your scope, output, and filter flags and omits `--as` and
 `--cursor`. Retry commands use POSIX syntax on Unix and PowerShell syntax on
 Windows.
 
-Lexical search returns only issues whose title, body, or comments contain every
-query word. If the first page of a multi-word lexical search finds nothing,
+Lexical search matches every query word across an issue's title, body,
+comments, and close messages. For example, `kata search "retry timeout"` can
+match `retry` in the title and `timeout` in an earlier close message. Reopening
+an issue keeps its close messages searchable. Status filters use the current
+status. JSON results include `close_message` in `matched_in` when a close
+message matches a query word. Close evidence is excluded. Search only
+matches close events visible in your issue history. After a move, you need
+access to the original project to match messages written there. Embedded
+hosts limit close matches to events and references in the searched project.
+
+In ranked lexical search, an issue scores zero if any query word appears
+only in its close messages. These issues follow all matches found through
+titles, bodies, and comments alone, including when Kata combines lexical
+results across projects or with a hub. An extra match in a close message
+leaves an existing match's score unchanged. Cursor pages use creation order.
+
+If the first page of a multi-word lexical search finds nothing,
 `kata search` prints
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON

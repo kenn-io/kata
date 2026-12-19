@@ -213,13 +213,19 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 
 func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, project, replica, _, token := createClaimForwardingPair(t, "pull")
-	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled zebra", Author: "tester"})
+	hub, spoke, project, replica, pulled, token := createClaimForwardingPair(t, "pull")
+	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim zebra", Author: "tester"})
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
 
+	// The spoke needs its close for the second word. The unpulled title must
+	// still win after merging lexical results and applying the page limit.
+	local, err := spoke.DB.IssueByUID(ctx, pulled.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, _, err = spoke.DB.CloseIssue(ctx, local.ID, "done", "tester", "zebra", nil)
+	require.NoError(t, err)
 	for _, mode := range []string{"", "&mode=auto"} {
-		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
+		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim+zebra&limit=1%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
 			Mode           string `json:"mode"`

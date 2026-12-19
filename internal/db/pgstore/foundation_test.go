@@ -520,12 +520,7 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 		)) // #nosec G201 -- role is a fixed prefix plus process ID.
 		require.NoError(t, err, "roles are cluster-wide and outlive the test database")
 	})
-	runtimeStore, err := pgstore.OpenWithConfig(ctx, postgresDSNWithUser(t, dsn, runtimeRole, "runtime-password"), pgstore.Config{
-		Schema:      "isolated_store",
-		SchemaMode:  pgstore.SchemaModeValidate,
-		SchemaOwner: schemaOwner,
-	})
-	require.NoError(t, err)
+	runtimeStore := openSearchRuntime(t, admin, dsn, runtimeRole, schemaOwner)
 	_, err = runtimeStore.ExecContext(ctx, `CREATE TABLE must_not_be_created (id integer)`)
 	require.Error(t, err)
 	var pgErr *pgconn.PgError
@@ -1116,4 +1111,23 @@ func TestBootstrapRejectsIncompleteCurrentSchema(t *testing.T) {
 	}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `index "idx_events_idempotency"`)
+}
+
+func openSearchRuntime(t *testing.T, admin *sql.DB, dsn, role, owner string) *pgstore.Store {
+	t.Helper()
+	ctx := t.Context()
+	cfg := pgstore.Config{Schema: "isolated_store", SchemaMode: pgstore.SchemaModeValidate, SchemaOwner: owner}
+	runtimeDSN := postgresDSNWithUser(t, dsn, role, "runtime-password")
+	_, err := admin.ExecContext(ctx, `REVOKE EXECUTE ON FUNCTION isolated_store.close_message_terms(text) FROM PUBLIC`)
+	require.NoError(t, err)
+	store, err := pgstore.OpenWithConfig(ctx, runtimeDSN, cfg)
+	if store != nil {
+		require.NoError(t, store.Close())
+	}
+	require.ErrorContains(t, err, "lacks EXECUTE privilege on function \"isolated_store.close_message_terms(text)\"")
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`GRANT EXECUTE ON FUNCTION isolated_store.close_message_terms(text) TO %s`, role)) // #nosec G201 -- fixed role prefix plus process ID.
+	require.NoError(t, err)
+	store, err = pgstore.OpenWithConfig(ctx, runtimeDSN, cfg)
+	require.NoError(t, err)
+	return store
 }

@@ -11,8 +11,8 @@ rationale; for current operator-facing behavior see the
 "Storage" section reflects the backend-native indexes: a kit-based SQLite
 sidecar and optional pgvector tables for PostgreSQL.
 
-kata's search is lexical: SQLite FTS5 with BM25 ranking and PostgreSQL tsvector
-ranking over title, body, and comments. Lexical search misses
+Kata searches titles, bodies, comments, and close messages using SQLite
+FTS5 or PostgreSQL full-text search. Lexical search misses
 issues that describe the same problem in different words, which is the exact
 case that matters for agents running search-before-create. This note describes the
 design for semantic search: embedding-based vector retrieval fused with the
@@ -467,9 +467,11 @@ between a soft delete and the refresh that removes its stale vectors.
 
 `SearchResponse` gains `mode` (always present), `degraded` and
 `degraded_reason` (omitempty). `score` semantics are mode-scoped, documented
-at `SearchHit` (`internal/api/types.go`): lexical → backend-native lexical
-relevance, normalized so higher is better (negated FTS5 BM25 on SQLite and
-`ts_rank_cd` on PostgreSQL); hybrid → RRF score; semantic → cosine similarity.
+at `SearchHit` (`internal/api/types.go`). Lexical scores use negated FTS5 BM25
+on SQLite and `ts_rank_cd` on PostgreSQL. A lexical hit that needs a close
+message for any word scores zero. A positive score with `close_message` in
+`matched_in` means the issue already matched without the close. Hybrid
+search uses the RRF score and semantic search uses cosine similarity.
 
 This is explicit API evolution, not strict invisibility: `api_schema_version`
 takes a minor bump, the compatibility doc records that *ranking and score

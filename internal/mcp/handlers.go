@@ -137,11 +137,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := group.Wait(); err != nil {
 		return nil, SearchOutput{}, err
 	}
-	type rankedHit struct {
-		hit  SearchHit
-		rank int
-	}
-	ranked := make([]rankedHit, 0)
+	ranked := make([]rankedSearchHit, 0)
 	truncated := false
 	degraded := false
 	failed := 0
@@ -170,11 +166,14 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for rank, hit := range response.Results {
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
-			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
-				Score:     hit.Score,
-				MatchedIn: nonNilStrings(hit.MatchedIn),
-			}})
+			ranked = append(ranked, rankedSearchHit{
+				rank:       rank,
+				needsClose: len(projects) > 1 && response.Mode == "lexical" && hit.Score == 0 && slices.Contains(hit.MatchedIn, "close_message"),
+				hit: SearchHit{
+					Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
+					Score:     hit.Score,
+					MatchedIn: nonNilStrings(hit.MatchedIn),
+				}})
 		}
 		if response.Degraded != nil && *response.Degraded {
 			degraded = true
@@ -186,19 +185,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if failed == len(searches) && failed > 0 {
 		return nil, SearchOutput{}, fmt.Errorf("search project %q: %w", projects[0].Name, searches[0].err)
 	}
-	// Scores from independent per-project searches are request-local
-	// (hybrid uses reciprocal-rank values and auto can fall back per
-	// project), so fuse by each project's own ranking instead of
-	// comparing raw scores across projects.
-	sort.SliceStable(ranked, func(i, j int) bool {
-		if ranked[i].rank != ranked[j].rank {
-			return ranked[i].rank < ranked[j].rank
-		}
-		if ranked[i].hit.Score != ranked[j].hit.Score {
-			return ranked[i].hit.Score > ranked[j].hit.Score
-		}
-		return ranked[i].hit.Issue.QualifiedRef < ranked[j].hit.Issue.QualifiedRef
-	})
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].before(ranked[j]) })
 	results := make([]SearchHit, 0, len(ranked))
 	for _, entry := range ranked {
 		results = append(results, entry.hit)
@@ -230,6 +217,28 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			return nil
 		}(),
 	}, nil
+}
+
+type rankedSearchHit struct {
+	hit        SearchHit
+	rank       int
+	needsClose bool
+}
+
+// Keep each project's rank ahead of score comparisons across projects.
+// Only fanout defers close-dependent hits. Single-project cursor pages
+// must retain the daemon's creation order.
+func (a rankedSearchHit) before(b rankedSearchHit) bool {
+	if a.needsClose != b.needsClose {
+		return !a.needsClose
+	}
+	if a.rank != b.rank {
+		return a.rank < b.rank
+	}
+	if a.hit.Score != b.hit.Score {
+		return a.hit.Score > b.hit.Score
+	}
+	return a.hit.Issue.QualifiedRef < b.hit.Issue.QualifiedRef
 }
 
 func searchUnavailable(err error, mode string) bool {
