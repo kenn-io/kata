@@ -48,6 +48,7 @@ type HealthResponse struct {
 		Uptime           string                  `json:"uptime"`
 		StartedAt        time.Time               `json:"started_at"`
 		Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
+		DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 		Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 		FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 		IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -98,6 +99,13 @@ type UISessionResponse struct {
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
+}
+
+// DocbankConfigHealth is separate from DocbankHealth because older clients
+// treat a present docbank block without an OK credential as a key failure.
+type DocbankConfigHealth struct {
+	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
+	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.
@@ -1354,10 +1362,10 @@ type ClaimResponseBody struct {
 }
 
 // NextClaimAPIVersion is the first daemon API with atomic ready claims.
-const NextClaimAPIVersion = "0.137.0"
+const NextClaimAPIVersion = "0.147.0"
 
 // NextClaimForwardAPIVersion is the first API supporting spoke-to-hub ready claims.
-const NextClaimForwardAPIVersion = "0.138.0"
+const NextClaimForwardAPIVersion = "0.148.0"
 
 // ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
 type ClaimNextReadyIssueRequest struct {

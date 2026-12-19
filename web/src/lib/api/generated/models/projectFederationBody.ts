@@ -7,7 +7,7 @@ export interface ProjectFederationBody {
   /** HTTP API version of the responding daemon. Older daemons omit it. */
   api_schema_version?: string
   baseline_through_event_id: number
-  /** Accepts forwarded ready claims. Forwarding requires API 0.138.0 or newer and claim, pull and push authority. */
+  /** Accepts forwarded ready claims. Forwarding requires API 0.148.0 or newer and claim, pull and push authority. */
   claim_next_ready?: boolean
   /** Supports native recurring job writes using direct project-scoped push enrollments. */
   native_cron_writes?: boolean

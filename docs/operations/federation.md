@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-17
+last_edited: 2026-12-18
 ---
 
 # Federation
@@ -969,7 +969,8 @@ of up to 32 retained artifact identities:
   recipe (`recipe_mismatch`), or an artifact this daemon skipped because it
   failed validation (`invalid_artifact`).
 - `stored_unindexed` means the complete artifact stays portable, but this
-  daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
+  daemon cannot index it. On PostgreSQL this includes recipes above 16,000
+  dimensions.
 - `limited` means the window is full and may omit older artifacts. The headline
   uses it when every checked issue has a healthy copy. Issues outside the window
   may still have problems.
@@ -2550,7 +2551,7 @@ spoke instead of retrying forever.
 
 ## Claim the next ready issue
 
-A hub or unfederated daemon needs API `0.137.0` or newer to select and claim
+A hub or unfederated daemon needs API `0.147.0` or newer to select and claim
 locally. A writable spoke
 forwards the request to its hub. Pass both `--ttl` and `--idempotency-key`
 on the spoke and give each selection a unique key. Pull-only spokes return
@@ -2567,8 +2568,8 @@ the issue to its bound actor. Only visible blockers count. Unsent changes
 on other spokes cannot affect the decision. The spoke syncs again to
 return the issue from its own database.
 
-Forwarding requires API `0.138.0` or newer on the spoke and hub. A spoke on
-API `0.137.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
+Forwarding requires API `0.148.0` or newer on the spoke and hub. A spoke on
+API `0.147.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
 `pull` and `push`. Spokes reject subtree credentials before forwarding.
 Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
 There is no local fallback or offline queue. If you see that error and

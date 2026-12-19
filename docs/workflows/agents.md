@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Agent workflows
@@ -951,8 +951,21 @@ daemons.
 
 ## Use Kata through MCP
 
-Agents with an MCP client can start Kata as a stdio server bound to the current
-workspace's project:
+To register `kata mcp serve` alongside the hooks for installed Claude Code and
+Codex clients, run these commands from a Kata workspace. The second command
+checks the hooks and server without installing anything.
+
+```sh
+kata agent setup --mcp
+kata agent setup --mcp --check
+```
+
+To select one client, add its name, as in `kata agent setup --mcp claude` or
+`kata agent setup --mcp codex`. See the [agent setup reference](../reference/cli.md#agent-setup)
+for workspace and configuration details.
+
+Other MCP clients can launch the same stdio server for the current workspace's
+project with this command.
 
 ```sh
 kata mcp serve
@@ -1028,7 +1041,7 @@ poll. See the [claim and retry rules](../reference/cli.md#select-and-claim-in-on
 
 On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
 keep both `--ttl` and `--idempotency-key`. The hub makes the selection.
-Both daemons need API `0.138.0` or newer. Check both versions if you see
+Both daemons need API `0.148.0` or newer. Check both versions if you see
 `federated_claim_next_unsupported`. If the spoke reports `federation_offline`,
 restore the connection. On `claim_pending`, retry the same command on the
 same spoke as the same user to recover the result.

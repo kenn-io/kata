@@ -120,7 +120,7 @@ type FederationProjectMetadataRequest struct {
 // begins project-scoped event polling.
 type ProjectFederationBody struct {
 	APISchemaVersion       string          `json:"api_schema_version,omitempty" doc:"HTTP API version of the responding daemon. Older daemons omit it."`
-	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.138.0 or newer and claim, pull and push authority."`
+	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Accepts forwarded ready claims. Forwarding requires API 0.148.0 or newer and claim, pull and push authority."`
 	NativeCronWrites       bool            `json:"native_cron_writes,omitempty" doc:"Supports native recurring job writes using direct project-scoped push enrollments."`
 	Relay                  *RelayHandshake `json:"relay,omitempty"`
 	ProjectID              int64           `json:"project_id"`

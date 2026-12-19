@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-17
+last_edited: 2026-12-18
 ---
 
 # HTTP API schema
@@ -472,8 +472,9 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.138.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
-| `0.137.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.148.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
+| `0.147.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
+| `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
@@ -612,12 +613,14 @@ reject them on strict request objects.
 
 An unauthenticated `GET /api/v1/health` returns liveness and version fields.
 `db_path`, `embeddings`, `docbank`, `federation_config`, and `root_signing` are
-optional diagnostics that the daemon includes when configured, only for
-daemon-owner credentials and genuine owner-local transport. Public remote
-probes and scoped credentials do not receive them. An explicit scoped bearer
-stays scoped even over loopback, and an invalid bearer returns an
-authentication error. Your client must handle the public response without those
-fields. `idle_shutdown` keeps its availability rules from above.
+optional diagnostics that the daemon includes when configured. From API
+0.146.0, `docbank_config` is always included, even when Docbank is unconfigured.
+These diagnostics are only available to daemon-owner credentials and genuine
+owner-local transport. Public remote probes and scoped credentials do not
+receive them. An explicit scoped bearer stays scoped even over loopback, and an
+invalid bearer returns an authentication error. Your client must handle the
+public response without those fields. `idle_shutdown` keeps its availability
+rules from above.
 
 `root_signing` appears only when the daemon cannot sign root receipts for a hub
 project it roots:
@@ -628,6 +631,12 @@ project it roots:
 | `key_loaded` | Whether the daemon holds a usable signing key. |
 | `key_problem` | Why no key is loaded, such as `key file is missing`. |
 | `projects` | Hub projects whose pin the loaded key cannot satisfy. Signed writes to them return `409 root_signing_key_unavailable`. |
+
+From API 0.146.0, `docbank_config` reports the daemon's configuration without
+starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
+`local` (runtime discovery) or `remote` (a configured URL). Both configured
+modes report `configured: true` even when Docbank is unreachable. An absent
+block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the
@@ -889,7 +898,7 @@ the full queue and selecting on the client. This fallback applies only to reads.
 
 ## Select and claim a ready issue
 
-`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.137.0`,
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.147.0`,
 `claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
 arrays, and required integer `ttl_seconds` (60 through 86400). Missing or
 invalid durations return `400 validation`. A hub or unfederated daemon selects the first eligible issue in
@@ -1451,7 +1460,7 @@ pending or conflicted, so hub availability does not control spoke readiness.
 
 ### Forwarding a ready claim
 
-Starting with API `0.138.0`, a hub advertises `claim_next_ready` and its
+Starting with API `0.148.0`, a hub advertises `claim_next_ready` and its
 `api_schema_version` in project federation metadata. The spoke checks both
 before sending a claim. Forwarding requires `claim`, `pull` and `push` on the
 spoke's enrollment. The spoke calls
@@ -1467,7 +1476,7 @@ The hub sends the spoke the assignment state, the original assignment UID
 and a pull position for a selected issue. The spoke pulls through that event,
 checks the owner, expiry and assignment history, then returns the local issue
 with `events: []`. A spoke on API
-`0.137.0` or a hub without forwarding support yields
+`0.147.0` or a hub without forwarding support yields
 `409 federated_claim_next_unsupported`. An outage
 before sending yields `503 federation_offline` with `sent: false`. On
 `504 claim_pending` with `sent: true`, retry from the same spoke with the

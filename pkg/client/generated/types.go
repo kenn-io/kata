@@ -3163,6 +3163,27 @@ type DisconnectRelayResponseBody struct {
 	Revoked bool `json:"revoked"`
 }
 
+type DocbankConfigHealth struct {
+	// Configured Whether a Docbank integration is configured for this daemon.
+	Configured bool `json:"configured"`
+
+	// State Docbank configuration mode, independent of reachability.
+	State DocbankConfigHealthState `json:"state" validate:"required"`
+}
+
+func (d DocbankConfigHealth) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DocbankDescriptor struct {
 	Attachment Attachment `json:"attachment"`
 	ProjectUID string     `json:"project_uid" validate:"required"`
@@ -4664,6 +4685,7 @@ type HealthResponseBody struct {
 	DBPath           *string                 `json:"db_path,omitempty"`
 	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
+	DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 	Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
 	FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 	IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -4681,6 +4703,13 @@ func (h HealthResponseBody) Validate() error {
 		if v, ok := any(h.Docbank).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Docbank", err)
+			}
+		}
+	}
+	if h.DocbankConfig != nil {
+		if v, ok := any(h.DocbankConfig).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("DocbankConfig", err)
 			}
 		}
 	}
@@ -7108,7 +7137,7 @@ type ProjectFederationBody struct {
 	APISchemaVersion       *string `json:"api_schema_version,omitempty"`
 	BaselineThroughEventID int64   `json:"baseline_through_event_id"`
 
-	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.138.0 or newer and claim, pull and push authority.
+	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.148.0 or newer and claim, pull and push authority.
 	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.

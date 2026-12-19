@@ -28,15 +28,18 @@ Link related work with --related <ref> or its parent with --parent <ref>.
 ` + ClaimRules + `When asked only to record something, create the issue and stop.
 
 ` + CommentRules + `
-Close verified work with a message of 40+ characters and evidence.
-For work without a PR:
-
-    kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
-
+` + CloseRules + `
 Run kata delete or kata purge only when the user asks for that exact action.
 
 For subagents, inboxes, attention signals, scheduling, and relationship rules,
 run kata quickstart.
+`
+
+// CloseRules describes the evidence needed to close verified work.
+const CloseRules = `Close verified work with a message of 40+ characters and evidence.
+For work without a PR:
+
+    kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 `
 
 // ClaimRules says how to claim and renew. A timed claim lets Kata flag the
@@ -67,7 +70,10 @@ live status in work.attention_msg and an open PR's URL in work.pr_url:
 Before replacing the URL, clear work.pr_state. The tool with forge access
 records open (including draft and queued PRs), merged, or closed.
 
-A PR that is open and not merged is unfinished. If you stop before the work is
+` + HandoffRules
+
+// HandoffRules keeps incomplete work visible to the next agent.
+const HandoffRules = `A PR that is open and not merged is unfinished. If you stop before the work is
 done, leave the issue open, update work.attention and work.attention_msg, and
 run kata label add <ref> needs-review.
 

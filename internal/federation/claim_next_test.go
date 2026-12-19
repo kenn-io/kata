@@ -553,7 +553,7 @@ func TestForwardNextFailure(t *testing.T) {
 			h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if scenario == "local-only" && strings.HasSuffix(r.URL.Path, "/metadata") {
 					// A stale capability bit cannot opt a local-only hub into forwarding.
-					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q,"claim_next_ready":true,"api_schema_version":"0.137.0"}`, root.project.ID, root.project.UID)
+					_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q,"claim_next_ready":true,"api_schema_version":"0.147.0"}`, root.project.ID, root.project.UID)
 					return
 				}
 				if scenario == "old" && strings.HasSuffix(r.URL.Path, "/metadata") {
@@ -886,19 +886,32 @@ func (s *receiptPullStore) MaterializeFederatedProject(ctx context.Context, proj
 
 func TestForwardNextReceiptOnlyPull(t *testing.T) {
 	ctx := t.Context()
-	root, _, _, issue := newRelayClaimChain(t)
+	root, issue := newDirectNextHub(t)
 	n := directNextSpoke(t, root, nil)
+	syncRelayMatrixNode(t, n)
+	// Limit the hub to one event per page so the claim pull stops at the
+	// assignment. The receipt must arrive on the next pull by itself.
+	original := root.handler.Load()
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events") {
+			query := r.URL.Query()
+			query.Set("limit", "1")
+			r.URL.RawQuery = query.Encode()
+		}
+		(*original).ServeHTTP(w, r)
+	}))
+	root.handler.Store(&h)
 	require.Equal(t, issue.UID, nextHit(t, n, true))
-	// A claim writes its receipt right after the assignment. A page can end
-	// at the assignment, so start the pull there to see the receipt alone.
 	history, err := root.store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: root.project.ID, Limit: 100})
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(history), 2)
-	receipts := history[len(history)-1:]
-	require.Equal(t, db.NextClaimResolved, receipts[0].Type)
+	receipt := history[len(history)-1]
+	require.Equal(t, db.NextClaimResolved, receipt.Type)
 	before, err := n.store.FederationBindingByProject(ctx, n.project.ID)
 	require.NoError(t, err)
-	before.PullCursorEventID = history[len(history)-2].ID
+	require.Equal(t, history[len(history)-2].ID, before.PullCursorEventID)
+	_, err = n.store.EventsByUIDs(ctx, n.project.ID, []string{receipt.UID})
+	require.ErrorIs(t, err, db.ErrNotFound)
 	_, _, token, _, err := n.store.MCPEventsRematch(ctx)
 	require.NoError(t, err)
 	store := &receiptPullStore{Storage: n.store}
@@ -907,8 +920,8 @@ func TestForwardNextReceiptOnlyPull(t *testing.T) {
 	require.NoError(t, err)
 	after, err := n.store.FederationBindingByProject(ctx, n.project.ID)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, after.PullCursorEventID, receipts[0].ID)
-	stored, err := n.store.EventsByUIDs(ctx, n.project.ID, []string{receipts[0].UID})
+	require.Equal(t, receipt.ID, after.PullCursorEventID)
+	stored, err := n.store.EventsByUIDs(ctx, n.project.ID, []string{receipt.UID})
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	require.Empty(t, delivered)
@@ -991,7 +1004,7 @@ func TestForwardNextHubCapability(t *testing.T) {
 		if !strings.HasSuffix(r.URL.Path, "/federation/metadata") {
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-		_, _ = io.WriteString(w, `{"claim_next_ready":true,"api_schema_version":"0.137.0"}`)
+		_, _ = io.WriteString(w, `{"claim_next_ready":true,"api_schema_version":"0.147.0"}`)
 	}))
 	t.Cleanup(replacement.Close)
 	_, err := n.store.RebindFederationBinding(t.Context(), db.RebindFederationBindingParams{
