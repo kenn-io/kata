@@ -70,12 +70,14 @@ Other package managers can set their own value with
 ## Homebrew Core Apple Reminders support
 
 Apple Reminders uses direct EventKit access from the single Kata daemon binary.
-On macOS 14+, Homebrew Core builds that binary with `CGO_ENABLED=1`; other
+Homebrew Core and `make homebrew` use the `kata_purego_vector` build tag to keep
+vector search on the pure-Go SQLite driver when cgo is enabled for EventKit.
+On macOS 14+, Homebrew Core builds that binary with `CGO_ENABLED=1`. Other
 macOS cgo builds also work. Release and tap binaries are built with
 `CGO_ENABLED=0` and do not support this provider. No separate component or
 operator setup is part of the Homebrew flow. Only a local owner enabling sync
 can request Reminders access; background sync never prompts. See the [Apple Reminders sync
-guide](../operations/reminders-sync.md) for the two-command flow and recovery.
+guide](../operations/apple-reminders-sync.md) for the two-command flow and recovery.
 
 ## Distribution values
 

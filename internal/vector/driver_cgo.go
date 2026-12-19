@@ -1,4 +1,4 @@
-//go:build !windows && cgo
+//go:build !windows && cgo && !kata_purego_vector
 
 package vector
 
@@ -15,10 +15,9 @@ func sidecarDiskFull(err error) bool {
 	return errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrFull
 }
 
-// sidecarDriver selects the database/sql driver the vector sidecar opens
-// with. On Unix with cgo it is mattn/go-sqlite3, with the sqlite-vec
-// extension loaded through registerSidecarExtension. On Windows or a no-cgo
-// build, driver_modernc.go substitutes the pure-Go modernc driver instead.
+// The default cgo build registers sqlite-vec with mattn/go-sqlite3.
+// Packages can select kata_purego_vector to keep vector search independent
+// of cgo used elsewhere in the binary.
 const sidecarDriver = "sqlite3"
 
 var registerVecOnce sync.Once
