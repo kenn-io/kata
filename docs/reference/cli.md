@@ -2320,7 +2320,7 @@ pass individual values to `--actor`. Quote values containing spaces in a shell.
 ## Projects
 
 ```sh
-kata projects list
+kata projects list [--federation]
 kata projects create <name>
 kata projects show <project>
 kata projects meta set <project> <key> <value> [--json-value] [--if-match REV]
@@ -2334,6 +2334,19 @@ kata projects purge <project> --force --confirm "PURGE <project>" [--reason TEXT
 kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
+
+`projects list --federation` groups projects by the immediate upstream
+catalog and shows the local name and UID, role, recorded connection state,
+last successful sync, upstream identity and root authority where known.
+Only daemon owners see upstream names and instance UIDs. Quoted headings
+identify catalog names, including a literal `"unknown"`. Separate groups
+show projects with no upstream, unconfigured, unknown or withheld catalogs,
+and unavailable summaries.
+
+This view covers the selected daemon's local records. It makes no live checks.
+Use `--json` for the [HTTP response](http-api.md#project-federation-summary)
+or `--agent` for [compact rows](agent-output.md#project-federation-context).
+The flag requires daemon API 0.147.0 or newer. Default listings are unchanged.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for

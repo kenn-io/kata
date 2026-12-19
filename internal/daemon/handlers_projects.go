@@ -290,6 +290,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
+		if includeContains(in.Include, "federation") && hostAllowsFederationStatus(ctx) {
+			summaries, err := projectFederationSummaries(ctx, cfg, ps)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			for i, p := range ps {
+				outs[i].Federation = summaries[p.ID]
+			}
+		}
 		out := &api.ListProjectsResponse{}
 		out.Body.Projects = outs
 		return out, nil

@@ -341,6 +341,11 @@ type ProjectOut struct {
 
 	// Aliases is populated only when the request carries ?include=aliases.
 	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
+
+	// Federation is populated only when the request carries
+	// ?include=federation. Issue scope and mounted host permissions can
+	// restrict a response to the basic project fields.
+	Federation *ProjectFederationSummaryOut `json:"federation,omitempty"`
 }
 
 // ResolveProjectRequest is POST /api/v1/projects/resolve.

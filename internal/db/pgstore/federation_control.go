@@ -29,20 +29,30 @@ const federationEnrollmentSelect = `SELECT id, token_hash, spoke_instance_uid,
 
 // ListFederationBindings returns every configured binding in project order.
 func (s *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	rows, err := s.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`)
+	return s.scanFederationBindings(ctx, false, federationBindingSelect+` ORDER BY project_id ASC`)
+}
+
+// BatchFederationBindings returns bindings for the selected local projects in ID order.
+func (s *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
+	return s.scanFederationBindings(ctx, true, federationBindingSelect+` WHERE project_id = ANY($1::bigint[]) ORDER BY project_id ASC`, projectIDs)
+}
+
+// Only discovery can keep an ID-only row after a relay decoding error.
+// Other reads and SQL errors remain strict.
+func (s *Store) scanFederationBindings(ctx context.Context, discovery bool, query string, args ...any) (out []db.FederationBinding, err error) {
+	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
 	defer func() { _ = rows.Close() }()
-	output := []db.FederationBinding{}
-	for rows.Next() {
+	for out = []db.FederationBinding{}; rows.Next(); {
 		binding, err := scanFederationBinding(rows)
-		if err != nil {
+		if err != nil && (!discovery || binding.ProjectID == 0) {
 			return nil, err
 		}
-		output = append(output, binding)
+		out = append(out, binding)
 	}
-	return output, mapSQLError(rows.Err(), nil)
+	return out, mapSQLError(rows.Err(), nil)
 }
 
 // FederationBindingByProject returns one project's binding.
@@ -581,6 +591,27 @@ func (s *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		federationSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
+// BatchFederationSyncStatuses returns sync rows for the selected local projects.
+func (s *Store) BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := s.QueryContext(ctx, federationSyncStatusSelect+` WHERE project_id = ANY($1::bigint[])`, projectIDs)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]db.FederationSyncStatus{}
+	for rows.Next() {
+		status, err := scanFederationSyncStatus(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[status.ProjectID] = status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	return out, nil
+}
+
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (s *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
 	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
@@ -1027,7 +1058,7 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 	}
 	binding.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 	if err != nil {
-		return db.FederationBinding{}, err
+		return db.FederationBinding{ProjectID: binding.ProjectID}, err
 	}
 	binding.Role = db.FederationRole(role)
 	binding.LastSyncAt = lastSyncAt.Time

@@ -127,6 +127,91 @@ func runConcurrentFederationRotations(
 	return output
 }
 
+// checkFederationBatchSyncStatuses pins that the batch read returns the same
+// rows as the per-project read, keyed by project, with no entry for a binding
+// that has no sync row.
+func checkFederationBatchSyncStatuses(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	empty, err := store.BatchFederationSyncStatuses(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("empty batch federation sync statuses: %w", err)
+	}
+	assert.Empty(t, empty)
+
+	hub, err := store.CreateProject(ctx, "batch-sync-hub")
+	if err != nil {
+		return err
+	}
+	var spokes [3]db.Project
+	for i := range spokes {
+		spokes[i], err = store.CreateProject(ctx, fmt.Sprintf("batch-sync-spoke-%d", i))
+		if err != nil {
+			return err
+		}
+		if _, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: spokes[i].ID, Role: db.FederationRoleSpoke,
+			HubURL: "https://hub.example", HubProjectID: hub.ID, HubProjectUID: hub.UID,
+			Actor: "sync-agent", Enabled: i != 1, PushEnabled: true,
+		}); err != nil {
+			return fmt.Errorf("create spoke binding %d: %w", i, err)
+		}
+	}
+	base := time.Date(2026, 8, 2, 9, 0, 0, 0, time.UTC)
+	pullSuccess, pushSuccess, errorAt := base, base.Add(time.Minute), base.Add(2*time.Minute)
+	if err := store.RecordFederationSyncPullSuccess(ctx, spokes[0].ID, pullSuccess); err != nil {
+		return err
+	}
+	if err := store.RecordFederationSyncPushSuccess(ctx, spokes[0].ID, pushSuccess); err != nil {
+		return err
+	}
+	if err := store.RecordFederationSyncError(ctx, spokes[0].ID, errors.New("transport unavailable"), errorAt); err != nil {
+		return err
+	}
+	// A paused binding keeps its recorded sync times.
+	if err := store.RecordFederationSyncPullSuccess(ctx, spokes[1].ID, pullSuccess.Add(time.Hour)); err != nil {
+		return err
+	}
+	// spokes[2] has a binding and no sync row.
+
+	ids := []int64{spokes[0].ID, spokes[1].ID, spokes[2].ID, hub.ID}
+	bindings, err := store.BatchFederationBindings(ctx, ids[1:])
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+	assert.Equal(t, spokes[1].ID, bindings[0].ProjectID)
+	assert.Equal(t, spokes[2].ID, bindings[1].ProjectID)
+	subset, err := store.BatchFederationSyncStatuses(ctx, ids[1:])
+	require.NoError(t, err)
+	require.Len(t, subset, 1)
+	assert.Contains(t, subset, spokes[1].ID)
+	got, err := store.BatchFederationSyncStatuses(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("batch federation sync statuses: %w", err)
+	}
+	require.Len(t, got, 2)
+	assert.NotContains(t, got, spokes[2].ID)
+	assert.NotContains(t, got, hub.ID)
+	for _, spoke := range spokes[:2] {
+		single, err := store.FederationSyncStatusByProject(ctx, spoke.ID)
+		if err != nil {
+			return err
+		}
+		assert.Equal(t, single, got[spoke.ID])
+	}
+	first := got[spokes[0].ID]
+	require.NotNil(t, first.LastPullSuccessAt)
+	assert.Equal(t, pullSuccess, *first.LastPullSuccessAt)
+	require.NotNil(t, first.LastPushSuccessAt)
+	assert.Equal(t, pushSuccess, *first.LastPushSuccessAt)
+	require.NotNil(t, first.LastErrorAt)
+	assert.Equal(t, errorAt, *first.LastErrorAt)
+	second := got[spokes[1].ID]
+	require.NotNil(t, second.LastPullSuccessAt)
+	assert.Nil(t, second.LastPushSuccessAt)
+	assert.Nil(t, second.LastErrorAt)
+	return nil
+}
+
 func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
@@ -678,6 +763,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
+	lastSync, updated := spokeBinding.LastSyncAt, spokeBinding.UpdatedAt
 	skipped, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{
 		ID: pushQuarantine.ID, ProjectID: spoke.ID, Actor: "operator", Reason: "discard", Now: quarantineAt.Add(4 * time.Minute),
 	})
@@ -691,6 +777,8 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Equal(t, int64(44), spokeBinding.PushCursorEventID)
+	assert.Equal(t, updated, spokeBinding.UpdatedAt, "a cursor skip must preserve held retry backoff")
+	assert.Equal(t, lastSync, spokeBinding.LastSyncAt, "skipping a quarantine is not a successful sync")
 	pullQuarantine, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID: spoke.ID, Direction: db.FederationQuarantineDirectionPull,
 		FirstEventID: 60, LastEventID: 61, Error: "bad pull", CreatedAt: quarantineAt.Add(5 * time.Minute),

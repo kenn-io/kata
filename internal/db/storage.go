@@ -456,6 +456,11 @@ type Storage interface {
 	FederationBindingByProject(ctx context.Context, projectID int64) (FederationBinding, error)
 	RebindFederationBinding(ctx context.Context, p RebindFederationBindingParams) (FederationBinding, error)
 	FederationSyncStatusByProject(ctx context.Context, projectID int64) (FederationSyncStatus, error)
+	// BatchFederationBindings and BatchFederationSyncStatuses read only the
+	// selected local projects. Missing rows are absent from each result.
+	// Discovery gets only ProjectID for a binding with undecodable relay data.
+	BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]FederationBinding, error)
+	BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]FederationSyncStatus, error)
 	RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncPullSuccess(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error

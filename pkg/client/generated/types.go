@@ -7115,6 +7115,82 @@ func (p ProjectFederationBody) Validate() error {
 	return errors
 }
 
+type ProjectFederationCatalogOut struct {
+	Name   *string                           `json:"name,omitempty"`
+	Status ProjectFederationCatalogOutStatus `json:"status" validate:"required"`
+}
+
+func (p ProjectFederationCatalogOut) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ProjectFederationSummaryOut struct {
+	ConnectionState      ProjectFederationSummaryOutConnectionState `json:"connection_state" validate:"required"`
+	LastSuccessfulSyncAt *time.Time                                 `json:"last_successful_sync_at" validate:"required"`
+	Role                 ProjectFederationSummaryOutRole            `json:"role" validate:"required"`
+	RootAuthorityUID     *string                                    `json:"root_authority_uid,omitempty"`
+	Upstream             *ProjectFederationUpstreamOut              `json:"upstream,omitempty"`
+}
+
+func (p ProjectFederationSummaryOut) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.ConnectionState).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("ConnectionState", err)
+		}
+	}
+	if p.LastSuccessfulSyncAt != nil {
+		if err := typesValidator.Var(p.LastSuccessfulSyncAt, "required"); err != nil {
+			errors = errors.Append("LastSuccessfulSyncAt", err)
+		}
+	}
+	if v, ok := any(p.Role).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Role", err)
+		}
+	}
+	if p.Upstream != nil {
+		if v, ok := any(p.Upstream).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Upstream", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ProjectFederationUpstreamOut struct {
+	Catalog     ProjectFederationCatalogOut `json:"catalog"`
+	InstanceUID *string                     `json:"instance_uid,omitempty"`
+	ProjectName *string                     `json:"project_name,omitempty"`
+	ProjectUID  *string                     `json:"project_uid,omitempty"`
+}
+
+func (p ProjectFederationUpstreamOut) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Catalog).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Catalog", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ProjectNotificationActorResponseBody struct {
 	EffectiveActor string `json:"effective_actor" validate:"required"`
 }
@@ -7124,16 +7200,17 @@ func (p ProjectNotificationActorResponseBody) Validate() error {
 }
 
 type ProjectOut struct {
-	Active    bool             `json:"active"`
-	Aliases   []ProjectAlias   `json:"aliases,omitempty"`
-	CreatedAt time.Time        `json:"created_at" validate:"required"`
-	DeletedAt *time.Time       `json:"deleted_at,omitempty"`
-	ID        int64            `json:"id"`
-	Metadata  map[string]any   `json:"metadata"`
-	Name      string           `json:"name" validate:"required"`
-	Revision  int64            `json:"revision"`
-	Stats     *ProjectStatsOut `json:"stats,omitempty"`
-	UID       string           `json:"uid" validate:"required"`
+	Active     bool                         `json:"active"`
+	Aliases    []ProjectAlias               `json:"aliases,omitempty"`
+	CreatedAt  time.Time                    `json:"created_at" validate:"required"`
+	DeletedAt  *time.Time                   `json:"deleted_at,omitempty"`
+	Federation *ProjectFederationSummaryOut `json:"federation,omitempty"`
+	ID         int64                        `json:"id"`
+	Metadata   map[string]any               `json:"metadata"`
+	Name       string                       `json:"name" validate:"required"`
+	Revision   int64                        `json:"revision"`
+	Stats      *ProjectStatsOut             `json:"stats,omitempty"`
+	UID        string                       `json:"uid" validate:"required"`
 }
 
 func (p ProjectOut) Validate() error {
@@ -7147,6 +7224,13 @@ func (p ProjectOut) Validate() error {
 	}
 	if err := typesValidator.Var(p.CreatedAt, "required"); err != nil {
 		errors = errors.Append("CreatedAt", err)
+	}
+	if p.Federation != nil {
+		if v, ok := any(p.Federation).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Federation", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(p.Name, "required"); err != nil {
 		errors = errors.Append("Name", err)

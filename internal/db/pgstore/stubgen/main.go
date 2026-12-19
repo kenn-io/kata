@@ -218,6 +218,8 @@ var alreadyImplemented = map[string]bool{
 	"ApplyClaimStatus":                     true, // claims_pending.go
 	"ApplyExternalRootProjection":          true, // external_roots.go
 	"AttachAlias":                          true, // aliases.go
+	"BatchFederationBindings":              true, // federation_control.go
+	"BatchFederationSyncStatuses":          true, // federation_control.go
 	"BatchProjectAliases":                  true, // aliases.go
 	"BatchProjectStats":                    true, // project_lifecycle.go
 	"ChangeLabelsAndEvents":                true, // labels.go

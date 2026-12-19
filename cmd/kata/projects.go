@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
@@ -108,7 +109,8 @@ func projectsCreateCmd() *cobra.Command {
 }
 
 func projectsListCmd() *cobra.Command {
-	return &cobra.Command{
+	var federation bool
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "list known projects",
 		Args:  cobra.NoArgs,
@@ -118,9 +120,22 @@ func projectsListCmd() *cobra.Command {
 				return err
 			}
 			mode := currentOutputMode()
+			if federation {
+				if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL,
+					api.ProjectFederationAPIVersion, "kata projects list --federation"); err != nil {
+					return err
+				}
+			}
 			query := &generated.ListProjectsQuery{}
+			var include []string
 			if mode == outputAgent {
-				query.Include = new("stats")
+				include = append(include, "stats")
+			}
+			if federation {
+				include = append(include, "federation")
+			}
+			if len(include) > 0 {
+				query.Include = new(strings.Join(include, ","))
 			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
@@ -133,22 +148,12 @@ func projectsListCmd() *cobra.Command {
 			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
-			if err != nil || emitted {
+			if _, emitted, err := emitPassthrough(cmd, response.Body); err != nil || emitted {
 				return err
 			}
-			var b struct {
-				Projects []struct {
-					ID    int64  `json:"id"`
-					Name  string `json:"name"`
-					Stats *struct {
-						Open   int `json:"open"`
-						Closed int `json:"closed"`
-					} `json:"stats"`
-				} `json:"projects"`
-			}
-			if err := json.Unmarshal(bs, &b); err != nil {
-				return err
+			b := response.JSON200
+			if b == nil {
+				return fmt.Errorf("projects list: empty response")
 			}
 			if mode == outputAgent {
 				out := cmd.OutOrStdout()
@@ -156,21 +161,28 @@ func projectsListCmd() *cobra.Command {
 					return err
 				}
 				for _, p := range b.Projects {
-					open, closed := 0, 0
+					var open, closed int64
 					if p.Stats != nil {
 						open = p.Stats.Open
 						closed = p.Stats.Closed
 					}
-					if err := writeAgentKVRow(out,
+					fields := []agentField{
 						agentRowField("project", p.Name),
 						agentRowField("id", fmt.Sprint(p.ID)),
 						agentRowField("open", fmt.Sprint(open)),
 						agentRowField("closed", fmt.Sprint(closed)),
-					); err != nil {
+					}
+					if federation {
+						fields = append(fields, projectFederationAgentFields(p)...)
+					}
+					if err := writeAgentKVRow(out, fields...); err != nil {
 						return err
 					}
 				}
 				return nil
+			}
+			if federation {
+				return writeProjectsFederation(cmd.OutOrStdout(), b.Projects)
 			}
 			for _, p := range b.Projects {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d  %s\n",
@@ -181,6 +193,9 @@ func projectsListCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&federation, "federation", false,
+		"show each project's locally recorded federation role, state and upstream catalog (needs daemon API "+api.ProjectFederationAPIVersion+"+)")
+	return cmd
 }
 
 func projectsRenameCmd() *cobra.Command {

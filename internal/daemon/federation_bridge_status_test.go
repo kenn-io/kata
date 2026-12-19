@@ -71,10 +71,12 @@ func TestFederationBridgeStatusReportsPendingEnrollmentForPartialProject(t *test
 		name           string
 		binding        bool
 		credentialName string
+		urlSuffix      string
 		wantStatus     int
 	}{
 		{name: "project only", credentialName: "shared-replica", wantStatus: http.StatusOK},
 		{name: "binding before relay config", binding: true, credentialName: "shared-replica", wantStatus: http.StatusOK},
+		{name: "pending URL differs", binding: true, credentialName: "shared-replica", urlSuffix: "/", wantStatus: http.StatusNotFound},
 		{name: "unmatched pending credential", binding: true, credentialName: "other-project", wantStatus: http.StatusNotFound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -93,7 +95,7 @@ func TestFederationBridgeStatusReportsPendingEnrollmentForPartialProject(t *test
 					require.NoError(t, err)
 				}
 				credential := config.FederationCredential{
-					HubURL: "https://hub.example", HubProjectID: 7,
+					HubURL: "https://hub.example" + test.urlSuffix, HubProjectID: 7,
 					Token: "pending-bridge-test-token", Capabilities: "claim,pull,push",
 					Actor: "upstream-member", HubCatalog: "example-hub",
 					RequestedActor: "local-member", SpokeProjectName: test.credentialName,
@@ -146,7 +148,8 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 			require.Equal(t, http.StatusOK, code, string(raw))
 			var status map[string]any
 			require.NoError(t, json.Unmarshal(raw, &status))
-			require.Equal(t, want, status["state"])
+			assert.Equal(t, want, status["state"])
+			assert.Equal(t, "example-hub", status["hub_catalog"])
 			require.Equal(t, "bidirectional", status["direction"])
 			require.Equal(t, "local-member", status["local_account"])
 			require.Equal(t, params.Credential.Actor, status["upstream_account"])
@@ -161,6 +164,16 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
+		pending := params.Credential
+		pending.Provider = &config.FederationProviderCredential{Status: "approval_required"}
+		credentials.put(result.Project.UID, pending)
+		read("connected")
+		pending = params.Credential
+		pending.HubProjectID++
+		pending.RelayEnrollmentPending = true
+		credentials.put(result.Project.UID, pending)
+		read("enrollment_pending")
+		credentials.put(result.Project.UID, params.Credential)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false

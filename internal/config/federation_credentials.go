@@ -95,19 +95,23 @@ func FederationTransportCredential(
 // FederationCredentialMetadata is the redacted credential information safe
 // to expose in daemon status responses.
 type FederationCredentialMetadata struct {
-	ProviderStatus   string
-	ExpiresAt        *time.Time
-	Status           string
-	HubURL           string
-	HubProjectID     int64
-	Capabilities     string
-	Actor            string
-	AllowInsecure    bool
-	ManagedByConfig  bool
-	HubCatalog       string
-	HubProjectName   string
-	RequestedActor   string
-	SpokeProjectName string
+	TokenPresent            bool
+	LeavePending            bool
+	ProviderLocalProjectUID string
+	ProviderEnrollment      bool
+	ProviderStatus          string
+	ExpiresAt               *time.Time
+	Status                  string
+	HubURL                  string
+	HubProjectID            int64
+	Capabilities            string
+	Actor                   string
+	AllowInsecure           bool
+	ManagedByConfig         bool
+	HubCatalog              string
+	HubProjectName          string
+	RequestedActor          string
+	SpokeProjectName        string
 }
 
 // FederationCredentialRekey describes one compare-and-rekey transition from a
@@ -358,31 +362,29 @@ func FederationCredentialMetadataFromStore(
 // Metadata returns status fields without exposing the token or helper command.
 func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	metadata := FederationCredentialMetadata{
-		Status:           "present",
-		HubURL:           c.HubURL,
-		HubProjectID:     c.HubProjectID,
-		Capabilities:     c.Capabilities,
-		Actor:            c.Actor,
-		AllowInsecure:    c.AllowInsecure,
-		ManagedByConfig:  c.ManagedByConfig,
-		HubCatalog:       c.HubCatalog,
-		HubProjectName:   c.HubProjectName,
-		RequestedActor:   c.RequestedActor,
-		SpokeProjectName: c.SpokeProjectName,
+		Status: "present", TokenPresent: c.Token != "", LeavePending: c.LeavePending,
+		HubURL: c.HubURL, HubProjectID: c.HubProjectID, AllowInsecure: c.AllowInsecure,
+		Actor: c.Actor, RequestedActor: c.RequestedActor, Capabilities: c.Capabilities,
+		ManagedByConfig: c.ManagedByConfig, HubCatalog: c.HubCatalog,
+		HubProjectName: c.HubProjectName, SpokeProjectName: c.SpokeProjectName,
 	}
 	if c.RelayEnrollmentPending {
 		metadata.Status = "enrollment_pending"
 	}
-	if c.Provider != nil {
-		metadata.ProviderStatus = string(c.Provider.Status)
-		if metadata.ProviderStatus == "" || (c.Provider.EndedConfirmed && c.Provider.Status != federationprovider.StatusReleased) {
+	if p := c.Provider; p != nil {
+		if c.ManagedByConfig {
+			metadata.ProviderLocalProjectUID = p.LocalProjectUID
+			metadata.ProviderEnrollment = p.Status != federationprovider.StatusDenied && p.Status != federationprovider.StatusReleased
+		}
+		metadata.ProviderStatus = string(p.Status)
+		if p.Status == "" || (p.EndedConfirmed && p.Status != federationprovider.StatusReleased) {
 			metadata.ProviderStatus = "pending"
 		}
-		if c.LeavePending && c.Provider.Status != federationprovider.StatusReleased {
+		if c.LeavePending && p.Status != federationprovider.StatusReleased {
 			metadata.ProviderStatus = "cleanup_pending"
 		}
-		if !c.Provider.ExpiresAt.IsZero() {
-			metadata.ExpiresAt = &c.Provider.ExpiresAt
+		if !p.ExpiresAt.IsZero() {
+			metadata.ExpiresAt = &p.ExpiresAt
 		}
 	}
 	return metadata

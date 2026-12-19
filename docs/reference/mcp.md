@@ -311,6 +311,20 @@ unavailable successor is omitted. Bound and allowlisted servers also omit a
 successor outside their active startup project scope, using its current project.
 Reopened issues omit both.
 
+### Project federation context
+
+Pass `include_federation: true` to `kata_projects` on daemon API 0.147.0 or
+newer. Projects stay within the startup scope. Each eligible row gains a typed
+[federation summary](http-api.md#project-federation-summary) with role,
+immediate upstream, root authority, connection state and last successful sync.
+Only daemon owners see upstream names and instance UIDs. When at least one
+row includes a summary, the `federation_view` note explains that
+the selected daemon reports its local records without checking live health or
+listing projects on other daemons.
+
+Owners can use `kata_federation_status` for diagnostics. With `--all` they can also use
+`kata_federation_bridge_status`. Load `kata_load_federation` first if needed.
+
 ## Exhaustive issue discovery
 
 `kata_list` returns `issues`, `complete`, `truncated`, and `next_cursor` when

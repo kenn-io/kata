@@ -23,15 +23,25 @@ import (
 // local project id. A fresh non-federated database returns an empty non-nil
 // slice.
 func (d *Store) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
-	rows, err := d.QueryContext(ctx, federationBindingSelect+` ORDER BY project_id ASC`)
+	return d.scanFederationBindings(ctx, false, federationBindingSelect+` ORDER BY project_id ASC`)
+}
+
+// BatchFederationBindings returns bindings for the selected local projects in ID order.
+func (d *Store) BatchFederationBindings(ctx context.Context, projectIDs []int64) ([]db.FederationBinding, error) {
+	return d.scanFederationBindings(ctx, true, federationBindingSelect+` WHERE project_id IN (SELECT value FROM json_each(?)) ORDER BY project_id ASC`, encodeFederationProjectIDArray(projectIDs))
+}
+
+// Only discovery can keep an ID-only row after a relay decoding error.
+// Other reads and SQL errors remain strict.
+func (d *Store) scanFederationBindings(ctx context.Context, discovery bool, query string, args ...any) (out []db.FederationBinding, err error) {
+	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list federation bindings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []db.FederationBinding{}
-	for rows.Next() {
+	for out = []db.FederationBinding{}; rows.Next(); {
 		b, err := scanFederationBinding(rows)
-		if err != nil {
+		if err != nil && (!discovery || b.ProjectID == 0) {
 			return nil, err
 		}
 		out = append(out, b)
@@ -125,15 +135,35 @@ func (d *Store) rebindFederationBinding(
 	return rebound, nil
 }
 
+const federationSyncStatusSelect = `SELECT project_id, last_pull_started_at, last_pull_success_at,
+       last_push_started_at, last_push_success_at,
+       last_error_at, last_error, last_reset_at FROM federation_sync_status`
+
 // FederationSyncStatusByProject returns the stored sync status for one local
 // federation project.
 func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int64) (db.FederationSyncStatus, error) {
-	return scanFederationSyncStatus(d.QueryRowContext(ctx, `
-		SELECT project_id, last_pull_started_at, last_pull_success_at,
-		       last_push_started_at, last_push_success_at,
-		       last_error_at, last_error, last_reset_at
-		  FROM federation_sync_status
-		 WHERE project_id = ?`, projectID))
+	return scanFederationSyncStatus(d.QueryRowContext(ctx, federationSyncStatusSelect+` WHERE project_id = ?`, projectID))
+}
+
+// BatchFederationSyncStatuses returns sync rows for the selected local projects.
+func (d *Store) BatchFederationSyncStatuses(ctx context.Context, projectIDs []int64) (map[int64]db.FederationSyncStatus, error) {
+	rows, err := d.QueryContext(ctx, federationSyncStatusSelect+` WHERE project_id IN (SELECT value FROM json_each(?))`, encodeFederationProjectIDArray(projectIDs))
+	if err != nil {
+		return nil, fmt.Errorf("batch federation sync statuses: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]db.FederationSyncStatus{}
+	for rows.Next() {
+		status, err := scanFederationSyncStatus(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[status.ProjectID] = status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	return out, nil
 }
 
 // RecordFederationSyncPullStarted records the start after any held-poll success.
@@ -390,9 +420,7 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			   SET push_cursor_event_id = CASE
 			         WHEN push_cursor_event_id < ? THEN ?
 			         ELSE push_cursor_event_id
-			       END,
-			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			       END
 			 WHERE project_id = ?`,
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
@@ -1846,7 +1874,7 @@ func scanFederationBinding(r rowScanner) (db.FederationBinding, error) {
 	if err == nil {
 		b.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 		if err != nil {
-			return db.FederationBinding{}, err
+			return db.FederationBinding{ProjectID: b.ProjectID}, err
 		}
 		b.Role = db.FederationRole(role)
 		b.PushEnabled = pushEnabled == 1

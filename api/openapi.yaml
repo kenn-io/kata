@@ -6735,6 +6735,71 @@ components:
         - replay_horizon_event_id
         - baseline_through_event_id
       type: object
+    ProjectFederationCatalogOut:
+      additionalProperties: true
+      properties:
+        name:
+          type: string
+        status:
+          enum:
+            - known
+            - unconfigured
+            - unknown
+            - withheld
+          type: string
+      required:
+        - status
+      type: object
+    ProjectFederationSummaryOut:
+      additionalProperties: true
+      properties:
+        connection_state:
+          enum:
+            - unconfigured
+            - enabled
+            - connected
+            - paused
+            - enrollment_pending
+            - revoked
+            - signing_rejected
+            - offline
+            - unknown
+          type: string
+        last_successful_sync_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        role:
+          enum:
+            - standalone
+            - root
+            - relay
+            - leaf
+          type: string
+        root_authority_uid:
+          type: string
+        upstream:
+          $ref: "#/components/schemas/ProjectFederationUpstreamOut"
+      required:
+        - role
+        - connection_state
+        - last_successful_sync_at
+      type: object
+    ProjectFederationUpstreamOut:
+      additionalProperties: true
+      properties:
+        catalog:
+          $ref: "#/components/schemas/ProjectFederationCatalogOut"
+        instance_uid:
+          type: string
+        project_name:
+          type: string
+        project_uid:
+          type: string
+      required:
+        - catalog
+      type: object
     ProjectNotificationActorResponseBody:
       additionalProperties: true
       properties:
@@ -6758,6 +6823,8 @@ components:
         deleted_at:
           format: date-time
           type: string
+        federation:
+          $ref: "#/components/schemas/ProjectFederationSummaryOut"
         id:
           format: int64
           type: integer
@@ -10103,7 +10170,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
