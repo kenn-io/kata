@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"iter"
@@ -15,7 +16,66 @@ import (
 // part of an API, transport record or database backup.
 type RootAttributionSigner struct {
 	AuthorityUID string
-	PrivateKey   ed25519.PrivateKey
+	PrivateKey   ed25519.PrivateKey `json:"-"`
+}
+
+// DirectReceiptPage is the optional proof page returned alongside an ordinary
+// direct-spoke event poll. Root material is included when the receiver may need
+// to enroll or walk a signed key-rotation chain before applying receipts.
+type DirectReceiptPage struct {
+	ProjectUID         string               `json:"project_uid"`
+	SignsDirect        bool                 `json:"signs_direct"`
+	More               bool                 `json:"more"`
+	KeyID              string               `json:"key_id,omitempty"`
+	Receipts           []AttributionReceipt `json:"receipts"`
+	Root               *RootKeyPin          `json:"root,omitempty"`
+	EnrollmentRoot     *RootKeyPin          `json:"enrollment_root,omitempty"`
+	RootKeyTransitions []RootKeyTransition  `json:"root_key_transitions,omitempty"`
+}
+
+// DirectReceiptState is the local direct-receipt cursor and negotiation state.
+// Present distinguishes a legacy hub (no negotiated page yet) from the default
+// epoch-one cursor used for a negotiated but empty stream.
+type DirectReceiptState struct {
+	Epoch       int64 `json:"epoch"`
+	Sequence    int64 `json:"sequence"`
+	SignsDirect bool  `json:"signs_direct"`
+	More        bool  `json:"more"`
+	Present     bool  `json:"-"`
+}
+
+// DirectReceiptMetadataPrefix namespaces the negotiated direct-spoke cursor
+// in the existing metadata table; no schema bump is needed for this state.
+const DirectReceiptMetadataPrefix = "federation.direct_receipts."
+
+// DirectReceiptMetadataKey names the local negotiated direct-receipt cursor.
+func DirectReceiptMetadataKey(projectUID string) string {
+	return DirectReceiptMetadataPrefix + projectUID
+}
+
+// ClearDirectReceiptNegotiationTx removes only local negotiation state and
+// pending creation intent. Retained root pins and receipts are public evidence
+// and must survive a leave or a rebind of the project.
+func ClearDirectReceiptNegotiationTx(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, projectUID string) error {
+	pending := PendingCreationMetadataPrefix + projectUID + "."
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta
+		WHERE key=$1 OR substr(key,1,length($2))=$2`, DirectReceiptMetadataKey(projectUID), pending)
+	return err
+}
+
+// DirectReceiptBindingChanged reports whether a rebind leaves the direct
+// receipt stream attached to a different hub or actor. Temporarily disabling
+// the same target preserves the cursor for leave recovery; a changed target
+// must start negotiation from its own proof history.
+func DirectReceiptBindingChanged(previous *FederationBinding, next FederationBinding) bool {
+	if previous == nil || !previous.IsDirectSpoke() {
+		return false
+	}
+	return !next.IsDirectSpoke() || previous.HubURL != next.HubURL ||
+		previous.HubProjectID != next.HubProjectID || previous.HubProjectUID != next.HubProjectUID ||
+		previous.Actor != next.Actor
 }
 
 // AttributionStorage keeps proofs separately from compactable source history.
@@ -28,7 +88,7 @@ type AttributionStorage interface {
 	RecordRootAttribution(context.Context, int64, RemoteEvent, RootAttributionSigner) (AttributionReceipt, error)
 	ApplyUpstreamAttribution(context.Context, RootKeyPin, AttributionReceipt) error
 	EntityAttribution(context.Context, string, string, string) (AttributionReceipt, error)
-	AttributionReceiptsAfter(context.Context, string, int64, int64, int) ([]AttributionReceipt, error)
+	AttributionReceiptsAfter(context.Context, string, int64, int64, int, ...string) ([]AttributionReceipt, error)
 	ExportAttribution(context.Context, ExportFilter) iter.Seq2[ImportRecord, error]
 }
 

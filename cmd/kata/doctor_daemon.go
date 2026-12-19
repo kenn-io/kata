@@ -89,7 +89,17 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		return doctorFederation(health.FederationConfig)
+		check := doctorFederation(health.FederationConfig)
+		if health.RootSigning != nil {
+			signing := doctorRootSigning(health.RootSigning)
+			if check.Status == diagnostics.StatusOK || check.Status == diagnostics.StatusInfo {
+				return signing
+			}
+			check.Details = append(check.Details, signing.Summary)
+			check.Details = append(check.Details, signing.Details...)
+			check.Fix += " " + signing.Fix
+		}
+		return check
 	})
 	s.hookChecks(ctx, apiClient)
 }
@@ -326,4 +336,26 @@ func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
 		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "Inspect federation configuration and kata daemon logs on the daemon host; verify mapping and credential origins."}
 	}
 	return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Declarative federation mappings report convergence; replication and hub connectivity are not probed"}
+}
+
+func doctorRootSigning(h *generated.RootSigningHealth) diagnostics.Check {
+	if h == nil {
+		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide root signing diagnostics; signing status is unknown"}
+	}
+	if h.KeyLoaded && len(h.Projects) == 0 {
+		return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Federation root signing key is available for all rooted projects"}
+	}
+	details := make([]string, 0, 2)
+	if h.KeyFile != nil && *h.KeyFile != "" {
+		details = append(details, "key file: "+*h.KeyFile)
+	}
+	if h.KeyProblem != nil && *h.KeyProblem != "" {
+		details = append(details, "reason: "+*h.KeyProblem)
+	}
+	return diagnostics.Check{
+		Status:  diagnostics.StatusWarn,
+		Summary: "Federation root signing key is unavailable for one or more rooted projects",
+		Details: details,
+		Fix:     "Restore federation-root.key from an owner-only backup and restart the daemon, or run kata federation root-key repin --project <name>.",
+	}
 }

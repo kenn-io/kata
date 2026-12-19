@@ -457,6 +457,15 @@ type PollFederationProjectEventsQuery struct {
 
 	// Wait Seconds the hub may hold a caught-up project poll until an event commits. The hub caps it at the value in X-Kata-Federation-Poll-Wait-Max and answers at once when it cannot hold the request.
 	Wait *int64 `json:"wait,omitempty"`
+
+	// ReceiptEpoch Direct receipt reset epoch cursor; must be paired with receipt_after.
+	ReceiptEpoch *int64 `json:"receipt_epoch,omitempty"`
+
+	// ReceiptAfter Direct receipt sequence cursor; must be paired with receipt_epoch.
+	ReceiptAfter *int64 `json:"receipt_after,omitempty"`
+
+	// ReceiptKeyID Active direct receipt signing key ID known by the spoke.
+	ReceiptKeyID *string `json:"receipt_key_id,omitempty"`
 }
 
 type IngestFederationProjectEventsQuery struct {

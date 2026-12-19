@@ -397,6 +397,9 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
 		}
+		if err := db.ClearFederationPendingCreationForEventUIDsTx(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("clear skipped federation creation intent: %w", err)
+		}
 	default:
 		return db.FederationQuarantine{}, fmt.Errorf("skip federation quarantine: unsupported direction %q", q.Direction)
 	}
@@ -551,6 +554,15 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := db.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err
 	}
+	if db.DirectReceiptBindingChanged(previous, b) {
+		uid, err := projectUIDTx(ctx, tx, b.ProjectID)
+		if err != nil {
+			return db.FederationBinding{}, err
+		}
+		if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, uid); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
 	if b.PushEnabled && b.Enabled && b.RelayConfig == nil {
 		var prior int64
 		if previous != nil {
@@ -689,6 +701,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	}
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
+	}
+	if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, uid); err != nil {
+		return db.LeaveFederationResult{}, fmt.Errorf("clear direct receipt negotiation: %w", err)
 	}
 	if err := db.RetainFederationHeldCursor(ctx, tx, projectID, uid, d.InstanceUID()); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("retain held federation cursor: %w", err)

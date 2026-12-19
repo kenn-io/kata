@@ -321,6 +321,9 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 	if err != nil || n == 0 {
 		return false, err
 	}
+	if err := ClearFederationPendingCreationForEventTx(ctx, tx, projectID, eventID); err != nil {
+		return false, err
+	}
 	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)
 }
 

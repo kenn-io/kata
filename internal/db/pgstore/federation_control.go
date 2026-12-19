@@ -150,6 +150,15 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 		if err := db.CheckRelayBindingUpdate(previous, input); err != nil {
 			return err
 		}
+		if db.DirectReceiptBindingChanged(previous, input) {
+			var projectUID string
+			if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, input.ProjectID).Scan(&projectUID); err != nil {
+				return err
+			}
+			if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, projectUID); err != nil {
+				return err
+			}
+		}
 		if input.PushEnabled && input.Enabled && input.RelayConfig == nil {
 			var prior int64
 			if previous != nil {

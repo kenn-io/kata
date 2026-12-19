@@ -178,6 +178,17 @@ by an intermediate relay is insufficient for destructive lifecycle changes.
 This distinction also applies when compaction has removed the local event row:
 the retained outbox still carries delivery intent.
 
+Direct spokes negotiate a separate root-receipt cursor on ordinary, non-waiting
+event polls. The hub may return a bounded receipt page with the event page,
+including the current root pin and signed key transitions when the spoke first
+enrolls or the key changes. The spoke validates that chain before applying
+proofs, and advances the receipt cursor independently from the event cursor.
+Existing proofs stay readable when signing is unavailable; a legacy `404` or a
+successful old-hub response that omits the receipt page clears pending intent
+but does not erase proof or pin data. Receipts are not backfilled from a
+snapshot, and the accountable actor is the enrolled actor claim rather than a
+source label.
+
 The runner gives projects bounded turns and immediately reschedules those with
 backlogs. Embedding generation checks upstream metadata without running sync
 itself. See [sync scheduling](../operations/federation.md#sync-scheduling) and

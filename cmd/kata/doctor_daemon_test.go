@@ -136,6 +136,20 @@ func TestDoctorDaemonAndProjectChecks(t *testing.T) {
 	}
 }
 
+func TestDoctorRootSigning(t *testing.T) {
+	_, workspace := doctorTestEnv(t)
+	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	keyFile := "/synthetic/federation-root.key"
+	ctx := doctorServerContext(t, map[string]string{
+		"/api/v1/health": fmt.Sprintf(`{"ok":true,"schema_version":28,"root_signing":{"key_file":%q,"key_loaded":false,"key_problem":"key file is missing","projects":["example-project"]}}`, keyFile),
+	}, nil)
+	finding := doctorFinding(t, collectDoctor(ctx), "daemon.federation")
+	require.Equal(t, diagnostics.StatusWarn, finding.Status)
+	require.Contains(t, finding.Summary, "root signing key is unavailable")
+	require.Contains(t, strings.Join(finding.Details, " "), keyFile)
+	require.Contains(t, finding.Fix, "federation root-key repin")
+}
+
 func TestDoctorWarnsWhenScopedCatalogCannotConfirmProject(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	server := doctorTestServer(t, map[string]string{

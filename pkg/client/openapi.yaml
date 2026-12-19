@@ -238,6 +238,56 @@ components:
         - size
         - docbank_version
       type: object
+    AttributionReceipt:
+      properties:
+        accepted_at:
+          format: date-time
+          type: string
+        accountable_actor:
+          type: string
+        authority_uid:
+          type: string
+        content_hash:
+          type: string
+        event_uid:
+          type: string
+        ingress_instance_uid:
+          type: string
+        key_id:
+          type: string
+        project_uid:
+          type: string
+        reset_epoch:
+          format: int64
+          type: integer
+        sequence:
+          format: int64
+          type: integer
+        signature:
+          format: base64
+          type: string
+        source_actor:
+          type: string
+        teammate:
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - version
+        - project_uid
+        - event_uid
+        - content_hash
+        - authority_uid
+        - accountable_actor
+        - source_actor
+        - teammate
+        - ingress_instance_uid
+        - accepted_at
+        - reset_epoch
+        - sequence
+        - key_id
+      type: object
     AuditCloseRow:
       properties:
         actor:
@@ -2505,6 +2555,34 @@ components:
         - deleted
         - restored
         - other
+      type: object
+    DirectReceiptPage:
+      properties:
+        enrollment_root:
+          $ref: "#/components/schemas/RootKeyPin"
+        key_id:
+          type: string
+        more:
+          type: boolean
+        project_uid:
+          type: string
+        receipts:
+          items:
+            $ref: "#/components/schemas/AttributionReceipt"
+          type: array
+        root:
+          $ref: "#/components/schemas/RootKeyPin"
+        root_key_transitions:
+          items:
+            $ref: "#/components/schemas/RootKeyTransition"
+          type: array
+        signs_direct:
+          type: boolean
+      required:
+        - project_uid
+        - signs_direct
+        - more
+        - receipts
       type: object
     DisableIssueSyncRequestBody:
       additionalProperties: false
@@ -6344,6 +6422,8 @@ components:
       type: object
     PollEventsBody:
       properties:
+        direct_receipts:
+          $ref: "#/components/schemas/DirectReceiptPage"
         effective_close_event_uid:
           type: string
         events:
@@ -9772,7 +9852,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -13273,6 +13353,29 @@ paths:
             description: Seconds the hub may hold a caught-up project poll until an event commits. The hub caps it at the value in X-Kata-Federation-Poll-Wait-Max and answers at once when it cannot hold the request.
             format: int64
             type: integer
+        - description: Direct receipt reset epoch cursor; must be paired with receipt_after.
+          explode: false
+          in: query
+          name: receipt_epoch
+          schema:
+            description: Direct receipt reset epoch cursor; must be paired with receipt_after.
+            format: int64
+            type: integer
+        - description: Direct receipt sequence cursor; must be paired with receipt_epoch.
+          explode: false
+          in: query
+          name: receipt_after
+          schema:
+            description: Direct receipt sequence cursor; must be paired with receipt_epoch.
+            format: int64
+            type: integer
+        - description: Active direct receipt signing key ID known by the spoke.
+          explode: false
+          in: query
+          name: receipt_key_id
+          schema:
+            description: Active direct receipt signing key ID known by the spoke.
+            type: string
       responses:
         "200":
           content:

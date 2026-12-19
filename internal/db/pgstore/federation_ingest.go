@@ -402,6 +402,9 @@ func (s *Store) IngestFederationEvents(
 				result.Duplicates++
 				continue
 			}
+			if err := s.issueDirectRootReceiptTx(ctx, tx, params.ProjectID, projectUID, params.DirectSigner, input.event, params.BoundActor, params.SpokeInstanceUID); err != nil {
+				return err
+			}
 			result.Accepted++
 			if db.FederationEventAffectsLinks(input.event.Type) {
 				linksAffected = true

@@ -1182,6 +1182,15 @@ existing pin and signed forward transitions and cannot inject unknown
 historical keys. Private signing keys never travel with enrollment or normal
 backups.
 
+Direct spokes negotiate their receipt epoch and sequence independently from
+the event cursor. They read receipt pages on ordinary non-waiting polls, verify
+the root pin and signed transition chain before applying them, and retain
+existing proof data if the hub temporarily cannot sign. A legacy `404`, or a
+successful old-hub response that omits the page, clears only pending local
+creation state; it never downgrades on a network error and never backfills
+receipts from a snapshot. The accountable actor comes from the enrolled actor
+claim, not the source label.
+
 For a negotiated replica, pending push counts local sources waiting for an
 exact root receipt; an immediate-hop acknowledgement does not clear that count.
 Compaction keeps pending intent in the relay outbox, and a compacted source has
@@ -2649,6 +2658,12 @@ the daemon's public key. The private key is `federation-root.key` in the
 daemon's namespace data directory, `<KATA_HOME>/runtime/<storage-id>/`. JSONL
 backups never include this file, so back it up with your other secrets. Every
 daemon process that serves the same database needs the same key file.
+
+Fresh direct-spoke pushes use the same accepting transaction as local root
+writes: event storage, root pin creation, and the signed receipt commit
+together. The rule applies to both SQLite and PostgreSQL. If another key is
+already pinned, an attempted replacement is a no-op and the write fails rather
+than silently changing the project's authority.
 
 After restoring a database backup from before a key rotation, a relay directly
 connected to the root that holds the signed chain from the root's pinned key to

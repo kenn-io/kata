@@ -132,8 +132,10 @@ var alreadyImplemented = map[string]bool{
 	"RootAuthorityKey":         true, // federation_provenance.go
 	"RecordRootAttribution":    true, // federation_provenance.go
 	"ApplyUpstreamAttribution": true, // federation_provenance.go
+	"ApplyDirectReceiptPage":   true, // federation_direct_receipts.go
 	"EntityAttribution":        true, // federation_provenance.go
 	"AttributionReceiptsAfter": true, // federation_provenance.go
+	"DirectReceiptState":       true, // federation_direct_receipts.go
 	"ExportAttribution":        true, // federation_provenance.go
 
 	"ReplaceFederationBoundActorWhenSettled": true, // federation_control.go

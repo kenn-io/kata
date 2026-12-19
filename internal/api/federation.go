@@ -567,6 +567,9 @@ type FederationPollEventsRequest struct {
 	IssueUID      string      `query:"issue_uid,omitempty" doc:"Read retained history only for an issue currently owned by this project, independently of the project cursor."`
 	Limit         OptionalInt `query:"limit,omitempty"`
 	Wait          OptionalInt `query:"wait,omitempty" doc:"Seconds the hub may hold a caught-up project poll until an event commits. The hub caps it at the value in X-Kata-Federation-Poll-Wait-Max and answers at once when it cannot hold the request."`
+	ReceiptEpoch  OptionalInt `query:"receipt_epoch,omitempty" doc:"Direct receipt reset epoch cursor; must be paired with receipt_after."`
+	ReceiptAfter  OptionalInt `query:"receipt_after,omitempty" doc:"Direct receipt sequence cursor; must be paired with receipt_epoch."`
+	ReceiptKeyID  string      `query:"receipt_key_id,omitempty" doc:"Active direct receipt signing key ID known by the spoke."`
 }
 
 // FederationPollEventsResponse is a project event page. It advertises how long

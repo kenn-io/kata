@@ -461,12 +461,17 @@ func nativeProjectionRequired(ctx context.Context, q interface {
 // unsupported readers fail and roll back that write before returning any reset/cursor.
 // Features is protocol support, independent of enrollment permissions.
 type FederationReadParams struct {
-	ProjectID int64
-	Features  string
-	Metadata  bool
-	AfterID   int64
-	IssueUID  string
-	Limit     int
+	ProjectID           int64
+	Features            string
+	Metadata            bool
+	AfterID             int64
+	IssueUID            string
+	Limit               int
+	ReceiptOptIn        bool
+	ReceiptEpoch        int64
+	ReceiptAfter        int64
+	ReceiptKeyID        string
+	ReceiptAuthorityUID string
 }
 
 // FederationReadResult captures one consistent metadata or event-page transaction.
@@ -478,6 +483,7 @@ type FederationReadResult struct {
 	Events                 []Event
 	NextAfterID            int64
 	ResetAfterID           int64
+	DirectReceipts         *DirectReceiptPage
 }
 
 // QuietFederationPoll uses request-entry authorization and skips transaction fences.

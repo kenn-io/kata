@@ -440,6 +440,9 @@ func (d *Store) ingestFederationEventsOnce(
 			result.Duplicates++
 			continue
 		}
+		if err := d.issueDirectRootReceiptTx(ctx, tx, p.ProjectID, projectUID, p.DirectSigner, ev, p.BoundActor, p.SpokeInstanceUID); err != nil {
+			return db.FederationIngestResult{}, err
+		}
 		// claim.violated is best-effort audit metadata evaluated against
 		// current hub claim state at ingest time. It is not a causally precise
 		// historical authorization judgment for offline work.

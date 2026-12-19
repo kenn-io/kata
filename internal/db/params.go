@@ -922,6 +922,11 @@ type FederationIngestEvent struct {
 // FederationIngestParams is the all-or-nothing DB ingest boundary used by the
 // hub transport handler.
 type FederationIngestParams struct {
+	// DirectSigner is server-only signing material for a direct enrollment. It
+	// is never accepted from or serialized onto the federation wire. A
+	// configured signer may carry an unavailable private key so the accepting
+	// transaction can fail retryably instead of committing an unsigned event.
+	DirectSigner *RootAttributionSigner
 	// MoveSourceEnrollmentIDs contains supplemental grants authenticated by transport.
 	// A matching spoke/actor enrollment alone does not prove token possession.
 	MoveSourceEnrollmentIDs map[string]int64

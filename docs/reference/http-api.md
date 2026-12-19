@@ -472,6 +472,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Ordinary direct-spoke federation event polls can negotiate paged root receipts and key transitions. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
@@ -1241,6 +1242,22 @@ a zero or omitted wait answers at once. Successful responses advertise the
 maximum wait in seconds in `X-Kata-Federation-Poll-Wait-Max`, and the most
 projects one watch can name in `X-Kata-Federation-Watch-Max`. A hub that
 requires signed federation requests advertises `0` watch projects.
+
+A direct spoke may add `receipt_epoch` and `receipt_after` to an ordinary,
+unfiltered, non-waiting project poll. The two cursors are required together;
+`receipt_key_id` is optional and identifies the key already pinned by the
+spoke. The response may carry `direct_receipts` alongside `events`:
+`project_uid`, `signs_direct`, `more`, `key_id`, `receipts`, `root`,
+`enrollment_root`, and any signed `root_key_transitions`. The root material is
+included on the first page and when the key changes, so a spoke can validate
+the complete chain before applying receipts. `signs_direct` is false when the
+hub cannot sign; an empty page still records that downgrade, while existing
+proofs remain readable. Receipt snapshots are not backfilled. A `404`, or a
+successful response from an older hub that omits `direct_receipts`, is a
+legacy response and clears only the pending local state. Network and other
+transport failures never downgrade a negotiated stream. The accountable actor
+in each receipt is the enrolled actor claim, not the source label, and the
+private signing key is never returned or included in JSONL backups.
 
 `POST /api/v1/projects/{project_id}/federation/events:watch` holds one request
 for the route project and up to 255 more. The bearer authorizes the route

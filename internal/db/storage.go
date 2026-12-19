@@ -136,7 +136,9 @@ type Storage interface {
 	RecordRootAttribution(ctx context.Context, enrollmentID int64, event RemoteEvent, signer RootAttributionSigner) (AttributionReceipt, error)
 	ApplyUpstreamAttribution(ctx context.Context, pin RootKeyPin, receipt AttributionReceipt) error
 	EntityAttribution(ctx context.Context, projectUID, kind, entityUID string) (AttributionReceipt, error)
-	AttributionReceiptsAfter(ctx context.Context, projectUID string, epoch, after int64, limit int) ([]AttributionReceipt, error)
+	AttributionReceiptsAfter(ctx context.Context, projectUID string, epoch, after int64, limit int, keyIDs ...string) ([]AttributionReceipt, error)
+	DirectReceiptState(ctx context.Context, projectID int64) (DirectReceiptState, error)
+	ApplyDirectReceiptPage(ctx context.Context, binding FederationBinding, state DirectReceiptState, page *DirectReceiptPage) error
 	ExportAttribution(ctx context.Context, filter ExportFilter) iter.Seq2[ImportRecord, error]
 	// teams and project visibility; intersects other native grants
 

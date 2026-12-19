@@ -12,8 +12,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// A direct spoke's creation must traverse a root and a serving relay before a
-// later root notification, without turning legacy source labels into proof.
+// A newly accepted direct-spoke creation traverses a root and serving relay
+// with its receipt, while the separate legacy ingest conformance case keeps
+// pre-upgrade source labels unsigned.
 func TestRelayLegacySpokeDelivery(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -61,16 +62,76 @@ func TestRelayLegacySpokeDelivery(t *testing.T) {
 				require.Equal(t, issue.Title, mirrored.Title)
 				require.Equal(t, issue.Author, mirrored.Author)
 				require.JSONEq(t, `{"notify.member":"Scheduled date reached"}`, string(mirrored.Metadata))
-				require.Equal(t, "legacy", mirrored.Verification)
-				require.Empty(t, mirrored.AccountableActor)
-				_, err = node.store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
-				require.ErrorIs(t, err, db.ErrNotFound)
+				require.Equal(t, "verified", mirrored.Verification)
+				require.Equal(t, root.account, mirrored.AccountableActor)
+				receipt, err := node.store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+				require.NoError(t, err)
+				require.Equal(t, direct.store.InstanceUID(), receipt.IngressInstanceUID)
 				events, err := node.store.EventsByUIDs(ctx, node.project.ID, []string{source.UID})
 				require.NoError(t, err)
 				require.Len(t, events, 1)
 				require.Equal(t, source.ContentHash, events[0].ContentHash)
 				require.Equal(t, direct.store.InstanceUID(), events[0].OriginInstanceUID)
 			}
+		})
+	}
+}
+
+func TestDirectSpokeCreationPendingThenVerified(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRelayMatrixNode(t, backend, "root-member")
+			project, err := root.store.CreateProject(ctx, "direct-project")
+			require.NoError(t, err)
+			root.project = project
+			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID,
+				HubProjectUID: project.UID, Enabled: true,
+			})
+			require.NoError(t, err)
+			direct := newRelayMatrixNode(t, backend, "direct-member")
+			enrollLegacyRelaySpoke(t, root, direct)
+			// The first ordinary pull negotiates the direct receipt stream before
+			// this device creates local work.
+			syncRelayMatrixNode(t, direct)
+
+			issue, _, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: direct.project.ID, Title: "Pending direct task", Author: "device-author",
+			})
+			require.NoError(t, err)
+			comment, _, err := direct.store.CreateComment(ctx, db.CreateCommentParams{
+				IssueID: issue.ID, Author: "device-author", Body: "Pending direct comment",
+			})
+			require.NoError(t, err)
+			pendingIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, "pending", pendingIssue.Verification)
+			pendingComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Len(t, pendingComments, 1)
+			require.Equal(t, "pending", pendingComments[0].Verification)
+
+			syncRelayMatrixNode(t, direct)
+			verifiedIssue, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, "verified", verifiedIssue.Verification)
+			require.Equal(t, root.account, verifiedIssue.AccountableActor)
+			verifiedComments, err := direct.store.CommentsByIssue(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Len(t, verifiedComments, 1)
+			require.Equal(t, comment.UID, verifiedComments[0].UID)
+			require.Equal(t, "verified", verifiedComments[0].Verification)
+			require.Equal(t, root.account, verifiedComments[0].AccountableActor)
+
+			rootIssue, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, "verified", rootIssue.Verification)
+			rootComments, err := root.store.CommentsByIssue(ctx, rootIssue.ID)
+			require.NoError(t, err)
+			require.Len(t, rootComments, 1)
+			require.Equal(t, "verified", rootComments[0].Verification)
+			require.Equal(t, root.account, rootComments[0].AccountableActor)
 		})
 	}
 }

@@ -341,7 +341,7 @@ func (d *Store) EntityAttribution(ctx context.Context, projectUID, kind, entityU
 }
 
 // AttributionReceiptsAfter reads the next bounded prefix of retained attribution receipts.
-func (d *Store) AttributionReceiptsAfter(ctx context.Context, projectUID string, epoch, after int64, limit int) ([]db.AttributionReceipt, error) {
+func (d *Store) AttributionReceiptsAfter(ctx context.Context, projectUID string, epoch, after int64, limit int, keyIDs ...string) ([]db.AttributionReceipt, error) {
 	result := make([]db.AttributionReceipt, 0)
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return result, nil
@@ -349,7 +349,19 @@ func (d *Store) AttributionReceiptsAfter(ctx context.Context, projectUID string,
 	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
 		return nil, errors.New("invalid receipt cursor or limit")
 	}
-	rows, err := d.QueryContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND reset_epoch=? AND sequence>? ORDER BY sequence LIMIT ?`, projectUID, epoch, after, limit)
+	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND (reset_epoch>? OR (reset_epoch=? AND sequence>?))`
+	args := []any{projectUID, epoch, epoch, after}
+	if len(keyIDs) > 0 {
+		places := make([]string, len(keyIDs))
+		for i, keyID := range keyIDs {
+			places[i] = "?"
+			args = append(args, keyID)
+		}
+		query += ` AND key_id IN (` + strings.Join(places, ",") + `)`
+	}
+	query += ` ORDER BY reset_epoch,sequence LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -475,6 +487,70 @@ func (d *Store) ExportAttribution(ctx context.Context, filter db.ExportFilter) i
 
 var _ db.AttributionStorage = (*Store)(nil)
 
+// ensureLocalRootPinTx returns true when this store is the local root authority
+// for the project, creating the first pin from owner-local signing material.
+// A foreign active pin is deliberately a no-op: descendants must never issue a
+// root receipt for a project owned by another authority.
+func (d *Store) ensureLocalRootPinTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, signer db.RootAttributionSigner) (bool, error) {
+	var role string
+	var enabled bool
+	err := tx.QueryRowContext(ctx, `SELECT role,enabled FROM federation_bindings WHERE project_id=?`, projectID).Scan(&role, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if role != string(db.FederationRoleHub) || !enabled {
+		return false, nil
+	}
+	pin, err := rootPinTx(ctx, tx, projectUID, "")
+	if err == nil {
+		if pin.AuthorityUID != d.instanceUID {
+			return false, nil
+		}
+		if signer.AuthorityUID != d.instanceUID || !db.RootSignerMatches(pin, signer) {
+			return false, rootSigningKeyErrorTx(ctx, tx, projectID)
+		}
+		return true, nil
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return false, err
+	}
+	if signer.AuthorityUID != d.instanceUID || db.RootSignerKeyID(signer) == "" {
+		return false, rootSigningKeyErrorTx(ctx, tx, projectID)
+	}
+	public := signer.PrivateKey.Public().(ed25519.PublicKey)
+	pin = db.RootKeyPin{ProjectUID: projectUID, AuthorityUID: signer.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+	if err = db.ValidateRootKeyPin(pin); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES(?,?,?, ?,1)`, pin.ProjectUID, pin.AuthorityUID, pin.KeyID, base64.StdEncoding.EncodeToString(pin.PublicKey)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// issueDirectRootReceiptTx signs a freshly accepted direct push in the same
+// transaction as the source event. Relay and replica paths never pass a signer.
+func (d *Store) issueDirectRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, signer *db.RootAttributionSigner, event db.RemoteEvent, actor, ingress string) error {
+	if signer == nil {
+		return nil
+	}
+	ok, err := d.ensureLocalRootPinTx(ctx, tx, projectID, projectUID, *signer)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if err := d.ProjectAccessTransactionFence(actor, []string{projectUID})(ctx, tx); err != nil {
+		return err
+	}
+	_, err = issueRootReceiptTx(ctx, tx, projectID, event, *signer, actor, ingress, false)
+	return err
+}
+
 // Native root writes carry trusted request authority. Replica/relay writes stay
 // pending for their enrolled root; no descendant may issue root proof locally.
 func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
@@ -482,38 +558,15 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	if !ok || event.OriginInstanceUID != d.instanceUID {
 		return nil
 	}
-	var role string
-	var enabled bool
-	err := tx.QueryRowContext(ctx, `SELECT role,enabled FROM federation_bindings WHERE project_id=?`, event.ProjectID).Scan(&role, &enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if role != string(db.FederationRoleHub) || !enabled {
-		return nil
-	}
-	pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
-	if err == nil && pin.AuthorityUID != d.instanceUID {
-		return nil
-	}
 	if signer.AuthorityUID != d.instanceUID {
 		return errors.New("native signing authority does not match local root")
 	}
-	if errors.Is(err, db.ErrNotFound) {
-		if db.RootSignerKeyID(signer) == "" {
-			return rootSigningKeyErrorTx(ctx, tx, event.ProjectID)
-		}
-		public := signer.PrivateKey.Public().(ed25519.PublicKey)
-		pin = db.RootKeyPin{ProjectUID: event.ProjectUID, AuthorityUID: signer.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-		if err = db.ValidateRootKeyPin(pin); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES(?,?,?, ?,1)`, pin.ProjectUID, pin.AuthorityUID, pin.KeyID, base64.StdEncoding.EncodeToString(pin.PublicKey))
-	}
+	local, err := d.ensureLocalRootPinTx(ctx, tx, event.ProjectID, event.ProjectUID, signer)
 	if err != nil {
 		return err
+	}
+	if !local {
+		return nil
 	}
 	if db.RootAttributionOwner(ctx) {
 		actor = event.Actor // Existing actor convention on an admitted owner boundary.
