@@ -6,7 +6,7 @@ comments with kata_edit_comment. Record status in work.attention_msg and an open
 PR URL in work.pr_url via kata_set_metadata; attach it as pr evidence on close.
 When replacing the URL, clear work.pr_state or update both in one patch. The
 forge tool records open (including draft and queued), merged, or closed. An open
-PR is unfinished: leave the issue open, update both attention fields, and set
+PR that is not merged is unfinished: leave the issue open, update both attention fields, and set
 needs-review.
 `
 
