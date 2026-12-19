@@ -1232,13 +1232,14 @@ type MutationOutput struct {
 	PreviousOwner *string         `json:"previous_owner,omitempty"`
 }
 
-// BlockingCycleSummary starts with the added edge. The last issue blocks the first.
+// BlockingCycleUndo contains arguments for removing the new link.
 type BlockingCycleUndo struct {
 	Ref             string   `json:"ref" jsonschema:"Issue to edit"`
 	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Remove these blocked issues"`
 	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Remove these blockers"`
 }
 
+// BlockingCycleSummary starts with the added edge. The last issue blocks the first.
 type BlockingCycleSummary struct {
 	Path []LinkPeerSummary `json:"path"`
 	Undo BlockingCycleUndo `json:"undo" jsonschema:"Arguments for kata_edit to remove the new link"`
