@@ -1165,6 +1165,9 @@ func FederationHeldEventSQL(alias string) string {
 // ClearFederatedProjectEvents retains source envelopes still contributing to
 // issues now owned elsewhere. A source reset cannot rewind those destinations.
 func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, postgres bool) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_history_transfers WHERE project_id=$1`, projectID); err != nil {
+		return err
+	}
 	//nolint:gosec // G202: SQL fragments use fixed aliases; values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.project_id=$1
 	 AND NOT (`+federationKeptLocalSQL("e")+`)

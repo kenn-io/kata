@@ -2197,3 +2197,32 @@ func TestProjectAccessCloseEvidenceRequiresVisibleSuccessor(t *testing.T) {
 		assert.Equal(t, "closed", current.Status)
 	})
 }
+
+func TestFederationHistoryRequiresOwner(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		ctx := t.Context()
+		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: f.private.UID, ReplayHorizonEventID: 10, Enabled: true})
+		require.NoError(t, err)
+		require.NoError(t, store.PutFederationHistoryPage(ctx, db.FederationHistoryPage{Transfer: db.FederationHistoryTransfer{ProjectID: f.private.ID, IssueUID: f.issue.UID, HorizonEventID: 10}}))
+		page, err := store.FederationHistory(ctx, f.private.ID, f.issue.UID, 0, 1)
+		require.NoError(t, err)
+		page.Transfer.Complete = true
+		require.NoError(t, store.PutFederationHistoryPage(ctx, page))
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/federation/history", f.private.ID, f.issue.UID)
+		headers := map[string]string{"X-Kata-Confirm": "CLEAR FEDERATION AUDIT HISTORY"}
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			status, _, body := f.request(t, method, path, "member", nil, headers)
+			require.Equal(t, http.StatusNotFound, status, "%s: %s", method, body)
+		}
+		scopedHeaders := map[string]string{"X-Kata-Confirm": "CLEAR FEDERATION AUDIT HISTORY", "X-Kata-Project-Scope": fmt.Sprintf(`["%s"]`, f.private.UID)}
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			status, _, body := f.request(t, method, path, "admin", nil, scopedHeaders)
+			require.Equal(t, http.StatusNotFound, status, "%s: %s", method, body)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			status, _, body := f.request(t, method, path, "admin", nil, headers)
+			require.Equal(t, http.StatusOK, status, "%s: %s", method, body)
+		}
+	})
+}

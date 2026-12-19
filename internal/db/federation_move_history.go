@@ -28,9 +28,10 @@ func ReadFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, l
 
 func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, limit, candidateLimit int, readPage func(int64, int) ([]Event, error)) ([]Event, error) {
 	events := []Event{}
+	pageSize := min(limit, candidateLimit)
 	cutoffs := map[string]int64{}
 	for len(events) < limit {
-		page, err := readPage(afterID, candidateLimit)
+		page, err := readPage(afterID, pageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -48,9 +49,10 @@ func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, l
 				return events, nil
 			}
 		}
-		if len(page) < candidateLimit {
+		if len(page) < pageSize {
 			break
 		}
+		pageSize = min(pageSize*2, candidateLimit)
 	}
 	return events, nil
 }

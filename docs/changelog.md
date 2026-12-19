@@ -22,6 +22,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+- `kata federation status` shows where ordinary replay starts. On a direct
+  spoke, `kata federation history fetch`, `show` and `clear` let you inspect
+  [older changes to one issue](operations/federation.md#operator-commands)
+  without changing its state. Requires daemon API `0.147.0` and schema 65.
+
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's
   filters, so a client can nest a filtered list such as `label=epic` under its

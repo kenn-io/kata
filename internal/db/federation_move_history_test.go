@@ -27,7 +27,9 @@ func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
 	tx, err := pool.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
+	var sizes []int
 	readPage := func(afterID int64, limit int) ([]Event, error) {
+		sizes = append(sizes, limit)
 		rows, err := tx.QueryContext(t.Context(), `SELECT id,issue_uid,type,payload FROM events WHERE id>$1 ORDER BY id LIMIT $2`, afterID, limit)
 		if err != nil {
 			return nil, err
@@ -48,10 +50,14 @@ func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
 	require.Len(t, page, 2)
 	require.Equal(t, int64(8), page[0].ID, "the first baseline supersedes more than one candidate page")
 	require.Equal(t, int64(9), page[1].ID, "a later snapshot must not hide the intervening delta")
+	require.Equal(t, 2, sizes[0])
+	require.Greater(t, sizes[1], sizes[0])
+	sizes = nil
 	page, err = readFederationMoveHistory(t.Context(), tx, page[1].ID, 1, candidateLimit, readPage)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	require.Equal(t, int64(10), page[0].ID, "the returned cursor resumes without skipping later events")
+	require.Equal(t, []int{1}, sizes)
 }
 
 func TestFederationMoveHistoryUsesLaterCoveringBaseline(t *testing.T) {

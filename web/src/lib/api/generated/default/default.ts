@@ -37,6 +37,7 @@ import type {
   ClaimResponseBody,
   ClaimStatusBody,
   ClearFederationSpokeNamePathParameters,
+  ClearIssueFederationHistoryPathParameters,
   CloseActionRequestBody,
   CloseIssuePathParameters,
   CommentRequestBody,
@@ -130,6 +131,8 @@ import type {
   FederatedDocbankCapabilitiesPathParameters,
   FederatedDocbankContentParams,
   FederatedDocbankContentPathParameters,
+  FederationAuditHistoryBody,
+  FederationAuditHistoryClearResponseBody,
   FederationBridgeBody,
   FederationBridgeDisconnectResult,
   FederationBridgeStatusBody,
@@ -143,6 +146,8 @@ import type {
   FederationStatusBody,
   FederationWatchEventsBody,
   FederationWatchEventsRequestBody,
+  FetchIssueFederationHistoryParams,
+  FetchIssueFederationHistoryPathParameters,
   FileEvidenceBody,
   ForceReleaseIssueLeasePathParameters,
   GetConnectorStatusPathParameters,
@@ -157,6 +162,8 @@ import type {
   GetFederationBridgeStatusPathParameters,
   GetFederationProjectMetadataPathParameters,
   GetFederationStatusParams,
+  GetIssueFederationHistoryParams,
+  GetIssueFederationHistoryPathParameters,
   GetIssueLeaseStatusPathParameters,
   GetIssueMetadataPathParameters,
   GetIssueMetadataResponseBody,
@@ -6297,6 +6304,157 @@ export const createIssue = async (
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(createIssueRequestBody),
   })
+}
+
+export type clearIssueFederationHistoryResponse200 = {
+  data: FederationAuditHistoryClearResponseBody
+  status: 200
+}
+
+export type clearIssueFederationHistoryResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type clearIssueFederationHistoryResponseSuccess = clearIssueFederationHistoryResponse200 & {
+  headers: Headers
+}
+export type clearIssueFederationHistoryResponseError =
+  clearIssueFederationHistoryResponseDefault & {
+    headers: Headers
+  }
+
+export type clearIssueFederationHistoryResponse =
+  | clearIssueFederationHistoryResponseSuccess
+  | clearIssueFederationHistoryResponseError
+
+export const getClearIssueFederationHistoryUrl = ({
+  projectId,
+  issueUid,
+}: ClearIssueFederationHistoryPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(issueUid))}/federation/history`
+}
+
+export const clearIssueFederationHistory = async (
+  { projectId, issueUid }: ClearIssueFederationHistoryPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<clearIssueFederationHistoryResponse> => {
+  return orvalFetch<clearIssueFederationHistoryResponse>(
+    getClearIssueFederationHistoryUrl({ projectId, issueUid }),
+    {
+      ...options,
+      method: 'DELETE',
+    },
+  )
+}
+
+export type getIssueFederationHistoryResponse200 = {
+  data: FederationAuditHistoryBody
+  status: 200
+}
+
+export type getIssueFederationHistoryResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getIssueFederationHistoryResponseSuccess = getIssueFederationHistoryResponse200 & {
+  headers: Headers
+}
+export type getIssueFederationHistoryResponseError = getIssueFederationHistoryResponseDefault & {
+  headers: Headers
+}
+
+export type getIssueFederationHistoryResponse =
+  | getIssueFederationHistoryResponseSuccess
+  | getIssueFederationHistoryResponseError
+
+export const getGetIssueFederationHistoryUrl = (
+  { projectId, issueUid }: GetIssueFederationHistoryPathParameters,
+  params?: GetIssueFederationHistoryParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(issueUid))}/federation/history?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(issueUid))}/federation/history`
+}
+
+export const getIssueFederationHistory = async (
+  { projectId, issueUid }: GetIssueFederationHistoryPathParameters,
+  params?: GetIssueFederationHistoryParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getIssueFederationHistoryResponse> => {
+  return orvalFetch<getIssueFederationHistoryResponse>(
+    getGetIssueFederationHistoryUrl({ projectId, issueUid }, params),
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
+}
+
+export type fetchIssueFederationHistoryResponse200 = {
+  data: FederationAuditHistoryBody
+  status: 200
+}
+
+export type fetchIssueFederationHistoryResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type fetchIssueFederationHistoryResponseSuccess = fetchIssueFederationHistoryResponse200 & {
+  headers: Headers
+}
+export type fetchIssueFederationHistoryResponseError =
+  fetchIssueFederationHistoryResponseDefault & {
+    headers: Headers
+  }
+
+export type fetchIssueFederationHistoryResponse =
+  | fetchIssueFederationHistoryResponseSuccess
+  | fetchIssueFederationHistoryResponseError
+
+export const getFetchIssueFederationHistoryUrl = (
+  { projectId, issueUid }: FetchIssueFederationHistoryPathParameters,
+  params?: FetchIssueFederationHistoryParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(issueUid))}/federation/history?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(issueUid))}/federation/history`
+}
+
+export const fetchIssueFederationHistory = async (
+  { projectId, issueUid }: FetchIssueFederationHistoryPathParameters,
+  params?: FetchIssueFederationHistoryParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<fetchIssueFederationHistoryResponse> => {
+  return orvalFetch<fetchIssueFederationHistoryResponse>(
+    getFetchIssueFederationHistoryUrl({ projectId, issueUid }, params),
+    {
+      ...options,
+      method: 'POST',
+    },
+  )
 }
 
 export type showIssueResponse200 = {

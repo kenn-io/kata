@@ -145,6 +145,9 @@ func autoCutoverLocked(ctx context.Context, path string, ops cutoverOperations) 
 	if err := importCutoverTarget(ctx, tmpJSONL, tmpDB, expectedEvents); err != nil {
 		return err
 	}
+	if err := copyCutoverFederationHistory(ctx, path, tmpDB, version); err != nil {
+		return err
+	}
 
 	// Recheck after export/import: a concurrent source user may have opened
 	// or written the WAL since the first checkpoint.
@@ -179,6 +182,60 @@ func autoCutoverLocked(ctx context.Context, path string, ops cutoverOperations) 
 	removeSQLiteFileSet(tmpJSONL)
 	if line := formatOrphanSummary(report); line != "" {
 		fmt.Fprintln(os.Stderr, line)
+	}
+	return nil
+}
+
+// copyCutoverFederationHistory keeps owner-only audit data out of JSONL. It is
+// used only for a trusted local database replacement, never for an import.
+func copyCutoverFederationHistory(ctx context.Context, sourcePath, targetPath string, version int) (resultErr error) {
+	if version < 65 {
+		return nil
+	}
+	source, err := sqlitestore.Open(ctx, sourcePath, db.ReadOnly())
+	if err != nil {
+		return fmt.Errorf("open cutover history source: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, source.Close()) }()
+	target, err := sqlitestore.Open(ctx, targetPath)
+	if err != nil {
+		return fmt.Errorf("open cutover history target: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, target.Close()) }()
+	tx, err := target.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin cutover history copy: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, table := range []struct{ query, insert string }{
+		{`SELECT project_id,issue_uid,horizon_event_id,acknowledged_through_event_id,complete,started_at FROM federation_history_transfers`, `INSERT INTO federation_history_transfers(project_id,issue_uid,horizon_event_id,acknowledged_through_event_id,complete,started_at) VALUES(?,?,?,?,?,?)`},
+		{`SELECT project_id,issue_uid,event_uid,hub_event_id,content_hash,envelope FROM federation_history_events`, `INSERT INTO federation_history_events(project_id,issue_uid,event_uid,hub_event_id,content_hash,envelope) VALUES(?,?,?,?,?,?)`},
+	} {
+		rows, err := source.QueryContext(ctx, table.query)
+		if err != nil {
+			return fmt.Errorf("read cutover history: %w", err)
+		}
+		for rows.Next() {
+			var values [6]any
+			if err = rows.Scan(&values[0], &values[1], &values[2], &values[3], &values[4], &values[5]); err != nil {
+				break
+			}
+			if _, err = tx.ExecContext(ctx, table.insert, values[:]...); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return fmt.Errorf("copy cutover history: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit cutover history: %w", err)
 	}
 	return nil
 }

@@ -2073,6 +2073,9 @@ metadata request fills an empty project UID and replaces nonpositive
 replay-horizon and baseline values while keeping any positive values you
 supplied. Kata sets the initial pull cursor to one below the replay horizon,
 with a minimum of zero. `--baseline-through` does not select the pull cursor.
+For a normal join, replay does not fetch the project's events older than the
+replay horizon, so history before it can be incomplete on the spoke. See
+[operator commands](#operator-commands) for what status reports about it.
 
 If you reach the hub over plain HTTP through a private overlay hostname instead
 of a literal non-public IP address, opt in with `--allow-insecure`:
@@ -2769,17 +2772,81 @@ owner backups. They do not replicate to spokes and do not change event hashes
 or attribution.
 
 `kata federation status` reports local bindings, enabled and push state,
-cursors, pending push depth, sync timestamps, enrollment counts, lease counts,
-quarantine counts, reset blockers, recent lease violations, and whether this
-daemon can sign root receipts for each hub project it roots. Run
+cursors, stored replay horizons, pending push depth, sync timestamps,
+enrollment counts, lease counts, quarantine counts, reset blockers, recent lease
+violations, and whether this daemon can sign root receipts for each hub project
+it roots. Run
 `kata federation quarantine list` to inspect every active quarantine and
 `kata federation quarantine show <id>` to see its complete retained event UID
 list and error. The TUI shows the same retained errors in a spoke row's detail
 view.
 
+A direct spoke shows its stored replay horizon as a hub event ID, such as
+`replay horizon: hub event 9001; history before it may be missing on this
+spoke`.
+
+On a spoke, ordinary project replay pulls hub events from the horizon onward.
+Older events can already be present in the live log for two reasons.
+
+- The spoke already held them before the current horizon was set.
+- A pulled `issue.moved` event makes the spoke request that issue's history
+  from its first event, which can include events older than the horizon.
+
+Other issues can have gaps before the horizon. Status reads only the stored
+value; it does not count, compare, or detect missing events.
+
+Agent output adds `replay_horizon=<event-id>` and JSON adds
+`replay_horizon_event_id`. Both omit a zero horizon, which status prints as no
+line. Relay spokes sync from signed checkpoints rather than this boundary, so
+their entries omit it, as do provider entries without a binding and daemons
+older than API `0.147.0`. Disabled bindings keep it.
+
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This
 filter applies to human, agent, and JSON output.
+
+**Inspect older changes to one issue**
+
+On an enabled direct spoke, use the full issue UID from `kata show <ref> --json`.
+Fetch one page of events the hub still holds before the stored horizon.
+These commands require unrestricted owner access. Host callers and callers with a restricted project or issue scope cannot access raw history, which may refer to other projects.
+
+```bash
+kata federation history fetch <issue-uid> --project spoke-project
+kata federation history show <issue-uid> --project spoke-project --json
+```
+
+Repeat `fetch` until `complete=true`. Each request resumes after the last
+saved hub event ID. Completion covers the hub’s replay-visible feed for this issue below the horizon.
+Move lineage retired behind a baseline is excluded, even when the hub retains
+those events. Completion cannot recover purged events or certify the whole
+project’s history.
+If the hub refuses a page, the error distinguishes rejected credentials, denied
+pull access, and an issue the hub cannot find. Check enrollment and issue
+ownership. Unsupported event features require an upgrade; malformed responses
+are rejected without saving a page. An unsupported stored envelope requires a
+compatible version or clearing and fetching the issue history again. Use a smaller `--limit` for large events. Simultaneous
+fetches for the same issue may require a retry.
+
+Fetch displays the page just fetched; once complete, another fetch
+displays no events. Show displays the first 100 saved events by default. Set
+`--after-hub-event-id` to the last displayed ID to read the next saved page.
+Human and agent show output reports the last displayed event ID as the next
+cursor when it is below `acknowledged_through_event_id`, regardless of page
+fullness. An exactly full final page reports no cursor. This display filter
+leaves the fetch checkpoint alone. Use `--limit` to set the page size up to
+1,000. JSON includes the event payloads.
+
+The local copy stays separate from `kata show`, the live event log, issue
+state, push and pull cursors, and JSONL exports. A project reset or removal
+of the binding drops the copy. Automatic local SQLite cutover preserves it
+privately, but restoring a JSONL backup does not; fetch the history again after
+a restore. To discard just one issue's copy and checkpoint, run the following
+command.
+
+```bash
+kata federation history clear <issue-uid> --project spoke-project --confirm "CLEAR FEDERATION AUDIT HISTORY"
+```
 
 ## Compatibility and rolling upgrades
 

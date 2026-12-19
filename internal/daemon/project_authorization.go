@@ -462,6 +462,14 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 		// HostAccess. Native project selection/fences still intersect that grant.
 		hosted, _ := ctx.Context().Value(projectHostedContextKey{}).(bool)
 		hostPrincipal := hosted && authenticated && validHostPrincipal(principal)
+		history := op.OperationID == "fetchIssueFederationHistory" || op.OperationID == "getIssueFederationHistory" || op.OperationID == "clearIssueFederationHistory"
+		// Raw history can reference projects outside the destination, including
+		// projects no longer in the catalog. A scoped or host grant cannot
+		// establish authority over that history.
+		if history && (!projectOwnerAuthority(ctx.Context()) || hostPrincipal || restrictedProjectLookup(ctx.Context())) {
+			writeHostAccessError(ctx, 404, "not_found", "resource not found")
+			return
+		}
 		if !projectOwnerAuthority(ctx.Context()) && !hostPrincipal && ownerOnly {
 			writeHostAccessError(ctx, 404, "not_found", "resource not found")
 			return
