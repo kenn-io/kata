@@ -82,6 +82,9 @@ type showView struct {
 	// newest is the agent-output command that reads the newest comment; the
 	// comment index offers it with a handle in place of "last".
 	newest string
+	// trailing is the size of what is printed after the record (the brief
+	// section), counted toward the comment index threshold.
+	trailing int
 }
 
 func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
@@ -291,10 +294,16 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		if runtime.GOOS == "windows" {
 			view.newest = commands.PowerShell
 		}
+		var trailing bytes.Buffer
+		if err := printBrief(&trailing, packet, view.agent.lineWidth); err != nil {
+			return err
+		}
+		view.trailing = trailing.Len()
 		if err := printShowAgent(cmd.OutOrStdout(), b, subjectProject, agentOperation, view); err != nil {
 			return err
 		}
-		return printBrief(cmd.OutOrStdout(), packet, view.agent.lineWidth)
+		_, err = trailing.WriteTo(cmd.OutOrStdout())
+		return err
 	}
 	out := cmd.OutOrStdout()
 	terminal, shouldRender := outputTerminal(out)
@@ -944,7 +953,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 	}
 	threshold := view.agent.indexThreshold
 	index := len(b.Comments) > 0 && !view.oneComment && (view.comments == "index" ||
-		view.comments != "none" && threshold > 0 && head.Len()+tail.Len() > threshold)
+		view.comments != "none" && threshold > 0 && head.Len()+tail.Len()+view.trailing > threshold)
 	if _, err := head.WriteTo(out); err != nil {
 		return err
 	}

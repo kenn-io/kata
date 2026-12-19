@@ -683,6 +683,27 @@ func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
 	assert.Contains(t, out, "status=open")
 }
 
+func TestBriefAgentWrapsParentBodyAndCountsItTowardTheCommentIndex(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AGENT_LINE_WIDTH", "80")
+	t.Setenv("KATA_AGENT_INDEX_THRESHOLD", "8192")
+	parentBody := strings.TrimSpace(strings.Repeat("alpha beta gamma ", 420)) // 7,139 bytes on one line
+	parent, _ := createShowFlagsIssue(t, env, pid, parentBody)
+	child, _ := createShowFlagsIssue(t, env, pid, "short child body", "first child comment", "last child comment")
+	createLinkViaHTTP(t, env, pid, child.ShortID, "parent", parent.ShortID)
+
+	out := runCLI(t, env, dir, "--agent", "brief", child.ShortID)
+
+	// The child's own record is far below the threshold; only the brief
+	// section pushes the output over it.
+	index := strings.Index(out, "Comment-Index:\n")
+	require.GreaterOrEqual(t, index, 0, "brief output past the threshold lists its comments:\n%s", out)
+	assert.Less(t, index, strings.Index(out, "\nBrief context:\n"))
+	assert.Contains(t, out, "Hint: ")
+	assert.Contains(t, out, "\nParent body:\nBody-Wrapped: true\n```text\n")
+}
+
 func TestBriefReadingListAndFindings(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "work item")

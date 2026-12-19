@@ -386,9 +386,10 @@ Safari can double-submit the callback.
 
 ### Wrapped text
 
-Some agent harnesses cut long output lines, so `kata show --agent` and
-`kata next --full --agent` can wrap description and comment text to a line
-width. Wrapping is on under omp and off elsewhere unless you set it; see
+Some agent harnesses cut long output lines, so `kata show --agent`,
+`kata next --full --agent` and `kata brief --agent` can wrap description and
+comment text to a line width. In `kata brief --agent` the `Parent body:` block
+is wrapped the same way and can carry `Body-Wrapped: true`. Wrapping is on under omp and off elsewhere unless you set it; see
 [Agent output layout](configuration.md#agent-output-layout). Header fields and
 `- key=value` rows are never wrapped.
 
@@ -422,6 +423,9 @@ cookie is refreshed in the same request.
 
 When the whole output would exceed the index threshold (16 KiB by default), a
 `Comment-Index:` section follows the description and comes before `Comments:`.
+For `kata brief --agent` the output includes the brief context that follows the
+comments. `kata brief` has no `--comments` or `--comment` flag, and its index
+hint still points to `kata show --comment …`.
 It has one row per comment and ends with a hint whose command keeps the daemon,
 project and workspace of the read that printed it and names the issue so the
 command finds it from any directory:
@@ -436,7 +440,8 @@ Hint: kata show --comment last --agent -- example-project#abc4 prints the issue'
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
 add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
 a long output keeps the index at the start, unless the description alone fills
-that part, and the newest comments at the end. Read a comment it dropped with
+that part, and the newest comments at the end (in `kata brief --agent` the
+brief context follows them, so the index is what lists them). Read a comment it dropped with
 `kata show <ref> --comment <handle> --agent`; every `handle=` in the index works
 there, including replies from other issues in a `--thread` read.
 

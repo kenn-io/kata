@@ -895,7 +895,9 @@ leaves them out. `--comment` prints only the named comment, or the newest with
 `last`, without the description; it cannot be combined with `--thread`,
 `--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
 `--json` rejects them because it always returns every comment. In agent output,
-long issues also get a comment index and, under omp, wrapped lines; see
+long issues also get a comment index and, under omp, wrapped lines; the same
+holds for `kata next --full --agent` and `kata brief --agent` (which has no
+`--comments` or `--comment` flag); see
 [Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
