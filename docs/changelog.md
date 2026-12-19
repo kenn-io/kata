@@ -30,6 +30,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
+- Give viewers on a shared identity-mode daemon a read-only token:
+  `kata tokens create --actor viewer --read-only`, or **Read-only** under
+  **Settings** > **Access** in the web UI. The token reads what its account
+  can read, except a deleted issue's history view and connector
+  administration, and cannot change issues, projects, tokens or settings; the
+  TUI and web UI show the connection as read-only. Token listings show each
+  token's access. Existing tokens keep write access (schema `63`, API
+  `0.151.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
+
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's

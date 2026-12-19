@@ -9,15 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 )
-
-func TestHashTokenSHA256Hex(t *testing.T) {
-	t.Parallel()
-	got := sqlitestore.HashTokenForTest("secret")
-	assert.Equal(t, "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b", got)
-	assert.Len(t, got, 64)
-}
 
 func TestSystemProjectInitializedAndHidden(t *testing.T) {
 	t.Parallel()
@@ -100,7 +92,7 @@ func TestCreateAPITokenStoresHashAndEmitsEvent(t *testing.T) {
 	var storedHash string
 	require.NoError(t, d.QueryRowContext(ctx,
 		`SELECT token_hash FROM api_tokens WHERE id = ?`, tok.ID).Scan(&storedHash))
-	assert.Equal(t, sqlitestore.HashTokenForTest("secret-token"), storedHash)
+	assert.Equal(t, db.APITokenDigest("secret-token", db.APITokenAccessWrite), storedHash)
 	assert.NotContains(t, storedHash, "secret-token")
 
 	assert.Equal(t, "token.created", evt.Type)
@@ -161,7 +153,7 @@ func TestRevokeAPITokenSetsRevokedAtAndEmitsEvent(t *testing.T) {
 	assert.Equal(t, "wesm", payload["target_actor"])
 	assert.Equal(t, "laptop", payload["name"])
 	assert.NotContains(t, evt.Payload, "secret-token")
-	assert.NotContains(t, evt.Payload, sqlitestore.HashTokenForTest("secret-token"))
+	assert.NotContains(t, evt.Payload, db.APITokenDigest("secret-token", db.APITokenAccessWrite))
 }
 
 func TestRevokeAPITokenAlreadyRevokedDoesNotEmitDuplicateEvent(t *testing.T) {

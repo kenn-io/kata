@@ -1421,6 +1421,7 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
+                writable={!readOnly && snapshot.capabilities.writable}
                 remoteHost={settingsHost}
               />
             {/key}

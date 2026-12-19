@@ -679,3 +679,17 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 63: token access level
+
+Identity tokens gain an access level, so an administrator can mint
+[read-only tokens](../reference/http-api.md#read-only-tokens). The 62→63
+migration adds `api_tokens.access`, defaulting to `write`, so every existing
+token keeps its current access. Stop daemons and imports, back up the database,
+and run `kata storage postgres migrate` with schema-owner credentials. Adding
+the column takes a brief table lock. SQLite upgrades in place. Start the
+matching schema 63 binary after migration. Older binaries cannot open schema
+63; rollback requires the pre-upgrade backup and matching older binary. A
+read-only token is stored under the v1 restricted-token digest that an older
+daemon still running during the rollout does not look up, so that daemon
+refuses it instead of granting write access.
