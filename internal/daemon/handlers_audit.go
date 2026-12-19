@@ -68,9 +68,15 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
+	// Issue history follows the immutable UID across moves. Storage still
+	// limits historical events to projects the caller may access.
+	projectID := in.ProjectID
+	if issueUID != "" {
+		projectID = 0
+	}
 	// Every close ends a throttle cycle, even if a row filter hides it.
 	events, err := cfg.DB.EventsInWindow(ctx, db.EventsInWindowParams{
-		ProjectID: in.ProjectID, Since: since, Until: until,
+		ProjectID: projectID, Since: since, Until: until,
 		IssueUID: issueUID, Types: []string{"issue.closed", "close.throttled"},
 	})
 	if err != nil {
