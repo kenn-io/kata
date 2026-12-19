@@ -2,6 +2,7 @@ package reminderssync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -174,6 +175,13 @@ func (r *statusRun) WriteStatus(ctx context.Context, mapping db.IssueStatusMappi
 	// native session performs its own fresh read and verified readback.
 	r.invalidateSnapshot()
 	reminder, err := r.session.SetCompleted(ctx, r.config.ListID, id, desired == "closed", admit)
+	if errors.Is(err, errRecurring) {
+		// The fresh read may already be the next occurrence. Never replay a
+		// close or reopen against it. Reconcile only this exact pending event.
+		obs, readErr := statusObservation(reminder, r.now())
+		obs.SourceOnly = true
+		return obs, readErr
+	}
 	if err != nil {
 		return issuesync.StatusObservation{}, err
 	}

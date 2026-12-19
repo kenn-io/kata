@@ -48,7 +48,8 @@ enable the requesting app, and retry. The daemon keeps the selected list's opaqu
 re-enable keeps every option you omit. --since limits imported reminders to
 those updated after a UTC date or whole-second RFC3339 timestamp.
 --status-sync two-way sends explicit close and reopen actions for non-recurring
-reminders back to Reminders. Titles, notes, dates, and priority remain
+reminders back to Reminders. Complete repeating items in Apple Reminders.
+Kata follows the next occurrence. Titles, notes, dates, and priority remain
 incoming-only. Use publish --adopt for recovery when a native reminder was
 created outside Kata.`,
 		Example: `  kata sync apple-reminders enable --list-name "Work"

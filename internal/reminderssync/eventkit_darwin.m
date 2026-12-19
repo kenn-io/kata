@@ -158,6 +158,28 @@ static NSDictionary *kata_make_list(EKCalendar *calendar, int *error_code) {
     };
 }
 
+// This is display text only. EventKit owns the next occurrence, including
+// any custom selectors, exceptions, timezone and end conditions.
+static NSString *kata_repeat_summary(NSArray<EKRecurrenceRule *> *rules) {
+    if (rules.count == 0) return @"";
+    EKRecurrenceRule *rule = rules.firstObject;
+    if (rules.count != 1 || rule.interval < 1 || rule.daysOfTheWeek.count ||
+        rule.daysOfTheMonth.count || rule.daysOfTheYear.count || rule.monthsOfTheYear.count ||
+        rule.weeksOfTheYear.count || rule.setPositions.count) {
+        return @"custom schedule";
+    }
+    NSString *unit;
+    switch (rule.frequency) {
+        case EKRecurrenceFrequencyDaily: unit = @"day"; break;
+        case EKRecurrenceFrequencyWeekly: unit = @"week"; break;
+        case EKRecurrenceFrequencyMonthly: unit = @"month"; break;
+        case EKRecurrenceFrequencyYearly: unit = @"year"; break;
+        default: return @"custom schedule";
+    }
+    return rule.interval == 1 ? [@"every " stringByAppendingString:unit]
+                             : [NSString stringWithFormat:@"every %ld %@s", (long)rule.interval, unit];
+}
+
 static NSDictionary *kata_make_reminder(EKReminder *item, int *error_code) {
     NSString *identifier = item.calendarItemIdentifier;
     NSString *list_id = item.calendar.calendarIdentifier;
@@ -203,6 +225,7 @@ static NSDictionary *kata_make_reminder(EKReminder *item, int *error_code) {
         @"priority": @(priority),
         @"due_at": due_at ?: [NSNull null],
         @"start_at": start_at ?: [NSNull null],
+        @"repeat_summary": kata_repeat_summary(item.recurrenceRules),
         @"is_recurring": [NSNumber numberWithBool:((item.recurrenceRules ?: @[]).count > 0)],
         @"created_at": created_at ?: [NSNull null],
         @"updated_at": updated_at ?: [NSNull null],

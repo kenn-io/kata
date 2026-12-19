@@ -1668,7 +1668,10 @@ imports title, notes, dates, priority, and completion from a complete scan.
 Two-way mode sends only explicit close or reopen events for mapped,
 non-recurring reminders, checks list write permission, and reads the exact
 item back before acknowledging the write. Titles, notes, dates, and priority
-remain incoming-only. Recurring reminders, read-only lists, partial snapshots,
+remain incoming-only. Apple owns recurrence. A new due date or fallback start
+date on a repeating item can reopen the same mapped issue. In two-way mode,
+the daemon reconciles local status edits to Apple's state for repeating items
+without writing to the series. Read-only lists in two-way mode, partial snapshots,
 missing items, and ambiguous results fail closed; no destructive
 fallback is taken, and provider errors appear in binding status where
 applicable. See [Apple Reminders sync](../operations/apple-reminders-sync.md) for

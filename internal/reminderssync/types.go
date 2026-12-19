@@ -37,18 +37,19 @@ type List struct {
 // Reminder is the bounded public observation returned by EventKit. Dates
 // are optional because Reminders allows reminders without a due date.
 type Reminder struct {
-	ID          string     `json:"id"`
-	ListID      string     `json:"list_id"`
-	Title       string     `json:"title"`
-	Notes       string     `json:"notes"`
-	Completed   bool       `json:"completed"`
-	Priority    int        `json:"priority"`
-	DueAt       *time.Time `json:"due_at,omitempty"`
-	StartAt     *time.Time `json:"start_at,omitempty"`
-	IsRecurring bool       `json:"is_recurring"`
-	CreatedAt   *time.Time `json:"created_at,omitempty"`
-	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
-	URL         string     `json:"url,omitempty"`
+	ID            string     `json:"id"`
+	ListID        string     `json:"list_id"`
+	Title         string     `json:"title"`
+	Notes         string     `json:"notes"`
+	Completed     bool       `json:"completed"`
+	Priority      int        `json:"priority"`
+	DueAt         *time.Time `json:"due_at,omitempty"`
+	StartAt       *time.Time `json:"start_at,omitempty"`
+	IsRecurring   bool       `json:"is_recurring"`
+	RepeatSummary string     `json:"repeat_summary,omitempty"`
+	CreatedAt     *time.Time `json:"created_at,omitempty"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
+	URL           string     `json:"url,omitempty"`
 	// observedAt is assigned by the Go adapter and never crosses the native
 	// boundary. It dates observations that do not have a native modification
 	// timestamp.

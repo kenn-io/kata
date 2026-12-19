@@ -2200,8 +2200,10 @@ deny all lists, or provide opaque IDs to allow only those lists.
 
 `--status-sync=two-way` sends only explicit close and reopen events for mapped
 non-recurring reminders and verifies each write. Titles, notes, dates, and
-priority remain incoming-only. Recurring reminders, read-only lists, partial
-snapshots, and unavailable EventKit access fail closed. Use `--adopt` to recover
+priority remain incoming-only. Complete repeating items in Apple Reminders.
+Kata follows the next occurrence without creating a cron job. In two-way mode,
+Apple's status replaces local status edits on repeating items. Read-only lists
+in two-way mode, partial snapshots and unavailable EventKit access fail closed. Use `--adopt` to recover
 an already-created reminder after an uncertain publication; for setup and
 failure recovery, see the [Apple Reminders sync operating guide](../operations/apple-reminders-sync.md).
 

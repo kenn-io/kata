@@ -116,6 +116,8 @@ type IssueStatusObservationParams struct {
 	ClosedAt         *time.Time
 	RemoteLocator    *string
 	ServicedEventUID string
+	// SourceOnly reconciles a provider-owned item instead of confirming a write.
+	SourceOnly bool
 }
 
 // IssueStatusWriter atomically records a provider observation and its exact
@@ -133,6 +135,14 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 	}
 	if prior := current.State.Observed; prior != nil && p.Observation.Version.Before(prior.Version) {
 		return false, false, nil
+	}
+	if p.SourceOnly {
+		// A read-only result can replace only the local intent it inspected.
+		// An older worker must not even advance the observation clock.
+		if p.ServicedEventUID == "" || p.ServicedEventUID != current.State.PendingEventUID || current.PendingEvent == nil {
+			return false, false, nil
+		}
+		return true, localStatus != p.Status, nil
 	}
 	if p.ServicedEventUID != "" && p.ServicedEventUID == current.State.PendingEventUID {
 		if current.PendingEvent == nil || (current.PendingEvent.Type == "issue.closed" && p.Status != "closed") || (current.PendingEvent.Type == "issue.reopened" && p.Status != "open") {

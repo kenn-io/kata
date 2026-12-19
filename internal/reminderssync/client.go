@@ -207,6 +207,8 @@ func (s *clientSession) Reminder(ctx context.Context, listID, reminderID string)
 	return reminder, nil
 }
 
+var errRecurring = errors.New("complete recurring reminders in Apple Reminders")
+
 func (s *clientSession) SetCompleted(ctx context.Context, listID, reminderID string, completed bool, admit func() error) (Reminder, error) {
 	var zero Reminder
 	if s.config.StatusSync != "two-way" || admit == nil {
@@ -220,7 +222,7 @@ func (s *clientSession) SetCompleted(ctx context.Context, listID, reminderID str
 		return current, nil
 	}
 	if current.IsRecurring {
-		return zero, blocked("Reminders recurring completion requires manual action in Reminders")
+		return current, errRecurring
 	}
 	if err := admit(); err != nil {
 		return zero, err

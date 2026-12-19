@@ -73,6 +73,8 @@ func TestNativeSerializationFixture(t *testing.T) {
 	require.Equal(t, "fixture-list", result.Get.ListID)
 	require.NotNil(t, result.Get.DueAt)
 	require.NotNil(t, result.Get.StartAt)
+	require.True(t, result.Get.IsRecurring)
+	require.Contains(t, reminderBody(Config{ListID: result.Get.ListID}, result.Get), "every 2 weeks")
 	require.False(t, result.Get.Completed)
 	require.True(t, result.Set.Completed)
 	require.Equal(t, 4, result.NegativeCode)

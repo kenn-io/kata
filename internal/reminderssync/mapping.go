@@ -192,7 +192,7 @@ func validateReminder(c Config, reminder Reminder) error {
 	if reminder.Priority < 0 || reminder.Priority > 9 {
 		return fmt.Errorf("unknown Reminders priority")
 	}
-	for _, value := range []string{reminder.Title, reminder.Notes, reminder.URL} {
+	for _, value := range []string{reminder.Title, reminder.Notes, reminder.URL, reminder.RepeatSummary} {
 		if !utf8.ValidString(value) || strings.ContainsRune(value, 0) || len(value) > maxReminderTextBytes {
 			return fmt.Errorf("invalid or oversized Reminders content")
 		}
@@ -226,7 +226,22 @@ func mapPriority(value int) (*int64, error) {
 	}
 }
 
-func reminderStatusRaw(reminder Reminder) string { return strconv.FormatBool(reminder.Completed) }
+func reminderStatusRaw(reminder Reminder) string {
+	status := strconv.FormatBool(reminder.Completed)
+	if !reminder.IsRecurring {
+		return status
+	}
+	// A poll can miss the completed state entirely. Treat a change of the
+	// scheduled occurrence as a new observation even when both are open.
+	when := reminder.DueAt
+	if when == nil {
+		when = reminder.StartAt
+	}
+	if when == nil {
+		return "recurring:" + status
+	}
+	return "recurring:" + status + ":" + when.UTC().Format(time.RFC3339Nano)
+}
 
 func reminderBody(c Config, reminder Reminder) string {
 	parts := make([]string, 0, 5)
@@ -243,7 +258,11 @@ func reminderBody(c Config, reminder Reminder) string {
 		parts = append(parts, "Priority: "+strconv.Itoa(reminder.Priority))
 	}
 	if reminder.IsRecurring {
-		parts = append(parts, "Recurrence: recurring (status writes are disabled)")
+		summary := reminder.RepeatSummary
+		if summary == "" {
+			summary = "custom schedule"
+		}
+		parts = append(parts, "Repeats: "+summary+". Complete in Apple Reminders.")
 	}
 	link := reminder.URL
 	if link == "" {

@@ -67,6 +67,30 @@ reminders are readable but never receive completion writes. Publication sends
 only the initial title and body, and `--adopt` recovers an already-created item
 after an uncertain result.
 
+## Repeating reminders
+
+Complete repeating items in Apple Reminders. [EventKit exposes the first
+incomplete occurrence](https://developer.apple.com/documentation/eventkit/creating-a-recurring-event).
+Kata shows the repeat interval for simple rules and marks more complex
+schedules as custom. Apple decides when the next occurrence is due. Kata
+doesn't create a second schedule with cron or `kata schedule --repeat`.
+
+For example, if you finish Monday's task on your phone and Apple returns
+Tuesday's open task under the same ID, Kata updates the existing issue.
+A changed due date (or start date when there's no due date) counts as a new
+observation even if both polls saw an open reminder. Rescheduling can have
+the same effect. A different Apple ID gets its own issue. If Apple exposes a
+completed copy with a new ID and no repeat rule, it appears as a separate
+closed issue and follows normal non-repeating status rules. Kata never infers
+completion from a missing item or joins two reminders by title.
+
+In two-way mode, closing or reopening a repeating item in Kata leaves Apple
+unchanged. The next successful status read restores Apple's state in Kata.
+In one-way mode, a local status change stays until Apple reports a change
+in completion or occurrence.
+
+## Recovery
+
 Kata fails closed on denied permission, incomplete scans, invalid or duplicate
 IDs, timeouts, missing items, and read-only lists. It keeps the last successful
 checkpoint and existing mappings; it never treats a failed scan as empty or

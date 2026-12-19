@@ -110,7 +110,7 @@ int main(void) {
         reminder.fakePriority = 5;
         reminder.fakeDueDateComponents = KataDate(2026, 12, 19, NSDateComponentUndefined);
         reminder.fakeStartDateComponents = KataDate(2026, 12, 19, 14);
-        reminder.fakeRecurrenceRules = @[];
+        reminder.fakeRecurrenceRules = @[[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyWeekly interval:2 end:nil]];
         reminder.fakeCreationDate = [NSDate dateWithTimeIntervalSince1970:1766102400];
         reminder.fakeLastModifiedDate = [NSDate dateWithTimeIntervalSince1970:1766102460];
 
@@ -129,6 +129,12 @@ int main(void) {
         if (get == nil || error_code != KataRemindersOK) {
             return 2;
         }
+        error_code = KataRemindersOK;
+        void *blocked = kata_set_completed(store, @"fixture-list", @"fixture-reminder", YES, &length, &error_code);
+        if (blocked != NULL || error_code != KataRemindersUnsupported || reminder.fakeCompleted) {
+            return 5;
+        }
+        reminder.fakeRecurrenceRules = @[];
         error_code = KataRemindersOK;
         id set = KataDecode(kata_set_completed(store, @"fixture-list", @"fixture-reminder", YES, &length, &error_code), length);
         if (set == nil || error_code != KataRemindersOK) {
