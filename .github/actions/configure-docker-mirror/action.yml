@@ -1,0 +1,16 @@
+name: Configure Docker Hub mirror
+description: Configure Docker to use the Docker Hub mirror with upstream fallback
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        config=$(mktemp)
+        if sudo test -f /etc/docker/daemon.json; then
+          sudo cat /etc/docker/daemon.json > "$config"
+        else
+          echo '{}' > "$config"
+        fi
+        jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$config.new"
+        sudo install -D -m 644 "$config.new" /etc/docker/daemon.json
+        sudo systemctl restart docker

@@ -220,9 +220,24 @@ func reportedAPIVersion(health *generated.HealthResponse) string {
 	return *health.APISchemaVersion
 }
 
-func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) diagnostics.Check {
+func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) (check diagnostics.Check) {
+	if cfg := health.DocbankConfig; cfg != nil {
+		switch cfg.State {
+		case generated.Local, generated.Remote, generated.Unconfigured:
+		default:
+			defer func() { check.Details = append(check.Details, "Docbank configuration mode is unknown") }()
+		}
+	}
 	h := health.Docbank
-	if h == nil && health.DBPath == nil {
+	if cfg := health.DocbankConfig; h == nil && cfg != nil {
+		switch cfg.State {
+		case generated.Local:
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon uses the local Docbank. Its key comes from the runtime record"}
+		case generated.Unconfigured:
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Docbank is not configured on the selected daemon"}
+		}
+	}
+	if h == nil && (health.DocbankConfig != nil || health.DBPath == nil) {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide Docbank health details; its attachment key state is unknown"}
 	}
 	if h == nil {

@@ -351,7 +351,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			handshake, err := relayHandshake(ctx, cfg.DB, in.ProjectID, principal.SpokeInstanceUID, principal.RelayServeDownstream)
+			handshake, err := relayHandshake(ctx, cfg.DB, cfg.RootSigning, in.ProjectID, principal.SpokeInstanceUID, principal.RelayServeDownstream)
 			if err != nil {
 				return nil, err
 			}

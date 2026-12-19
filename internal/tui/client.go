@@ -348,6 +348,7 @@ func (c *Client) readIssue(ctx context.Context, projectID int64, ref string) (*I
 	}
 	return &IssueDetail{
 		Issue:    &body.Issue,
+		Comments: body.Comments,
 		Parent:   body.Parent,
 		Children: body.Children,
 		Lease:    lease,
@@ -1226,45 +1227,65 @@ func (c *Client) ListComments(
 // Filtered history never resets; an unexpected reset is an error rather than
 // a partial history presented as complete.
 func (c *Client) ListEvents(ctx context.Context, projectID int64, ref string) ([]EventLogEntry, error) {
+	events, _, err := c.listIssueEvents(ctx, projectID, ref, false)
+	return events, err
+}
+
+// listIssueEvents reads one issue's whole history. With effectiveClose it also
+// returns the UID of the close event the daemon folds as effective, "" while
+// the issue is open.
+func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref string, effectiveClose bool) ([]EventLogEntry, string, error) {
 	subjectUID := ""
 	if parsed, err := shortid.Parse(ref); err == nil {
 		subjectUID = parsed.ULID
 	}
 	var out []EventLogEntry
+	closeUID := ""
 	afterID := int64(0)
 	for {
-		resp, err := c.listEventsPage(ctx, projectID, afterID, ref)
+		resp, err := c.listEventsPage(ctx, projectID, afterID, ref, effectiveClose && afterID == 0)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if !katauid.Valid(resp.IssueUID) || (subjectUID != "" && resp.IssueUID != subjectUID) {
-			return nil, fmt.Errorf("issue-filtered event history was not acknowledged for this issue; upgrade the daemon and retry")
+			return nil, "", fmt.Errorf("issue-filtered event history was not acknowledged for this issue; upgrade the daemon and retry")
 		}
 		subjectUID = resp.IssueUID
 		if resp.ResetRequired {
-			return nil, fmt.Errorf("issue history changed while loading; retry")
+			return nil, "", fmt.Errorf("issue history changed while loading; retry")
+		}
+		if afterID == 0 {
+			closeUID = resp.EffectiveCloseEventUID
+			if effectiveClose && closeUID == "" {
+				// An open issue has no effective close to find.
+				return nil, "", nil
+			}
 		}
 		for _, e := range resp.Events {
 			if e.IssueUID == subjectUID {
 				out = append(out, e)
+				if effectiveClose && e.UID == closeUID {
+					return out, closeUID, nil
+				}
 			}
 		}
 		if len(resp.Events) == 0 || resp.NextAfterID <= afterID {
-			return out, nil
+			return out, closeUID, nil
 		}
 		afterID = resp.NextAfterID
 	}
 }
 
 type eventsPageResp struct {
-	IssueUID      string          `json:"-"`
-	Events        []EventLogEntry `json:"events"`
-	NextAfterID   int64           `json:"next_after_id"`
-	ResetRequired bool            `json:"reset_required"`
-	ResetAfterID  int64           `json:"reset_after_id,omitzero"`
+	IssueUID               string          `json:"-"`
+	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
+	Events                 []EventLogEntry `json:"events"`
+	NextAfterID            int64           `json:"next_after_id"`
+	ResetRequired          bool            `json:"reset_required"`
+	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
 }
 
-func (c *Client) listEventsPage(ctx context.Context, projectID, afterID int64, ref string) (eventsPageResp, error) {
+func (c *Client) listEventsPage(ctx context.Context, projectID, afterID int64, ref string, effectiveClose bool) (eventsPageResp, error) {
 	var resp eventsPageResp
 	apiClient, err := c.generatedClient()
 	if err != nil {
@@ -1273,6 +1294,9 @@ func (c *Client) listEventsPage(ctx context.Context, projectID, afterID int64, r
 	params := &generated.PollProjectEventsQuery{Limit: new(int64(1000)), Issue: &ref}
 	if afterID > 0 {
 		params.AfterID = &afterID
+	}
+	if effectiveClose {
+		params.IncludeEffectiveCloseEventUID = &effectiveClose
 	}
 	wire, callErr := apiClient.PollProjectEventsWithResponse(ctx, &generated.PollProjectEventsRequestOptions{PathParams: &generated.PollProjectEventsPath{ProjectID: projectID}, Query: params})
 	if wire == nil {

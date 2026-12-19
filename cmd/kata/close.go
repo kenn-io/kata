@@ -208,7 +208,7 @@ The close message has a minimum length that depends on the reason:
 			"reviewed-paths:<path>, external:<account>, no-change-audit:<text>, "+
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
 			"attachment:<id-or-suffix>, file:<source>:<path>")
-	cmd.Flags().BoolVar(&dryRun, "dry", false,
+	registerDryRunFlags(cmd, &dryRun,
 		"validate without mutating; reports the would-be close event")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
 		"send Idempotency-Key header for safe retry")

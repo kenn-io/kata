@@ -2449,105 +2449,78 @@ func TestEnableProjectFederationRejectsUnparseableLinkCreatedAt(t *testing.T) {
 
 func TestFederationMembershipDestinationFirstPreservesIncomingLink(t *testing.T) {
 	t.Parallel()
-	t.Run("hub enable", func(t *testing.T) {
-		d := openTestDB(t)
-		ctx := t.Context()
-		firstProject := createProject(ctx, t, d, "spoke-project")
-		secondProject := createProject(ctx, t, d, "peer-project")
-		firstIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: firstProject.ID,
-			Title:     "first",
-			Author:    "tester",
-		})
-		require.NoError(t, err)
-		secondIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: secondProject.ID,
-			Title:     "second",
-			Author:    "tester",
-		})
-		require.NoError(t, err)
-		_, _, err = d.CreateLinkAndEvent(ctx, db.CreateLinkParams{
-			FromIssueID: firstIssue.ID,
-			ToIssueID:   secondIssue.ID,
-			Type:        "blocks",
-			Author:      "tester",
-		}, db.LinkEventParams{
-			EventType:    "issue.linked",
-			EventIssueID: firstIssue.ID,
-			FromShortID:  firstIssue.ShortID,
-			FromUID:      firstIssue.UID,
-			ToShortID:    secondIssue.ShortID,
-			ToUID:        secondIssue.UID,
-			Actor:        "tester",
-		})
-		require.NoError(t, err)
+	for _, mode := range []string{"hub enable", "spoke adoption"} {
+		for _, kind := range []string{"blocks", "parent"} {
+			t.Run(mode+"/"+kind, func(t *testing.T) {
+				d := openTestDB(t)
+				ctx := t.Context()
+				firstProject := createProject(ctx, t, d, "spoke-project")
+				secondProject := createProject(ctx, t, d, "peer-project")
+				firstIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: firstProject.ID,
+					Title:     "first",
+					Author:    "tester",
+				})
+				require.NoError(t, err)
+				secondIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: secondProject.ID,
+					Title:     "second",
+					Author:    "tester",
+				})
+				require.NoError(t, err)
+				_, _, err = d.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+					FromIssueID: firstIssue.ID,
+					ToIssueID:   secondIssue.ID,
+					Type:        kind,
+					Author:      "tester",
+				}, db.LinkEventParams{
+					EventType:    "issue.linked",
+					EventIssueID: firstIssue.ID,
+					FromShortID:  firstIssue.ShortID,
+					FromUID:      firstIssue.UID,
+					ToShortID:    secondIssue.ShortID,
+					ToUID:        secondIssue.UID,
+					Actor:        "tester",
+				})
+				require.NoError(t, err)
 
-		_, err = d.EnableProjectFederation(ctx, secondProject.ID, "tester")
-		require.NoError(t, err)
-		_, err = d.EnableProjectFederation(ctx, firstProject.ID, "tester")
-		require.NoError(t, err)
-		assertRowCount(ctx, t, d, 1, "source enrollment restores incoming snapshot link",
-			`SELECT count(*) FROM links
-			  WHERE from_issue_uid = ? AND to_issue_uid = ? AND type = 'blocks'`,
-			firstIssue.UID, secondIssue.UID)
-	})
+				enroll := func(project db.Project, hubProjectID int64) {
+					t.Helper()
+					if mode == "hub enable" {
+						_, err := d.EnableProjectFederation(ctx, project.ID, "tester")
+						require.NoError(t, err)
+						return
+					}
+					_, err := d.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+						ProjectID:            project.ID,
+						HubURL:               "https://hub.example",
+						HubProjectID:         hubProjectID,
+						HubProjectUID:        newTestUID(t),
+						ReplayHorizonEventID: 10,
+						Actor:                "bound-agent",
+					})
+					require.NoError(t, err)
+				}
 
-	t.Run("spoke adoption", func(t *testing.T) {
-		d := openTestDB(t)
-		ctx := t.Context()
-		firstProject := createProject(ctx, t, d, "spoke-project")
-		secondProject := createProject(ctx, t, d, "peer-project")
-		firstIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: firstProject.ID,
-			Title:     "first",
-			Author:    "tester",
-		})
-		require.NoError(t, err)
-		secondIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: secondProject.ID,
-			Title:     "second",
-			Author:    "tester",
-		})
-		require.NoError(t, err)
-		_, _, err = d.CreateLinkAndEvent(ctx, db.CreateLinkParams{
-			FromIssueID: firstIssue.ID,
-			ToIssueID:   secondIssue.ID,
-			Type:        "blocks",
-			Author:      "tester",
-		}, db.LinkEventParams{
-			EventType:    "issue.linked",
-			EventIssueID: firstIssue.ID,
-			FromShortID:  firstIssue.ShortID,
-			FromUID:      firstIssue.UID,
-			ToShortID:    secondIssue.ShortID,
-			ToUID:        secondIssue.UID,
-			Actor:        "tester",
-		})
-		require.NoError(t, err)
-
-		_, err = d.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
-			ProjectID:            secondProject.ID,
-			HubURL:               "https://hub.example/projects/second",
-			HubProjectID:         42,
-			HubProjectUID:        newTestUID(t),
-			ReplayHorizonEventID: 10,
-			Actor:                "bound-agent",
-		})
-		require.NoError(t, err)
-		_, err = d.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
-			ProjectID:            firstProject.ID,
-			HubURL:               "https://hub.example/projects/first",
-			HubProjectID:         41,
-			HubProjectUID:        newTestUID(t),
-			ReplayHorizonEventID: 10,
-			Actor:                "bound-agent",
-		})
-		require.NoError(t, err)
-		assertRowCount(ctx, t, d, 1, "source adoption restores incoming snapshot link",
-			`SELECT count(*) FROM links
-			  WHERE from_issue_uid = ? AND to_issue_uid = ? AND type = 'blocks'`,
-			firstIssue.UID, secondIssue.UID)
-	})
+				enroll(secondProject, 42)
+				if kind == "parent" {
+					want := 0
+					if mode == "hub enable" {
+						want = 1
+					}
+					assertRowCount(ctx, t, d, want, "incoming parent link in the destination snapshot",
+						`SELECT count(*) FROM events, json_each(events.payload, '$.links') AS link
+				  WHERE events.type = 'issue.snapshot' AND events.issue_uid = ?
+				    AND json_extract(link.value, '$.type') = 'parent'`, secondIssue.UID)
+				}
+				enroll(firstProject, 41)
+				assertRowCount(ctx, t, d, 1, "source enrollment preserves the link",
+					`SELECT count(*) FROM links
+					  WHERE from_issue_uid = ? AND to_issue_uid = ? AND type = ?`,
+					firstIssue.UID, secondIssue.UID, kind)
+			})
+		}
+	}
 }
 
 func TestFederationMembershipDifferentOriginsRemoveLocalBoundaryLink(t *testing.T) {
@@ -6009,5 +5982,61 @@ func remoteEventFromStored(event db.Event) db.RemoteEvent {
 		ContentHash:       event.ContentHash,
 		Payload:           jsontext.Value(event.Payload),
 		CreatedAt:         event.CreatedAt,
+	}
+}
+
+func TestIngestLegacySnapshotRequiresOrdinaryChildAuthority(t *testing.T) {
+	for _, childActor := range []string{"spoke", "child-worker"} {
+		t.Run(childActor, func(t *testing.T) {
+			d, ctx, project, spokeUID := setupFederationIngestHub(t)
+			childProject, err := d.CreateProject(ctx, "child-project")
+			require.NoError(t, err)
+			_, err = d.EnableProjectFederation(ctx, childProject.ID, "tester")
+			require.NoError(t, err)
+			child, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: childProject.ID, Title: "Child", Author: childActor})
+			require.NoError(t, err)
+			parentGrant, err := d.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				Token: "parent-snapshot-enrollment", SpokeInstanceUID: spokeUID, ProjectID: &project.ID,
+				Capabilities: "pull,push", Actor: "spoke", AllowAdoptionSnapshotAuthors: true,
+			})
+			require.NoError(t, err)
+			childGrant, err := d.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				Token: "child-snapshot-enrollment", SpokeInstanceUID: spokeUID, ProjectID: &childProject.ID,
+				Capabilities: "pull,push", Actor: childActor,
+			})
+			require.NoError(t, err)
+
+			parentUID := newTestUID(t)
+			payload := db.IssueDocumentPayload{
+				UID: parentUID, ShortID: shortID(parentUID), Title: "Parent", Author: "spoke",
+				Status: "open", Metadata: jsontext.Value(`{}`), CreatedAt: "2026-05-23T12:00:00.000Z",
+				Links: []db.IssueDocumentLink{
+					{Type: "parent", ToIssueUID: child.UID, Incoming: true, Author: "spoke"},
+					{Type: "blocks", ToIssueUID: child.UID, Author: "spoke"},
+				},
+			}
+			raw, err := json.Marshal(payload)
+			require.NoError(t, err)
+			event := ingestEventWithPayload(t, project.UID, project.Name, spokeUID, &parentUID, nil, "issue.snapshot", 100, string(raw))
+			params := ingestParams(project.ID, spokeUID, event)
+			params.FederationEnrollmentID = parentGrant.Enrollment.ID
+			params.BoundActor = "spoke"
+			params.AllowSnapshotAuthorPreservation = true
+			params.MoveSourceEnrollmentIDs = map[string]int64{childProject.UID: childGrant.Enrollment.ID}
+			params.AuthorizeReference = func(context.Context, db.Transaction, db.FederationEnrollment, db.Project) error { return nil }
+
+			result, err := d.IngestFederationEvents(ctx, params)
+			if childActor != params.BoundActor {
+				require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
+				_, err = d.IssueByUID(ctx, parentUID, db.IncludeDeletedNo)
+				require.ErrorIs(t, err, db.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Accepted)
+			link, err := d.ParentOf(ctx, child.ID)
+			require.NoError(t, err)
+			require.Equal(t, parentUID, link.ToIssueUID)
+		})
 	}
 }

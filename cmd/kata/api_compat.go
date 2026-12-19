@@ -32,7 +32,7 @@ const (
 	apiVersionInitNameFromRemote      = "0.129.0"
 	apiVersionInitNameFromLocalPath   = "0.133.0"
 	apiVersionCommentLinks            = "0.28.0"
-	apiVersionNotifyGuards            = "0.78.0"
+	apiVersionNotifyGuards            = api.NotifyGuardsAPIVersion
 	apiVersionNotifyFollowUp          = "0.120.0"
 	apiVersionReadyAndSearchFilters   = "0.8.0"
 	apiVersionReadyPrioritySort       = "0.41.0"
