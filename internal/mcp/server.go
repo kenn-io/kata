@@ -70,6 +70,8 @@ type Options struct {
 	ProjectName       string
 	Teammate          string
 	Transcript        config.CloseTranscriptConfig
+	// RejectTranscripts prevents silently discarding explicit sessions where caller preferences are unavailable.
+	RejectTranscripts bool
 	Stderr            io.Writer
 	Actor             string
 	Version           string

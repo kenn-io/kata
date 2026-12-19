@@ -322,7 +322,8 @@ The server validates the pair and never infers a session from its environment.
 once at startup. With `true` or `"auto"` it uses the configured AgentsView
 base for the destination project. Comment settings follow the issue across
 moves. Attachment is off by default and always off on the daemon's built-in
-`/mcp` mount. If the daemon predates API `0.147.0`, `kata mcp serve` warns on
+`/mcp` mount, which rejects explicit transcripts and directs callers to
+`kata mcp serve`. If the daemon predates API `0.147.0`, `kata mcp serve` warns on
 stderr and writes without the session. Tool replies summarize events without
 the transcript. A keyed retry preserves the original session.
 

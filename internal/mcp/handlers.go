@@ -583,6 +583,9 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 	if input == nil {
 		return nil, nil, nil
 	}
+	if h.options.RejectTranscripts {
+		return nil, nil, errors.New("transcript recording is unavailable on the daemon MCP mount; use kata mcp serve with transcript attachment enabled")
+	}
 	session := transcript.Transcript{Agent: input.Agent, SessionID: input.SessionID}
 	if err := session.Validate(); err != nil {
 		return nil, nil, err
