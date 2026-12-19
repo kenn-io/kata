@@ -192,11 +192,21 @@ func TestFederationSigningUploadAdmissionPreservesControlRequests(t *testing.T) 
 		ingress.ServeHTTP(w, request(http.MethodPost, path, raw))
 		require.Equal(t, http.StatusTooManyRequests, w.Code)
 		require.Equal(t, "1", w.Header().Get("Retry-After"))
+		recoveryPath := projectPath(project.ID) + "/federation/relay/root-key-transitions"
+		transition := `{"version":1,"previous_key_id":"` + strings.Repeat("a", 64) + `","next":{"project_uid":"` + strings.Repeat("b", 26) + `","authority_uid":"` + strings.Repeat("c", 26) + `","key_id":"` + strings.Repeat("d", 64) + `","public_key":""}}`
+		recoveryBody := []byte(`{"transitions":[` + strings.Repeat(transition+",", 300) + transition + `]}`)
+		require.Greater(t, len(recoveryBody), 64<<10)
+		w = httptest.NewRecorder()
+		ingress.ServeHTTP(w, request(http.MethodPost, recoveryPath, recoveryBody))
+		require.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 		unblock.Do(func() { close(release) })
 		for range 2 {
 			w := <-done
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		}
+		w = httptest.NewRecorder()
+		ingress.ServeHTTP(w, request(http.MethodPost, recoveryPath, recoveryBody))
+		assertAPIError(t, w.Code, w.Body.Bytes(), http.StatusForbidden, "auth_invalid")
 		for _, knownLength := range []bool{true, false} {
 			req := request(http.MethodGet, projectPath(project.ID)+"/federation/metadata", bytes.Repeat([]byte("x"), (64<<10)+1))
 			if !knownLength {

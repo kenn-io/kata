@@ -7,7 +7,7 @@ import (
 )
 
 func TestIssueKeysAreRegistered(t *testing.T) {
-	for _, key := range []string{"scheduled_on", "deadline_on", "someday", "checklist", "timezone", "work.attention"} {
+	for _, key := range []string{"scheduled_on", "deadline_on", "someday", "checklist", "timezone", "work.attention", "work.pr_state"} {
 		kind, ok := IssueRegistry[key]
 		assert.True(t, ok, "issue key %s missing from registry", key)
 		assert.NotZero(t, kind.Type, "issue key %s has zero-value Type", key)
@@ -27,8 +27,8 @@ func TestProjectKeysAreRegistered(t *testing.T) {
 // must be accepted opaquely. If you intentionally reserve a new key, update
 // this test in the same commit so the trade-off is reviewed.
 func TestRegistriesAreNarrow(t *testing.T) {
-	assert.Len(t, IssueRegistry, 7,
-		"IssueRegistry should hold exactly the 7 reserved keys")
+	assert.Len(t, IssueRegistry, 8,
+		"IssueRegistry should hold exactly the 8 reserved keys")
 	assert.Len(t, ProjectRegistry, 1,
 		"ProjectRegistry should hold exactly the 1 reserved key")
 }

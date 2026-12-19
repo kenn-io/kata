@@ -102,6 +102,17 @@ func TestSyncRetryKeepsTheLongestRetryAfter(t *testing.T) {
 	require.Equal(t, 10*time.Minute, retryAfter)
 }
 
+func TestRelayOfferDisconnectBacksOff(t *testing.T) {
+	for _, offerErr := range []error{io.EOF, errIncompleteHubResponse} {
+		t.Run(offerErr.Error(), func(t *testing.T) {
+			err := errors.Join(&HubStatusError{StatusCode: http.StatusConflict}, relayOfferFailure(offerErr))
+			reason, status, _ := classifySyncRetry(err)
+			require.Equal(t, syncRetryUnavailable, reason)
+			require.Zero(t, status)
+		})
+	}
+}
+
 func TestSyncRetryJitterOnlyShortensTheDelay(t *testing.T) {
 	var asked []time.Duration
 	retries := newSyncRetries(func(limit time.Duration) time.Duration {

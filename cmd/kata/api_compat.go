@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	apiVersionEventTypeFilter           = "0.141.0"
+	apiVersionEventTypeFilter           = "0.147.0"
 	apiVersionCronValidate              = api.CronValidateAPIVersion
 	apiVersionCronDelivery              = "0.119.0"
 	apiVersionSearchStatus              = "0.20.0"
@@ -36,7 +36,7 @@ const (
 	apiVersionInitNameFromRemote        = "0.129.0"
 	apiVersionInitNameFromLocalPath     = "0.133.0"
 	apiVersionCommentLinks              = "0.28.0"
-	apiVersionNotifyGuards              = "0.78.0"
+	apiVersionNotifyGuards              = api.NotifyGuardsAPIVersion
 	apiVersionNotifyFollowUp            = "0.120.0"
 	apiVersionReadyAndSearchFilters     = "0.8.0"
 	apiVersionReadyPrioritySort         = "0.41.0"

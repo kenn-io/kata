@@ -494,40 +494,44 @@ func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
 	}
 }
 
-func TestPollEvents_TypeFilterDoesNotSkipProjectCreatedAfterAdmission(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		cursor, err := store.MaxEventID(t.Context())
-		require.NoError(t, err)
-		const name = "created-after-admission"
-		f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
-			Storage: store,
-			afterProjectList: sync.OnceFunc(func() {
-				// Only the later, excluded comment belongs to an admitted project.
-				_, err := store.CreateProject(t.Context(), name)
-				assert.NoError(t, err)
-				_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Later"})
-				assert.NoError(t, err)
-			}),
+func TestPollEvents_DoesNotSkipProjectCreatedAfterAdmission(t *testing.T) {
+	for _, filter := range []string{"", "&type=project."} {
+		t.Run(fmt.Sprintf("filter=%q", filter), func(t *testing.T) {
+			projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+				f := newProjectAccessFixture(t, store)
+				cursor, err := store.MaxEventID(t.Context())
+				require.NoError(t, err)
+				const name = "created-after-admission"
+				f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
+					Storage: store,
+					afterProjectList: sync.OnceFunc(func() {
+						// Only the later, excluded comment belongs to an admitted project.
+						_, err := store.CreateProject(t.Context(), name)
+						assert.NoError(t, err)
+						_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Later"})
+						assert.NoError(t, err)
+					}),
+				})
+				poll := func(after int64) api.PollEventsBody {
+					t.Helper()
+					path := fmt.Sprintf("/api/v1/events?after_id=%d%s", after, filter)
+					status, _, body := f.request(t, http.MethodGet, path, "member", nil, nil)
+					require.Equal(t, http.StatusOK, status, string(body))
+					var page api.PollEventsBody
+					require.NoError(t, json.Unmarshal(body, &page))
+					require.False(t, page.ResetRequired)
+					return page
+				}
+				page := poll(cursor)
+				require.Empty(t, page.Events)
+				assert.Equal(t, cursor, page.NextAfterID)
+				next := poll(page.NextAfterID)
+				require.NotEmpty(t, next.Events)
+				assert.Equal(t, "project.created", next.Events[0].Type)
+				assert.Equal(t, name, next.Events[0].ProjectName)
+			})
 		})
-		poll := func(after int64) api.PollEventsBody {
-			t.Helper()
-			path := fmt.Sprintf("/api/v1/events?after_id=%d&type=project.", after)
-			status, _, body := f.request(t, http.MethodGet, path, "member", nil, nil)
-			require.Equal(t, http.StatusOK, status, string(body))
-			var page api.PollEventsBody
-			require.NoError(t, json.Unmarshal(body, &page))
-			require.False(t, page.ResetRequired)
-			return page
-		}
-		page := poll(cursor)
-		require.Empty(t, page.Events)
-		assert.Equal(t, cursor, page.NextAfterID)
-		next := poll(page.NextAfterID)
-		require.Len(t, next.Events, 1)
-		assert.Equal(t, "project.created", next.Events[0].Type)
-		assert.Equal(t, name, next.Events[0].ProjectName)
-	})
+	}
 }
 
 func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {

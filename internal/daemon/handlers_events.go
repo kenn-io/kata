@@ -166,7 +166,7 @@ func doPollEvents(
 	}
 
 	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
-	if filter.Active() {
+	if filter.Active() || boundByAdmission {
 		// ThroughID zero means unbounded in both stores.
 		if hwm == 0 {
 			return &api.PollEventsResponse{Body: api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: afterID}}, nil

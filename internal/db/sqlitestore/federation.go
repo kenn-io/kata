@@ -3801,7 +3801,10 @@ func (d *Store) adoptProjectIntoFederation(
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
-		snapshotPayloads[i] = payload
+		snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
 	}
 	// Old events were hashed with the local UID. Even an empty project's
 	// catalog events must be replaced when it takes the hub identity.
