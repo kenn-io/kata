@@ -25,6 +25,7 @@ const (
 	TypeTimezoneIANA             // IANA timezone string
 	TypeSchedule                 // date, local date-time, or UTC instant
 	TypeAttention                // agent attention level
+	TypePRState                  // last reported pull request state
 )
 
 // Entry describes one server-reserved metadata key.
@@ -41,6 +42,7 @@ var IssueRegistry = map[string]Entry{
 	"checklist":         {Type: TypeChecklist},
 	"timezone":          {Type: TypeTimezoneIANA},
 	"work.attention":    {Type: TypeAttention},
+	"work.pr_state":     {Type: TypePRState},
 	"notify_on_unblock": {Type: TypeBool},
 }
 

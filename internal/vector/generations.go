@@ -16,7 +16,7 @@ func (ix *Index) EnsureBuilding(ctx context.Context, key string, gen kitvec.Gene
 
 func (ix *Index) ensureBuilding(ctx context.Context, docs documentStore, key string, gen kitvec.Generation) error {
 	if ix.pg != nil && gen.Dimensions > maxPostgresHalfvecDimensions {
-		return fmt.Errorf("vector: postgres halfvec dimensions must not exceed 4,000 (got %d)", gen.Dimensions)
+		return fmt.Errorf("vector: postgres halfvec dimensions must not exceed %d (got %d)", maxPostgresHalfvecDimensions, gen.Dimensions)
 	}
 	state, err := ix.generationState(ctx, docs, key)
 	if err != nil {

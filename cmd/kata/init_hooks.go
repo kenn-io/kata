@@ -44,6 +44,19 @@ func applyClaudeHooks(dir string) (bool, error) {
 	}
 
 	configPath := filepath.Join(root.Name(), ".claude", "settings.json")
+	entries, err := inspectAgentHookEntries(agenthook.AgentClaude, configPath)
+	if err != nil {
+		return false, err
+	}
+	var foreign []agentHookEntry
+	for _, entry := range entries {
+		if entry.ForeignKind == attentionStartHook || entry.ForeignKind == attentionEndHook {
+			foreign = append(foreign, entry)
+		}
+	}
+	if len(foreign) > 0 {
+		return false, fmt.Errorf("%w: %s", agenthook.ErrForeignHook, foreignAgentHookReason(foreign, "kata agent-hook install claude --local --replace"))
+	}
 	changed := false
 	for _, spec := range claudeHookSpecs() {
 		result, err := installOwnedAgentHooks(agenthook.AgentClaude, agenthook.InstallOptions{

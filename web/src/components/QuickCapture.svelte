@@ -2,6 +2,7 @@
   import { Button, SelectDropdown } from '@kenn-io/kit-ui'
   import PlusIcon from '@lucide/svelte/icons/plus'
 
+  import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
 
   interface Props {
@@ -14,7 +15,9 @@
     projects?: { uid: string; name: string }[] | undefined
     defaultProjectUID?: string | undefined
     onClose: () => void
-    onSubmit: (title: string, projectUID?: string) => void | Promise<void>
+    onSubmit: (title: string, projectUID?: string, forceNew?: boolean) => void | Promise<void>
+    taskHref: (uid: string) => string
+    onOpenIssue: (uid: string) => void
   }
 
   let {
@@ -28,11 +31,17 @@
     defaultProjectUID = undefined,
     onClose,
     onSubmit,
+    taskHref,
+    onOpenIssue,
   }: Props = $props()
 
   let input = $state<HTMLInputElement>()
   let pending = $state(false)
   let error = $state<string | null>(null)
+  // Tasks the daemon matched to the refused draft; they apply only to that title and project.
+  let matches = $state<{ title: string; project: string; tasks: MatchingTask[] } | undefined>(
+    undefined,
+  )
   let lastDraftFenceGeneration = $state<number | null>(null)
   let selectedProjectUID = $state<string | undefined>(undefined)
   const effectiveProjectUID = $derived(
@@ -51,10 +60,21 @@
   })
 
   $effect(() => {
+    // While the project list is refreshing (undefined), the project can't be compared.
+    if (
+      matches &&
+      (title.trim() !== matches.title ||
+        (projects && (effectiveProjectUID ?? '') !== matches.project))
+    )
+      matches = undefined
+  })
+
+  $effect(() => {
     if (!open) {
       title = ''
       pending = false
       error = null
+      matches = undefined
       selectedProjectUID = undefined
     }
   })
@@ -74,15 +94,25 @@
   async function submit(): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
+    // Add again, with the warning still showing for this title and project, creates it anyway.
+    const projectUID = effectiveProjectUID ?? ''
+    const forceNew = matches?.title === value && matches.project === projectUID
     pending = true
     error = null
     try {
-      if (projects) await onSubmit(value, effectiveProjectUID)
+      if (forceNew) await onSubmit(value, projects ? projectUID : undefined, true)
+      else if (projects) await onSubmit(value, projectUID)
       else await onSubmit(value)
       title = ''
       onClose()
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not create task.'
+      const tasks = (err as { candidates?: MatchingTask[] } | null)?.candidates
+      if (tasks?.length) matches = { title: value, project: projectUID, tasks }
+      else {
+        // A failed forced Add keeps the warning, so the retry is one click.
+        if (!forceNew) matches = undefined
+        error = err instanceof Error ? err.message : 'Could not create task.'
+      }
     } finally {
       pending = false
     }
@@ -122,6 +152,9 @@
     {#if error && (!inline || error !== mutationMessage)}<p class="capture-error" role="alert">
         {error}
       </p>{/if}
+    {#if matches}
+      <MatchingTasks tasks={matches.tasks} {taskHref} {onOpenIssue} />
+    {/if}
     {#if projects}
       <div class="project-row">
         <span>Project</span>

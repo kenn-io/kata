@@ -348,7 +348,9 @@ back. Without it, SQLite's busy handler leaves blocked writers sleeping and
 polling, so a long transaction that restarts immediately, such as federation
 materialization, can starve paced local writes, and the reverse.
 
-- Read-only transactions and autocommit reads never wait for the queue.
+- Read-only transactions, export snapshots and autocommit reads use a separate
+  read-only pool so queued writers cannot take every connection a reader needs.
+  Each pool opens up to four SQLite connections on demand and retains them for reuse.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.

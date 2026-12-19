@@ -26,7 +26,6 @@ required_files=(
   "docs/development/deploying-docs.md"
   "docs/zensical.toml"
   "docs/vercel.json"
-  "docs/vercel-build.sh"
   "docs/zensical-docs.sh"
   "docs/scripts/check_vercel_redirects.py"
   "docs/scripts/check_built_site.py"
@@ -54,7 +53,6 @@ required_files=(
   "docs/scripts/copy_public_markdown_sources.py"
   "docs/scripts/embed_first_paint.py"
   "docs/scripts/public_markdown_sources.py"
-  "scripts/update-docs.sh"
   "docs/pyproject.toml"
   "docs/uv.lock"
   "docs/design/index.md"
@@ -104,11 +102,6 @@ for file in "${required_files[@]}"; do
   fi
 done
 
-if [[ -f "scripts/update-docs.sh" && ! -x "scripts/update-docs.sh" ]]; then
-  printf 'docs deploy helper must be executable: scripts/update-docs.sh\n' >&2
-  missing=1
-fi
-
 if [[ "$missing" -ne 0 ]]; then
   exit 1
 fi
@@ -120,8 +113,6 @@ python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
 stale_config="docs/.zensical-build.XXXXXX.toml"
 stale_docs="docs/zensical-public-docs.XXXXXX"
-vercel_docs_root=""
-missing_assets_docs_root=""
 docs_local_sentinels=(
   "docs/.cache/kata-docs-build-check"
   "docs/guide/kata-docs-build-check.out"
@@ -132,12 +123,6 @@ cleanup_check_docs() {
   rm -rf "$stale_config" "$stale_docs"
   rm -f "${docs_local_sentinels[@]}"
   rmdir docs/guide/.kata-build-check docs/.cache 2>/dev/null || true
-  if [[ -n "$vercel_docs_root" ]]; then
-    rm -rf "$vercel_docs_root"
-  fi
-  if [[ -n "$missing_assets_docs_root" ]]; then
-    rm -rf "$missing_assets_docs_root"
-  fi
 }
 trap cleanup_check_docs EXIT
 
@@ -157,47 +142,7 @@ done
 
 rm -rf docs/site
 
-missing_assets_docs_root="$(mktemp -d)"
-mkdir -p "$missing_assets_docs_root/docs"
-# Keep the archive in a file instead of a pipe. The receiving tar can stop
-# reading at the archive end marker and make the producer report EPIPE under
-# pipefail, even though extraction completed successfully.
-(
-  cd docs
-  tar \
-    --exclude './assets/screenshots' \
-    --exclude './site' \
-    --exclude './.ruff_cache' \
-    --exclude './.mypy_cache' \
-    -cf "$missing_assets_docs_root/docs.tar" .
-)
-tar -xf "$missing_assets_docs_root/docs.tar" -C "$missing_assets_docs_root/docs"
-missing_assets_log="$missing_assets_docs_root/vercel-build.log"
-if (cd "$missing_assets_docs_root/docs" && uv run --frozen bash ./vercel-build.sh >"$missing_assets_log" 2>&1); then
-  printf 'docs Vercel build without hydrated screenshots should fail\n' >&2
-  exit 1
-fi
-if ! grep -F -- "docs screenshots not hydrated" "$missing_assets_log" >/dev/null; then
-  printf 'missing screenshot failure did not mention hydration\n' >&2
-  cat "$missing_assets_log" >&2
-  exit 1
-fi
-
 bash docs/screenshots/hydrate-assets.sh
-
-vercel_docs_root="$(mktemp -d)"
-mkdir -p "$vercel_docs_root/docs"
-(
-  cd docs
-  tar \
-    --exclude './site' \
-    --exclude './.ruff_cache' \
-    --exclude './.mypy_cache' \
-    -cf "$vercel_docs_root/docs.tar" .
-)
-tar -xf "$vercel_docs_root/docs.tar" -C "$vercel_docs_root/docs"
-(cd "$vercel_docs_root/docs" && uv run --frozen bash ./vercel-build.sh)
-(cd "$vercel_docs_root/docs" && python3 scripts/check_public_markdown_sources.py)
 
 (cd docs && uv run --frozen bash ./zensical-docs.sh build)
 (cd docs && python3 scripts/check_public_markdown_sources.py)

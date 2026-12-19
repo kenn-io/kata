@@ -335,10 +335,10 @@ When pgvector is installed and `[search.embeddings]` is configured, Kata stores
 vectors in `halfvec` tables inside the selected Kata schema. Configuring
 embeddings without pgvector fails with a feature-unavailable error, while core
 storage and lexical search stay available. The runtime still needs only the
-table and sequence grants above. The first implementation runs a bounded exact
-cosine scan rather than creating model-dimension-specific ANN indexes, so model
-changes require no runtime DDL. pgvector's `halfvec` supports up to 4,000
-dimensions.
+table and sequence grants above. Kata uses a bounded exact cosine scan over
+shared `halfvec` rows and supports up to 16,000 dimensions. The 4,000-dimension
+limit applies to `halfvec` HNSW indexes. Kata creates no such index, so model
+changes require no runtime DDL.
 
 Before starting the service, check the runtime credential:
 
