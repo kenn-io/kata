@@ -197,7 +197,7 @@ func adoptImportMapping(ctx context.Context, e execQuerier, projectID int64, sou
 
 // ImportMappingBySource fetches one mapping by source identity.
 func (d *Store) ImportMappingBySource(ctx context.Context, projectID int64, source, objectType, externalID string) (db.ImportMapping, error) {
-	return importMappingBySource(ctx, d.DB, projectID, source, objectType, externalID)
+	return importMappingBySource(ctx, d, projectID, source, objectType, externalID)
 }
 
 func importMappingBySource(ctx context.Context, q queryer, projectID int64, source, objectType, externalID string) (db.ImportMapping, error) {

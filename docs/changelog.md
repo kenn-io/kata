@@ -25,7 +25,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - `kata federation status` shows where ordinary replay starts. On a direct
   spoke, `kata federation history fetch`, `show` and `clear` let you inspect
   [older changes to one issue](operations/federation.md#operator-commands)
-  without changing its state. Requires daemon API `0.144.0` and schema 65.
+  without changing its state. Requires daemon API `0.147.0` and schema 65.
 
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's

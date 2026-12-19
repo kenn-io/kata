@@ -969,7 +969,8 @@ of up to 32 retained artifact identities:
   recipe (`recipe_mismatch`), or an artifact this daemon skipped because it
   failed validation (`invalid_artifact`).
 - `stored_unindexed` means the complete artifact stays portable, but this
-  daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
+  daemon cannot index it. On PostgreSQL this includes recipes above 16,000
+  dimensions.
 - `limited` means the window is full and may omit older artifacts. The headline
   uses it when every checked issue has a healthy copy. Issues outside the window
   may still have problems.
@@ -2798,7 +2799,7 @@ Agent output adds `replay_horizon=<event-id>` and JSON adds
 `replay_horizon_event_id`. Both omit a zero horizon, which status prints as no
 line. Relay spokes sync from signed checkpoints rather than this boundary, so
 their entries omit it, as do provider entries without a binding and daemons
-older than API `0.144.0`. Disabled bindings keep it.
+older than API `0.147.0`. Disabled bindings keep it.
 
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This

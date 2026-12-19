@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -70,4 +71,39 @@ func TestSyncFederationMovePreservesHistoricalPeerReferences(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncFederationMoveRestoresCrossProjectChildLink(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "parent-source", "parent-target", "child-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects[1:])
+	parent := createHubIssue(t, hub, projects[0], "Moving parent")
+	child := createHubIssue(t, hub, projects[2], "Child")
+	require.NoError(t, spoke.sync(t, 1))
+
+	_, _, err := hub.DB.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "worker"}, parentLinkEvent("issue.linked", child, parent))
+	require.NoError(t, err)
+	parent, err = hub.DB.IssueByUID(ctx, parent.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	moved, err := hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: parent.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID,
+		IfMatchRev: parent.Revision, Actor: "worker", Single: true,
+	})
+	require.NoError(t, err)
+	var payload struct {
+		Snapshot db.IssueDocumentPayload `json:"snapshot"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(moved.Event.Payload), &payload))
+	require.Len(t, payload.Snapshot.Links, 1)
+	require.Equal(t, "parent", payload.Snapshot.Links[0].Type)
+	require.True(t, payload.Snapshot.Links[0].Incoming)
+	require.Equal(t, child.UID, payload.Snapshot.Links[0].ToIssueUID)
+	require.NoError(t, spoke.sync(t, 0))
+	require.NoError(t, spoke.sync(t, 1))
+
+	localChild, err := spoke.env.DB.IssueByUID(ctx, child.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	got, err := spoke.env.DB.ParentOf(ctx, localChild.ID)
+	require.NoError(t, err)
+	require.Equal(t, parent.UID, got.ToIssueUID)
 }
