@@ -20,9 +20,18 @@ import (
 	"go.kenn.io/kata/internal/vector"
 )
 
-// R7: PostgreSQL's halfvec cap must not discard valid portable artifacts or
-// cause document embedding calls. A PostgreSQL relay forwards them both ways.
+func TestArtifactReusedWidePostgres(t *testing.T) {
+	checkPostgresRelayArtifact(t, 4096, "reused")
+}
+
 func TestArtifactStoredUnindexedPostgres(t *testing.T) {
+	checkPostgresRelayArtifact(t, 16_001, "stored_unindexed")
+}
+
+// A PostgreSQL relay forwards portable artifacts both ways, even when they
+// exceed the local halfvec limit. Neither case needs a document provider.
+func checkPostgresRelayArtifact(t *testing.T, dims int, wantState string) {
+	t.Helper()
 	ctx := t.Context()
 	root := newRelayMatrixNode(t, "sqlite", "root-member", true)
 	relay := newRelayMatrixNode(t, "postgres", "relay-member", true)
@@ -46,14 +55,14 @@ func TestArtifactStoredUnindexedPostgres(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(provider.Close)
-	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "example-model", Dims: 4001})
+	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "example-model", Dims: dims})
 	require.NoError(t, err)
 	var artifacts []embedding.EmbeddingArtifact
 	for _, origin := range []*relayMatrixNode{root, leaf} {
 		identity, err := client.ArtifactIdentity(project.UID, issue.UID, origin.store.InstanceUID())
 		require.NoError(t, err)
-		values := make([]float32, 4001)
-		values[0] = 1
+		values := make([]float32, dims)
+		values[dims-1] = 1
 		artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{values})
 		require.NoError(t, err)
 		durable, err := origin.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
@@ -79,12 +88,23 @@ func TestArtifactStoredUnindexedPostgres(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(runCtx) }()
+	t.Cleanup(func() {
+		stop()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
 	//nolint:kennlint // sleeptest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.
-	require.Eventually(t, func() bool { return worker.Health().LastError != "" }, 10*time.Second, 10*time.Millisecond)
-	stop()
-	require.ErrorIs(t, <-done, context.Canceled)
-	require.Contains(t, worker.Health().LastError, "4,000")
-	require.Zero(t, calls.Load(), "unsupported local index dimensions never call the provider")
+	require.Eventually(t, func() bool {
+		health := worker.Health()
+		return health.LastSuccessAt != nil || health.LastError != ""
+	}, 10*time.Second, 10*time.Millisecond)
+	health := worker.Health()
+	if wantState == "reused" {
+		require.Empty(t, health.LastError)
+		require.EqualValues(t, 1, health.Embedded)
+	} else {
+		require.Contains(t, health.LastError, "16000")
+	}
+	require.Zero(t, calls.Load(), "retained artifacts never need a document provider")
 	server := daemon.NewServer(daemon.ServerConfig{DB: relay.store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
@@ -100,7 +120,7 @@ func TestArtifactStoredUnindexedPostgres(t *testing.T) {
 		require.NoError(t, response.Body.Close())
 		require.Equal(t, http.StatusOK, response.StatusCode, string(body))
 		if path == fmt.Sprintf("/api/v1/projects/%d/federation/status", relay.project.ID) {
-			require.Contains(t, string(body), `"state":"stored_unindexed"`)
+			require.Contains(t, string(body), `"state":"`+wantState+`"`)
 			require.NotContains(t, string(body), "vector_bytes")
 		} else {
 			require.Contains(t, string(body), issue.UID)

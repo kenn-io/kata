@@ -1825,7 +1825,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await waitFor(() => expect(referenceReads).toBe(1))
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() =>
       expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session'),
     )
@@ -1916,7 +1916,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-old'),
     )
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() => expect(rosterReads).toBe(2))
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-remote'),
@@ -1995,7 +1995,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Check that Kata is running, then try again.',
@@ -2064,7 +2064,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByText('Example issue')).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() => expect(rosterReads).toBe(2))
     expect(screen.getByText('Example issue')).not.toBeNull()
 
@@ -2491,7 +2491,7 @@ describe('App', () => {
     expect(new URLSearchParams(window.location.search).get('text')).toBe('abc4')
   })
 
-  it('keeps All open visible while the Delegated snapshot is pending', async () => {
+  it('keeps All open visible while the Logbook snapshot is pending', async () => {
     history.replaceState(null, '', '/kata?view=all-open')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -2513,7 +2513,7 @@ describe('App', () => {
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
           const view = target.searchParams.get('view')
           snapshotViews.push(view)
-          if (view === 'delegated') return new Promise<Response>(() => {})
+          if (view === 'logbook') return new Promise<Response>(() => {})
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
         }
         throw new Error(`Unexpected request: ${target.pathname}`)
@@ -2523,9 +2523,9 @@ describe('App', () => {
     render(App)
 
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
-    await waitFor(() => expect(snapshotViews).toEqual(['all-open', 'delegated']))
-    expect(window.location.search).toBe('?view=delegated')
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+    await waitFor(() => expect(snapshotViews).toEqual(['all-open', 'logbook']))
+    expect(window.location.search).toBe('?view=logbook')
     expect(screen.getByRole('heading', { name: 'All open' })).not.toBeNull()
   })
 
@@ -6417,7 +6417,7 @@ describe('App', () => {
           const path = target.pathname
           if (
             path.endsWith('/api/v1/ui/snapshot') &&
-            target.searchParams.get('view') === 'delegated'
+            target.searchParams.get('view') === 'logbook'
           ) {
             rejectedSnapshots += 1
             return new Response('', { status: 503 })
@@ -6442,7 +6442,7 @@ describe('App', () => {
       history.pushState(null, '', '/kata?view=today')
       window.dispatchEvent(new PopStateEvent('popstate'))
       await waitFor(() => expect(telemetry).toHaveLength(2))
-      history.pushState(null, '', '/kata?view=delegated')
+      history.pushState(null, '', '/kata?view=logbook')
       window.dispatchEvent(new PopStateEvent('popstate'))
       await waitFor(() => expect(rejectedSnapshots).toBeGreaterThan(0))
       await tick()

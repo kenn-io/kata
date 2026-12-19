@@ -363,20 +363,3 @@ func showRecurrenceFor(ctx context.Context, api *kataclient.Client, showBody []b
 	}
 	return rec
 }
-
-// withRecurrence adds the recurrence to a raw show response body.
-func withRecurrence(showBody []byte, rec *recurrenceView) ([]byte, error) {
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(showBody, &fields); err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		fields = map[string]jsontext.Value{}
-	}
-	encoded, err := json.Marshal(rec)
-	if err != nil {
-		return nil, err
-	}
-	fields["recurrence"] = encoded
-	return json.Marshal(fields, json.Deterministic(true))
-}

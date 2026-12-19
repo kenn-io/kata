@@ -336,6 +336,30 @@ func TestCronClientEnabledWire(t *testing.T) {
 	}
 }
 
+func TestCronClientJobLastRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		runs map[string]generated.CronRun
+	}{
+		{"older daemon", nil},
+		{"empty", map[string]generated.CronRun{}},
+		{"failed", map[string]generated.CronRun{historyJob: historyRun("01", "failed", "failed", time.Hour)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{"jobs": cronFixture(t).cron.data.jobs}
+			if tc.runs != nil {
+				body["last_runs"] = tc.runs
+			}
+			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				respondJSON(t, w, body)
+			})
+			list, err := client.ListCronJobs(t.Context(), 7, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.runs, list.LastRuns)
+		})
+	}
+}
+
 func TestCronClientPassoverEnvelope(t *testing.T) {
 	record := pausedNative()
 	record.Definition.Options = []byte(`{"large":9007199254740993}`)
