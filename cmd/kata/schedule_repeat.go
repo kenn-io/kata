@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -66,7 +67,7 @@ func errNoActiveRecurrence() error {
 }
 
 func errRevisionConflict(message string) error {
-	return &cliError{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: kindConfirm, ExitCode: ExitConfirm}
+	return &cliError{HTTPStatus: http.StatusPreconditionFailed, Code: "revision_conflict", Message: message, Kind: kindConfirm, ExitCode: ExitConfirm}
 }
 
 func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOptions) error {
@@ -207,12 +208,16 @@ func checkIssueIfMatch(raw string, revision int64) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	etag, err := normalizeMetaIfMatch(raw)
+	expected, err := parseMetaRevision(raw)
 	if err != nil {
 		return err
 	}
-	if etag != recurrenceclient.ETag(revision) {
-		return errRevisionConflict(fmt.Sprintf("revision conflict: issue revision is %d, not %s; nothing was written", revision, strings.Trim(etag, `"`)))
+	return checkExpectedRevision(&expected, revision)
+}
+
+func checkExpectedRevision(expected *int64, revision int64) error {
+	if err := metadataclient.CheckRevision(expected, revision); err != nil {
+		return errRevisionConflict("revision conflict: " + err.Error())
 	}
 	return nil
 }

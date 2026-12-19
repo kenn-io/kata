@@ -136,6 +136,7 @@ func newRootCmd() *cobra.Command {
 		newScheduleCmd(),
 		newDeadlineCmd(),
 		newMetaCmd(),
+		newChecklistCmd(),
 		newNotifyCmd(),
 		newInboxCmd(),
 		newMoveCmd(),

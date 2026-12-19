@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Agent output format
@@ -233,6 +233,20 @@ after `Priority:`, while list rows append revision after title. Existing fields
 keep their names, positions, and meanings, so `agent_format` stays `1`. A
 daemon without `[search.embeddings]` reports `mode=lexical`, omits
 `degraded=`, and includes the same added issue context.
+
+#### Checklist items
+
+`kata show --agent` and `kata next --full --agent` keep the raw
+`key=checklist` row under `Metadata:`, including an empty array. When the
+checklist has items, both commands also list them in order under `Checklist:`.
+
+```text
+Checklist:
+- id=01ARZ3NDEKTSV4RRFFQ69G5FAV done=false text="Review logs"
+```
+
+`kata checklist` reports the affected ID as `item_id`, along with the issue
+revision and whether the edit changed the issue.
 
 #### Teams, project access, bridges and root keys
 

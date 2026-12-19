@@ -22,6 +22,8 @@ import (
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
@@ -921,19 +923,16 @@ func (h toolHandlers) setMetadata(ctx context.Context, _ *sdkmcp.CallToolRequest
 }
 
 func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity, ref string, patch map[string]any, revision *int64) (*sdkmcp.CallToolResult, MutationOutput, error) {
-	var headers *generated.PatchIssueMetadataHeaders
+	var etag string
 	if revision != nil {
 		if *revision < 0 {
 			return nil, MutationOutput{}, errors.New("revision must not be negative")
 		}
-		ifMatch := `"rev-` + strconv.FormatInt(*revision, 10) + `"`
-		headers = &generated.PatchIssueMetadataHeaders{IfMatch: &ifMatch}
+		etag = recurrenceclient.ETag(*revision)
 	}
-	response, err := h.options.Client.PatchIssueMetadata(ctx, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: project.ID, Ref: ref},
-		Body:       &generated.PatchIssueMetadataBody{Actor: &h.options.Actor, Patch: patch},
-		Header:     headers,
-	})
+	opts := metadataclient.PatchOptions(project.ID, ref, patch, etag)
+	opts.Body.Actor = &h.options.Actor
+	response, err := h.options.Client.PatchIssueMetadata(ctx, opts)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}

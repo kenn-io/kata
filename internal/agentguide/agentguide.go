@@ -10,7 +10,7 @@ import (
 // coding agent sees. Coordination detail lives in the quickstart fragments.
 const Contract = `Use kata for changes, not questions, explanations, or no-change reviews.
 
-Before a change, search for an issue:
+Search first:
 
     kata search "<one or two distinctive words>" --agent
 
@@ -23,6 +23,7 @@ Use --priority, not p0-p4 or priority: labels.
 Reuse look-alikes unless the work differs (--force-new).
 Link related work with --related <ref> or its parent with --parent <ref>.
 
+` + ChecklistRules + `
 ` + ClaimRules + `When asked only to record something, create the issue and stop.
 
 ` + CommentRules + `
@@ -33,12 +34,19 @@ For subagents, inboxes, attention signals, scheduling, and relationship rules,
 run kata quickstart.
 `
 
+const checklistPurpose = ` for small steps in one issue. For an owner, claim or
+close evidence, use a child issue.
+`
+
 // CloseRules describes the evidence needed to close verified work.
 const CloseRules = `Close verified work with a message of 40+ characters and evidence.
 For work without a PR:
 
     kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 `
+
+// ChecklistRules names the CLI command in the contract and both quickstarts.
+const ChecklistRules = "Use kata checklist" + checklistPurpose
 
 // ClaimRules says how to claim and renew. A timed claim lets Kata flag the
 // issue for a human when an agent stops without handing it off.
@@ -52,21 +60,21 @@ Renew before expiry by claiming again with --ttl, without --if-unowned.
 // CommentRules says what a comment is for and how to pass its text. Its
 // heredoc uses <<- so the tab-indented body and terminator stay copyable at
 // the indentation of the surrounding command blocks.
-const CommentRules = `Comment only with findings a later reader needs. Use a quoted heredoc;
-replies such as --reply c:<id> take --body-stdin too:
+const CommentRules = `Comment lasting findings using a quoted heredoc; replies (--reply c:<id>)
+also take --body-stdin:
 
     kata comment <ref> --body-stdin --agent <<-'EOF'
 	<finding>
 	EOF
 
-Correct your own comment with kata comment edit <ref> <comment-uid>. Keep
-live status in work.attention_msg and an open PR's URL in work.pr_url:
+Correct comments with kata comment edit <ref> <comment-uid>. Record status
+and an open PR URL:
 
     kata meta set <ref> work.attention_msg "<what remains>"
     kata meta set <ref> work.pr_url <url>
 
-Before replacing the URL, clear work.pr_state. The tool with forge access
-records open (including draft and queued PRs), merged, or closed.
+Clear work.pr_state before replacing the URL. The forge tool records open
+(including draft and queued), merged, or closed.
 
 ` + HandoffRules
 
@@ -216,6 +224,11 @@ const fragSearchCreateUpdate = `3. Search before creating:
 	EOF
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
+
+` + ChecklistRules + `
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
 
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
