@@ -59,7 +59,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--workspace <path>` | Resolve project context from a specific workspace. |
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
-| `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
+| `--as <actor>` | Override the actor for this command. The value must be non-empty. Actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
@@ -1136,6 +1136,29 @@ echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
+
+If a new `--blocks` or `--blocked-by` link forms a visible cycle of open
+issues, the edit succeeds. None of those issues can become ready while the
+cycle stays open. Kata prints the path and an undo command on stderr. Keep
+the link if the cycle is intentional. The command names the project and
+uses both issues' ULIDs. It preserves explicit `--as` and `--teammate` flags,
+including `--teammate=`. If the cycle check times out, the edit still
+succeeds without a warning.
+A mounted host can require access to all projects to remove a link.
+
+`--quiet` hides the hint and still prints the issue ref. Even with `--quiet`,
+`--json` includes `blocking_cycles` and a `blocking_cycle` entry in `hints`
+for each reported path. If an explicit `--as` value contains a control
+character, Kata skips the hint but still returns `blocking_cycles` in JSON.
+
+If a follow-up `--comment` fails, the edit remains committed. Kata reports
+only the error and includes the cycle hint when available. If the comment
+response was interrupted, check the issue for the comment before retrying it.
+
+MCP's `kata_edit` returns `blocking_cycles` only for paths entirely within
+the server's startup scope. The web UI and TUI do not show this hint.
+Direct link creation (`POST …/links`), issue creation and imports do not
+check for cycles.
 
 Move between projects:
 

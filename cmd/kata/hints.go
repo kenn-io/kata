@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json/v2"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -44,10 +45,18 @@ func reportHint(cmd *cobra.Command, body []byte, hints ...cliHint) ([]byte, erro
 
 // retryCommand returns a shell command that runs kata command with set, then
 // each daemon, scope, output, and keep flag the caller changed.
-// Actor flags such as --as and --teammate stay out of it.
-func retryCommand(cmd *cobra.Command, command string, set, keep []string) (agenthook.Commands, error) {
+// Actor flags stay out unless a mutation explicitly needs them in keep.
+func retryCommand(cmd *cobra.Command, command string, set, keep []string) (string, error) {
+	return retryCommandWithArgs(cmd, command, set, keep, nil, cmd.Flags().Args())
+}
+
+func retryCommandWithArgs(cmd *cobra.Command, command string, set, keep []string, overrides map[string]string, args []string) (string, error) {
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
+		if value := overrides[name]; value != "" {
+			parts = append(parts, "--"+name, value)
+			continue
+		}
 		f := cmd.Flags().Lookup(name)
 		if f == nil || !f.Changed {
 			continue
@@ -75,9 +84,13 @@ func retryCommand(cmd *cobra.Command, command string, set, keep []string) (agent
 			}
 		}
 	}
-	if args := cmd.Flags().Args(); len(args) > 0 {
+	if len(args) > 0 {
 		parts = append(parts, "--")
 		parts = append(parts, args...)
 	}
-	return agenthook.BuildCommand("kata", parts...)
+	commands, err := agenthook.BuildCommand("kata", parts...)
+	if runtime.GOOS == "windows" {
+		return commands.PowerShell, err
+	}
+	return commands.POSIX, err
 }

@@ -101,7 +101,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
 	// A qualified ref or --project names its project, which init can't create.
-	p := &projectMutation{api: a, name: parsed.ProjectName, selector: "name:" + parsed.ProjectName}
+	p := &projectMutation{api: a, start: start, name: parsed.ProjectName, selector: "name:" + parsed.ProjectName}
 	selected, numeric, err := resolveNumericRefProject(cmd, a, ref, false)
 	if err != nil {
 		return nil, resolvedIssueRef{}, err

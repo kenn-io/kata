@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
@@ -34,13 +33,7 @@ func graphRecord(r db.CommentGraphRecord) commentref.Record {
 // Endpoint authorization uses an isolated host decision so an invisible moved
 // target cannot contaminate authorization of the source or another target.
 func authorizeCommentEndpoint(ctx context.Context, projectID int64) error {
-	if state, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); ok {
-		isolated := *state
-		isolated.request.Operation.ProjectIDs = slices.Clone(state.request.Operation.ProjectIDs)
-		isolated.request.Operation.ProjectUIDs = slices.Clone(state.request.Operation.ProjectUIDs)
-		ctx = context.WithValue(ctx, hostAccessStateContextKey{}, &isolated)
-	}
-	_, err := authorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
+	_, err := authorizeHostProjectScope(isolateHostAccess(ctx), []int64{projectID}, nil, false)
 	return err
 }
 func projectCommentGraph(ctx context.Context, data db.CommentGraphData) ([]commentref.Record, error) {

@@ -352,6 +352,38 @@ components:
         - connector
         - external
       type: object
+    BlockingCycle:
+      properties:
+        path:
+          description: The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
+          items:
+            $ref: "#/components/schemas/BlockingCycleMember"
+          type: array
+      required:
+        - path
+      type: object
+    BlockingCycleMember:
+      properties:
+        project_uid:
+          type: string
+        qualified_id:
+          type: string
+        short_id:
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        uid:
+          type: string
+      required:
+        - project_uid
+        - uid
+        - short_id
+        - qualified_id
+        - title
+        - status
+      type: object
     CaptureTelemetryEventRequestBody:
       additionalProperties: false
       properties:
@@ -2686,6 +2718,11 @@ components:
       type: object
     EditIssueResponseBody:
       properties:
+        blocking_cycles:
+          description: One visible open cycle per added blocking link that participates in a cycle, when available after commit.
+          items:
+            $ref: "#/components/schemas/BlockingCycle"
+          type: array
         changed:
           type: boolean
         changes:
@@ -9772,7 +9809,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

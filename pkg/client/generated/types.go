@@ -442,6 +442,42 @@ func (b BindExternalRootRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
+type BlockingCycle struct {
+	// Path The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
+	Path []BlockingCycleMember `json:"path" validate:"required"`
+}
+
+func (b BlockingCycle) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Path, "required"); err != nil {
+		errors = errors.Append("Path", err)
+	}
+	for i, item := range b.Path {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Path[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BlockingCycleMember struct {
+	ProjectUID  string `json:"project_uid" validate:"required"`
+	QualifiedID string `json:"qualified_id" validate:"required"`
+	ShortID     string `json:"short_id" validate:"required"`
+	Status      string `json:"status" validate:"required"`
+	Title       string `json:"title" validate:"required"`
+	UID         string `json:"uid" validate:"required"`
+}
+
+func (b BlockingCycleMember) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(b))
+}
+
 type CaptureTelemetryEventRequestBody struct {
 	Event      string         `json:"event" validate:"required,min=1"`
 	Properties map[string]any `json:"properties,omitempty"`
@@ -3281,15 +3317,24 @@ func (e EditIssueRequestBody) Validate() error {
 }
 
 type EditIssueResponseBody struct {
-	Changed bool         `json:"changed"`
-	Changes *LinkChanges `json:"changes,omitempty"`
-	Event   Event        `json:"event"`
-	Events  []Event      `json:"events,omitempty"`
-	Issue   Issue        `json:"issue"`
+	// BlockingCycles One visible open cycle per added blocking link that participates in a cycle, when available after commit.
+	BlockingCycles []BlockingCycle `json:"blocking_cycles,omitempty"`
+	Changed        bool            `json:"changed"`
+	Changes        *LinkChanges    `json:"changes,omitempty"`
+	Event          Event           `json:"event"`
+	Events         []Event         `json:"events,omitempty"`
+	Issue          Issue           `json:"issue"`
 }
 
 func (e EditIssueResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	for i, item := range e.BlockingCycles {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("BlockingCycles[%d]", i), err)
+			}
+		}
+	}
 	if e.Changes != nil {
 		if v, ok := any(e.Changes).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

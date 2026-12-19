@@ -657,13 +657,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// pointing at the LAST event for callers that only expected one.
 		// Issue-scoped callers receive the typed projection of every event;
 		// unscoped callers keep the raw stored batch.
-		responseEvents := result.Events
-		projectedEvents, scoped, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
+		responseEvents, allowed, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
 			return nil, err
-		}
-		if scoped {
-			responseEvents = projectedEvents
 		}
 		if len(responseEvents) > 0 {
 			out.Body.Events = make([]db.Event, len(responseEvents))
@@ -681,9 +677,87 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// field-only PATCH it functionally is.
 		if linksDeltaRequestsAnyOp(in.Body.LinksDelta) {
 			out.Body.Changes = buildLinkChanges(result.Changes)
+			out.Body.BlockingCycles = blockingCyclesForEdit(ctx, cfg.DB, result, allowed)
 		}
 		return out, nil
 	}
+}
+
+// Only consider links actually inserted by this edit and still visible after
+// commit. A failed lookup drops the advisory without failing the edit.
+func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult, allowed map[int64]struct{}) []api.BlockingCycle {
+	subject, changes := result.Issue, result.Changes
+	if subject.Status != "open" || ctx.Err() != nil {
+		return nil
+	}
+	type edge struct{ from, to string }
+	added := make(map[edge]bool)
+	for _, peer := range changes.BlocksAdded {
+		if peer.Status == "open" {
+			added[edge{subject.UID, peer.UID}] = true
+		}
+	}
+	for _, peer := range changes.BlockedByAdded {
+		if peer.Status == "open" {
+			added[edge{peer.UID, subject.UID}] = true
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	// A discarded probe must not make response revalidation reject a
+	// committed edit. Register only returned members once both walks succeed.
+	requestCtx := ctx
+	ctx, cancel := context.WithTimeout(db.WithoutIssueRegistries(isolateHostAccess(ctx)), time.Second)
+	defer cancel()
+	w := newGraphWalk(store, subject, allowed)
+	links, err := w.links(ctx, subject.ID)
+	if err != nil {
+		return nil
+	}
+	forward, reverse := make(map[int64]bool), make(map[int64]bool)
+	for _, link := range links {
+		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
+			continue
+		}
+		if link.ToIssueID == subject.ID {
+			forward[link.FromIssueID] = true
+		} else {
+			reverse[link.ToIssueID] = true
+		}
+	}
+	paths, err := searchBlockingPaths(ctx, w, forward, reverse)
+	if err != nil {
+		return nil
+	}
+	members := make(map[int64]struct{})
+	cycles, err := w.blockingCycles(ctx, paths, members)
+	if err != nil || ctx.Err() != nil {
+		return nil
+	}
+	for id := range members {
+		db.RecordIssueScopeTarget(requestCtx, id)
+		db.RecordExposedIssue(requestCtx, id)
+	}
+	return cycles
+}
+
+// Reserve part of the advisory budget for authorizing and rendering paths
+// already found if a later search exhausts its share of the deadline.
+func searchBlockingPaths(ctx context.Context, w *graphWalk, forward, reverse map[int64]bool) ([][]int64, error) {
+	searchCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	accepted := &cycleProjectScope{}
+	paths, err := w.blockingPaths(searchCtx, forward, false, accepted)
+	if err == nil {
+		var more [][]int64
+		more, err = w.blockingPaths(searchCtx, reverse, true, accepted)
+		paths = append(paths, more...)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return paths, nil
+	}
+	return paths, err
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship

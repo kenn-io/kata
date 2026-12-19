@@ -344,6 +344,20 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Starting in API `0.147.0`, a successful issue PATCH can include
+`blocking_cycles`. Each `path` starts with the blocker and blocked issue of
+a newly added link. Each issue blocks the next, and the last blocks the
+first. Each member includes the immutable `project_uid` of its project.
+The daemon reports up to one visible path per such link through open
+issues, as seen after commit. Concurrent edits can change that result.
+Repeated links and paths through closed or hidden issues do not qualify.
+The search skips branches a mounted host denies. Each returned path must
+also be authorized together with all other paths in the response. The
+daemon omits the field if it finds no qualifying paths, a lookup fails,
+or the search exceeds its one-second budget. Creating a link
+with `POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI
+does, skips this check.
+
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
 client generated from a newer schema can still parse responses from an older
@@ -472,6 +486,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -239,13 +238,9 @@ func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *katac
 	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
 		return nil, nil
 	}
-	commands, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
+	next, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
 	if err != nil {
 		return nil, err
-	}
-	next := commands.POSIX
-	if runtime.GOOS == "windows" {
-		next = commands.PowerShell
 	}
 	message := fmt.Sprintf("no %s issues match; [search].default_status hides %s matches; see %s", defaulted, hidden, next)
 	return []cliHint{{Code: "excluded_" + hidden, Message: message, Next: next}}, nil
@@ -348,13 +343,9 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	if !flags.Quiet && b.Complete != nil && !*b.Complete {
 		hint := "search results are incomplete"
 		if b.NextCursor != "" {
-			commands, err := retryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"status", "limit", "include-deleted", "label", "no-label"})
+			next, err := retryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"status", "limit", "include-deleted", "label", "no-label"})
 			if err != nil {
 				return err
-			}
-			next := commands.POSIX
-			if runtime.GOOS == "windows" {
-				next = commands.PowerShell
 			}
 			hint += "; continue with " + next
 		}

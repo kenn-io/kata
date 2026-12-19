@@ -272,6 +272,18 @@ func positiveProjectID(raw string) (int64, bool) {
 	return projectID, err == nil && projectID > 0
 }
 
+// isolateHostAccess lets an optional lookup widen its project scope without
+// changing the request's authorization, even when the host refuses it.
+func isolateHostAccess(ctx context.Context) context.Context {
+	if state, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); ok {
+		isolated := *state
+		isolated.request.Operation.ProjectIDs = slices.Clone(state.request.Operation.ProjectIDs)
+		isolated.request.Operation.ProjectUIDs = slices.Clone(state.request.Operation.ProjectUIDs)
+		return context.WithValue(ctx, hostAccessStateContextKey{}, &isolated)
+	}
+	return ctx
+}
+
 func authorizeHostProjectScope(
 	ctx context.Context,
 	projectIDs []int64,

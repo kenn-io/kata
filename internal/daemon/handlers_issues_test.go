@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -653,6 +654,49 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 	assert.Equal(t, "blocks", show.Links[0].Type)
 	assert.Equal(t, srcShortID, show.Links[0].From.ShortID)
 	assert.Equal(t, target, show.Links[0].To.ShortID)
+}
+
+func TestEditIssueBlockingCycles(t *testing.T) {
+	h, ts, pid := graphProject(t)
+	a := graphIssue(t, h, pid, "", "First")
+	b := graphIssue(t, h, pid, "", "Second")
+	c := graphIssue(t, h, pid, "", "Third")
+	d := graphIssue(t, h, pid, "", "Fourth")
+	edit := func(subject db.Issue, delta api.LinksDelta, want ...[]string) {
+		t.Helper()
+		resp, body := patchJSON(t, ts, issueURLRef(pid, subject.ShortID, ""), map[string]any{
+			"actor": "tester", "links_delta": delta,
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		if len(want) == 0 {
+			assert.NotContains(t, string(body), `"blocking_cycles"`)
+			return
+		}
+		var out api.EditIssueResponse
+		require.NoError(t, json.Unmarshal(body, &out.Body))
+		var paths [][]string
+		for _, cycle := range out.Body.BlockingCycles {
+			var uids []string
+			for _, ref := range cycle.Path {
+				uids = append(uids, ref.UID)
+			}
+			paths = append(paths, uids)
+		}
+		assert.ElementsMatch(t, want, paths)
+	}
+	edit(a, api.LinksDelta{AddBlocks: []string{b.UID}})
+	edit(b, api.LinksDelta{AddBlocks: []string{c.UID}})
+	edit(c, api.LinksDelta{AddBlocks: []string{a.UID}}, []string{c.UID, a.UID, b.UID})
+	// Repeating an edge and adding a way out of an existing cycle stay quiet.
+	edit(c, api.LinksDelta{AddBlocks: []string{a.UID, d.UID}})
+	edit(d, api.LinksDelta{AddBlocks: []string{a.UID, b.UID}},
+		[]string{d.UID, a.UID, b.UID, c.UID}, []string{d.UID, b.UID, c.UID})
+	edit(a, api.LinksDelta{RemoveBlockedBy: []string{c.UID}})
+	edit(a, api.LinksDelta{AddBlockedBy: []string{c.UID}}, []string{c.UID, a.UID, b.UID})
+	edit(a, api.LinksDelta{RemoveBlockedBy: []string{c.UID}})
+	_, _, _, err := h.DB().CloseIssue(t.Context(), b.ID, "done", "tester", "", nil)
+	require.NoError(t, err)
+	edit(c, api.LinksDelta{AddBlocks: []string{a.UID}})
 }
 
 func TestEditIssue_LinksDeltaRejectsMovedTargetProjectIdentity(t *testing.T) {

@@ -516,7 +516,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeResolver(ctx, output != nil)
+	peerAllowed, _, err := h.linkPeerScopeResolver(ctx, output != nil)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
@@ -688,6 +688,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	var changed bool
 	var mainEvent *EventSummary
 	var changes *LinkChangesSummary
+	var cycles []BlockingCycleSummary
 	events := make([]EventSummary, 0)
 	if !hasIssueEdit && linksRequested {
 		response, showErr := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
@@ -709,10 +710,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		issue = response.Issue
 		changed = response.Changed
 		mainEvent = eventSummary(&response.Event)
-		scopedChanges, changesErr := h.scopedLinkChanges(ctx, response.Changes)
-		if changesErr == nil {
-			changes = linkChangesSummary(h.options.Scope.Mode(), scopedChanges)
-		}
+		changes, cycles = h.scopedEditLinks(ctx, response)
 		for index := range response.Events {
 			if event := eventSummary(&response.Events[index]); event != nil {
 				events = append(events, *event)
@@ -739,13 +737,14 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, EditOutput{}, err
 	}
 	return successResult(), EditOutput{
-		Project: project,
-		Issue:   h.summaryFromIssue(project, issue),
-		Changed: changed,
-		Reused:  nil,
-		Event:   mainEvent,
-		Events:  events,
-		Changes: changes,
+		Project:        project,
+		Issue:          h.summaryFromIssue(project, issue),
+		Changed:        changed,
+		Reused:         nil,
+		Event:          mainEvent,
+		Events:         events,
+		Changes:        changes,
+		BlockingCycles: cycles,
 	}, nil
 }
 
@@ -1599,25 +1598,25 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // project identity; the peer's display project name is never consulted
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
-func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
-	resolve, err := h.linkPeerScopeResolver(ctx, false)
+func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), []ProjectIdentity, error) {
+	resolve, projects, err := h.linkPeerScopeResolver(ctx, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return func(peer generated.LinkPeer) (bool, error) {
 		allowed, _, err := resolve(peer)
 		return allowed, err
-	}, nil
+	}, projects, nil
 }
 
 // linkPeerScopeResolver caches authorization and, for briefs, the peer fields needed for context.
-func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
+func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), []ProjectIdentity, error) {
 	if h.options.Scope.Mode() == ScopeAll {
-		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
+		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil, nil
 	}
 	projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	activeProjectIDs := make(map[int64]struct{}, len(projects))
 	for _, project := range projects {
@@ -1644,21 +1643,82 @@ func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bo
 		}
 		resolved[peer.UID] = resolution{allowed: allowed, response: response}
 		return allowed, response, nil
-	}, nil
+	}, projects, nil
+}
+
+// Reuse the active project catalog across deltas and paths. Omit unverifiable results
+// without turning a committed edit into a tool failure.
+func (h toolHandlers) scopedEditLinks(ctx context.Context, response *generated.EditIssueResponse) (*LinkChangesSummary, []BlockingCycleSummary) {
+	changes := response.Changes
+	if changes == nil && len(response.BlockingCycles) == 0 {
+		return nil, nil
+	}
+	mode := h.options.Scope.Mode()
+	allowed, projects, err := h.linkPeerScopeFilter(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	if changes != nil && mode != ScopeAll {
+		changes, err = scopedLinkChanges(changes, allowed)
+		if err != nil {
+			changes = nil
+		}
+	}
+	summary := linkChangesSummary(mode, changes)
+	if len(response.BlockingCycles) == 0 {
+		return summary, nil
+	}
+	// Legacy bound callers supply only a numeric ID. Resolve it once against
+	// the active catalog before accepting any path member.
+	if mode == ScopeBound && len(projects) > 0 && projects[0].UID == "" {
+		bound, err := ResolveBoundScope(ctx, h.options.Client, projects[0])
+		if err != nil {
+			return summary, nil
+		}
+		projects = bound.projects
+	}
+	active := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		if project.UID != "" {
+			active[project.UID] = true
+		}
+	}
+	var result []BlockingCycleSummary
+cycle:
+	for _, cycle := range response.BlockingCycles {
+		path := make([]LinkPeerSummary, 0, len(cycle.Path))
+		for _, member := range cycle.Path {
+			if mode != ScopeAll && !active[member.ProjectUID] {
+				continue cycle
+			}
+			path = append(path, linkPeerSummaryValue(mode, generated.LinkPeer{
+				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
+			}))
+		}
+		if len(path) < 2 {
+			continue
+		}
+		var undo BlockingCycleUndo
+		switch response.Issue.UID {
+		case path[0].UID:
+			undo.Ref = path[0].QualifiedRef
+			undo.RemoveBlocks = []string{path[1].QualifiedRef}
+		case path[1].UID:
+			undo.Ref = path[1].QualifiedRef
+			undo.RemoveBlockedBy = []string{path[0].QualifiedRef}
+		default:
+			continue
+		}
+		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
+	}
+	return summary, result
 }
 
 // scopedLinkChanges removes relationship-change peers outside the active
 // startup scope before the deltas reach the client. Live edit responses must
 // not retain archived allowlist members, and peer UIDs must resolve into an
 // active project authorized by immutable project identity.
-func (h toolHandlers) scopedLinkChanges(ctx context.Context, changes *generated.LinkChanges) (*generated.LinkChanges, error) {
-	if changes == nil || h.options.Scope.Mode() == ScopeAll {
-		return changes, nil
-	}
-	allowed, err := h.linkPeerScopeFilter(ctx)
-	if err != nil {
-		return nil, err
-	}
+func scopedLinkChanges(changes *generated.LinkChanges, allowed func(generated.LinkPeer) (bool, error)) (*generated.LinkChanges, error) {
 	keep := func(peers []generated.LinkPeer) ([]generated.LinkPeer, error) {
 		kept := make([]generated.LinkPeer, 0, len(peers))
 		for _, peer := range peers {
