@@ -1,5 +1,5 @@
 // Package vector manages kata's derived semantic-search state: a sidecar
-// SQLite database holding a mirror of embeddable issue content plus kit's
+// SQLite database holding issue and optional comment mirrors plus kit's
 // sqlitevec vector store (generation bookkeeping and per-generation vec0 KNN
 // tables). Everything in the sidecar is rebuildable from kata.db: on any
 // structural mismatch the file is deleted and rebuilt, never migrated.
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"go.kenn.io/kata/internal/sqliteconfig"
 	kitvec "go.kenn.io/kit/vector"
@@ -30,15 +31,23 @@ import (
 const mirrorSchemaVersion = "2"
 
 const vectorsPrefix = "issue_vectors"
+const commentVectorsPrefix = "comment_vectors"
 
-// Index is the open sidecar database plus kit's store bound to it.
-type Index struct {
-	db        *sql.DB
+type documentStore struct {
 	store     *sqlitevec.Store[string, string]
+	pgStore   *pgvector.Store[string, string]
 	flowStore kitvec.Store[string, string]
 	lifecycle lifecycleStore
-	pg        *postgresIndex
-	pgStore   *pgvector.Store[string, string]
+	prefix    string
+}
+
+// Index binds separate issue and comment stores to one sidecar or PostgreSQL pool.
+type Index struct {
+	db *sql.DB
+	pg *postgresIndex
+	documentStore
+	comments        documentStore
+	commentsEnabled atomic.Bool
 
 	rejectedMu sync.Mutex
 	rejected   map[string]bool
@@ -70,19 +79,24 @@ func Open(ctx context.Context, path string) (*Index, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	store, err := sqlitevec.New[string, string](ctx, db, sqlitevec.Schema{
-		DocsTable:      "issue_mirror",
-		IDColumn:       "issue_uid",
-		ContentColumn:  "content",
-		EmbedGenColumn: "embed_gen",
-		VectorsPrefix:  vectorsPrefix,
-		RevisionColumn: "content_revision",
-	})
+	open := func(table, id, prefix string) (documentStore, error) {
+		store, err := sqlitevec.New[string, string](ctx, db, sqlitevec.Schema{
+			DocsTable: table, IDColumn: id, ContentColumn: "content", EmbedGenColumn: "embed_gen",
+			VectorsPrefix: prefix, RevisionColumn: "content_revision",
+		})
+		return documentStore{store: store, flowStore: store, lifecycle: store, prefix: prefix}, err
+	}
+	issues, err := open("issue_mirror", "issue_uid", vectorsPrefix)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("vector: init kit store: %w", err)
 	}
-	return &Index{db: db, store: store, flowStore: store, lifecycle: store}, nil
+	comments, err := open("comment_mirror", "comment_uid", commentVectorsPrefix)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("vector: init comment store: %w", err)
+	}
+	return &Index{db: db, documentStore: issues, comments: comments}, nil
 }
 
 // OpenPostgres binds the semantic index to canonical pgvector tables on an
@@ -92,14 +106,32 @@ func OpenPostgres(ctx context.Context, db *sql.DB) (*Index, error) {
 	if err := pg.validate(ctx); err != nil {
 		return nil, err
 	}
-	store, err := pgvector.New[string, string](ctx, db, pgvector.Schema{
-		DocsTable: "issue_vector_mirror", IDColumn: "issue_uid", ContentColumn: "content", RevisionColumn: "content_revision", Prefix: "issue_vector", SharedChunks: true,
-		Begin: func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) { return pg.beginReconcilerTx(ctx) },
-	})
+	open := func(prefix, id string) (documentStore, error) {
+		store, err := pgvector.New[string, string](ctx, db, pgvector.Schema{
+			DocsTable: prefix + "_mirror", IDColumn: id, ContentColumn: "content", RevisionColumn: "content_revision", Prefix: prefix, SharedChunks: true,
+			Begin: func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) { return pg.beginReconcilerTx(ctx) },
+		})
+		return documentStore{pgStore: store, flowStore: store, lifecycle: store, prefix: prefix}, err
+	}
+	issues, err := open("issue_vector", "issue_uid")
 	if err != nil {
 		return nil, fmt.Errorf("vector: init kit postgres store: %w", err)
 	}
-	return &Index{db: db, flowStore: store, lifecycle: store, pg: pg, pgStore: store}, nil
+	comments, err := open("comment_vector", "comment_uid")
+	if err != nil {
+		return nil, fmt.Errorf("vector: init postgres comment store: %w", err)
+	}
+	return &Index{db: db, pg: pg, documentStore: issues, comments: comments}, nil
+}
+
+// SetCommentEmbeddings sets the daemon's startup policy for indexing and serving comments.
+func (ix *Index) SetCommentEmbeddings(enabled bool) {
+	ix.commentsEnabled.Store(enabled)
+}
+
+// CommentEmbeddingsEnabled reports the daemon's startup policy for comments.
+func (ix *Index) CommentEmbeddingsEnabled() bool {
+	return ix.commentsEnabled.Load()
 }
 
 // Close releases the sidecar handle. A Postgres-backed index runs on the
@@ -166,6 +198,14 @@ CREATE TABLE IF NOT EXISTS vector_meta (
 );
 CREATE TABLE IF NOT EXISTS issue_mirror (
   issue_uid        TEXT PRIMARY KEY,
+  project_uid      TEXT NOT NULL,
+  content          TEXT NOT NULL,
+  content_revision INTEGER NOT NULL,
+  embed_gen        TEXT
+);
+CREATE TABLE IF NOT EXISTS comment_mirror (
+  comment_uid      TEXT PRIMARY KEY,
+  issue_uid        TEXT NOT NULL,
   project_uid      TEXT NOT NULL,
   content          TEXT NOT NULL,
   content_revision INTEGER NOT NULL,

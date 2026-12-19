@@ -8,11 +8,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/embedconfig"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 func routeGoogleToken(t *testing.T, endpoint string) {
@@ -123,4 +125,43 @@ func TestVertexEmbeddingTemporaryTokenFailure(t *testing.T) {
 	require.NotErrorAs(t, err, &credentialErr)
 	require.Equal(t, "ok", client.CredentialHealth().Credential)
 	require.NotNil(t, client.google)
+}
+
+func TestVertexIssueRequestGrouping(t *testing.T) {
+	var mu sync.Mutex
+	var sizes []int
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Instances []json.RawMessage `json:"instances"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		sizes = append(sizes, len(body.Instances))
+		mu.Unlock()
+		for i := range body.Instances {
+			body.Instances[i] = json.RawMessage(`{"embeddings":{"values":[3,4]}}`)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"predictions": body.Instances})
+	}))
+	t.Cleanup(endpoint.Close)
+	cfg := config.EmbeddingsConfig{API: embedconfig.APIVertex, BaseURL: endpoint.URL + "/publishers/google/models", Model: "text-embedding-005", Dims: 2, BatchSize: 251}
+	client, err := New(ClientConfig(cfg))
+	require.NoError(t, err)
+	require.Equal(t, cfg.BatchSize, client.BatchSize())
+	client.google = endpoint.Client()
+	// Kit splits each issue batch at the wire limit. Capping the encoder
+	// itself would regroup these requests into 250, 250, 2.
+	chunks := make([]kitvec.Chunk, 2*cfg.BatchSize)
+	for i := range chunks {
+		chunks[i] = kitvec.Chunk{Index: i, Text: "question"}
+	}
+	_, err = kitvec.EncodeBatched(t.Context(), client.EncodeFunc(), chunks, BatchOptions(cfg, client.BatchSize())...)
+	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []int{250, 1, 250, 1}, sizes)
 }

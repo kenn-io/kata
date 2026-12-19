@@ -133,6 +133,21 @@ func TestReadTUIConfig(t *testing.T) {
 	}
 }
 
+func clearEmbeddingEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
+	for _, key := range []string{
+		"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL",
+		"KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS",
+		"KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX",
+		"KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX",
+		"KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS",
+		"KATA_SEARCH_EMBEDDINGS_COMMENTS",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
 func TestReadSearchConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name, content, wantError string
@@ -187,10 +202,7 @@ func TestReadSearchConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
-			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
-			for _, key := range []string{"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS"} {
-				t.Setenv(key, "")
-			}
+			clearEmbeddingEnv(t)
 			for key, value := range tc.env {
 				t.Setenv(key, value)
 			}

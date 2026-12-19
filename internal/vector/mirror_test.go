@@ -32,6 +32,18 @@ func (f *fakeStorage) ListIssueContent(_ context.Context, afterID int64, limit i
 	return out, nil
 }
 
+func TestRefreshMirrorStartsAfterZero(t *testing.T) {
+	st := &fakeStorage{issues: []db.IssueContent{
+		{ID: -1, UID: "negative", ProjectUID: "p1", ContentRevision: 1},
+		{ID: 0, UID: "zero", ProjectUID: "p1", ContentRevision: 1},
+		{ID: 1, UID: "positive", ProjectUID: "p1", ContentRevision: 1},
+	}}
+	changed, err := openTestIndex(t).RefreshMirror(t.Context(), st, nil)
+	if err != nil || changed != 1 {
+		t.Fatalf("refresh = (%d, %v), want only the positive issue ID", changed, err)
+	}
+}
+
 func TestRefreshMirrorFeedFailureKeepsUnseenRows(t *testing.T) {
 	ctx := t.Context()
 	ix := openTestIndex(t)

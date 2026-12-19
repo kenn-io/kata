@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Data model and durability
@@ -252,6 +252,10 @@ constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
 partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 and schema 62 adds the partial index `idx_events_close_idempotency`.
+SQLite and PostgreSQL share one schema version. Schema 63 adds the optional
+PostgreSQL comment vector tables and advances only the version in the main
+SQLite database. Older binaries refuse to open that database after the
+upgrade. The SQLite vector sidecar adds its comment tables in place.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

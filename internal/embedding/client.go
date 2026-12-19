@@ -129,7 +129,7 @@ func New(cfg Config) (*Client, error) {
 // Dims returns the configured vector dimensionality.
 func (c *Client) Dims() int { return c.options.Model.Dimensions }
 
-// BatchSize is the maximum number of inputs per request.
+// BatchSize is the configured encoder batch size. Kit may split it into smaller requests.
 func (c *Client) BatchSize() int { return c.options.Batch.Items }
 
 // Space describes the embedding model and its existing generation fingerprints.

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -30,6 +31,9 @@ type hybridParams struct {
 	HubMode         *string // populated by Hub before it returns
 	// EmbeddingProjectAllowed gates query embedding for the searched project.
 	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	// Tests can exercise both candidate windows with small indexes.
+	initialDepth int
+	deepDepth    int
 }
 
 type hybridResult struct {
@@ -56,11 +60,16 @@ const (
 // L2-normalized, so the dot product is cosine similarity in [-1, 1].
 const cosineFloor = 0.3
 
-// filterCeilingReason labels the one degrade that is not a leg failure. Search
-// filters run after the KNN, so a narrow filter can consume the whole
-// knnDeepLimit candidate ceiling and leave matching issues ranked beyond it.
-// The results returned are real; the caller is told they may be incomplete.
+// Many chunks can map to the same issue even without search filters.
+const candidateCeilingReason = "semantic candidate ceiling reached. Results may be incomplete"
 const filterCeilingReason = "search filters exhausted the semantic candidate ceiling; semantic results may be incomplete"
+
+func (p hybridParams) ceilingReason() string {
+	if p.Hub != nil || p.Status != "" || len(p.Labels)+len(p.ExcludeLabels) > 0 {
+		return filterCeilingReason
+	}
+	return candidateCeilingReason
+}
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
@@ -72,6 +81,10 @@ const scopedSemanticUnavailableReason = "semantic search is unavailable for issu
 // or a probe below cosineFloor proves no relevant candidate was hidden by the
 // ceiling. Hydration still considers at most knnDeepLimit hits.
 const knnDeepLimit = 1000
+
+func (p hybridParams) depths() (initial, deep int) {
+	return cmp.Or(p.initialDepth, fetchCap), cmp.Or(p.deepDepth, knnDeepLimit)
+}
 
 // hybridSearch runs the lexical and (when applicable) vector legs and merges
 // them. The lexical leg never waits on the embedder. A vector-leg failure in
@@ -99,7 +112,8 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
-	fetch := min(max(probeLimit*3, fetchFloor), fetchCap)
+	initial, _ := p.depths()
+	fetch := min(max(probeLimit*3, fetchFloor), initial)
 
 	// Lexical leg (skip for explicit semantic). It runs in a goroutine so the
 	// vector leg's embed round-trip never blocks FTS.
@@ -162,7 +176,7 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	// the vector leg cannot fill the requested page. A one-row retrieval probe
 	// may still fall short while the requested page itself is usable.
 	if vecBounded && strict && len(vector) < p.Limit {
-		return hybridResult{}, &modeError{status: 503, msg: filterCeilingReason}
+		return hybridResult{}, &modeError{status: 503, msg: p.ceilingReason()}
 	}
 
 	var res hybridResult
@@ -186,12 +200,11 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 		res.Degraded = true
 		res.DegradedReason = scopedSemanticUnavailableReason
 	}
-	// A candidate ceiling marks results as degraded once it falls short of the
-	// retrieval probe. Explicit modes return a page only when the requested
-	// result count was satisfied above.
+	// Even a full page may have an uncertain order when either source
+	// has more matches beyond its candidate window.
 	if vecBounded {
 		res.Degraded = true
-		res.DegradedReason = filterCeilingReason
+		res.DegradedReason = p.ceilingReason()
 	}
 	return res, nil
 }
@@ -211,9 +224,8 @@ func (p hybridParams) retrievalLimit() int {
 // hydrating against kata.db (not the sidecar) preserves the guarantee that
 // soft-deleted or purged issues never leak, whatever the sidecar holds.
 //
-// The second return reports that search filters consumed the deep candidate
-// ceiling, so the leg's short result is a limit of the retrieval depth rather
-// than of the corpus.
+// The second return reports that the deep candidate ceiling may have
+// affected the number or order of the results.
 func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	project, err := store.ProjectByID(ctx, p.ProjectID)
 	if err != nil {
@@ -328,48 +340,58 @@ func embedSearchQuery(ctx context.Context, idx *vector.Index, emb *embedding.Cli
 // projects ctx admits, then hydrates and filters them by p.
 func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	window, err := idx.QueryWithProbe(ctx, key, query, fetchCap)
+	// Share the query embedding and roll both sources up together before
+	// hydration. An issue with many matching comments still gets one RRF rank.
+	read := func(depth int) (vector.QueryWindow, vector.QueryWindow, []db.SearchCandidate, error) {
+		issues, err := idx.QueryWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return issues, vector.QueryWindow{}, nil, err
+		}
+		comments, err := idx.QueryCommentsWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return issues, comments, nil, err
+		}
+		out, err := hydrateVectorHits(ctx, store, append(issues.Hits, comments.Hits...), p, fetch, labels)
+		return issues, comments, out, err
+	}
+	initial, deep := p.depths()
+	issues, comments, out, err := read(initial)
 	if err != nil {
 		return nil, false, err
 	}
-	hits := window.Hits
-	out, err := hydrateVectorHits(ctx, store, hits, p, fetch, labels)
+	// Preserve the issue-only retry when a full raw window filters short.
+	// Comment queries filter before LIMIT, so only a probe can hide more.
+	retry := len(out) < fetch && (len(issues.Hits) == initial || issues.HasProbe)
+	if !retry && !mergedProbeCanChange(issues, comments, out, fetch) {
+		return out, false, nil
+	}
+	issues, comments, out, err = read(deep)
 	if err != nil {
 		return nil, false, err
 	}
-	// Bounded depth retry: fetchCap returned hits or a raw probe beyond that
-	// window means more chunks may exist past the initial boundary. The probe
-	// matters on SQLite, where stale vectors consume raw KNN slots before the
-	// freshness join removes them. Coming up short after filtering means stale
-	// rows, another project's higher-scoring chunks, or non-matching status or labels may
-	// have crowded this project's candidates out. Re-query once at knnDeepLimit
-	// and redo the rollup + filter.
-	if len(out) < fetch && (len(hits) == fetchCap || window.HasProbe) {
-		var boundedRelevant bool
-		if p.Status == "" && labels.empty() {
-			hits, err = idx.Query(ctx, key, query, knnDeepLimit)
-		} else {
-			var deepWindow vector.QueryWindow
-			deepWindow, err = idx.QueryWithProbe(ctx, key, query, knnDeepLimit)
-			hits = deepWindow.Hits
-			boundedRelevant = deepWindow.HasProbe && deepWindow.ProbeScore >= cosineFloor
-		}
-		if err != nil {
-			return nil, false, err
-		}
-		out, err = hydrateVectorHits(ctx, store, hits, p, fetch, labels)
-		if err != nil {
-			return nil, false, err
-		}
-		// Still short of the retrieval probe, off a deep batch the index filled
-		// completely and its extra probe remained relevant: matching
-		// issues may sit past knnDeepLimit. A missing or below-floor probe makes
-		// the short result exact instead.
-		if boundedRelevant && len(out) < p.retrievalLimit() {
-			return out, true, nil
-		}
+	limit := p.retrievalLimit()
+	if (p.Status != "" || !labels.empty()) && len(out) < limit && issues.HasProbe && issues.ProbeScore >= cosineFloor {
+		return out, true, nil
 	}
-	return out, false, nil
+	// Hybrid fusion can promote a lexical match anywhere in the vector
+	// leg. Semantic search only needs the requested page and lookahead.
+	if p.Requested != "semantic" {
+		limit = fetch
+	}
+	return out, mergedProbeCanChange(issues, comments, out, limit), nil
+}
+
+// A probe bounds the unseen scores in its own window. Both bounds must
+// fall strictly below the merged cutoff because tied parents can reorder.
+func mergedProbeCanChange(issues, comments vector.QueryWindow, out []db.SearchCandidate, limit int) bool {
+	if len(comments.Hits) == 0 || limit <= 0 {
+		return false
+	}
+	canChange := func(w vector.QueryWindow) bool {
+		return w.HasProbe && w.ProbeScore >= cosineFloor &&
+			(len(out) < limit || float64(w.ProbeScore) >= out[limit-1].Score)
+	}
+	return canChange(issues) || canChange(comments)
 }
 
 // hydrateVectorHits rolls chunk hits up to issues and hydrates them against
@@ -397,21 +419,30 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			allowed[issueID] = struct{}{}
 		}
 	}
-	if !labels.empty() {
-		issueIDs = make([]int64, 0, min(fetch, len(hits)))
-	}
+	uids := make([]string, 0, len(hits))
 	for _, h := range hits {
 		if h.Score < cosineFloor {
 			break // hits are sorted by score descending
 		}
-		iss, err := store.IssueByUID(ctx, h.Doc, db.IncludeDeletedNo)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				continue // soft-deleted or purged since the last mirror refresh
+		uids = append(uids, h.Doc)
+	}
+	// Only label filtering needs the entire window. Otherwise load one
+	// page at a time so a deep retry need not read every issue body.
+	batchSize := fetch
+	if !labels.empty() {
+		batchSize = len(uids)
+		issueIDs = make([]int64, 0, min(fetch, len(uids)))
+	}
+	var issues map[string]db.Issue
+	for i, uid := range uids {
+		if i%batchSize == 0 {
+			issues, err = store.IssuesByUIDs(ctx, uids[i:min(i+batchSize, len(uids))], db.IncludeDeletedNo)
+			if err != nil {
+				return nil, err
 			}
-			return nil, err
 		}
-		if iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
+		iss, ok := issues[uid]
+		if !ok || iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
 			continue
 		}
 		if allowed != nil {
@@ -420,7 +451,7 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			}
 		}
 		candidates = append(candidates, db.SearchCandidate{
-			Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
+			Issue: iss, Score: float64(hits[i].Score), MatchedIn: []string{"semantic"},
 		})
 		if labels.empty() {
 			if len(candidates) == fetch {

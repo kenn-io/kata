@@ -236,6 +236,10 @@ schema 61 tables; the default privileges below cover them if you set those
 before migrating. Schemas 56 through 60 and schema 62 add no new tables,
 sequences, or functions.
 
+Schema 63 adds four optional comment vector tables and a sequence. Apply the
+runtime grants below if default privileges did not cover the new objects.
+See [schema 63 migration requirements](../development/postgres-migrations.md#schema-63-comment-vectors).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 

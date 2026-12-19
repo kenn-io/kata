@@ -102,6 +102,7 @@ const progressRateAlpha = 0.3
 
 // NewConfiguredEmbeddingReconciler shares the embedding producer policy across hosts.
 func NewConfiguredEmbeddingReconciler(store db.Storage, idx *vector.Index, emb *embedding.Client, cfg config.EmbeddingsConfig, publisher EventPublisher, admission activity.WaitableAdmission, credentials config.FederationCredentialStore, connected, authorized func(context.Context, db.Storage, config.FederationCredentialStore, string, embedding.ArtifactIdentity) (bool, error), allowed func(context.Context, string) (bool, error)) *Reconciler {
+	idx.SetCommentEmbeddings(cfg.Comments)
 	return NewReconciler(store, idx, emb, ReconcilerConfig{
 		BatchSize: cfg.BatchSize, BatchOptions: embedding.BatchOptions(cfg, emb.BatchSize()), DrainAdmission: admission,
 		OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) },
@@ -334,25 +335,18 @@ func requestRejected(apiErr *embedclient.APIError) bool {
 // documents are filled; documents withheld by shared-project policy do not
 // keep the old recipe active.
 func (r *Reconciler) reconcileOnce(ctx context.Context) error {
+	// Opt-out needs neither issue admission nor a valid embedding recipe.
+	commentsEnabled := r.idx.CommentEmbeddingsEnabled()
+	var commentErr error
+	if !commentsEnabled {
+		_, commentErr = r.idx.RefreshCommentMirror(ctx, r.store, nil)
+	}
 	if _, err := r.idx.RefreshMirror(ctx, r.store, r.cfg.EmbeddingProjectAllowed); err != nil {
 		r.markError(err)
 		return err
 	}
 	gen := r.emb.Generation()
 	key := gen.Fingerprint()
-	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
-		r.markError(err)
-		return err
-	}
-	if _, active, err := r.idx.ActiveGeneration(ctx); err != nil {
-		r.markError(err)
-		return err
-	} else if !active {
-		if err := r.idx.CutOver(ctx, key); err != nil {
-			r.markError(err)
-			return err
-		}
-	}
 	var portableRecipe *embedding.ArtifactIdentity
 	if portable, ok := r.emb.(interface {
 		ArtifactIdentity(string, string, string) (embedding.ArtifactIdentity, error)
@@ -363,7 +357,34 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 			return err
 		}
 		portableRecipe = &recipe
-		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, recipe, r.cfg.EmbeddingProjectAllowed); err != nil {
+	}
+	commentAllowed := r.cfg.EmbeddingProjectAllowed
+	if portableRecipe != nil {
+		commentAllowed = func(ctx context.Context, projectUID string) (bool, error) {
+			return r.projectGenerationAllowed(ctx, projectUID, *portableRecipe, false)
+		}
+	}
+	if commentsEnabled {
+		_, commentErr = r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed)
+	}
+	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
+		r.markError(err)
+		return err
+	}
+	activeKey, active, err := r.idx.ActiveGeneration(ctx)
+	if err != nil {
+		r.markError(err)
+		return err
+	}
+	if !active {
+		if err := r.idx.CutOver(ctx, key); err != nil {
+			r.markError(err)
+			return err
+		}
+		activeKey = key
+	}
+	if portableRecipe != nil {
+		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, *portableRecipe, r.cfg.EmbeddingProjectAllowed); err != nil {
 			r.markError(err)
 			return err
 		}
@@ -414,8 +435,19 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 			r.markError(err)
 			return err
 		}
+		activeKey = key
 	}
 	r.setCoverage(key, embedded, skipped, backlog)
+	// SQLite cannot reopen a retired generation. Keep the previous comment
+	// key usable if a replacement issue fill stops short of cutover.
+	if commentErr == nil && activeKey == key {
+		options := embedding.CommentBatchOptions(portableRecipe, r.cfg.BatchSize, r.cfg.BatchOptions)
+		commentErr = r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, options, commentAllowed)
+	}
+	if commentErr != nil {
+		r.markError(commentErr)
+		return commentErr
+	}
 	r.markSuccess()
 	return nil
 }

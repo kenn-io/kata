@@ -439,7 +439,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
-		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+		next := config.EmbeddingsConfig{Comments: current.Comments, API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
 		if info, ok := embedlocal.TextInfoFor(server.Model); ok && (info.QueryPrefix != "" || info.DocumentPrefix != "") {
 			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
 			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)

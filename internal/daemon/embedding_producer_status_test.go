@@ -487,18 +487,7 @@ func TestEmbeddingProducerStatusReportsRejectedArtifact(t *testing.T) {
 		f := newProjectAccessFixture(t, store)
 		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectID: f.private.ID, HubProjectUID: f.private.UID, Enabled: true})
 		require.NoError(t, err)
-		var ix *vector.Index
-		if pg, ok := store.(*pgstore.Store); ok {
-			ix, err = vector.OpenPostgres(ctx, pg.DB)
-			require.NoError(t, err)
-			release, err := ix.AcquireReconcilerLease(ctx)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, release()) })
-		} else {
-			ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
-			require.NoError(t, err)
-		}
-		t.Cleanup(func() { require.NoError(t, ix.Close()) })
+		ix := daemon.OpenReconcilerIndexForTest(t, store)
 		client, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:1", Model: "example-model", Dims: 2})
 		require.NoError(t, err)
 		identity, err := client.ArtifactIdentity(f.private.UID, f.issue.UID, store.InstanceUID())
