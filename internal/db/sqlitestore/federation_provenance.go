@@ -346,34 +346,7 @@ func (d *Store) AttributionReceiptsAfter(ctx context.Context, projectUID string,
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return result, nil
 	}
-	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
-		return nil, errors.New("invalid receipt cursor or limit")
-	}
-	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND (reset_epoch>? OR (reset_epoch=? AND sequence>?))`
-	args := []any{projectUID, epoch, epoch, after}
-	if len(keyIDs) > 0 {
-		places := make([]string, len(keyIDs))
-		for i, keyID := range keyIDs {
-			places[i] = "?"
-			args = append(args, keyID)
-		}
-		query += ` AND key_id IN (` + strings.Join(places, ",") + `)`
-	}
-	query += ` ORDER BY reset_epoch,sequence LIMIT ?`
-	args = append(args, limit)
-	rows, err := d.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		receipt, err := readReceipt(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, receipt)
-	}
-	return result, rows.Err()
+	return attributionReceiptsAfterQuery(ctx, d, projectUID, epoch, after, limit, keyIDs)
 }
 
 // ExportAttribution exports public pins, receipts and creation references within the selected scope.

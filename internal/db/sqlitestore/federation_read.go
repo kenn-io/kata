@@ -3,7 +3,6 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
@@ -73,67 +72,25 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 }
 
 func (d *Store) readDirectReceiptPage(ctx context.Context, in db.FederationReadParams) (*db.DirectReceiptPage, error) {
-	project, err := d.ProjectByID(ctx, in.ProjectID)
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	binding, err := d.FederationBindingByProject(ctx, in.ProjectID)
+	defer func() { _ = tx.Rollback() }()
+	project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1 AND deleted_at IS NULL`, in.ProjectID))
+	if err != nil {
+		return nil, err
+	}
+	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, in.ProjectID))
 	if err != nil {
 		return nil, err
 	}
 	if binding.Role != db.FederationRoleHub || !binding.Enabled {
 		return nil, nil
 	}
-	page := &db.DirectReceiptPage{ProjectUID: project.UID, Receipts: make([]db.AttributionReceipt, 0)}
-	active, err := d.RootAuthority(ctx, project.UID)
-	if errors.Is(err, db.ErrNotFound) {
-		page.SignsDirect = in.ReceiptAuthorityUID != ""
-		return page, nil
-	}
+	page, err := d.readDirectReceiptPageTx(ctx, tx, project, in)
 	if err != nil {
 		return nil, err
 	}
-	page.KeyID = active.KeyID
-	page.SignsDirect = in.ReceiptAuthorityUID != "" && active.AuthorityUID == in.ReceiptAuthorityUID
-	transitions, err := d.RootKeyTransitions(ctx, project.UID)
-	if err != nil {
-		return nil, err
-	}
-	includeChain := in.ReceiptAuthorityUID == "" || in.ReceiptKeyID == "" || in.ReceiptKeyID != active.KeyID
-	keyIDs := []string{active.KeyID}
-	if includeChain {
-		page.Root = &active
-		root := active
-		var chain []db.RootKeyTransition
-		for {
-			var found *db.RootKeyTransition
-			for _, transition := range transitions {
-				if transition.Next.KeyID != root.KeyID {
-					continue
-				}
-				transitionCopy := transition
-				found = &transitionCopy
-				break
-			}
-			if found == nil {
-				break
-			}
-			root, err = d.RootAuthorityKey(ctx, project.UID, found.PreviousKeyID)
-			if err != nil {
-				return nil, err
-			}
-			chain = append(chain, *found)
-		}
-		page.EnrollmentRoot = &root
-		page.RootKeyTransitions = chain
-		for _, transition := range chain {
-			keyIDs = append(keyIDs, transition.PreviousKeyID, transition.Next.KeyID)
-		}
-	}
-	if in.ReceiptAuthorityUID == "" {
-		keyIDs = nil
-	}
-	page.Receipts, err = d.AttributionReceiptsAfter(ctx, project.UID, in.ReceiptEpoch, in.ReceiptAfter, in.Limit, keyIDs...)
-	page.More = len(page.Receipts) == in.Limit
-	return page, err
+	return page, tx.Commit()
 }

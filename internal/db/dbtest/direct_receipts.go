@@ -26,6 +26,11 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	}
 	_, err = store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
+	legacyIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Before negotiation", Author: "agent"})
+	require.NoError(t, err)
+	legacyIssue, err = store.IssueByUID(ctx, legacyIssue.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "legacy", legacyIssue.Verification)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	authority, err := uid.New()
@@ -38,7 +43,7 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: project.UID, EventUID: eventUID,
 		ContentHash: strings.Repeat("a", 64), AuthorityUID: authority,
-		AccountableActor: binding.Actor, SourceActor: "synthetic-author",
+		AccountableActor: "synthetic-native-author", SourceActor: "synthetic-author",
 		IngressInstanceUID: authority, AcceptedAt: acceptedAt, ResetEpoch: 1,
 		Sequence: 1, KeyID: pin.KeyID,
 	}, private)
@@ -46,19 +51,43 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	state, err := store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, state.Present)
+	// A missing key late in a page must roll back earlier receipts and the
+	// cursor, so the exact page can be retried once the proof is available.
+	secondUID, err := uid.New()
+	require.NoError(t, err)
+	second := receipt
+	second.EventUID = secondUID
+	second.Sequence = 2
+	second, err = db.SignRootReceipt(second, private)
+	require.NoError(t, err)
+	missing := second
+	missing.KeyID = "missing-key"
+	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Receipts: []db.AttributionReceipt{receipt, missing}}
+	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, badPage))
+	unchanged, err := store.DirectReceiptState(ctx, project.ID)
+	require.NoError(t, err)
+	require.False(t, unchanged.Present)
+	rolledBack, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
+	require.NoError(t, err)
+	require.Empty(t, rolledBack)
 	require.NoError(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{
 		ProjectUID: project.UID, SignsDirect: true, KeyID: pin.KeyID,
-		Receipts: []db.AttributionReceipt{receipt},
-	}))
+		Receipts: []db.AttributionReceipt{receipt, second},
+	}), "state=%+v first=%+v second=%+v", state, receipt, second)
 	state, err = store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.True(t, state.Present)
 	require.EqualValues(t, 1, state.Epoch)
-	require.EqualValues(t, 1, state.Sequence)
+	require.EqualValues(t, 2, state.Sequence)
 	require.True(t, state.SignsDirect)
 	got, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100, pin.KeyID)
 	require.NoError(t, err)
-	require.Equal(t, []db.AttributionReceipt{receipt}, got)
+	require.Equal(t, []db.AttributionReceipt{receipt, second}, got)
+	pendingIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Before downgrade", Author: "agent"})
+	require.NoError(t, err)
+	pendingIssue, err = store.IssueByUID(ctx, pendingIssue.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "pending", pendingIssue.Verification)
 	// A replay starts from the current cursor and must not be accepted as a
 	// second page, while a legacy downgrade retains the proof and clears the
 	// negotiated signing flag.
@@ -73,7 +102,41 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	state, err = store.DirectReceiptState(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, state.SignsDirect)
+	pendingIssue, err = store.IssueByUID(ctx, pendingIssue.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "legacy", pendingIssue.Verification)
 	got, err = store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
 	require.NoError(t, err)
-	require.Equal(t, []db.AttributionReceipt{receipt}, got)
+	require.Equal(t, []db.AttributionReceipt{receipt, second}, got)
+	// A newly rotated hub must continue serving old-key receipts after the
+	// client advertises the new key on the next page.
+	hub, err := store.CreateProject(ctx, "direct-rotation-hub")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectID: hub.ID, HubProjectUID: hub.UID, Enabled: true})
+	require.NoError(t, err)
+	oldPin := db.RootKeyPin{ProjectUID: hub.UID, AuthorityUID: store.InstanceUID(), KeyID: pin.KeyID, PublicKey: public}
+	require.NoError(t, store.PinRootAuthority(ctx, oldPin))
+	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: oldPin.AuthorityUID, PrivateKey: private}, "member")
+	for i := 0; i < 2; i++ {
+		_, _, err = store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: hub.ID, Title: "old-key issue", Author: "agent"})
+		require.NoError(t, err)
+	}
+	newPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	newPin := db.RootKeyPin{ProjectUID: hub.UID, AuthorityUID: oldPin.AuthorityUID, KeyID: db.RootPublicKeyID(newPublic), PublicKey: newPublic}
+	transition, err := db.SignRootKeyTransition(oldPin, newPin, private)
+	require.NoError(t, err)
+	require.NoError(t, store.RotateRootAuthority(ctx, transition))
+	params := db.FederationReadParams{ProjectID: hub.ID, Features: db.SupportedEventFeatures, Limit: 1, ReceiptOptIn: true, ReceiptEpoch: 1, ReceiptAuthorityUID: oldPin.AuthorityUID, ReceiptKeyID: newPin.KeyID}
+	first, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, first.DirectReceipts.Receipts, 1)
+	params.ReceiptAfter = first.DirectReceipts.Receipts[0].Sequence
+	params.AfterID = first.NextAfterID
+	nextPage, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, nextPage.DirectReceipts.Receipts, 1)
+	require.Equal(t, oldPin.KeyID, nextPage.DirectReceipts.Receipts[0].KeyID)
+	require.Greater(t, nextPage.DirectReceipts.Receipts[0].Sequence, params.ReceiptAfter)
+
 }

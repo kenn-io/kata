@@ -1249,9 +1249,11 @@ unfiltered, non-waiting project poll. The two cursors are required together;
 spoke. The response may carry `direct_receipts` alongside `events`:
 `project_uid`, `signs_direct`, `more`, `key_id`, `receipts`, `root`,
 `enrollment_root`, and any signed `root_key_transitions`. The root material is
-included on the first page and when the key changes, so a spoke can validate
-the complete chain before applying receipts. `signs_direct` is false when the
-hub cannot sign; an empty page still records that downgrade, while existing
+included on receipt pages so a spoke can validate the complete chain before
+applying receipts. `signs_direct` is a policy promise: fresh writes require a
+receipt even if the signing key is temporarily unavailable. Such writes are
+rejected and retried after the key is restored; pending proof is retained. A
+successful page with signing disabled records a downgrade, while existing
 proofs remain readable. Receipt snapshots are not backfilled. A `404`, or a
 successful response from an older hub that omits `direct_receipts`, is a
 legacy response and clears only the pending local state. Network and other

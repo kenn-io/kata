@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kit/search/sqlquery"
@@ -65,67 +64,21 @@ func (s *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 }
 
 func (s *Store) readDirectReceiptPage(ctx context.Context, in db.FederationReadParams) (*db.DirectReceiptPage, error) {
-	project, err := s.ProjectByID(ctx, in.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	binding, err := s.FederationBindingByProject(ctx, in.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if binding.Role != db.FederationRoleHub || !binding.Enabled {
-		return nil, nil
-	}
-	page := &db.DirectReceiptPage{ProjectUID: project.UID, Receipts: make([]db.AttributionReceipt, 0)}
-	active, err := s.RootAuthority(ctx, project.UID)
-	if errors.Is(err, db.ErrNotFound) {
-		page.SignsDirect = in.ReceiptAuthorityUID != ""
-		return page, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	page.KeyID = active.KeyID
-	page.SignsDirect = in.ReceiptAuthorityUID != "" && active.AuthorityUID == in.ReceiptAuthorityUID
-	transitions, err := s.RootKeyTransitions(ctx, project.UID)
-	if err != nil {
-		return nil, err
-	}
-	includeChain := in.ReceiptAuthorityUID == "" || in.ReceiptKeyID == "" || in.ReceiptKeyID != active.KeyID
-	keyIDs := []string{active.KeyID}
-	if includeChain {
-		page.Root = &active
-		root := active
-		var chain []db.RootKeyTransition
-		for {
-			var found *db.RootKeyTransition
-			for _, transition := range transitions {
-				if transition.Next.KeyID != root.KeyID {
-					continue
-				}
-				transitionCopy := transition
-				found = &transitionCopy
-				break
-			}
-			if found == nil {
-				break
-			}
-			root, err = s.RootAuthorityKey(ctx, project.UID, found.PreviousKeyID)
-			if err != nil {
-				return nil, err
-			}
-			chain = append(chain, *found)
+	var page *db.DirectReceiptPage
+	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
+		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1 AND deleted_at IS NULL`, in.ProjectID))
+		if err != nil {
+			return err
 		}
-		page.EnrollmentRoot = &root
-		page.RootKeyTransitions = chain
-		for _, transition := range chain {
-			keyIDs = append(keyIDs, transition.PreviousKeyID, transition.Next.KeyID)
+		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, in.ProjectID))
+		if err != nil {
+			return err
 		}
-	}
-	if in.ReceiptAuthorityUID == "" {
-		keyIDs = nil
-	}
-	page.Receipts, err = s.AttributionReceiptsAfter(ctx, project.UID, in.ReceiptEpoch, in.ReceiptAfter, in.Limit, keyIDs...)
-	page.More = len(page.Receipts) == in.Limit
+		if binding.Role != db.FederationRoleHub || !binding.Enabled {
+			return nil
+		}
+		page, err = s.readDirectReceiptPageTx(ctx, tx, project, in)
+		return err
+	})
 	return page, err
 }

@@ -85,6 +85,15 @@ func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID str
 		if err := json.Unmarshal([]byte(raw), &transition, json.RejectUnknownMembers(true)); err != nil {
 			return nil, err
 		}
+		transitions = append(transitions, transition)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, transition := range transitions {
 		previous, err := rootPinTx(ctx, tx, projectUID, transition.PreviousKeyID)
 		if err != nil {
 			return nil, err
@@ -95,9 +104,8 @@ func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID str
 		if _, err := rootPinTx(ctx, tx, projectUID, transition.Next.KeyID); err != nil {
 			return nil, err
 		}
-		transitions = append(transitions, transition)
 	}
-	return transitions, rows.Err()
+	return transitions, nil
 }
 
 func directRootTransitionChainTx(ctx context.Context, tx *sql.Tx, active db.RootKeyPin, transitions []db.RootKeyTransition) (db.RootKeyPin, []db.RootKeyTransition, error) {
@@ -123,7 +131,9 @@ func directRootTransitionChainTx(ctx context.Context, tx *sql.Tx, active db.Root
 	}
 }
 
-func attributionReceiptsAfterTx(ctx context.Context, tx *sql.Tx, projectUID string, epoch, after int64, limit int, keyIDs []string) ([]db.AttributionReceipt, error) {
+func attributionReceiptsAfterQuery(ctx context.Context, tx interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, projectUID string, epoch, after int64, limit int, keyIDs []string) ([]db.AttributionReceipt, error) {
 	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
 		return nil, errors.New("invalid receipt cursor or limit")
 	}
@@ -174,9 +184,8 @@ func (s *Store) readDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, project
 	if err != nil {
 		return nil, err
 	}
-	includeChain := in.ReceiptAuthorityUID == "" || in.ReceiptKeyID == "" || in.ReceiptKeyID != active.KeyID
 	keyIDs := []string{active.KeyID}
-	if includeChain {
+	{
 		page.Root = &active
 		enrollment, chain, err := directRootTransitionChainTx(ctx, tx, active, transitions)
 		if err != nil {
@@ -191,7 +200,7 @@ func (s *Store) readDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, project
 	if in.ReceiptAuthorityUID == "" {
 		keyIDs = nil
 	}
-	page.Receipts, err = attributionReceiptsAfterTx(ctx, tx, project.UID, in.ReceiptEpoch, in.ReceiptAfter, in.Limit, keyIDs)
+	page.Receipts, err = attributionReceiptsAfterQuery(ctx, tx, project.UID, in.ReceiptEpoch, in.ReceiptAfter, in.Limit, keyIDs)
 	page.More = len(page.Receipts) == in.Limit
 	return page, err
 }
@@ -267,7 +276,7 @@ func (s *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 			allowedKeys[transition.Next.KeyID] = true
 		}
 		for _, receipt := range page.Receipts {
-			if receipt.ProjectUID != page.ProjectUID || receipt.AccountableActor != actual.Actor || receipt.ResetEpoch < next.Epoch || (receipt.ResetEpoch == next.Epoch && receipt.Sequence <= next.Sequence) {
+			if receipt.ProjectUID != page.ProjectUID || receipt.ResetEpoch < next.Epoch || (receipt.ResetEpoch == next.Epoch && receipt.Sequence <= next.Sequence) {
 				return errors.New("direct receipt page is not after the enrolled cursor")
 			}
 			if page.SignsDirect && !allowedKeys[receipt.KeyID] {
