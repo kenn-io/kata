@@ -22,7 +22,7 @@ func (a *Adapter) OpenPublish(ctx context.Context, b db.IssueSyncBinding) (issue
 	if err != nil {
 		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid)
 	}
-	if b.Provider != "reminders" || b.RemoteID != c.RemoteID() || b.SourceKey != c.SourceKey() {
+	if b.Provider != "apple-reminders" || b.RemoteID != c.RemoteID() || b.SourceKey != c.SourceKey() {
 		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid)
 	}
 	session, err := a.fetcher.ForRun(ctx, c)

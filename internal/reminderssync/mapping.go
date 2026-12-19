@@ -45,7 +45,7 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 	maps.Copy(cp.Versions, old.Versions)
 	batch := db.ImportBatchParams{
 		Source:                      c.SourceKey(),
-		Actor:                       "reminders-sync",
+		Actor:                       "apple-reminders-sync",
 		Items:                       []db.ImportItem{},
 		ReconcileLabelsForUnchanged: map[string][]string{},
 		ReconcileStatusForUnchanged: true,
@@ -130,21 +130,21 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 			title = "(untitled)"
 		}
 		if c.UseTitlePrefix() {
-			title = "[Reminders] " + title
+			title = "[Apple Reminders] " + title
 		}
 		body := reminderBody(c, reminder)
 		item := db.ImportItem{
 			ExternalID: "reminder:" + reminder.ID,
 			Title:      title,
 			Body:       body,
-			Author:     "reminders-unknown",
+			Author:     "apple-reminders-unknown",
 			Status:     "open",
 			CreatedAt:  previous.FirstSeen,
 			UpdatedAt:  previous.Version,
 			Priority:   priority,
 		}
 		if !c.UseTitlePrefix() {
-			item.Labels = []string{"reminders"}
+			item.Labels = []string{"apple-reminders"}
 		}
 		if reminder.Completed {
 			item.Status = "closed"
@@ -170,7 +170,7 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 			return db.ImportBatchParams{}, old, fmt.Errorf("reminders import exceeds 64 MiB")
 		}
 		batch.Items = append(batch.Items, item)
-		batch.ReconcileLabelsForUnchanged[item.ExternalID] = []string{"reminders"}
+		batch.ReconcileLabelsForUnchanged[item.ExternalID] = []string{"apple-reminders"}
 	}
 	if len(cp.Versions) > maxReminders {
 		return db.ImportBatchParams{}, old, fmt.Errorf("reminders checkpoint exceeds %d reminders", maxReminders)

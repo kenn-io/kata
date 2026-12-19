@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/kata/internal/reminderssync"
 )
 
-const issueSyncProviderReminders = "reminders"
+const issueSyncProviderReminders = "apple-reminders"
 
 type remindersSyncAuthorizer interface {
 	AuthorizeAndLists(context.Context) ([]reminderssync.List, error)
@@ -251,7 +251,7 @@ func remindersSyncSelectList(lists []reminderssync.List, id, name string, allowe
 
 func remindersSyncSetupError(err error) error {
 	if statusErr := remindersSyncStatusError(err); statusErr != nil && statusErr.HTTPStatus == http.StatusNotImplemented && statusErr.Blocked {
-		return api.NewError(http.StatusNotImplemented, "reminders_native_required", "Reminders requires a macOS build of Kata with EventKit enabled.", "", nil)
+		return api.NewError(http.StatusNotImplemented, "apple_reminders_native_required", "Reminders requires a macOS build of Kata with EventKit enabled.", "", nil)
 	}
 	if remindersSyncForbidden(err) != nil {
 		return api.NewError(http.StatusForbidden, "forbidden", "Allow Reminders access in System Settings > Privacy & Security > Reminders, then retry.", "", nil)
@@ -260,9 +260,9 @@ func remindersSyncSetupError(err error) error {
 		return context.Canceled
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return api.NewError(http.StatusGatewayTimeout, "reminders_timeout", context.DeadlineExceeded.Error(), "", nil)
+		return api.NewError(http.StatusGatewayTimeout, "apple_reminders_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
-	return api.NewError(http.StatusServiceUnavailable, "reminders_unavailable", "Reminders is currently unavailable; retry shortly.", "", nil)
+	return api.NewError(http.StatusServiceUnavailable, "apple_reminders_unavailable", "Reminders is currently unavailable; retry shortly.", "", nil)
 }
 
 func remindersSyncFetcher(cfg ServerConfig) reminderssync.Fetcher {

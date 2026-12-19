@@ -225,7 +225,7 @@ func TestOutcomesProperties(t *testing.T) {
 		})
 		require.Equal(t, tc.want, properties)
 	}
-	for _, source := range []string{"github", "linear", "notion", "plane", "reminders", "ticktick", "todoist", "twenty", "federation"} {
+	for _, source := range []string{"github", "linear", "notion", "plane", "apple-reminders", "ticktick", "todoist", "twenty", "federation"} {
 		properties, err := reporter.SanitizeProperties("sync_failed", map[string]any{"sync_source": source, "reason": "server"})
 		require.NoError(t, err)
 		require.Equal(t, source, properties["sync_source"])

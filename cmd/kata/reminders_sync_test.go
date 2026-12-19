@@ -16,8 +16,8 @@ const cliRemindersList = "list-opaque-1"
 func cliRemindersResponse() map[string]any {
 	r := cliNotionResponse()
 	binding := r["binding"].(map[string]any)
-	binding["provider"] = "reminders"
-	binding["source_key"] = "reminders:" + cliRemindersList
+	binding["provider"] = "apple-reminders"
+	binding["source_key"] = "apple-reminders:" + cliRemindersList
 	binding["remote_id"] = cliRemindersList
 	binding["display_name"] = "Work"
 	binding["config"] = map[string]any{
@@ -26,8 +26,8 @@ func cliRemindersResponse() map[string]any {
 		"since":        "2026-01-01T00:00:00Z",
 		"title_prefix": false,
 	}
-	r["status"].(map[string]any)["provider"] = "reminders"
-	r["import"].(map[string]any)["source"] = "reminders"
+	r["status"].(map[string]any)["provider"] = "apple-reminders"
+	r["import"].(map[string]any)["source"] = "apple-reminders"
 	return r
 }
 
@@ -48,13 +48,13 @@ func TestRemindersSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliRemindersResponse()))
 	})
-	require.Contains(t, runCLI(t, env, dir, "sync", "reminders", "enable", "--reminders-list", cliRemindersList, "--since", "2026-01-01", "--interval", "10m", "--title-prefix=false", "--status-sync=two-way"), "Reminders sync enabled")
-	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "reminders", "once"), "OK reminders-sync action=once")
-	status := runCLI(t, env, dir, "sync", "reminders", "status")
+	require.Contains(t, runCLI(t, env, dir, "sync", "apple-reminders", "enable", "--list-id", cliRemindersList, "--since", "2026-01-01", "--interval", "10m", "--title-prefix=false", "--status-sync=two-way"), "Apple Reminders sync enabled")
+	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "apple-reminders", "once"), "OK apple-reminders-sync action=once")
+	status := runCLI(t, env, dir, "sync", "apple-reminders", "status")
 	for _, want := range []string{"Reminders", "Reminders list ID: " + cliRemindersList, "Reminders list name: Work", "Since: 2026-01-01T00:00:00Z", "Title prefix: false"} {
 		require.Contains(t, status, want)
 	}
-	require.Contains(t, runCLI(t, env, dir, "sync", "reminders", "disable"), "Reminders sync disabled")
+	require.Contains(t, runCLI(t, env, dir, "sync", "apple-reminders", "disable"), "Apple Reminders sync disabled")
 	require.Len(t, paths, 4)
 	for i, action := range []string{"enable", "once", "status", "disable"} {
 		method := "POST"
@@ -62,7 +62,7 @@ func TestRemindersSyncCommands(t *testing.T) {
 			method = "GET"
 		}
 		require.Contains(t, paths[i], method+" /api/v1/projects/")
-		require.True(t, strings.HasSuffix(paths[i], "/issue-sync/reminders/"+action), paths[i])
+		require.True(t, strings.HasSuffix(paths[i], "/issue-sync/apple-reminders/"+action), paths[i])
 	}
 }
 
@@ -76,7 +76,7 @@ func TestRemindersEnableListNamePreservesExactValue(t *testing.T) {
 		require.NotContains(t, body.Config, "list_id")
 		require.NoError(t, json.NewEncoder(w).Encode(cliRemindersResponse()))
 	})
-	runCLI(t, env, dir, "sync", "reminders", "enable", "--list-name", "  Work  ")
+	runCLI(t, env, dir, "sync", "apple-reminders", "enable", "--list-name", "  Work  ")
 }
 
 func TestRemindersEnableCutoffPresenceAndClear(t *testing.T) {
@@ -101,7 +101,7 @@ func TestRemindersEnableCutoffPresenceAndClear(t *testing.T) {
 				}
 				require.NoError(t, json.NewEncoder(w).Encode(cliRemindersResponse()))
 			})
-			args := []string{"sync", "reminders", "enable"}
+			args := []string{"sync", "apple-reminders", "enable"}
 			if tc.present {
 				args = append(args, "--since", tc.value)
 			}
@@ -112,9 +112,9 @@ func TestRemindersEnableCutoffPresenceAndClear(t *testing.T) {
 
 func TestRemindersEnableInvalidOptionsStayLocal(t *testing.T) {
 	for _, args := range [][]string{
-		{"--reminders-list", ""},
+		{"--list-id", ""},
 		{"--list-name", "  "},
-		{"--reminders-list", cliRemindersList, "--list-name", "Work"},
+		{"--list-id", cliRemindersList, "--list-name", "Work"},
 		{"--since", "bad"},
 		{"--since", "2026-01-01T00:00:00.123Z"},
 		{"--interval", "0"},
@@ -123,7 +123,7 @@ func TestRemindersEnableInvalidOptionsStayLocal(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Fatal("invalid option reached daemon") })
-			_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "reminders", "enable"}, args...)...)
+			_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "apple-reminders", "enable"}, args...)...)
 			_ = requireCLIError(t, err, ExitValidation)
 		})
 	}
@@ -131,7 +131,7 @@ func TestRemindersEnableInvalidOptionsStayLocal(t *testing.T) {
 
 func TestRemindersEnableHelpExplainsMacAuthorization(t *testing.T) {
 	cmd := newRemindersSyncEnableCmd()
-	require.Contains(t, cmd.Example, `kata sync reminders enable --list-name "Work"`)
+	require.Contains(t, cmd.Example, `kata sync apple-reminders enable --list-name "Work"`)
 	require.Contains(t, cmd.Long, "If macOS asks for Reminders access")
 	require.Contains(t, cmd.Long, "System Settings > Privacy & Security > Reminders")
 	require.NotContains(t, cmd.Long, "helper")

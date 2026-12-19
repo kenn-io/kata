@@ -26,8 +26,8 @@ func issueSyncLabel(provider string) string {
 		return "Linear"
 	case "ticktick":
 		return "TickTick"
-	case "reminders":
-		return "Reminders"
+	case "apple-reminders":
+		return "Apple Reminders"
 	case "gitlab":
 		return "GitLab"
 	default:

@@ -598,13 +598,13 @@
       "permanent": true
     },
     {
-      "source": "/operations/reminders-sync/",
-      "destination": "/docs/operations/reminders-sync/",
+      "source": "/operations/apple-reminders-sync/",
+      "destination": "/docs/operations/apple-reminders-sync/",
       "permanent": true
     },
     {
-      "source": "/operations/reminders-sync.md",
-      "destination": "/docs/operations/reminders-sync.md",
+      "source": "/operations/apple-reminders-sync.md",
+      "destination": "/docs/operations/apple-reminders-sync.md",
       "permanent": true
     },
     {

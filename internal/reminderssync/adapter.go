@@ -31,7 +31,7 @@ func NewAdapter(store db.Storage, fetcher Fetcher) *Adapter {
 }
 
 // Provider identifies the Apple Reminders sync provider.
-func (*Adapter) Provider() string { return "reminders" }
+func (*Adapter) Provider() string { return "apple-reminders" }
 
 // InitialPhase names the first progress phase shown for a Reminders run.
 func (*Adapter) InitialPhase() string { return "list" }
@@ -41,7 +41,7 @@ func bindingConfig(binding db.IssueSyncBinding) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if binding.Provider != "reminders" || binding.SourceKey != c.SourceKey() || binding.RemoteID != c.RemoteID() {
+	if binding.Provider != "apple-reminders" || binding.SourceKey != c.SourceKey() || binding.RemoteID != c.RemoteID() {
 		return c, fmt.Errorf("reminders binding identity does not match config")
 	}
 	return c, nil
@@ -67,7 +67,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	if err != nil {
 		return prepared, err
 	}
-	issuesync.ReportProgress(ctx, "reminders", 0, 0)
+	issuesync.ReportProgress(ctx, "apple-reminders", 0, 0)
 	snapshot, err := session.Snapshot(ctx, c.ListID)
 	if err != nil {
 		return prepared, err
@@ -106,7 +106,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		prepared.Binding = binding
 	}
 	prepared.Batch = batch
-	issuesync.ReportProgress(ctx, "reminders", len(batch.Items), len(batch.Items))
+	issuesync.ReportProgress(ctx, "apple-reminders", len(batch.Items), len(batch.Items))
 	return prepared, nil
 }
 

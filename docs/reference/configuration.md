@@ -658,7 +658,7 @@ token_env = "KATA_NOTION_TOKEN"
 
 # Optional Apple Reminders list scope. Omit the key for unrestricted access;
 # an explicit empty array denies every list.
-# [reminders_sync]
+# [apple_reminders_sync]
 # allowed_list_ids = ["LIST_ID"]
 
 [github_sync]
@@ -1773,13 +1773,13 @@ binaries compiled with `CGO_ENABLED=0` do not support this provider. Only a
 local owner enabling sync can request permission; background sync never
 prompts.
 
-`[reminders_sync]` is optional and has no credential setting. If
+`[apple_reminders_sync]` is optional and has no credential setting. If
 `allowed_list_ids` is omitted (nil), list access is unrestricted; an explicit
 empty array (`[]`) denies all lists; a non-empty array permits only its opaque
 IDs. If permission was denied or revoked, go to System Settings > Privacy &
 Security > Reminders, turn on the app macOS lists as requesting access, and
 retry the local-owner enable. See
-[Apple Reminders sync](../operations/reminders-sync.md) for authorization,
+[Apple Reminders sync](../operations/apple-reminders-sync.md) for authorization,
 list scope, status limits, publication recovery, and permission repair.
 
 ## Docbank attachments

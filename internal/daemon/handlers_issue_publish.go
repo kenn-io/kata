@@ -66,7 +66,7 @@ func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAda
 		return githubsync.NewPublishAdapter(githubSyncFetcher(cfg))
 	case "notion":
 		return notionsync.NewAdapter(cfg.DB, notionSyncFetcher(cfg))
-	case "reminders":
+	case "apple-reminders":
 		return reminderssync.NewAdapter(cfg.DB, remindersSyncFetcher(cfg))
 	case "linear":
 		return linearsync.NewAdapter(cfg.DB, linearSyncFetcher(cfg))

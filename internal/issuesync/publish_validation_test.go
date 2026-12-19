@@ -46,7 +46,7 @@ func TestRemindersPublicationValidationGuidance(t *testing.T) {
 		{"permission", PublicationWritePermissionRequired, "local Kata daemon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			message, hint, ok := publicationValidationDetails(string(tc.code), "reminders")
+			message, hint, ok := publicationValidationDetails(string(tc.code), "apple-reminders")
 			require.True(t, ok)
 			require.NotEmpty(t, message)
 			require.Contains(t, hint, tc.want)

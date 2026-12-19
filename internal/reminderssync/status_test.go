@@ -62,7 +62,7 @@ func statusBatchBinding(t *testing.T) db.IssueSyncBinding {
 	t.Helper()
 	raw, err := EncodeConfig(Config{ListID: "list-1", StatusSync: "two-way"})
 	require.NoError(t, err)
-	return db.IssueSyncBinding{Provider: "reminders", SourceKey: "reminders:list-1", RemoteID: "list-1", Config: raw}
+	return db.IssueSyncBinding{Provider: "apple-reminders", SourceKey: "apple-reminders:list-1", RemoteID: "list-1", Config: raw}
 }
 
 func statusBatchFixture() *statusBatchSession {

@@ -70,7 +70,7 @@ is the supported packaged path. From an existing Kata project, run:
 
 ```sh
 brew install kata
-kata sync reminders enable --list-name "Work"
+kata sync apple-reminders enable --list-name "Work"
 ```
 
 Release and tap binaries use `CGO_ENABLED=0` and do not support Apple Reminders.
@@ -256,7 +256,7 @@ The [docs site](docs/) is the definitive reference:
   [Sharing models](docs/workflows/sharing.md)
 - Operations: [GitHub sync](docs/operations/github-sync.md) ·
   [GitLab sync](docs/operations/gitlab-sync.md) ·
-  [Apple Reminders sync](docs/operations/reminders-sync.md) ·
+  [Apple Reminders sync](docs/operations/apple-reminders-sync.md) ·
   [Notion sync](docs/operations/notion-sync.md) ·
   [Plane sync](docs/operations/plane-sync.md) ·
   [Linear sync](docs/operations/linear-sync.md) ·

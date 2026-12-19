@@ -91,7 +91,7 @@ type DaemonConfig struct {
 	TwentySync    TwentySyncConfig    `toml:"twenty_sync"`
 	TodoistSync   TodoistSyncConfig   `toml:"todoist_sync"`
 	TickTickSync  TickTickSyncConfig  `toml:"ticktick_sync"`
-	RemindersSync RemindersSyncConfig `toml:"reminders_sync"`
+	RemindersSync RemindersSyncConfig `toml:"apple_reminders_sync"`
 	// GitLabSync names the daemon-owned GitLab token variable and its host.
 	GitLabSync GitLabSyncConfig `toml:"gitlab_sync"`
 	// Connectors declares operator-controlled external root connector processes.

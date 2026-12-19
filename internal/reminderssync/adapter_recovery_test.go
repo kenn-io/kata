@@ -100,7 +100,7 @@ func remindersRecoveryDB(t *testing.T) (*sqlitestore.Store, db.IssueSyncBinding)
 	raw, err := EncodeConfig(Config{ListID: "list-1", StatusSync: "one-way", TitlePrefix: new(false)})
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
-		ProjectID: project.ID, Provider: "reminders", SourceKey: "reminders:list-1", RemoteID: "list-1",
+		ProjectID: project.ID, Provider: "apple-reminders", SourceKey: "apple-reminders:list-1", RemoteID: "list-1",
 		Config: raw, DisplayName: "Work", IntervalSeconds: 300,
 	})
 	require.NoError(t, err)

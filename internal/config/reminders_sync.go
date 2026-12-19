@@ -25,7 +25,7 @@ func NormalizeRemindersSyncConfig(c RemindersSyncConfig) (RemindersSyncConfig, e
 	ids := make([]string, 0, len(c.AllowedListIDs))
 	for _, id := range c.AllowedListIDs {
 		if !validRemindersConfigText(id) || strings.TrimSpace(id) != id || id == "" || len(id) > 512 {
-			return RemindersSyncConfig{}, fmt.Errorf("reminders_sync.allowed_list_ids contains an invalid list ID")
+			return RemindersSyncConfig{}, fmt.Errorf("apple_reminders_sync.allowed_list_ids contains an invalid list ID")
 		}
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)

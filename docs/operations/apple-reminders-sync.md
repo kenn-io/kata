@@ -17,7 +17,7 @@ From an existing Kata project, run:
 
 ```sh
 brew install kata
-kata sync reminders enable --list-name "Work"
+kata sync apple-reminders enable --list-name "Work"
 ```
 
 Only a local owner enabling sync can trigger the standard macOS Reminders
@@ -31,7 +31,7 @@ Security > Reminders; host or background-service launches are not guaranteed to
 prompt.
 
 No extra installation or credential is required. Names are exact and
-case-sensitive; use `--reminders-list LIST_ID` for a known ID. Kata saves it and
+case-sensitive; use `--list-id LIST_ID` for a known ID. Kata saves it and
 will not retarget the binding later.
 
 ## Optional list scope
@@ -39,7 +39,7 @@ will not retarget the binding later.
 The daemon configuration can restrict which opaque list IDs a binding may use:
 
 ```toml
-[reminders_sync]
+[apple_reminders_sync]
 allowed_list_ids = ["LIST_ID"]
 ```
 
@@ -51,12 +51,12 @@ contains no credentials.
 ## Operate and recover
 
 ```sh
-kata sync reminders once
-kata sync reminders status
-kata sync reminders disable
-kata sync reminders publish abc4
-kata sync reminders publish abc4 --adopt REMINDER_ID
-kata sync reminders publish abc4 --resolve-not-created --attempt ATTEMPT_UID \
+kata sync apple-reminders once
+kata sync apple-reminders status
+kata sync apple-reminders disable
+kata sync apple-reminders publish abc4
+kata sync apple-reminders publish abc4 --adopt REMINDER_ID
+kata sync apple-reminders publish abc4 --resolve-not-created --attempt ATTEMPT_UID \
   --message 'Inspected the selected list; no reminder was created.'
 ```
 

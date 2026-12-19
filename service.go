@@ -1314,7 +1314,7 @@ func (s *Service) serviceWorkers() []namedWorker {
 		{name: "twenty-sync", run: twentySyncRunner.Run},
 		{name: "todoist-sync", run: todoistSyncRunner.Run},
 		{name: "ticktick-sync", run: tickTickSyncRunner.Run},
-		{name: "reminders-sync", run: remindersSyncRunner.Run},
+		{name: "apple-reminders-sync", run: remindersSyncRunner.Run},
 		{name: "gitlab-sync", run: gitLabSyncRunner.Run},
 		{name: "timed-claim", run: sweeper.Run},
 		{name: "due-notification", run: dueNotificationSweeper.Run},

@@ -78,17 +78,17 @@ func TestRemindersSyncEnableAndOnceUseAllowedOpaqueList(t *testing.T) {
 		RemindersSyncWake:    func() {},
 	})
 
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_id": "list/opaque"},
 	})
 	require.Equal(t, 200, response.StatusCode, string(raw))
-	response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "once"), map[string]any{})
+	response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "once"), map[string]any{})
 	require.Equal(t, 200, response.StatusCode, string(raw))
 	require.GreaterOrEqual(t, f.calls.Load(), int32(2))
 
 	binding, err := d.db.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
-	require.Equal(t, "reminders:list/opaque", binding.SourceKey)
+	require.Equal(t, "apple-reminders:list/opaque", binding.SourceKey)
 }
 
 func TestRemindersSyncRevokedAllowlistBlocksSavedBinding(t *testing.T) {
@@ -100,7 +100,7 @@ func TestRemindersSyncRevokedAllowlistBlocksSavedBinding(t *testing.T) {
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: allowed,
 		RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{"list-1"}},
 	})
-	response, raw := postJSON(t, first, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{"config": map[string]any{"list_id": "list-1"}})
+	response, raw := postJSON(t, first, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{"config": map[string]any{"list_id": "list-1"}})
 	require.Equal(t, 200, response.StatusCode, string(raw))
 	first.Close()
 
@@ -109,7 +109,7 @@ func TestRemindersSyncRevokedAllowlistBlocksSavedBinding(t *testing.T) {
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: revoked,
 		RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{}},
 	})
-	response, raw = postJSON(t, second, issueSyncEndpoint(project.ID, "reminders", "once"), map[string]any{})
+	response, raw = postJSON(t, second, issueSyncEndpoint(project.ID, "apple-reminders", "once"), map[string]any{})
 	require.Equal(t, 403, response.StatusCode, string(raw))
 	require.Contains(t, string(raw), "not allowed by the daemon")
 	require.Zero(t, revoked.calls.Load(), "revoked saved binding must not open a session")
@@ -134,7 +134,7 @@ func TestRemindersSyncOnceReservesForbiddenForExplicitPermission(t *testing.T) {
 			raw, err := reminderssync.EncodeConfig(reminderssync.Config{ListID: "list-1"})
 			require.NoError(t, err)
 			_, err = d.db.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
-				ProjectID: project.ID, Provider: "reminders", SourceKey: "reminders:list-1", RemoteID: "list-1",
+				ProjectID: project.ID, Provider: "apple-reminders", SourceKey: "apple-reminders:list-1", RemoteID: "list-1",
 				Config: raw, DisplayName: "Work", IntervalSeconds: 300,
 			})
 			require.NoError(t, err)
@@ -145,7 +145,7 @@ func TestRemindersSyncOnceReservesForbiddenForExplicitPermission(t *testing.T) {
 				DB: d.db, StartedAt: d.now, RemindersSyncFetcher: fetcher,
 				RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{"list-1"}},
 			})
-			response, body := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "once"), map[string]any{})
+			response, body := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "once"), map[string]any{})
 			require.Equal(t, tc.wantStatus, response.StatusCode, string(body))
 		})
 	}
@@ -160,12 +160,12 @@ func TestRemindersSyncRejectsTwoSelectors(t *testing.T) {
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f,
 		RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{"list-1"}},
 	})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_id": "list-1", "list_name": "Work"},
 	})
 	require.Equal(t, 400, response.StatusCode, string(raw))
 	for _, key := range []string{"list_id", "list_name"} {
-		response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+		response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 			"config": map[string]any{key: " \t"},
 		})
 		require.Equal(t, 400, response.StatusCode, string(raw))
@@ -182,11 +182,11 @@ func TestRemindersSyncListNameIsExact(t *testing.T) {
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f,
 		RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{"list-1"}},
 	})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": " Work "},
 	})
 	require.Equal(t, 200, response.StatusCode, string(raw))
-	response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw = postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": "Work"},
 	})
 	require.Equal(t, 400, response.StatusCode, string(raw))
@@ -204,7 +204,7 @@ func TestRemindersSyncEnableUsesExactDiscoveredList(t *testing.T) {
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f,
 		RemindersSyncConfig: config.RemindersSyncConfig{},
 	})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": "Work"},
 	})
 	require.Equal(t, 200, response.StatusCode, string(raw))
@@ -212,7 +212,7 @@ func TestRemindersSyncEnableUsesExactDiscoveredList(t *testing.T) {
 	require.Equal(t, int32(1), f.calls.Load(), "the resolved opaque ID is used for the session")
 	binding, err := d.db.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
-	require.Equal(t, "reminders:list/work", binding.SourceKey)
+	require.Equal(t, "apple-reminders:list/work", binding.SourceKey)
 }
 
 func TestRemindersSyncEnableRejectsAmbiguousOrMissingSelector(t *testing.T) {
@@ -235,7 +235,7 @@ func TestRemindersSyncEnableRejectsAmbiguousOrMissingSelector(t *testing.T) {
 				DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f,
 				RemindersSyncConfig: config.RemindersSyncConfig{},
 			})
-			response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{"config": tc.config})
+			response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{"config": tc.config})
 			require.Equal(t, 400, response.StatusCode, string(raw))
 			if tc.name == "missing selector" {
 				require.Zero(t, f.authCalls.Load(), "missing first selector must not authorize or prompt")
@@ -256,7 +256,7 @@ func TestRemindersSyncEnableRejectsEmptyAllowlistBeforeAuthorization(t *testing.
 		DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f,
 		RemindersSyncConfig: config.RemindersSyncConfig{AllowedListIDs: []string{}},
 	})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": "Work"},
 	})
 	require.Equal(t, http.StatusBadRequest, response.StatusCode, string(raw))
@@ -274,7 +274,7 @@ func TestRemindersSyncEnableReportsNativeBuildRequirement(t *testing.T) {
 		authorizeErr: &issuesync.StatusError{Message: "Reminders requires a macOS build of Kata with EventKit enabled.", HTTPStatus: http.StatusNotImplemented, Blocked: true},
 	}
 	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": "Work"},
 	})
 	require.Equal(t, http.StatusNotImplemented, response.StatusCode, string(raw))
@@ -291,7 +291,7 @@ func TestRemindersSyncEnableSanitizesNativeFailure(t *testing.T) {
 		authorizeErr: &issuesync.StatusError{Message: "native diagnostics contain private details", Blocked: true},
 	}
 	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, RemindersSyncFetcher: f})
-	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "reminders", "enable"), map[string]any{
+	response, raw := postJSON(t, server, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), map[string]any{
 		"config": map[string]any{"list_name": "Work"},
 	})
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
@@ -310,7 +310,7 @@ func TestRemindersSyncEnableRejectsNonlocalBeforeAuthorization(t *testing.T) {
 		RemindersSyncConfig: config.RemindersSyncConfig{},
 	})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, issueSyncEndpoint(project.ID, "reminders", "enable"), strings.NewReader(`{"config":{"list_name":"Work"}}`))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), strings.NewReader(`{"config":{"list_name":"Work"}}`))
 	request.RemoteAddr = "192.0.2.10:1234"
 	request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.1")}))
 	request.Header.Set("Content-Type", "application/json")

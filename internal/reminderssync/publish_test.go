@@ -65,7 +65,7 @@ func publishBinding(t *testing.T, listID string) db.IssueSyncBinding {
 	t.Helper()
 	raw, err := EncodeConfig(Config{ListID: listID})
 	require.NoError(t, err)
-	return db.IssueSyncBinding{Provider: "reminders", SourceKey: "reminders:" + listID, RemoteID: listID, Config: raw}
+	return db.IssueSyncBinding{Provider: "apple-reminders", SourceKey: "apple-reminders:" + listID, RemoteID: listID, Config: raw}
 }
 
 func openPublishReminders(t *testing.T, f *publishSessionFake) issuesync.PublishSession {
@@ -159,7 +159,7 @@ func TestPublishRemindersRejectsReadOnlyListAndBadBinding(t *testing.T) {
 	fetcher := &publishFetcherFake{session: &publishSessionFake{list: List{ID: "list-1", CanWrite: true}}}
 	adapter = NewAdapter(nil, fetcher)
 	b := publishBinding(t, "list-1")
-	b.SourceKey = "reminders:other"
+	b.SourceKey = "apple-reminders:other"
 	_, err = adapter.OpenPublish(t.Context(), b)
 	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid), err)
 	require.Zero(t, fetcher.calls)

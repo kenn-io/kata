@@ -18,7 +18,7 @@ func TestBuildImportBatchMapsContentAndStatus(t *testing.T) {
 	require.Len(t, batch.Items, 1)
 	item := batch.Items[0]
 	require.Equal(t, "reminder:reminder/1", item.ExternalID)
-	require.Equal(t, "[Reminders] Buy milk", item.Title)
+	require.Equal(t, "[Apple Reminders] Buy milk", item.Title)
 	require.Equal(t, "closed", item.Status)
 	require.Equal(t, int64(3), *item.Priority)
 	require.Contains(t, item.Body, "From the market")

@@ -1922,7 +1922,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 ```
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
-`twenty`, or `reminders`. Publish sends only the initial title and body of an open native
+`twenty`, or `apple-reminders`. Publish sends only the initial title and body of an open native
 issue through that project's existing enabled binding. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
@@ -2171,15 +2171,15 @@ permissions, pending intent, and recovery, see
 
 ```sh
 brew install kata
-kata sync reminders enable --list-name "Work"
+kata sync apple-reminders enable --list-name "Work"
 
-kata sync reminders enable --reminders-list LIST_ID
-kata sync reminders enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false]
-kata sync reminders enable --status-sync two-way
-kata sync reminders status
-kata sync reminders once
-kata sync reminders disable
-kata sync reminders publish abc4 [--adopt REMINDER_ID]
+kata sync apple-reminders enable --list-id LIST_ID
+kata sync apple-reminders enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false]
+kata sync apple-reminders enable --status-sync two-way
+kata sync apple-reminders status
+kata sync apple-reminders once
+kata sync apple-reminders disable
+kata sync apple-reminders publish abc4 [--adopt REMINDER_ID]
 ```
 
 For a Homebrew Core package built from the repository's formula template, start
@@ -2191,10 +2191,10 @@ sync never prompts. If access was denied or revoked, go to System Settings >
 Privacy & Security > Reminders, turn on the app macOS lists as requesting
 access, and retry.
 
-The first enable needs exactly one locator: `--reminders-list` accepts the
+The first enable needs exactly one locator: `--list-id` accepts the
 opaque EventKit list ID, while `--list-name` resolves one exact, case-sensitive
 name. The daemon saves the resolved ID; later enables may omit the locator and
-cannot change the source identity. Optional `[reminders_sync]` configuration
+cannot change the source identity. Optional `[apple_reminders_sync]` configuration
 contains only `allowed_list_ids`: omit it for unrestricted access, use `[]` to
 deny all lists, or provide opaque IDs to allow only those lists.
 
@@ -2203,7 +2203,7 @@ non-recurring reminders and verifies each write. Titles, notes, dates, and
 priority remain incoming-only. Recurring reminders, read-only lists, partial
 snapshots, and unavailable EventKit access fail closed. Use `--adopt` to recover
 an already-created reminder after an uncertain publication; for setup and
-failure recovery, see the [Apple Reminders sync operating guide](../operations/reminders-sync.md).
+failure recovery, see the [Apple Reminders sync operating guide](../operations/apple-reminders-sync.md).
 
 ### GitHub
 

@@ -2811,7 +2811,7 @@ func startRemindersSyncRunner(
 	if fetcher == nil {
 		fetcher = newConfiguredRemindersSyncFetcher(config.RemindersSyncConfig{})
 	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "reminders", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
+	return startIssueSyncRunner(ctx, workers, daemonLog, "apple-reminders", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
 		return newRemindersSyncDaemonRunner(reminderssync.RunnerConfig{
 			Store:          store,
 			Fetcher:        fetcher,

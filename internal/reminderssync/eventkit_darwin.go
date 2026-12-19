@@ -30,8 +30,7 @@ import (
 const maxNativeResponseBytes = 8 << 20
 
 // nativeCall is the only Go/Objective-C boundary for the direct macOS build.
-// It returns the provider payload, rather than the helper's versioned envelope;
-// the Go client adds the same validation it uses for the process transport.
+// The caller decodes and validates each EventKit result before use.
 func nativeCall(action, listID, reminderID, title, notes string, completed bool) ([]byte, error) {
 	for _, value := range []string{action, listID, reminderID, title, notes} {
 		if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {

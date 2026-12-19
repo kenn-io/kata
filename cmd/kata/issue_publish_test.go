@@ -177,13 +177,13 @@ func TestIssuePublishDaemonStartupRemindersSynthetic(t *testing.T) {
 	raw, err := reminderssync.EncodeConfig(c)
 	require.NoError(t, err)
 	_, err = env.DB.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
-		ProjectID: project.ID, Provider: "reminders", SourceKey: c.SourceKey(), RemoteID: c.RemoteID(),
+		ProjectID: project.ID, Provider: "apple-reminders", SourceKey: c.SourceKey(), RemoteID: c.RemoteID(),
 		DisplayName: "Work", Config: raw, IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Native issue", Body: "Body", Author: "worker"})
 	require.NoError(t, err)
-	out := runCLI(t, env, dir, "sync", "reminders", "publish", project.Name+"#"+issue.ShortID, "--json")
+	out := runCLI(t, env, dir, "sync", "apple-reminders", "publish", project.Name+"#"+issue.ShortID, "--json")
 	var result struct {
 		ExternalID string `json:"external_id"`
 		Result     string `json:"result"`
@@ -241,16 +241,16 @@ func TestIssuePublishRemindersCLIRecovery(t *testing.T) {
 	calls := 0
 	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/reminders/publish"), r.URL.Path)
+		require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/apple-reminders/publish"), r.URL.Path)
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		require.Equal(t, "reminder:rem-1", body["adopt"])
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
-			"provider": "reminders", "issue_uid": "example-uid", "issue_ref": "abc4",
-			"source_key": "reminders:list-1", "external_id": "reminder:rem-1", "result": "recovered",
+			"provider": "apple-reminders", "issue_uid": "example-uid", "issue_ref": "abc4",
+			"source_key": "apple-reminders:list-1", "external_id": "reminder:rem-1", "result": "recovered",
 		}))
 	})
-	out := runCLI(t, env, dir, "sync", "reminders", "publish", "abc4", "--adopt", "reminder:rem-1", "--json")
+	out := runCLI(t, env, dir, "sync", "apple-reminders", "publish", "abc4", "--adopt", "reminder:rem-1", "--json")
 	require.Contains(t, out, `"result":"recovered"`)
 	require.Equal(t, 1, calls)
 }

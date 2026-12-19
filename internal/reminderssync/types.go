@@ -19,7 +19,7 @@ type Config struct {
 }
 
 // SourceKey identifies the selected external Reminders list.
-func (c Config) SourceKey() string { return "reminders:" + c.ListID }
+func (c Config) SourceKey() string { return "apple-reminders:" + c.ListID }
 
 // RemoteID records the immutable native list identity.
 func (c Config) RemoteID() string { return c.ListID }
