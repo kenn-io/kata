@@ -406,6 +406,18 @@ func TestFold_MetadataDiffsTreatTopLevelNullAsDeletion(t *testing.T) {
 	require.JSONEq(t, `{"area":"ui"}`, string(got.IssueMetadata["issue-1"]))
 }
 
+func TestFold_PRStateDoesNotCloseIssue(t *testing.T) {
+	events := []FoldEvent{
+		testEvent("issue.created", 1, `{"uid":"issue-1","status":"open","metadata":{"work.pr_state":"open"}}`),
+		testEvent("issue.metadata_updated", 2, `{"diff":{"work.pr_state":{"from":"open","to":"merged"}}}`),
+	}
+	got := FoldEvents(events)
+	require.JSONEq(t, `{"work.pr_state":"merged"}`, string(got.IssueMetadata["issue-1"]))
+	assert.Equal(t, "open", got.Issues["issue-1"].Status)
+	events = append(events, testEvent("issue.metadata_updated", 3, `{"diff":{"work.pr_state":{"from":"merged","to":null}}}`))
+	assert.JSONEq(t, `{}`, string(FoldEvents(events).IssueMetadata["issue-1"]))
+}
+
 func TestFold_MetadataDiffsMergeNestedObjectPaths(t *testing.T) {
 	events := []FoldEvent{
 		testEvent("issue.created", 1, `{"uid":"issue-1","short_id":"abcd","title":"t","body":"","author":"agent","status":"open","metadata":{"settings":{"theme":"dark","size":1}},"created_at":"2026-05-23T12:00:00.000Z"}`),

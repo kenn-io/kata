@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,6 +47,8 @@ func installLocalEmbeddings(ctx context.Context, model string, confirm func(cont
 
 func daemonLocalEmbeddingsCmd() *cobra.Command {
 	var yes bool
+	var server, model string
+	var dimension int
 	cmd := &cobra.Command{Use: "local-embeddings", Short: "enable search by meaning with a local server", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := requireCurrentHomeDaemonCommand(); err != nil {
 			return err
@@ -56,7 +60,11 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 				}
 			}
 			if !yes {
-				if err := resolveYesNo(cmd, "Enable built-in embeddings? [y/N] "); err != nil {
+				prompt := "Enable built-in embeddings? [y/N] "
+				if cmd.Flags().Changed("server") {
+					prompt = fmt.Sprintf("Switch search by meaning to %s at %s? [y/N] ", model, server)
+				}
+				if err := resolveYesNo(cmd, prompt); err != nil {
 					if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
 						cli.Message = "local embeddings setup cancelled"
 					}
@@ -69,7 +77,12 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		var named *embedlocal.Server
+		if cmd.Flags().Changed("server") {
+			named = &embedlocal.Server{URL: server, Model: model, Dimensions: dimension}
+		}
 		index, err := enableLocalEmbeddings(cmd.Context(), localEmbeddingsRun{
+			server:  named,
 			dsn:     dsn,
 			confirm: confirm,
 			notice:  func(message string) error { _, err := fmt.Fprintln(cmd.ErrOrStderr(), message); return err },
@@ -105,19 +118,33 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			return emitJSON(cmd.OutOrStdout(), struct {
 				Index    string `json:"index"`
 				Progress string `json:"progress"`
-			}{index, "kata health --json"})
+				Model    string `json:"model,omitempty"`
+			}{index, "kata health --json", model})
 		case outputAgent:
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
+			if named != nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, agentValue("kata health --json"), agentValue(named.Model))
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
+			}
 		case outputHuman:
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+			if named != nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", named.Model, index)
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+			}
 		}
 		return err
 	}}
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve the download and configuration change")
+	cmd.Flags().StringVar(&server, "server", "", "named embedding server URL")
+	cmd.Flags().StringVar(&model, "model", "", "embedding model name")
+	cmd.Flags().IntVar(&dimension, "dimension", 0, "embedding vector dimensions")
+	cmd.MarkFlagsRequiredTogether("server", "model", "dimension")
 	return cmd
 }
 
 type localEmbeddingsRun struct {
+	server   *embedlocal.Server
 	dsn      string
 	confirm  func(context.Context, int64) (bool, error)
 	progress func(int64, int64)
@@ -180,6 +207,9 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", err
 	}
+	if run.server != nil {
+		return switchNamedEmbeddings(ctx, run, path, data, exists)
+	}
 	if saved.Embeddings.Off {
 		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
 		if err != nil {
@@ -209,15 +239,8 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	path, original, originalExists := prepared.path, prepared.original, prepared.originalExists
 	proposed, next, index := prepared.proposed, prepared.next, prepared.index
-	if index != "new" {
-		if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
-			return "", err
-		}
-		if index == "rebuilt" {
-			if err := run.notice("Daemons sharing embeddings need the same model and settings before reusing them."); err != nil {
-				return "", err
-			}
-		}
+	if err := noticeEmbeddingsIndex(run, index); err != nil {
+		return "", err
 	}
 	confirmed := false
 	confirm := func(ctx context.Context, size int64) (bool, error) {
@@ -248,6 +271,107 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		}
 	}
 	return index, nil
+}
+
+func noticeEmbeddingsIndex(run localEmbeddingsRun, index string) error {
+	if index == "new" {
+		return nil
+	}
+	if err := run.notice(fmt.Sprintf("Search index will be %s.", index)); err != nil {
+		return err
+	}
+	if index == "rebuilt" {
+		return run.notice("Daemons sharing embeddings need the same model and settings before reusing them.")
+	}
+	return nil
+}
+
+func switchNamedEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
+	for _, key := range config.SearchEmbeddingsEnvNames {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return "", fmt.Errorf("unset %s, then rerun to switch embedding servers", key)
+		}
+	}
+	current, err := config.ReadSearchConfig()
+	if err != nil {
+		return "", searchConfigError{err}
+	}
+	if current.Embeddings.Off {
+		return "", errors.New("search embeddings are disabled; enable them before switching servers")
+	}
+	kept := config.EmbeddingsConfig{
+		BatchSize: current.Embeddings.BatchSize, ModelContextTokens: current.Embeddings.ModelContextTokens,
+		MaxBatchTokens: current.Embeddings.MaxBatchTokens, TimeoutSeconds: current.Embeddings.TimeoutSeconds,
+		TrustPrivateNetwork: current.Embeddings.TrustPrivateNetwork,
+	}
+	resolved, err := applySharedEmbeddingChoice(ctx, kept, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	if resolved.API != embedconfig.APIKit {
+		return "", errors.New("no shared embedding server is recorded for Kata on this database")
+	}
+	endpoint, err := embedconfig.CanonicalEndpoint(run.server.URL, false)
+	if err != nil {
+		return "", fmt.Errorf("invalid requested embedding server: %w", err)
+	}
+	if endpoint != resolved.BaseURL || run.server.Model != resolved.Model || run.server.Dimensions != resolved.Dims {
+		return "", errors.New("requested server, model, or dimension does not match the shared embedding server recorded for Kata")
+	}
+	active, err := applySharedEmbeddingChoice(ctx, current.Embeddings, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	proposed, err := namedServerConfig(data)
+	if err != nil {
+		return "", err
+	}
+	index, err := localEmbeddingsIndex(active, resolved)
+	if err != nil {
+		return "", err
+	}
+	client, err := embedding.New(embedding.ClientConfig(resolved))
+	if err != nil {
+		return "", fmt.Errorf("configure shared embedding server: %w", err)
+	}
+	_, err = client.Embed(ctx, []string{"probe"})
+	if err != nil {
+		return "", fmt.Errorf("probe shared embedding server: %w", err)
+	}
+	if err := noticeEmbeddingsIndex(run, index); err != nil {
+		return "", err
+	}
+	confirmed, err := run.confirm(ctx, 0)
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		return "", errors.New("embedding server switch cancelled")
+	}
+	latest, err := applySharedEmbeddingChoice(ctx, kept, run.dsn)
+	if err != nil {
+		return "", err
+	}
+	if latest.API != embedconfig.APIKit || latest.BaseURL != resolved.BaseURL || latest.Model != resolved.Model || latest.Dims != resolved.Dims {
+		return "", errors.New("shared embedding server changed during confirmation; rerun to switch servers")
+	}
+	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
+		return "", err
+	}
+	return index, nil
+}
+
+func namedServerConfig(data []byte) ([]byte, error) {
+	parsed, err := parseEmbeddingsFields(data)
+	if err != nil {
+		return nil, err
+	}
+	fields := parsed.fields
+	previous := maps.Clone(fields)
+	for _, key := range []string{"api", "base_url", "model", "dims", "local", "api_key", "api_key_file", "api_key_env", "fingerprint_salt", "request_dimensions", "document_prefix", "document_suffix", "query_prefix", "query_suffix"} {
+		delete(fields, key)
+	}
+	return writeEmbeddingsFields(parsed.data, parsed.document, parsed.search, fields, previous, parsed.hasBOM)
 }
 
 func restoreEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
@@ -316,6 +440,19 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
 		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+		if info, ok := embedlocal.TextInfoFor(server.Model); ok && (info.QueryPrefix != "" || info.DocumentPrefix != "") {
+			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
+			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
+		}
+		if server.Model == embedlocal.Nemotron35Embed8BModel {
+			info, _ := embedlocal.TextInfoFor(server.Model)
+			if server.Dimensions != info.Dimensions {
+				return current, fmt.Errorf("shared embedding server: %s requires %d dimensions, got %d", server.Model, info.Dimensions, server.Dimensions)
+			}
+			next.FingerprintSalt = current.FingerprintSalt
+			next.BatchSize = cmp.Or(current.BatchSize, embedlocal.BatchItems)
+			next.TimeoutSeconds = cmp.Or(current.TimeoutSeconds, int(embedlocal.RequestTimeout/time.Second))
+		}
 		return next, nil
 	}
 	chosen, err := embedlocal.ChoiceRecorded()

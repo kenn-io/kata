@@ -242,7 +242,7 @@ func TestSectionLoaderActivatesOnlyItsTypedToolsAndIsIdempotent(t *testing.T) {
 			require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
 			require.Equal(t, ToolSectionOutput{
 				Section: "issue_discovery", Available: true, Loaded: true,
-				Tools: []string{"kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
+				Tools: []string{"kata_brief", "kata_graph", "kata_labels", "kata_list", "kata_next", "kata_ready", "kata_search", "kata_show"},
 			}, output)
 		}
 		after, err := session.ListTools(t.Context(), nil)
@@ -438,6 +438,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_set_label",
 		"kata_set_metadata",
 		"kata_set_schedule",
+		"kata_brief",
 		"kata_show",
 		"kata_status",
 		"kata_sync_once",
@@ -565,6 +566,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_recurrences":       true,
 		"kata_search":            true,
 		"kata_search_docs":       true,
+		"kata_brief":             true,
 		"kata_show":              true,
 		"kata_status":            true,
 		"kata_sync_status":       true,
@@ -855,7 +857,10 @@ func discoveryHealth(w http.ResponseWriter, r *http.Request) bool {
 func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	requests := make(chan capturedRequest, 20)
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if discoveryHealth(writer, request) {
+		if request.URL.Path == "/api/v1/health" {
+			requests <- capturedRequest{Method: request.Method, Path: request.URL.Path, Query: request.URL.RawQuery}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"ok":true,"api_schema_version":"0.28.0"}`))
 			return
 		}
 		body, err := io.ReadAll(request.Body)
@@ -888,6 +893,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 	}{
 		{name: "search", tool: "kata_search", arguments: map[string]any{"query": "callback race", "limit": 3, "labels": []string{"bug"}}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/search", wantQuery: []string{"q=callback+race", "limit=3", "label=bug"}, wantMatch: "abc1"},
 		{name: "list", tool: "kata_list", arguments: map[string]any{"status": "open", "limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues", wantQuery: []string{"status=open", "limit=3", "unowned=true", "sort=created"}, wantMatch: "abc1"},
+		{name: "brief", tool: "kata_brief", arguments: map[string]any{"ref": "abc1"}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "show", tool: "kata_show", arguments: map[string]any{"ref": "abc1", "comment_limit": 1}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/issues/abc1", wantMatch: "Issue title"},
 		{name: "ready", tool: "kata_ready", arguments: map[string]any{"limit": 3, "unowned": true}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/ready", wantQuery: []string{"limit=4", "unowned=true"}, wantMatch: "abc1"},
 		{name: "labels", tool: "kata_labels", arguments: map[string]any{}, wantMethod: http.MethodGet, wantPath: "/api/v1/projects/42/labels", wantMatch: "bug"},
@@ -925,6 +931,12 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 			require.Equal(t, "spoke-project", project["name"])
 			require.Contains(t, string(mustJSON(t, structured)), tt.wantMatch)
 			assertSummaryHydration(t, tt.tool, structured)
+			if tt.tool == "kata_brief" || tt.tool == "kata_search" || tt.tool == "kata_list" {
+				probe := <-requests
+				require.Equal(t, http.MethodGet, probe.Method)
+				require.Equal(t, "/api/v1/health", probe.Path)
+				require.Empty(t, probe.Query)
+			}
 			if tt.tool == "kata_edit" {
 				require.Len(t, structured["events"], 2)
 				changes := structured["changes"].(map[string]any)
@@ -972,6 +984,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 				require.Equal(t, http.MethodGet, scopeRequest.Method)
 				require.Equal(t, "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAW", scopeRequest.Path)
 			}
+			require.Empty(t, requests, "unexpected additional daemon requests")
 		})
 	}
 }
@@ -1145,7 +1158,7 @@ func assertSummaryHydration(t *testing.T, tool string, structured map[string]any
 		issue := structured["results"].([]any)[0].(map[string]any)["issue"].(map[string]any)
 		require.NotContains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")
-	case "kata_show":
+	case "kata_show", "kata_brief":
 		issue := structured["issue"].(map[string]any)
 		require.Contains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")
@@ -1579,4 +1592,104 @@ func TestConvertEvidenceAttachmentPreservesID(t *testing.T) {
 	require.Equal(t, id, *converted.AttachmentID)
 	_, err = (toolHandlers{}).convertEvidence(t.Context(), ProjectIdentity{}, Evidence{Type: "attachment"})
 	require.Error(t, err)
+}
+
+func TestEditContentPrecondition(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
+	httpServer := httptest.NewServer(daemonServer.Handler())
+	t.Cleanup(httpServer.Close)
+	apiClient, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: apiClient, ProjectID: project.ID, ProjectName: project.Name, Actor: "agent", Version: "test"})
+	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
+		result, callErr := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, callErr)
+		return result
+	}
+	created := call("kata_create", map[string]any{"title": "subject", "idempotency_key": "content-test"})
+	require.False(t, created.IsError)
+	ref := created.StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
+	shown := call("kata_show", map[string]any{"ref": ref})
+	require.Equal(t, "0", fmt.Sprint(shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["content_revision"]))
+	peer := call("kata_create", map[string]any{"title": "peer", "idempotency_key": "content-peer"}).StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
+	fresh := call("kata_edit", map[string]any{"ref": ref, "body": "alice", "expected_content_revision": 0})
+	require.False(t, fresh.IsError, fresh.Content)
+	for _, invalid := range []any{nil, -1} {
+		result := call("kata_edit", map[string]any{"ref": ref, "body": "unsafe", "expected_content_revision": invalid})
+		require.True(t, result.IsError)
+		require.Contains(t, string(mustJSON(t, result.Content)), "expected_content_revision")
+	}
+	shown = call("kata_show", map[string]any{"ref": ref})
+	require.Equal(t, "alice", shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["body"])
+	for _, atomicEdit := range []bool{false, true} {
+		args := map[string]any{"ref": ref, "body": "bob", "owner": "bob", "expected_content_revision": 0}
+		if atomicEdit {
+			args["add_related"] = []string{peer}
+		}
+		stale := call("kata_edit", args)
+		require.True(t, stale.IsError)
+		require.Contains(t, string(mustJSON(t, stale)), "revision_conflict")
+		shown = call("kata_show", map[string]any{"ref": ref})
+		issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
+		require.Equal(t, "1", fmt.Sprint(issue["content_revision"]))
+		require.NotContains(t, issue, "owner")
+		require.Equal(t, "alice", issue["body"])
+		graph := call("kata_graph", map[string]any{"ref": ref})
+		require.False(t, graph.IsError, graph.Content)
+		nodes := graph.StructuredContent.(map[string]any)["nodes"].([]any)
+		require.Len(t, nodes, 1)
+		require.Equal(t, "1", fmt.Sprint(nodes[0].(map[string]any)["content_revision"]))
+	}
+	metadata := map[string]any{"x": "y"}
+	metadataOnly := call("kata_edit", map[string]any{"ref": ref, "metadata": metadata, "expected_content_revision": 1})
+	require.True(t, metadataOnly.IsError)
+	require.Contains(t, string(mustJSON(t, metadataOnly.Content)), "expected_content_revision requires an issue field edit")
+	mixed := call("kata_edit", map[string]any{"ref": ref, "title": "unsafe", "metadata": metadata, "expected_content_revision": 1})
+	require.True(t, mixed.IsError)
+	require.Contains(t, string(mustJSON(t, mixed.Content)), "issue fields and metadata must be changed in separate calls")
+
+	removeRelated := map[string]any{"ref": ref, "remove_related": []string{"4rrffq69g5fav"}}
+	unguarded := call("kata_edit", removeRelated)
+	require.False(t, unguarded.IsError, unguarded.Content)
+	removeRelated["expected_content_revision"] = 1
+	noWrite := call("kata_edit", removeRelated)
+	require.True(t, noWrite.IsError)
+	require.Contains(t, string(mustJSON(t, noWrite.Content)), "expected_content_revision requires an issue field edit")
+
+	require.False(t, call("kata_edit", map[string]any{"ref": ref, "title": "reconciled", "expected_content_revision": 1}).IsError)
+	shown = call("kata_show", map[string]any{"ref": ref})
+	issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
+	require.Equal(t, "reconciled", issue["title"])
+	require.Equal(t, "2", fmt.Sprint(issue["content_revision"]))
+	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "unconditional"}).IsError)
+}
+
+func TestEditContentPreconditionOldDaemon(t *testing.T) {
+	var patches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.52.0"})
+			return
+		}
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+		}
+		_, _ = w.Write(daemonResponse(r))
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithClient(t, client)
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_edit", Arguments: map[string]any{"ref": "abc1", "body": "unsafe", "expected_content_revision": 0}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.53.0")
+	require.Zero(t, patches.Load())
 }

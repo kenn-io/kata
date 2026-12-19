@@ -399,7 +399,7 @@ func (h toolHandlers) graph(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			UID: node.UID, Ref: outputRef(h.options.Scope.Mode(), node.ShortID, node.QualifiedID), QualifiedRef: node.QualifiedID, Title: node.Title,
 			Status: node.Status, Owner: node.Owner,
 			AssignmentExpiresOn: formatOptionalTime(node.AssignmentExpiresOn),
-			Priority:            node.Priority, Revision: node.Revision,
+			Priority:            node.Priority, Revision: node.Revision, ContentRevision: &node.ContentRevision,
 			UpdatedAt: formatTime(node.UpdatedAt), ScheduledOn: metadataString(node.Metadata, "scheduled_on"),
 			Timezone: metadataString(node.Metadata, "timezone"),
 		})
@@ -755,7 +755,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 			uid := *rows[index].ParentUID
 			allowed, seen := resolved[uid]
 			if !seen {
-				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs)
+				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs, nil)
 				if err != nil {
 					return nil, err
 				}
@@ -781,7 +781,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 // issueUIDInScope reports whether an issue UID currently resolves inside the
 // startup scope. A transient daemon failure fails closed with a redacted
 // error; a purged UID simply does not resolve.
-func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}) (bool, error) {
+func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}, onAllowed func(*generated.ShowIssueByUIDResponse)) (bool, error) {
 	response, err := h.options.Client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{
 		PathParams: &generated.ShowIssueByUIDPath{UID: uid},
 	})
@@ -795,6 +795,9 @@ func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedPr
 		return false, errors.New("resolve scoped issue reference: daemon request failed")
 	}
 	_, ok := allowedProjects[response.Issue.ProjectID]
+	if ok && onAllowed != nil {
+		onAllowed(response)
+	}
 	return ok, nil
 }
 

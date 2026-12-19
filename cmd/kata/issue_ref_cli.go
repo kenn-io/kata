@@ -110,9 +110,9 @@ func lookupIssueRef(
 	}, nil
 }
 
-// resolveNumericRefProject supports numeric project IDs for bare UIDs in show and comment.
+// resolveNumericRefProject supports numeric project IDs for bare UIDs in show, brief and comment.
 func resolveNumericRefProject(cmd *cobra.Command, a daemonAPI, ref string, includeArchived bool) (projectRef, bool, error) {
-	if cmd.Name() != "show" && cmd.Name() != "comment" && (cmd.Parent() == nil || cmd.Parent().Name() != "comment") {
+	if cmd.Name() != "show" && cmd.Name() != "brief" && cmd.Name() != "comment" && (cmd.Parent() == nil || cmd.Parent().Name() != "comment") {
 		return projectRef{}, false, nil
 	}
 	parsed, err := shortid.Parse(ref)

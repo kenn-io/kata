@@ -4,6 +4,7 @@ import { parseRoute } from '../router'
 import {
   createUISnapshotRequest,
   projectUISnapshot,
+  reuseOpenSnapshotIntent,
   selectsInSameList,
   SnapshotController,
   snapshotIntentForRoute,
@@ -282,12 +283,16 @@ describe('snapshotIntentForRoute', () => {
     ).toBe(90)
   })
 
-  it('leaves closed issues unpaged in the list layout', () => {
+  it('pages the Logbook independently and keeps all history reachable', () => {
     const route = parseRoute(new URL('https://daemon.example/kata?view=logbook'))
     if (route.kind === 'route-error') throw new Error('expected a Kata route')
 
+    expect(snapshotIntentForRoute(route).closedLimit).toBe(100)
     expect(
-      snapshotIntentForRoute(route, undefined, undefined, { closedLimit: 90 }),
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 200 }).closedLimit,
+    ).toBe(200)
+    expect(
+      snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' }),
     ).not.toHaveProperty('closedLimit')
   })
 
@@ -369,6 +374,45 @@ describe('snapshotIntentForRoute', () => {
 })
 
 describe('snapshotRequestIntent', () => {
+  it.each(['delegated', 'today'])('only reuses a compatible default open list for %s', (view) => {
+    const request = (query: string) => {
+      const route = parseRoute(new URL('https://daemon.example/kata?view=' + query))
+      if (route.kind === 'route-error') throw new Error('expected a Kata route')
+      return snapshotIntentForRoute(route)
+    }
+    const open = request('inbox')
+    const target = request(view)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target))).toEqual(target)
+    expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target), open)).toEqual(open)
+    const scoped = snapshotRequestIntent({ ...target, projectUID: '01J00000000000000000000002' })
+    expect(reuseOpenSnapshotIntent(scoped, open)).toEqual(open)
+    for (const overrides of [
+      { statuses: ['open'] },
+      { statuses: ['closed'] },
+      { statuses: ['all'] },
+      { owners: ['user-a'] },
+      { labels: ['ready'] },
+      { relationships: ['parent'] },
+      { text: 'search' },
+      { selectedIssueUID: '01J00000000000000000000002', includeHistory: true },
+    ]) {
+      const filtered = { ...target, ...overrides }
+      expect(
+        reuseOpenSnapshotIntent(snapshotRequestIntent(filtered), { ...open, ...overrides }),
+      ).toEqual(filtered)
+    }
+    for (const changes of [
+      { daemonID: 'other' },
+      { timeZone: 'Other/Zone' },
+      { statuses: ['closed'] },
+      { closedLimit: 30 },
+    ]) {
+      expect(reuseOpenSnapshotIntent(target, { ...open, ...changes })).toEqual(target)
+    }
+    const remote = { ...open, daemonID: 'remote' }
+    expect(reuseOpenSnapshotIntent({ ...target, daemonID: 'remote' }, remote)).toEqual(remote)
+  })
+
   it('requests every project, since the project list is filtered from it', () => {
     expect(
       snapshotRequestIntent({
@@ -408,6 +452,15 @@ describe('snapshotRequestIntent', () => {
       closedLimit: 30,
     }
     expect(snapshotRequestIntent(board)).toEqual(board)
+  })
+
+  it('keeps the project when loading all Logbook history', () => {
+    const route = parseRoute(
+      new URL('https://daemon.example/kata?view=logbook&scope=01J00000000000000000000002'),
+    )
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const intent = snapshotIntentForRoute(route, undefined, undefined, { logbookLimit: 'all' })
+    expect(snapshotRequestIntent(intent)).toEqual(intent)
   })
 
   it('keeps the project of a text search, so other projects cannot affect its matches', () => {

@@ -1,7 +1,12 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -433,4 +438,51 @@ func TestEdit_WithComment_AppendsComment(t *testing.T) {
 	assert.Equal(t, "bumping for incident", got.Comments[0].Body)
 	require.NotNil(t, got.Issue.Priority)
 	assert.Equal(t, int64(1), *got.Issue.Priority)
+}
+
+func TestEditContentPrecondition(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	pid := resolvePIDViaHTTP(t, env.URL, dir)
+	issue := createIssue(t, env, pid, "subject")
+	peer := createIssue(t, env, pid, "peer")
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	_, _, err := executeRootCapture(t, ctx, "--workspace", dir, "edit", issue, "--body", "unsafe", "--expected-content-revision", "-1")
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "must be non-negative")
+	runCLI(t, env, dir, "edit", issue, "--body", "alice", "--expected-content-revision", "0")
+	for _, extra := range [][]string{nil, {"--related", peer}} {
+		args := append([]string{"--workspace", dir, "edit", issue, "--body", "bob", "--owner", "bob", "--expected-content-revision", "0"}, extra...)
+		_, _, err := executeRootCapture(t, ctx, args...)
+		assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
+		got := fetchIssueViaHTTP(t, env, pid, issue)
+		assert.Equal(t, "alice", got.Issue.Body)
+		assert.Nil(t, got.Issue.Owner)
+		assert.Empty(t, got.Links)
+	}
+	runCLI(t, env, dir, "edit", issue, "--body", "reconciled", "--expected-content-revision", "1")
+	runCLI(t, env, dir, "edit", issue, "--body", "unconditional")
+	assert.Equal(t, "unconditional", fetchIssueViaHTTP(t, env, pid, issue).Issue.Body)
+}
+
+func TestEditContentPreconditionOldDaemon(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	pid := resolvePIDViaHTTP(t, env.URL, dir)
+	issue := createIssue(t, env, pid, "subject")
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var patches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.52.0"}`))
+			return
+		}
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "edit", issue, "--body", "unsafe", "--expected-content-revision", "0")
+	require.ErrorContains(t, err, "requires daemon API 0.53.0")
+	assert.Zero(t, patches.Load())
 }

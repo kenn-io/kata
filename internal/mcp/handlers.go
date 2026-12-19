@@ -17,7 +17,9 @@ import (
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
@@ -168,7 +170,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 				rank:       rank,
 				needsClose: len(projects) > 1 && response.Mode == "lexical" && hit.Score == 0 && slices.Contains(hit.MatchedIn, "close_message"),
 				hit: SearchHit{
-					Issue:     summary,
+					Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
 					Score:     hit.Score,
 					MatchedIn: nonNilStrings(hit.MatchedIn),
 				}})
@@ -253,17 +255,17 @@ func searchUnavailable(err error, mode string) bool {
 	return (mode == "semantic" || mode == "hybrid") && isHTTPStatus(err, http.StatusBadRequest) && envelope.Status == http.StatusBadRequest && envelope.ErrorData.Code == "validation" && envelope.ErrorData.Message == fmt.Sprintf("mode %q is unavailable: embeddings are not configured", mode)
 }
 
-func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, input ReadyInput) (*sdkmcp.CallToolResult, IssueListOutput, error) {
+func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, input ReadyInput) (*sdkmcp.CallToolResult, ReadyOutput, error) {
 	limit, err := boundedLimit(input.Limit)
 	if err != nil {
-		return nil, IssueListOutput{}, err
+		return nil, ReadyOutput{}, err
 	}
 	if input.Unowned && strings.TrimSpace(input.Owner) != "" {
-		return nil, IssueListOutput{}, errors.New("owner and unowned are mutually exclusive")
+		return nil, ReadyOutput{}, errors.New("owner and unowned are mutually exclusive")
 	}
 	projects, err := h.readProjects(ctx, input.Project)
 	if err != nil {
-		return nil, IssueListOutput{}, err
+		return nil, ReadyOutput{}, err
 	}
 	limit64 := int64(limit + 1)
 	issues := make([]IssueSummary, 0)
@@ -278,7 +280,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 				},
 			})
 			if readyErr != nil {
-				return nil, IssueListOutput{}, readyErr
+				return nil, ReadyOutput{}, readyErr
 			}
 			if len(response.Issues) > limit {
 				truncated = true
@@ -298,7 +300,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			},
 		})
 		if readyErr != nil {
-			return nil, IssueListOutput{}, readyErr
+			return nil, ReadyOutput{}, readyErr
 		}
 		truncated = len(response.Issues) > limit
 		for _, issue := range response.Issues {
@@ -312,7 +314,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			},
 		})
 		if readyErr != nil {
-			return nil, IssueListOutput{}, readyErr
+			return nil, ReadyOutput{}, readyErr
 		}
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
@@ -326,7 +328,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		issues = issues[:limit]
 	}
 	project, outputProjects := outputProjectScope(projects)
-	return successResult(), IssueListOutput{
+	return successResult(), ReadyOutput{
 		Project:   project,
 		Projects:  outputProjects,
 		Issues:    issues,
@@ -370,7 +372,53 @@ func (h toolHandlers) labels(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	return successResult(), LabelsOutput{Project: project, Projects: outputProjects, Labels: labels}, nil
 }
 
+func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, input BriefInput) (*sdkmcp.CallToolResult, BriefOutput, error) {
+	if input.CommentOffset < 0 {
+		return nil, BriefOutput{}, fmt.Errorf("comment_offset must be nonnegative")
+	}
+	if err := h.requireCommentLinksAPI(ctx); err != nil {
+		return nil, BriefOutput{}, err
+	}
+	output := BriefOutput{Context: brief.Context{Guidance: agentguide.MCPCommentRules + "\n" + agentguide.MCPCloseRules}}
+	result, shown, err := h.readIssue(ctx, ShowInput{Ref: input.Ref, CommentLimit: input.CommentLimit}, &output, input.CommentOffset)
+	if err != nil {
+		return nil, BriefOutput{}, err
+	}
+	if shown.CommentsTruncated {
+		output.Context.Guidance += "\nComments are truncated; findings may be incomplete."
+	}
+	if err := briefReadingList(&output.Context, shown.Issue.Metadata); err != nil {
+		return nil, BriefOutput{}, err
+	}
+	output.ShowOutput = shown
+	return result, output, nil
+}
+
+func briefReadingList(packet *brief.Context, metadata map[string]any) error {
+	paths, err := briefStrings("context.paths", metadata["context.paths"])
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		packet.Paths = append(packet.Paths, brief.Path{Path: path})
+	}
+	packet.URLs, err = briefStrings("context.urls", metadata["context.urls"])
+	return err
+}
+
+func briefStrings(key string, value any) ([]string, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be an array of strings", key)
+	}
+	return brief.Strings(key, raw)
+}
+
 func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input ShowInput) (*sdkmcp.CallToolResult, ShowOutput, error) {
+	return h.readIssue(ctx, input, nil, 0)
+}
+
+func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *BriefOutput, offset int) (*sdkmcp.CallToolResult, ShowOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, false)
 	if err != nil {
 		return nil, ShowOutput{}, err
@@ -408,9 +456,13 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 			allowedProjects[p.UID] = true
 		}
 	}
+	replies := make(map[string]bool)
 	commentSummaries := make([]CommentSummary, 0, len(response.Comments))
 	for _, comment := range response.Comments {
 		summary := commentReadSummary(comment)
+		if summary.Reply != nil || (comment.ReplyToUID != nil && *comment.ReplyToUID != "") {
+			replies[summary.UID] = true
+		}
 		summary.Handle = commentref.HandleForIssue(summary.Handle, summary.IssueUID, summary.IssueShortID, response.Issue.UID)
 		if h.options.Scope.Mode() != ScopeAll {
 			if summary.Reply != nil && !allowedProjects[summary.Reply.ProjectUID] {
@@ -432,8 +484,21 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		}
 		commentSummaries = append(commentSummaries, summary)
 	}
-	truncated := len(commentSummaries) > commentLimit || (response.CommentsTruncated != nil && *response.CommentsTruncated)
-	if len(commentSummaries) > commentLimit {
+	truncated := len(commentSummaries) > commentLimit || offset > 0 || (response.CommentsTruncated != nil && *response.CommentsTruncated)
+	if output != nil {
+		end := len(commentSummaries)
+		if offset >= end {
+			end = 0
+		} else {
+			end -= offset
+		}
+		start := max(0, end-commentLimit)
+		if start > 0 {
+			next := len(commentSummaries) - start
+			output.NextCommentOffset = &next
+		}
+		commentSummaries = commentSummaries[start:end]
+	} else if len(commentSummaries) > commentLimit {
 		kept := commentSummaries[len(commentSummaries)-commentLimit:]
 		if input.Thread != "" {
 			root, err := commentref.Parse(input.Thread)
@@ -449,23 +514,37 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		}
 		commentSummaries = kept
 	}
+	if output != nil {
+		for _, comment := range commentSummaries {
+			if !replies[comment.UID] {
+				output.Context.AddComment(comment.UID, comment.Reply, comment.Backlinks)
+			}
+		}
+	}
 	labels := make([]string, 0, len(response.Labels))
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeFilter(ctx)
+	peerAllowed, err := h.linkPeerScopeResolver(ctx, output != nil)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
 	links := make([]LinkSummary, 0, len(response.Links))
 	for _, link := range response.Links {
 		peer, _ := linkPeerAndType(response.Issue.UID, link)
-		allowed, allowErr := peerAllowed(peer)
+		allowed, peerResponse, allowErr := peerAllowed(peer)
 		if allowErr != nil {
 			return nil, ShowOutput{}, allowErr
 		}
 		if allowed {
-			links = append(links, linkSummary(response.Issue.UID, link))
+			summary := linkSummary(response.Issue.UID, link)
+			links = append(links, summary)
+			if output != nil {
+				kind := strings.ReplaceAll(summary.Type, "_", "-")
+				if err := output.Context.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, peerResponse); err != nil {
+					return nil, ShowOutput{}, err
+				}
+			}
 		}
 	}
 	summary := h.summaryFromIssue(project, issueFromShow(response.Issue))
@@ -486,13 +565,13 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		Verification:  response.Verification,
 		Project:       project,
 		Issue: IssueDetail{
-			IssueSummary: summary,
-			Labels:       labels,
-			Body:         response.Issue.Body,
-			Author:       authorname.Display(response.Issue.Author),
-			Metadata:     metadata,
-			Links:        links,
-			Comments:     commentSummaries,
+			IssueReadSummary: IssueReadSummary{IssueSummary: summary, ClosedReason: response.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), response.Issue.Successor)},
+			Labels:           labels,
+			Body:             response.Issue.Body,
+			Author:           authorname.Display(response.Issue.Author),
+			Metadata:         metadata,
+			Links:            links,
+			Comments:         commentSummaries,
 		},
 		CommentsTruncated: truncated,
 	}, nil
@@ -585,20 +664,29 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, EditOutput{}, err
 	}
+	if input.ExpectedContentRevision != nil {
+		if err := h.requireDaemonAPI(ctx, "0.53.0", "expected_content_revision"); err != nil {
+			return nil, EditOutput{}, err
+		}
+	}
 	body := generated.EditIssueBody{
-		Actor:         &h.options.Actor,
-		Title:         input.Title,
-		Body:          input.Body,
-		Owner:         input.Owner,
-		SetPriority:   input.Priority,
-		ClearPriority: optionalTrue(input.ClearPriority),
-		LinksDelta:    delta,
+		ExpectedContentRevision: input.ExpectedContentRevision,
+		Actor:                   &h.options.Actor,
+		Title:                   input.Title,
+		Body:                    input.Body,
+		Owner:                   input.Owner,
+		SetPriority:             input.Priority,
+		ClearPriority:           optionalTrue(input.ClearPriority),
+		LinksDelta:              delta,
 	}
 	if input.ClearOwner {
 		empty := ""
 		body.Owner = &empty
 	}
 	hasIssueEdit := body.Title != nil || body.Body != nil || body.Owner != nil || body.SetPriority != nil || body.ClearPriority != nil || body.LinksDelta != nil
+	if input.ExpectedContentRevision != nil && !hasIssueEdit {
+		return nil, EditOutput{}, errors.New("expected_content_revision requires an issue field edit")
+	}
 	if !hasIssueEdit && !linksRequested && len(metadataPatch) == 0 {
 		return nil, EditOutput{}, errors.New("edit requires at least one change")
 	}
@@ -1317,6 +1405,13 @@ func outputRef(mode ScopeMode, shortID, qualified string) string {
 	return qualified
 }
 
+func successorSummary(mode ScopeMode, issue *generated.IssueRef) *LinkPeerSummary {
+	if issue == nil {
+		return nil
+	}
+	return &LinkPeerSummary{UID: issue.UID, Ref: outputRef(mode, issue.ShortID, issue.QualifiedID), QualifiedRef: issue.QualifiedID, Status: issue.Status}
+}
+
 func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.Issue) IssueSummary {
 	return IssueSummary{
 		Author:              authorname.Display(issue.Author),
@@ -1334,6 +1429,7 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1371,6 +1467,7 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		Labels:              new(nonNilStrings(issue.Labels)),
 		Blocked:             issue.Blocked,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1400,7 +1497,7 @@ func summaryFromGlobalIssue(mode ScopeMode, issue generated.ListGlobalIssueOut) 
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt, metadata: issue.Metadata,
@@ -1420,7 +1517,7 @@ func summaryFromReadyGlobalIssue(mode ScopeMode, issue generated.ReadyGlobalIssu
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt,
@@ -1512,8 +1609,20 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
 func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
+	resolve, err := h.linkPeerScopeResolver(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return func(peer generated.LinkPeer) (bool, error) {
+		allowed, _, err := resolve(peer)
+		return allowed, err
+	}, nil
+}
+
+// linkPeerScopeResolver caches authorization and, for briefs, the peer fields needed for context.
+func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
 	if h.options.Scope.Mode() == ScopeAll {
-		return func(generated.LinkPeer) (bool, error) { return true, nil }, nil
+		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
 	}
 	projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 	if err != nil {
@@ -1523,17 +1632,27 @@ func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.L
 	for _, project := range projects {
 		activeProjectIDs[project.ID] = struct{}{}
 	}
-	resolved := make(map[string]bool)
-	return func(peer generated.LinkPeer) (bool, error) {
+	type resolution struct {
+		allowed  bool
+		response *generated.ShowIssueByUIDResponse
+	}
+	resolved := make(map[string]resolution)
+	return func(peer generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) {
 		if cached, ok := resolved[peer.UID]; ok {
-			return cached, nil
+			return cached.allowed, cached.response, nil
 		}
-		inProject, resolveErr := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs)
-		if resolveErr != nil {
-			return false, resolveErr
+		var response *generated.ShowIssueByUIDResponse
+		allowed, err := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs, func(full *generated.ShowIssueByUIDResponse) {
+			if includeBrief {
+				issue := full.Issue
+				response = &generated.ShowIssueByUIDResponse{Issue: generated.ShowIssueOut{Title: issue.Title, Status: issue.Status, Owner: issue.Owner, Body: issue.Body}}
+			}
+		})
+		if err != nil {
+			return false, nil, err
 		}
-		resolved[peer.UID] = inProject
-		return inProject, nil
+		resolved[peer.UID] = resolution{allowed: allowed, response: response}
+		return allowed, response, nil
 	}, nil
 }
 
