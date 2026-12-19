@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -527,5 +528,23 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 			require.Equal(t, tc.wantCursor, cursor)
 			require.Equal(t, tc.wantReset, resetTo)
 		})
+	}
+}
+
+func TestNextClaimReceiptDoesNotConsumeSSEDrainLimit(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	after, visibleID := dbtest.NextClaimReceiptWindow(t, store, project.ID)
+	for _, pid := range []int64{0, project.ID} {
+		rows, next, reset, err := readVisibleEvents(ctx, store, after, pid, visibleID, 1)
+		require.NoError(t, err)
+		require.Zero(t, reset)
+		require.Len(t, rows, 1)
+		require.Equal(t, visibleID, rows[0].ID)
+		require.Equal(t, visibleID, next)
 	}
 }

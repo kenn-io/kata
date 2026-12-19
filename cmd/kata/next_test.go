@@ -6,9 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -286,4 +288,145 @@ func TestNext_HasNoLimitFlag(t *testing.T) {
 	_, err := runCLICapture(t, env, dir, "next", "--limit", "1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown flag: --limit")
+}
+
+func TestNextClaim(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	createNextTestIssue(t, env, pid, "other queue", new(int64(0)))
+	skipped := createNextTestIssue(t, env, pid, "excluded", new(int64(0)))
+	runCLI(t, env, dir, "label", "add", skipped, "bug")
+	runCLI(t, env, dir, "label", "add", skipped, "held")
+	ref := createFullNextTestIssue(t, env, dir, "first task")
+	args := []string{"next", "--claim", "--unowned", "--as", "alice", "--label", "bug", "--no-label", "held", "--ttl", "1m", "--idempotency-key", "job-1"}
+	out := runCLI(t, env, dir, append(args, "--json")...)
+	var got map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Len(t, got, 4)
+	assert.Equal(t, "true", string(got["held"]))
+	assert.Equal(t, "true", string(got["changed"]))
+	assert.Contains(t, got, "kata_api_version")
+	var issue map[string]any
+	require.NoError(t, json.Unmarshal(got["issue"], &issue))
+	require.Equal(t, ref, issue["short_id"])
+	assert.Equal(t, "alice", issue["owner"])
+	assert.Equal(t, "Detailed issue context.", issue["body"])
+	expiry, ok := issue["assignment_expires_on"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, expiry)
+	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice"+` title="first task"`,
+		runCLI(t, env, dir, "next", "--owner", "alice", "--agent"))
+	var preview struct {
+		Issue readyIssueForCLI `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "next", "--owner", "alice", "--json")), &preview))
+	assert.Equal(t, &expiry, preview.Issue.AssignmentExpiresOn)
+	assert.Equal(t, "OK next issue="+ref+" priority=1 owner=alice assignment-expires-on="+expiry+` changed=false held=true title="first task"`,
+		runCLI(t, env, dir, append(args, "--agent")...))
+	assert.Contains(t, runCLI(t, env, dir, args...), "first task (alice until "+expiry+")")
+	assert.Empty(t, runCLI(t, env, dir, append(args, "--quiet")...))
+
+	selected, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, _, err = env.DB.CloseIssue(t.Context(), selected.ID, "done", "alice", "", nil)
+	require.NoError(t, err)
+	out, err = runCLICapture(t, env, dir, append(args, "--json")...)
+	var conflict *cliError
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, ExitConflict, conflict.ExitCode)
+	require.Equal(t, kindConflict, conflict.Kind)
+	require.ErrorContains(t, err, ref)
+	require.ErrorContains(t, err, "closed")
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Equal(t, "false", string(got["held"]))
+	require.Equal(t, "false", string(got["changed"]))
+}
+
+func TestNextClaimHumanExpiry(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createNextTestIssue(t, env, pid, "task", nil)
+	args := []string{"next", "--claim", "--as", "alice", "--ttl", "1h", "--idempotency-key", "job"}
+	for _, renew := range []bool{false, true} {
+		if renew {
+			runCLI(t, env, dir, "claim", ref, "--as", "alice", "--ttl", "2h")
+		}
+		out := runCLI(t, env, dir, args...)
+		issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.NotNil(t, issue.AssignmentExpiresOn)
+		assert.Contains(t, out, "until "+issue.AssignmentExpiresOn.UTC().Format(time.RFC3339Nano))
+		assert.NotContains(t, runCLI(t, env, dir, "next", "--owner", "alice"), "until")
+	}
+}
+
+func TestNextClaimEmpty(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	assert.Equal(t, "No ready issues.", runCLI(t, env, dir, "next", "--claim", "--ttl", "1m"))
+	assert.Equal(t, "OK next found=false changed=false held=false", runCLI(t, env, dir, "next", "--claim", "--ttl", "1m", "--agent"))
+	assert.JSONEq(t, `{"kata_api_version":1,"issue":null,"changed":false,"held":false}`, runCLI(t, env, dir, "next", "--claim", "--ttl", "1m", "--json"))
+}
+
+func TestNextClaimKeyedEmptyResult(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	args := []string{"next", "--claim", "--ttl", "1m", "--idempotency-key", "poll-1"}
+	assert.Equal(t, "No ready issues.", runCLI(t, env, dir, args...))
+	assert.Equal(t, "OK next found=false changed=false held=false", runCLI(t, env, dir, append(args, "--agent")...))
+
+	// An empty result saves nothing, so the same key claims work that arrives later.
+	ref := createNextTestIssue(t, env, pid, "new work", nil)
+	assert.Contains(t, runCLI(t, env, dir, append(args, "--agent")...), "issue="+ref+" ")
+	retry := runCLI(t, env, dir, append(args, "--agent")...)
+	assert.Contains(t, retry, "issue="+ref+" ")
+	assert.Contains(t, retry, "changed=false held=true")
+}
+
+func TestNextClaimTTLValidation(t *testing.T) {
+	for _, args := range [][]string{{"next", "--claim"}, {"next", "--claim", "--ttl", "30s"}, {"claim", "abc4", "--ttl", "30s"}} {
+		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), "http://127.0.0.1:1"), args...)
+		var validation *cliError
+		require.ErrorAs(t, err, &validation)
+		require.Equal(t, kindValidation, validation.Kind)
+		require.Equal(t, ExitValidation, validation.ExitCode)
+	}
+}
+
+func TestNextClaimFlags(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--claim", "--all"}, "none of the others"},
+		{[]string{"--claim", "--owner", "alice"}, "none of the others"},
+		{[]string{"--claim", "--full"}, "none of the others"},
+		{[]string{"--ttl", "0s"}, "--claim"},
+		{[]string{"--idempotency-key", "key"}, "--claim"},
+		{[]string{"--claim", "--idempotency-key", "  "}, "must not be blank"},
+		{[]string{"--claim", "--ttl", "60.5s"}, "whole number"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			_, err := runCLICapture(t, env, dir, append([]string{"next"}, tc.args...)...)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestNextClaimInterruptedAssignment(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createNextTestIssue(t, env, pid, "first", nil)
+	args := []string{"next", "--claim", "--as", "worker", "--ttl", "1h", "--agent", "--idempotency-key"}
+	first := append(args, "first")
+	require.Contains(t, runCLI(t, env, dir, first...), "held=true")
+	runCLI(t, env, dir, "unassign", ref, "--as", "worker")
+	require.Contains(t, runCLI(t, env, dir, append(args, "second")...), "held=true")
+	out, err := runCLICapture(t, env, dir, first...)
+	var conflict *cliError
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, ExitConflict, conflict.ExitCode)
+	require.Contains(t, out, "changed=false held=false")
+}
+
+func TestNextClaimHelpWarnsAboutLostReplies(t *testing.T) {
+	help := newNextCmd().Flags().Lookup("claim").Usage
+	require.Contains(t, help, "--idempotency-key")
+	require.Contains(t, help, "second issue")
 }

@@ -25,7 +25,9 @@ Search before creating or updating work.
 If create refuses a look-alike, reuse it; --force-new only if the work truly differs.
 Related but different work: create it and link each hit with --parent <ref> or --related <ref>.
 No bound workspace: use <project>#<id> refs or --project <project>.
-Choose one unclaimed issue with kata next --unowned --agent.
+Preview one unclaimed issue with kata next --unowned --agent.
+Claim with a fresh run ID. Work only when held=true.
+kata next --claim --ttl 2h --idempotency-key <run-id> --agent
 Inspect a filtered queue with kata ready --unowned --label bug --no-label blocked --agent.
 ` + agentguide.ClaimRules + `Default to --agent for ordinary kata reads and mutations in agent logs.
 Use --json only when your script needs complete structured data.

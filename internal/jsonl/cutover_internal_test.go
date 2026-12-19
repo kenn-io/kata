@@ -155,7 +155,7 @@ func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 // Index-only upgrades, and the one that adds the MCP Events table, must
 // match the fresh-store catalog without exporting.
 func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
-	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
+	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52, 62} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			path := indexOnlySource(t, version)
@@ -238,8 +238,10 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
-	require.NoError(t, err)
+	if version < 57 {
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+		require.NoError(t, err)
+	}
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte
@@ -271,6 +273,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{60, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil},
 		{61, []string{"idx_cron_access_teams_team"}, []string{"cron_access_teams", "cron_access_policies"}},
 		{62, []string{"idx_events_close_idempotency"}, nil},
+		{63, []string{"idx_events_next_claim_receipt", "idx_events_author_rewrite"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {

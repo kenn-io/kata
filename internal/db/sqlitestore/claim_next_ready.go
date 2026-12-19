@@ -1,0 +1,152 @@
+package sqlitestore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"go.kenn.io/kata/internal/db"
+)
+
+// ClaimNextReady selects and assigns one issue in the same transaction.
+func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	if p.TTL < 0 {
+		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
+	}
+	// A keyless poll can finish without writing, but its project access
+	// check may need a write lock. Let the first write join the queue and
+	// retry under the lock if another writer invalidates the snapshot.
+	optimistic := p.IdempotencyKey == ""
+	return retryWrite1(ctx, d, func() (db.ClaimResult, error) {
+		txCtx := ctx
+		lockFirst := !optimistic
+		if optimistic {
+			txCtx = withOptimisticWrite(ctx)
+			optimistic = false
+		}
+		tx, err := d.BeginTx(txCtx, nil)
+		if err != nil {
+			return db.ClaimResult{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if lockFirst {
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=$1`, projectID); err != nil {
+				return db.ClaimResult{}, err
+			}
+		}
+		result, err := d.claimNextReadyTx(ctx, tx, projectID, p)
+		if err != nil {
+			return db.ClaimResult{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return db.ClaimResult{}, err
+		}
+		return result, nil
+	})
+}
+
+func nextClaimAuthority(ctx context.Context, tx *sql.Tx, projectID int64, principal db.ClaimPrincipal) (db.Project, bool, error) {
+	project, err := projectByIDTx(ctx, tx, projectID)
+	if err != nil {
+		return db.Project{}, false, err
+	}
+	if project.DeletedAt != nil {
+		return db.Project{}, false, db.ErrNotFound
+	}
+	if err := db.CheckProjectAccessTransaction(ctx, tx, project.UID); err != nil {
+		return db.Project{}, false, err
+	}
+	binding, err := federationBindingByProject(ctx, tx, projectID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return db.Project{}, false, err
+	}
+	if binding.Enabled {
+		if binding.Role != db.FederationRoleHub {
+			if err := ensureProjectWritableTx(ctx, tx, projectID); err != nil {
+				return db.Project{}, false, err
+			}
+			return db.Project{}, false, db.ErrFederatedSpokeUnsupported
+		}
+		if err := db.ValidateClaimPrincipal(principal); err != nil {
+			return db.Project{}, false, err
+		}
+	}
+
+	return project, binding.Enabled, nil
+}
+
+func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	project, hub, err := nextClaimAuthority(ctx, tx, projectID, p.Principal)
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	if p.IdempotencyKey != "" {
+		row := tx.QueryRowContext(ctx, nextClaimReceiptQuery, projectID, p.IdempotencyKey, project.UID)
+		replay, err := db.ReadNextClaimReplay(ctx, tx, row, nextClaimRewritesQuery, func(uid string) (db.Issue, error) {
+			return eventIssueByUID(ctx, tx, uid)
+		})
+		if err != nil || replay.Receipt != nil {
+			return replay, err
+		}
+	}
+	result, err := d.selectAndClaimTx(ctx, tx, projectID, p, hub)
+	// Only a claim consumes the key. An empty queue writes nothing.
+	if err != nil || p.IdempotencyKey == "" || result.Event == nil {
+		return result, err
+	}
+	payload, err := db.NextClaimPayload(project.UID, p, result)
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	_, err = d.insertEventTx(ctx, tx, eventInsert{
+		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+		Type: db.NextClaimResolved, Actor: p.Actor, Payload: payload,
+	})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
+}
+
+func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams, hub bool) (db.ClaimResult, error) {
+	p.Now = db.ClaimNow(p.Now)
+	filter := p.ReadyFilter(p.Now)
+	var result db.ClaimResult
+	err := db.SelectReady(ctx, func(limit int) ([]db.Issue, error) {
+		return readyIssues(ctx, tx, projectID, limit, filter)
+	}, func(candidate db.Issue) (bool, error) {
+		// ReadyIssues hides expired ownership. Reload it for the expiry event.
+		issue, name, err := lookupIssueForEvent(ctx, tx, candidate.ID)
+		if err != nil {
+			return false, err
+		}
+		if hub {
+			err := checkClaimGateTx(ctx, tx, issue.UID, p.Principal, p.Now)
+			if errors.Is(err, db.ErrClaimDenied) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+		}
+		// Once writing starts, any failure must roll back the whole batch.
+		result, err = d.claimOwnerTx(ctx, tx, db.ClaimOwnerParams{
+			IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL, Now: p.Now,
+		}, issue, name)
+		return true, err
+	})
+	return result, err
+}
+
+const nextClaimReceiptQuery = `SELECT e.payload FROM events AS e
+    WHERE e.project_id = $1 AND e.type = 'project.next_claim_resolved'
+    AND json_extract(e.payload, '$.idempotency_key') = $2
+    AND json_extract(e.payload, '$.project_uid') = $3
+    ORDER BY e.id DESC LIMIT 1`
+
+const nextClaimRewritesQuery = db.NextClaimEventSelect + `
+    WHERE e.type = 'project.author_rewritten'
+    AND json_extract(payload, '$.project_uid') = $1
+    AND json_extract(payload, '$.from') = $2 AND json_extract(payload, '$.to') <> $2
+    AND e.hlc_physical_ms >= $3`

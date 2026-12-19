@@ -3,6 +3,7 @@ package dbtest
 import (
 	"crypto/ed25519"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -78,6 +79,31 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	empty, err = store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Empty(t, empty)
+	// A keyed claim queues its assignment, but its project receipt stays out of the relay.
+	p := nextClaim(store, "member")
+	p.Principal.AuthenticatedHost = true
+	p.TTL = time.Hour
+	p.IdempotencyKey = "poll"
+	p.IdempotencyFingerprint = "request"
+	claimed, err := store.ClaimNextReady(writeCtx, project.ID, p)
+	require.NoError(t, err)
+	require.True(t, claimed.Changed)
+	queued, err := store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
+	require.NoError(t, err)
+	var queuedUIDs []string
+	for _, delivery := range queued {
+		queuedUIDs = append(queuedUIDs, delivery.SourceUID)
+	}
+	require.Contains(t, queuedUIDs, claimed.Event.UID)
+	receipts, err = store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamReceipt, 10)
+	require.NoError(t, err)
+	polls, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Types: []string{db.NextClaimResolved}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, polls, 1)
+	require.NotContains(t, queuedUIDs, polls[0].UID, "project receipts must stay out of the relay")
+	for _, delivery := range receipts {
+		require.NotEqual(t, polls[0].UID, delivery.SourceUID, "project receipts need no attribution proof")
+	}
 	_, _, err = store.RevokeAPIToken(ctx, parent.ID, "admin")
 	require.NoError(t, err)
 	_, err = store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamReceipt, 10)

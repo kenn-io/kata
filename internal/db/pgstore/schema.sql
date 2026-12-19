@@ -365,6 +365,12 @@ CREATE INDEX idx_events_idempotency
 CREATE INDEX idx_events_close_idempotency
   ON events(project_id, left(payload::jsonb ->> 'idempotency_key', 256), created_at)
   WHERE type = 'issue.closed' AND (payload::jsonb ->> 'idempotency_key') IS NOT NULL;
+CREATE INDEX idx_events_next_claim_receipt
+  ON events(project_id, (payload::jsonb ->> 'project_uid'), left(payload::jsonb ->> 'idempotency_key', 256))
+  WHERE type = 'project.next_claim_resolved';
+CREATE INDEX idx_events_author_rewrite
+  ON events((payload::jsonb ->> 'project_uid'), left(payload::jsonb ->> 'from', 256), id)
+  WHERE type = 'project.author_rewritten';
 
 CREATE TABLE api_tokens (
   id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

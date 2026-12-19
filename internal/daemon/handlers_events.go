@@ -201,6 +201,7 @@ func readVisibleEventsWithoutNames(
 	if scope == nil {
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: afterID, ProjectID: projectID, ThroughID: throughID, Limit: limit,
+			ExcludeNextClaimReceipts: true,
 		})
 		if err != nil {
 			return nil, afterID, 0, internalAPIError(err)
@@ -244,6 +245,7 @@ func readVisibleEventsWithoutNames(
 		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: cursor, ProjectID: scanProjectID, ThroughID: throughID, Limit: batchLimit,
+			ExcludeNextClaimReceipts: true,
 		})
 		if err != nil {
 			return nil, cursor, 0, internalAPIError(err)

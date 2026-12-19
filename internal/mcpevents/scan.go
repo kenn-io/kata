@@ -102,7 +102,7 @@ func (s *Service) scan(ctx context.Context) (bool, error) {
 	ended := map[string]bool{}
 	moved := false
 	for range maxScanPages {
-		events, err := s.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: position, ThroughID: head, Limit: scanPage})
+		events, err := s.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: position, ThroughID: head, Limit: scanPage, ExcludeNextClaimReceipts: true})
 		if err != nil {
 			return moved, err
 		}
@@ -329,7 +329,7 @@ func (s *Service) rematch(ctx context.Context) error {
 	}
 	auths := map[string]*scanAuthority{}
 	for after := from - 1; after < through; {
-		events, err := s.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: after, ThroughID: through, Limit: scanPage})
+		events, err := s.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: after, ThroughID: through, Limit: scanPage, ExcludeNextClaimReceipts: true})
 		if err != nil {
 			return err
 		}

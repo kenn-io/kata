@@ -242,6 +242,7 @@ func TestServiceAccessControllerRequiresAllProjectsBeforeUnboundedOperations(t *
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/actions/purge", ""},
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/issues/" + first.Issue.ShortID + "/actions/close", ""},
 		{http.MethodGet, "/api/v1/projects/" + projectID + "/ready", ""},
+		{http.MethodPost, "/api/v1/projects/" + projectID + "/ready/actions/claim", ""},
 		{http.MethodGet, "/api/v1/issues/" + first.Issue.UID[:8], ""},
 		{http.MethodGet, "/api/v1/issues/01ABCDEFG", ""},
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/imports", ""},
@@ -275,7 +276,7 @@ func TestServiceAccessControllerRequiresAllProjectsBeforeUnboundedOperations(t *
 
 	requireAll := map[string]bool{
 		"purgeIssue": true, "purgeProject": true, "closeIssue": true,
-		"readyIssues": true, "showIssueByUID": true, "importIssues": true,
+		"readyIssues": true, "claimNextReadyIssue": true, "showIssueByUID": true, "importIssues": true,
 		"pollProjectEvents": true, "streamEvents": true, "digestProject": true,
 		"deleteLink": true, "rewriteAuthorIdentity": true,
 	}
@@ -289,7 +290,7 @@ func TestServiceAccessControllerRequiresAllProjectsBeforeUnboundedOperations(t *
 	}
 	assert.Equal(t, map[string]int{
 		"purgeIssue": 1, "purgeProject": 1, "closeIssue": 1,
-		"readyIssues": 1, "showIssueByUID": 2, "importIssues": 1,
+		"readyIssues": 1, "claimNextReadyIssue": 1, "showIssueByUID": 2, "importIssues": 1,
 		"pollProjectEvents": 1, "streamEvents": 1, "digestProject": 1,
 		"deleteLink":            1,
 		"rewriteAuthorIdentity": 1,

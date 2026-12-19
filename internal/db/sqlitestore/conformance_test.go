@@ -20,6 +20,8 @@ import (
 func TestStorageConformance(t *testing.T) {
 	t.Parallel()
 	dbtest.RunStorageConformance(t, dbtest.Backend{
+		ReadyGlobalQuery:   sqlitestore.ReadyGlobalQueryForTest,
+		ReadyQuery:         sqlitestore.ReadyQueryForTest,
 		Name:               "sqlite",
 		SearchIndexesEmoji: true,
 		Open: func(t *testing.T) db.Storage {

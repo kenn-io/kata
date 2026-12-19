@@ -63,6 +63,9 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		conditions = append(conditions, fmt.Sprintf(`(e.project_id = $%d OR (e.type='issue.moved' AND
             e.payload::jsonb->>'from_project_uid' = (SELECT uid FROM projects WHERE id = $%d)))`, projectPosition, len(args)))
 	}
+	if params.ExcludeNextClaimReceipts {
+		conditions = append(conditions, "e.type <> '"+db.NextClaimResolved+"'")
+	}
 	if params.ThroughID != 0 {
 		args = append(args, params.ThroughID)
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
@@ -470,7 +473,8 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 	if err != nil {
 		return db.Event{}, err
 	}
-	if input.Type != db.ProjectScopeResetEventType {
+	// Project receipts carry no shared change that needs an attribution delivery.
+	if input.Type != db.ProjectScopeResetEventType && input.Type != db.NextClaimResolved {
 		if input.ContentHash == "" {
 			if err := s.recordNativeRootAttributionTx(ctx, tx, event); err != nil {
 				return db.Event{}, err

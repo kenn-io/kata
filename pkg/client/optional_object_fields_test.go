@@ -150,3 +150,17 @@ func TestIssueSyncConfigSupportsOpaqueProviderValues(t *testing.T) {
 	require.Equal(t, "example-org", binding.Config["owner"])
 	require.Equal(t, float64(12345), binding.Config["repo_id"])
 }
+
+func TestClaimNextReadyIssuePreservesIssueOutAndRequiredNull(t *testing.T) {
+	var result generated.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":null,"events":[],"changed":false,"held":false}`), &result))
+	require.Nil(t, result.Issue)
+	require.NoError(t, result.Validate())
+	raw, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
+
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"qualified_id":"example#abc4"}}`), &result))
+	require.IsType(t, &generated.IssueOut{}, result.Issue)
+	require.Equal(t, "example#abc4", result.Issue.QualifiedID)
+}

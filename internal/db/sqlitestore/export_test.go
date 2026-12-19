@@ -88,3 +88,9 @@ func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
 func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, error) {
 	return issueMutationIdempotencyQuery("e.project_id", eventType)
 }
+
+const NextClaimReceiptQueryForTest = nextClaimReceiptQuery
+const NextClaimRewritesQueryForTest = nextClaimRewritesQuery
+
+var ReadyQueryForTest = buildReadyIssuesQuery
+var ReadyGlobalQueryForTest = buildReadyIssuesGlobalQuery

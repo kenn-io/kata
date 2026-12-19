@@ -1028,7 +1028,20 @@ kata edit abc4 --blocks d4ex --agent
 
 ## Claim work
 
-In multi-agent environments, pick one unowned ready issue and claim it:
+On a hub or an unfederated project, let the daemon pick and assign one
+unowned ready issue in a single transaction. Give each run its own key.
+
+```sh
+kata next --claim --ttl 30m --idempotency-key run-123 --agent
+```
+
+Start work only when the command succeeds and reports `held=true`.
+Retry a lost reply with the same key and options. Use a new key for each
+poll. See the [claim and retry rules](../reference/cli.md#select-and-claim-in-one-step).
+
+On a writable spoke, or when you want to inspect the candidate first, use
+two commands. Substitute the reference from the preview for `abc4` and
+keep the same duration you requested with `--ttl`.
 
 ```sh
 kata next --unowned --agent

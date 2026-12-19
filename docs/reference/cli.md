@@ -1874,6 +1874,7 @@ kata ready --all
 kata next [--unowned] [--owner NAME]
 kata next [--label LABEL] [--no-label LABEL]
 kata next [--all] [--full]
+kata next --claim --ttl D [--idempotency-key KEY] [--label LABEL] [--no-label LABEL]
 ```
 
 `kata ready` returns open issues with no open blocking predecessor. It also
@@ -1907,17 +1908,55 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Because there is no summary or footer to suppress, `--quiet` does not
-change either the selected record or the empty result.
+result. For a preview, `--quiet` leaves the output unchanged.
 
-Compact output contains either exactly one selected issue or a successful empty
-result. Human mode prints one ready-style row or `No ready issues.`, agent mode
+A compact preview returns one issue or a successful empty result.
+Human mode prints one ready-style row or `No ready issues.`, agent mode
 prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `{"kata_api_version":1,"issue":<selected-issue>}` or
 `{"kata_api_version":1,"issue":null}`. Global compact results use a qualified
 `example-project#abc4` reference. To display the selected issue with the same
 detail and sections as `kata show`, pass `--full`. An empty `next --full` result
 uses the same successful empty output as compact mode.
+
+### Select and claim in one step
+
+`kata next --claim` selects the highest-priority ready, unowned issue and
+assigns it to you in one transaction. It skips issues under another holder's
+live federation lease. It implies `--unowned` and accepts both label filters.
+You can pass `--unowned` explicitly. You cannot combine `--claim` with
+`--all`, `--owner`, or `--full`.
+
+`--claim` requires `--ttl` from `1m` through `24h` in whole seconds.
+Only claims accept `--ttl` and `--idempotency-key`. JSON returns `issue`,
+`changed` and `held`. Agent mode includes both flags. Human output shows
+the current assignment expiry on claims and retries. Use `--quiet` to suppress it.
+
+Use a fresh, nonblank key of at most 256 characters for each job.
+Retry a lost reply with the same project, key and options. If the first call
+claimed an issue, the key has no time limit. A retry returns that issue in
+its current state with `changed=false` and never renews the lease.
+
+Work only when `held=true`. Renewing the lease preserves it, but releasing
+and reclaiming the issue ends the original lease even for the same actor.
+Moving the issue away and back or rewriting the owner away and back also
+ends the original lease for replay purposes.
+If the issue is returned with `held=false`,
+the command prints the result and exits with a conflict.
+
+An empty result exits successfully, and human mode prints `No ready issues.`
+It records nothing, so the key stays unused. Retrying the same key selects
+again and may claim an issue that arrived since.
+
+Purge, deletion, a move out of the project or loss of access leaves the key
+reserved and returns `idempotency_unavailable`. Changing the request under
+the same key returns `idempotency_mismatch` for a visible issue.
+Without `--idempotency-key`, retrying after a lost reply can claim a second issue.
+
+The daemon decides locally on a hub or an unfederated project. API versions
+before `0.147.0` return `daemon_api_too_old` from the CLI. There is no
+read-then-claim fallback. On a writable spoke, `federated_claim_next_unsupported`
+means you must [preview and claim by reference](../workflows/agents.md#claim-work).
 
 ## External sync
 
