@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/cronusage"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -25,7 +27,7 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		{"session", generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "fixture", State: "future_session_state"}}}},
 	} {
 		t.Run("newer daemon "+tc.name, func(t *testing.T) {
-			require.Error(t, validateCronUsage(tc.usage))
+			require.Error(t, cronusage.Validate(tc.usage))
 		})
 	}
 	amount := int64(2410000)
@@ -47,10 +49,11 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		estimated bool
 		want      string
 	}{{0, false, "$0.00"}, {0, true, "~$0.00"}, {1, false, "<$0.01"}, {4999, true, "~<$0.01"}, {5000, false, "$0.01"}} {
-		require.Equal(t, tc.want, usageAmount(tc.value, tc.estimated, usageRounded))
+		require.Equal(t, tc.want, cronusage.Total(generated.RunUsage{State: "complete", CostMicrodollars: &tc.value, Estimated: tc.estimated}))
 	}
 	var out bytes.Buffer
-	require.NoError(t, validateCronUsage(usage))
+	usage.RunUID, usage.FetchedAt = "fixture", time.Now()
+	require.NoError(t, cronusage.Validate(usage))
 	require.NoError(t, writeCronUsage(&out, usage))
 	for _, text := range []string{"~$2.41+ (8 of 9 sessions not priced)", "session list is incomplete", "unpriced", "not in AgentsView yet", "ambiguous session", "no usage recorded", "AgentsView rejected Kata's token", "AgentsView unavailable", "unsupported AgentsView API version", "usage lookup budget exhausted; retry"} {
 		require.Contains(t, out.String(), text)
@@ -75,7 +78,11 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 	} {
 		t.Run(string(tc.usage.State), func(t *testing.T) {
 			var output bytes.Buffer
-			require.NoError(t, validateCronUsage(tc.usage))
+			tc.usage.RunUID, tc.usage.FetchedAt = "fixture", time.Now()
+			if tc.usage.Sessions == nil {
+				tc.usage.Sessions = []generated.RunSession{}
+			}
+			require.NoError(t, cronusage.Validate(tc.usage))
 			require.NoError(t, writeCronUsage(&output, tc.usage))
 			require.True(t, strings.HasPrefix(output.String(), tc.want))
 		})

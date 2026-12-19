@@ -20,6 +20,7 @@ import (
 )
 
 type cronAPI interface {
+	CronRunUsage(context.Context, int64, string) (generated.RunUsage, error)
 	ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error)
 	ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error)
 	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
@@ -467,6 +468,7 @@ func checkCronArchiveAnswer(raw []byte, change CronArchiveChange) error {
 // cronProjectState is optional on older daemons. Keep it separate from the
 // strictly decoded inner job records.
 type cronProjectState struct {
+	usage    *generated.CronUsageSource
 	pause    *db.CronProjectPause
 	controls []string
 	// agentsView reports that the serving daemon has AgentsView configured.
@@ -483,15 +485,38 @@ func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cro
 		return cronProjectState{}, callErr
 	}
 	var response struct {
+		Usage        *generated.CronUsageSource `json:"usage"`
 		ProjectPause *db.CronProjectPause       `json:"project_pause"`
 		Controls     []string                   `json:"controls"`
-		Usage        *generated.CronUsageSource `json:"usage"`
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response); err != nil {
 		return cronProjectState{}, err
 	}
 	agentsView := response.Usage != nil && response.Usage.Source == generated.CronUsageSourceAgentsView
-	return cronProjectState{pause: response.ProjectPause, controls: response.Controls, agentsView: agentsView}, nil
+	return cronProjectState{usage: response.Usage, pause: response.ProjectPause, controls: response.Controls, agentsView: agentsView}, nil
+}
+
+// Allow the daemon its five-second lookup budget plus transport time.
+const cronUsageTimeout = 8 * time.Second
+
+// CronRunUsage reads the live cost of one run on the selected daemon.
+func (c *Client) CronRunUsage(ctx context.Context, projectID int64, uid string) (generated.RunUsage, error) {
+	client, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: max(cronUsageTimeout, c.requestTimeout())}))
+	if err != nil {
+		return generated.RunUsage{}, err
+	}
+	wire, callErr := client.GetCronRunUsageWithResponse(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: projectID, RunUID: uid}})
+	if wire == nil {
+		return generated.RunUsage{}, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return generated.RunUsage{}, err
+	}
+	if wire.JSON200 == nil || wire.JSON200.RunUID != uid {
+		return generated.RunUsage{}, errors.New("missing or mismatched run usage")
+	}
+	return *wire.JSON200, nil
+
 }
 
 // ShowCronRun reads the live observation used to confirm cancellation eligibility.
