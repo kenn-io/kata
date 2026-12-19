@@ -12,13 +12,112 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 	"go.kenn.io/kata/internal/uid"
 )
+
+// RunDirectReceiptQuietPoll checks the overlap cursor sent by a caught-up
+// spoke. The store must be opened with statement counting enabled.
+func RunDirectReceiptQuietPoll(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project := rootRecoveryHub(t, store, "quiet-hub")
+	pin, private := rootRecoveryKey(t, store, project.UID)
+	signed := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "member")
+	for _, title := range []string{"First", "Last"} {
+		_, _, err := store.CreateIssue(signed, db.CreateIssueParams{ProjectID: project.ID, Author: "member", Title: title})
+		require.NoError(t, err)
+	}
+	proof, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
+	require.NoError(t, err)
+	require.Len(t, proof, 2)
+	head := proof[1]
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	in := db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 1000}
+	var count sqlcount.Counter
+	_, err = store.ReadFederation(count.Context(ctx), in)
+	require.NoError(t, err)
+	eventOnly := count.Count()
+	require.Positive(t, eventOnly)
+
+	in.ReceiptOptIn, in.ReceiptAuthorityUID, in.ReceiptKeyID = true, pin.AuthorityUID, pin.KeyID
+	in.ReceiptEpoch, in.ReceiptAfter = head.ResetEpoch, head.Sequence-1
+	count.Reset()
+	page, err := store.ReadFederation(count.Context(ctx), in)
+	require.NoError(t, err)
+	require.Empty(t, page.Events)
+	require.Equal(t, &db.DirectReceiptPage{
+		ProjectUID: project.UID, KeyID: pin.KeyID, SignsDirect: true, Receipts: []db.AttributionReceipt{head},
+	}, page.DirectReceipts)
+	require.Zero(t, count.Begins())
+	require.Equal(t, eventOnly+1, count.Count())
+
+	// A backlog must start at the requested cursor, even on a quiet event poll.
+	in.ReceiptAfter = 0
+	page, err = store.ReadFederation(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, proof, page.DirectReceipts.Receipts)
+
+	// After rotation the overlap still needs the old key's signed path.
+	next, _ := rootRecoveryKey(t, store, project.UID)
+	transition, err := db.SignRootKeyTransition(pin, next, private)
+	require.NoError(t, err)
+	require.NoError(t, store.RotateRootAuthority(ctx, transition))
+	in.ReceiptKeyID, in.ReceiptAfter = next.KeyID, head.Sequence-1
+	page, err = store.ReadFederation(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, []db.AttributionReceipt{head}, page.DirectReceipts.Receipts)
+	require.Equal(t, []db.RootKeyTransition{transition}, page.DirectReceipts.RootKeyTransitions)
+}
+
+func checkDirectReceiptSigning(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project := rootRecoveryHub(t, store, "direct-signing")
+	pin, private := rootRecoveryKey(t, store, project.UID)
+	require.NoError(t, store.PinRootAuthority(ctx, pin))
+	spoke, err := uid.New()
+	require.NoError(t, err)
+	push := db.FederationIngestParams{
+		ProjectID: project.ID, SpokeInstanceUID: spoke, BoundActor: "member",
+		DirectSigner: &db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private},
+	}
+	for i := int64(1); i <= 2; i++ {
+		issueUID, err := uid.New()
+		require.NoError(t, err)
+		ev := newRemoteEvent(t, project, &issueUID, "issue.created", push.BoundActor, spoke, 300+i,
+			IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Direct issue","author":"member","metadata":{}}`)))
+		push.Events = append(push.Events, db.FederationIngestEvent{SourceEventID: i, Event: ev})
+	}
+	// A caller outside the daemon can supply a fence unrelated to membership.
+	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams"}, "admin")
+	require.NoError(t, err)
+	fenced := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error { return nil })
+	_, err = store.IngestFederationEvents(fenced, push)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "all"}, "admin")
+	require.NoError(t, err)
+	_, wrong := rootRecoveryKey(t, store, project.UID)
+	push.DirectSigner.PrivateKey = wrong
+	_, err = store.IngestFederationEvents(ctx, push)
+	require.ErrorAs(t, err, new(*db.RootSigningKeyError))
+	push.DirectSigner.PrivateKey = private
+	result, err := store.IngestFederationEvents(ctx, push)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Accepted)
+	receipts, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
+	require.NoError(t, err)
+	require.Len(t, receipts, 2)
+	for i, receipt := range receipts {
+		require.Equal(t, push.Events[i].Event.EventUID, receipt.EventUID)
+		require.NoError(t, db.VerifyRootReceipt(pin, receipt))
+	}
+}
 
 // RunDirectReceiptConformance keeps the receipt cursor and proof stream
 // backend-neutral. The transport tests cover negotiation; this case focuses on
 // receipt-first persistence, strict progress, replay and downgrade state.
 func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
+	t.Run("signing authority", func(t *testing.T) { checkDirectReceiptSigning(t, store) })
 	for _, scenario := range []string{"short tail", "pending after reset", "compacted proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			checkDirectReceiptRecovery(t, store, scenario)

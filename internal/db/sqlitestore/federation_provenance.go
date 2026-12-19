@@ -144,9 +144,17 @@ func (d *Store) recordRootAttributionTx(ctx context.Context, tx *sql.Tx, enrollm
 	if err := d.ProjectAccessTransactionFence(grant.Actor, []string{event.ProjectUID})(ctx, tx); err != nil {
 		return db.AttributionReceipt{}, err
 	}
-	actor, ingress := grant.Actor, grant.SpokeInstanceUID
-
-	return issueRootReceiptTx(ctx, tx, projectID, event, signer, actor, ingress, true)
+	pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
+	if err != nil {
+		return db.AttributionReceipt{}, err
+	}
+	if pin.AuthorityUID != signer.AuthorityUID {
+		return db.AttributionReceipt{}, errors.New("signer does not match root authority")
+	}
+	if !db.RootSignerMatches(pin, signer) {
+		return db.AttributionReceipt{}, rootSigningKeyErrorTx(ctx, tx, projectID)
+	}
+	return issueRootReceiptTx(ctx, tx, projectID, event, pin, signer, grant.Actor, grant.SpokeInstanceUID, true)
 }
 
 // rootSigningKeyErrorTx names the project whose receipt this daemon cannot sign.
@@ -158,17 +166,9 @@ func rootSigningKeyErrorTx(ctx context.Context, tx *sql.Tx, projectID int64) err
 	return &db.RootSigningKeyError{Project: name}
 }
 
-func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, signer db.RootAttributionSigner, actor, ingress string, notifyUI bool) (db.AttributionReceipt, error) {
-	pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
-	if err != nil {
-		return db.AttributionReceipt{}, err
-	}
-	if pin.AuthorityUID != signer.AuthorityUID {
-		return db.AttributionReceipt{}, errors.New("signer does not match root authority")
-	}
-	if !db.RootSignerMatches(pin, signer) {
-		return db.AttributionReceipt{}, rootSigningKeyErrorTx(ctx, tx, projectID)
-	}
+// The caller has matched the signer to the active pin in this transaction.
+// Each event still requires its own source hash and verified signature.
+func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, pin db.RootKeyPin, signer db.RootAttributionSigner, actor, ingress string, notifyUI bool) (db.AttributionReceipt, error) {
 	var storedHash string
 	if err := tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE project_id=? AND uid=?`, projectID, event.EventUID).Scan(&storedHash); err != nil {
 		return db.AttributionReceipt{}, err
@@ -460,70 +460,82 @@ func (d *Store) ExportAttribution(ctx context.Context, filter db.ExportFilter) i
 
 var _ db.AttributionStorage = (*Store)(nil)
 
-// ensureLocalRootPinTx returns true when this store is the local root authority
+// ensureLocalRootPinTx returns the signing pin when this store is the local root authority
 // for the project, creating the first pin from owner-local signing material.
 // A foreign active pin is deliberately a no-op: descendants must never issue a
 // root receipt for a project owned by another authority.
-func (d *Store) ensureLocalRootPinTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, signer db.RootAttributionSigner) (bool, error) {
+func (d *Store) ensureLocalRootPinTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, signer db.RootAttributionSigner) (*db.RootKeyPin, error) {
 	var role string
 	var enabled bool
 	err := tx.QueryRowContext(ctx, `SELECT role,enabled FROM federation_bindings WHERE project_id=?`, projectID).Scan(&role, &enabled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if role != string(db.FederationRoleHub) || !enabled {
-		return false, nil
+		return nil, nil
 	}
 	pin, err := rootPinTx(ctx, tx, projectUID, "")
 	if err == nil {
 		if pin.AuthorityUID != d.instanceUID {
-			return false, nil
+			return nil, nil
 		}
-		if signer.AuthorityUID != d.instanceUID || !db.RootSignerMatches(pin, signer) {
-			return false, rootSigningKeyErrorTx(ctx, tx, projectID)
+		if !db.RootSignerMatches(pin, signer) {
+			return nil, rootSigningKeyErrorTx(ctx, tx, projectID)
 		}
-		return true, nil
+		return &pin, nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return false, err
+		return nil, err
 	}
-	if signer.AuthorityUID != d.instanceUID || db.RootSignerKeyID(signer) == "" {
-		return false, rootSigningKeyErrorTx(ctx, tx, projectID)
+	keyID := db.RootSignerKeyID(signer)
+	if signer.AuthorityUID != d.instanceUID || keyID == "" {
+		return nil, rootSigningKeyErrorTx(ctx, tx, projectID)
 	}
 	public := signer.PrivateKey.Public().(ed25519.PublicKey)
-	pin = db.RootKeyPin{ProjectUID: projectUID, AuthorityUID: signer.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+	pin = db.RootKeyPin{ProjectUID: projectUID, AuthorityUID: signer.AuthorityUID, KeyID: keyID, PublicKey: public}
 	if err = db.ValidateRootKeyPin(pin); err != nil {
-		return false, err
+		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES(?,?,?, ?,1)`, pin.ProjectUID, pin.AuthorityUID, pin.KeyID, base64.StdEncoding.EncodeToString(pin.PublicKey)); err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, nil
+	return &pin, nil
 }
 
-// issueDirectRootReceiptTx signs a freshly accepted direct push in the same
-// transaction as the source event. Relay and replica paths never pass a signer.
-func (d *Store) issueDirectRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, signer *db.RootAttributionSigner, event db.RemoteEvent, actor, ingress string) error {
-	if signer == nil {
+// The project, actor and signer are fixed for one ingest transaction. Defer
+// pinning and checking access until the first fresh event, including for
+// storage callers that did not enter through the daemon's enrollment fence.
+type directReceiptBatch struct {
+	checked bool
+	pin     *db.RootKeyPin
+}
+
+func (d *Store) issueDirectRootReceiptTx(ctx context.Context, tx *sql.Tx, batch *directReceiptBatch, p db.FederationIngestParams, event db.RemoteEvent) error {
+	if p.DirectSigner == nil {
 		return nil
 	}
-	ok, err := d.ensureLocalRootPinTx(ctx, tx, projectID, projectUID, *signer)
-	if err != nil {
-		return err
+	if !batch.checked {
+		pin, err := d.ensureLocalRootPinTx(ctx, tx, p.ProjectID, event.ProjectUID, *p.DirectSigner)
+		if err != nil {
+			return err
+		}
+		if pin != nil {
+			if err := d.ProjectAccessTransactionFence(p.BoundActor, []string{event.ProjectUID})(ctx, tx); err != nil {
+				return err
+			}
+		}
+		batch.checked, batch.pin = true, pin
 	}
-	if !ok {
+	if batch.pin == nil {
 		return nil
-	}
-	if err := d.ProjectAccessTransactionFence(actor, []string{projectUID})(ctx, tx); err != nil {
-		return err
 	}
 	if err := db.RecordDirectLinkTx(ctx, tx, event); err != nil {
 		return err
 	}
-	_, err = issueRootReceiptTx(ctx, tx, projectID, event, *signer, actor, ingress, false)
+	_, err := issueRootReceiptTx(ctx, tx, p.ProjectID, event, *batch.pin, *p.DirectSigner, p.BoundActor, p.SpokeInstanceUID, false)
 	return err
 }
 
@@ -537,11 +549,11 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	if signer.AuthorityUID != d.instanceUID {
 		return errors.New("native signing authority does not match local root")
 	}
-	local, err := d.ensureLocalRootPinTx(ctx, tx, event.ProjectID, event.ProjectUID, signer)
+	pin, err := d.ensureLocalRootPinTx(ctx, tx, event.ProjectID, event.ProjectUID, signer)
 	if err != nil {
 		return err
 	}
-	if !local {
+	if pin == nil {
 		return nil
 	}
 	if db.RootAttributionOwner(ctx) {
@@ -549,7 +561,7 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	} else if err := d.ProjectAccessTransactionFence(actor, []string{event.ProjectUID})(ctx, tx); err != nil {
 		return err
 	}
-	_, err = issueRootReceiptTx(ctx, tx, event.ProjectID, db.RemoteEventFromStored(event), signer, actor, d.instanceUID, false)
+	_, err = issueRootReceiptTx(ctx, tx, event.ProjectID, db.RemoteEventFromStored(event), *pin, signer, actor, d.instanceUID, false)
 	return err
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 
@@ -78,9 +79,58 @@ func directRootChain(ctx context.Context, b DirectReceiptBackend, active RootKey
 	}
 }
 
+func validDirectReceiptPoll(in FederationReadParams) bool {
+	return in.ReceiptOptIn && in.ReceiptEpoch > 0 && in.ReceiptAfter >= 0 && in.Limit > 0 && in.Limit <= 1000
+}
+
+// QuietDirectReceiptPage returns nil to request a full transactional read.
+// A caught-up spoke asks one position before its last receipt. Seek to that
+// position's successor and rule out any later proof in the same snapshot.
+func QuietDirectReceiptPage(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, in FederationReadParams) (*DirectReceiptPage, error) {
+	if !validDirectReceiptPoll(in) || in.ReceiptKeyID == "" || in.ReceiptAfter == math.MaxInt64 {
+		return nil, nil
+	}
+	var projectUID, authority string
+	var raw sql.NullString
+	next := in.ReceiptAfter + 1
+	err := q.QueryRowContext(ctx, `SELECT p.uid,k.authority_uid,r.receipt FROM projects p
+		JOIN federation_bindings b ON b.project_id=p.id AND b.role='hub' AND b.enabled=1
+		JOIN federation_root_keys k ON k.project_uid=p.uid AND k.active=1
+		LEFT JOIN federation_event_provenance r ON r.project_uid=p.uid AND r.reset_epoch=$3 AND r.sequence=$4
+		WHERE p.id=$1 AND p.deleted_at IS NULL AND k.key_id=$2 AND (r.key_id IS NULL OR r.key_id=k.key_id)
+		AND NOT EXISTS (SELECT 1 FROM federation_event_provenance later
+			WHERE later.project_uid=p.uid AND (later.reset_epoch,later.sequence)>($3,$4))`,
+		in.ProjectID, in.ReceiptKeyID, in.ReceiptEpoch, next).Scan(&projectUID, &authority, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	page := &DirectReceiptPage{
+		ProjectUID: projectUID, KeyID: in.ReceiptKeyID, Receipts: []AttributionReceipt{},
+		SignsDirect: in.ReceiptAuthorityUID != "" && authority == in.ReceiptAuthorityUID,
+	}
+	if raw.Valid {
+		var receipt AttributionReceipt
+		if err := json.Unmarshal([]byte(raw.String), &receipt); err != nil {
+			return nil, err
+		}
+		if receipt.KeyID != page.KeyID || receipt.ProjectUID != projectUID || receipt.AuthorityUID != authority ||
+			receipt.ResetEpoch != in.ReceiptEpoch || receipt.Sequence != next {
+			return nil, nil
+		}
+		page.Receipts = append(page.Receipts, receipt)
+		page.More = in.Limit == 1
+	}
+	return page, nil
+}
+
 // ReadDirectReceiptPage returns one bounded page from the hub's read snapshot.
 func ReadDirectReceiptPage(ctx context.Context, b DirectReceiptBackend, projectUID string, in FederationReadParams) (*DirectReceiptPage, error) {
-	if !in.ReceiptOptIn || in.ReceiptEpoch <= 0 || in.ReceiptAfter < 0 || in.Limit <= 0 || in.Limit > 1000 {
+	if !validDirectReceiptPoll(in) {
 		return nil, errors.New("invalid direct receipt poll cursor or limit")
 	}
 	page := &DirectReceiptPage{ProjectUID: projectUID, Receipts: []AttributionReceipt{}}

@@ -388,6 +388,7 @@ func (s *Store) IngestFederationEvents(
 				issueScope = append(issueScope, uid)
 			}
 		}
+		var receipts directReceiptBatch
 		for _, input := range prepared {
 			if input.duplicate {
 				continue
@@ -402,7 +403,7 @@ func (s *Store) IngestFederationEvents(
 				result.Duplicates++
 				continue
 			}
-			if err := s.issueDirectRootReceiptTx(ctx, tx, params.ProjectID, projectUID, params.DirectSigner, input.event, params.BoundActor, params.SpokeInstanceUID); err != nil {
+			if err := s.issueDirectRootReceiptTx(ctx, tx, &receipts, params, input.event); err != nil {
 				return err
 			}
 			result.Accepted++

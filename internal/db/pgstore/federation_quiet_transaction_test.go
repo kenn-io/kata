@@ -5,9 +5,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
+
+func TestDirectReceiptQuietPoll(t *testing.T) {
+	t.Cleanup(pgstore.CountStatementsForTest())
+	s, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	dbtest.RunDirectReceiptQuietPoll(t, s)
+}
 
 func TestQuietFederationPollTransactions(t *testing.T) {
 	t.Cleanup(pgstore.CountStatementsForTest())

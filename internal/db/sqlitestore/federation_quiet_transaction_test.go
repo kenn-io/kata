@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -47,6 +48,11 @@ func TestQuietFederationPollRetriesBusyRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page.Events)
 	require.Equal(t, cursor, page.NextAfterID)
+}
+
+func TestDirectReceiptQuietPoll(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	dbtest.RunDirectReceiptQuietPoll(t, openTestDB(t))
 }
 
 func TestQuietFederationPollTransactions(t *testing.T) {

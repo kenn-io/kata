@@ -427,6 +427,7 @@ func (d *Store) ingestFederationEventsOnce(
 	if materialization.needsOwnershipFence && !hasOwnershipFence && anyFreshPrepared(prepared) {
 		return db.FederationIngestResult{}, errNeedsOwnershipFence
 	}
+	var receipts directReceiptBatch
 	for _, in := range prepared {
 		if in.Duplicate {
 			continue
@@ -440,7 +441,7 @@ func (d *Store) ingestFederationEventsOnce(
 			result.Duplicates++
 			continue
 		}
-		if err := d.issueDirectRootReceiptTx(ctx, tx, p.ProjectID, projectUID, p.DirectSigner, ev, p.BoundActor, p.SpokeInstanceUID); err != nil {
+		if err := d.issueDirectRootReceiptTx(ctx, tx, &receipts, p, ev); err != nil {
 			return db.FederationIngestResult{}, err
 		}
 		// claim.violated is best-effort audit metadata evaluated against
