@@ -71,13 +71,13 @@ func checkReadOnlyTokenDigestIsolation(t *testing.T, store db.Storage, backend B
 	assert.Equal(t, db.APITokenAccessRead, resolved.Access)
 
 	// A row whose digest and access disagree authenticates nowhere: a read
-	// row under the plain digest (what a daemon from before this release,
-	// or a hand edit, would leave) and a write row under the read digest.
+	// row under the plain digest (what a daemon from before schema 63, or a
+	// hand edit, would leave) and a write row under the v1 restricted digest.
 	require.NoError(t, backend.SetAPITokenHash(ctx, store, reader.ID, plainTokenDigest("digest-reader-secret")))
 	_, err = store.ResolveAPIToken(ctx, "digest-reader-secret")
 	assert.ErrorIs(t, err, db.ErrNotFound)
-	readDigest := sha256.Sum256([]byte("kata:api-token:read:v1\x00digest-writer-secret"))
-	require.NoError(t, backend.SetAPITokenHash(ctx, store, writer.ID, hex.EncodeToString(readDigest[:])))
+	restrictedDigest := sha256.Sum256([]byte("kata:api-token:restricted:v1\x00digest-writer-secret"))
+	require.NoError(t, backend.SetAPITokenHash(ctx, store, writer.ID, hex.EncodeToString(restrictedDigest[:])))
 	_, err = store.ResolveAPIToken(ctx, "digest-writer-secret")
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	return nil

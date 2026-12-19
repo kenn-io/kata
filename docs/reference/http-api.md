@@ -831,11 +831,9 @@ request that changes an issue, project, token or setting returns
 `403 token_read_only`; MCP write tools stay listed and fail the same way. Besides
 reads, the token may resolve projects and make two requests that change none of
 these: MCP event subscriptions, whose inbox-change pings carry no issue or
-project content, and anonymous usage telemetry. It resolves a project by name
-or alias without attaching a first-seen alias. A `start_path` resolve in a
-plain or git folder answers as for a write token; inside a `.kata.toml`
-workspace, where discovery can attach a local alias or repair the file, it
-returns `403 token_read_only`. The access level is fixed when the token is
+project content, and anonymous usage telemetry. It resolves a project by name, alias, or `start_path` (including a
+`.kata.toml` workspace) without attaching an alias or repairing `.kata.toml`.
+The access level is fixed when the token is
 created. A token created read-only is stored so that a daemon from before this
 release cannot authenticate it, including after a backup restore. Creating a
 read-only token requires identity mode; otherwise the request returns

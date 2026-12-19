@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,6 +80,35 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 }
 
+func TestReadOnlyToken_SelfAuthenticatedMutationRefused(t *testing.T) {
+	env := newReadOnlyTokenEnv(t)
+	pid := mkProject(t, env, "github.com/test/a", "a")
+	issue := mkIssue(t, env, pid, "claimable")
+
+	// claimIssue is a self-authenticated mutating route: the bearer middleware
+	// still resolves the identity token into context so the read-only middleware
+	// refuses it before the handler or project lookup runs.
+	resp, bs := envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "viewer"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.Nil(t, stored.Owner)
+
+	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid+1000, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "viewer"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+
+	// A write token reaches the same self-authenticated route and claims the issue.
+	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "writer"}, bearer("writer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	stored, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.Owner)
+	assert.Equal(t, "writer", *stored.Owner)
+}
+
 func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	env := newReadOnlyTokenEnv(t)
 	project, err := env.DB.CreateProject(t.Context(), "target")
@@ -106,18 +137,53 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 
-	// Discovery in a workspace attaches a local alias, so it is refused.
+	// A .kata.toml workspace whose project is already registered resolves by
+	// its recorded project name without attaching a local alias.
 	workspace := t.TempDir()
 	testfix.WriteKataToml(t, workspace, "target")
 	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"start_path": workspace}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	require.NoError(t, json.Unmarshal(bs, &resolved))
+	assert.Equal(t, project.ID, resolved.Project.ID)
 	aliases, err = env.DB.ProjectAliases(t.Context(), project.ID)
 	require.NoError(t, err)
 	assert.Empty(t, aliases)
 
-	// Discovery in a git folder only reads, so its registered alias resolves.
+	// A .kata.toml workspace whose project is not registered fails cleanly
+	// without creating or attaching anything.
+	unregisteredWorkspace := t.TempDir()
+	testfix.WriteKataToml(t, unregisteredWorkspace, "unregistered")
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": unregisteredWorkspace}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	_, err = env.DB.ProjectByName(t.Context(), "unregistered")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+
+	// A .kata.toml workspace with a stale project name whose alias is already
+	// registered resolves the bound project without repairing .kata.toml on disk.
+	staleWorkspace := t.TempDir()
+	testfix.WriteKataToml(t, staleWorkspace, "stale-name")
+	staleTomlPath := filepath.Join(staleWorkspace, ".kata.toml")
+	beforeToml, err := os.ReadFile(staleTomlPath) //nolint:gosec // staleTomlPath is a test-owned temp path.
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+staleWorkspace, "local")
+	require.NoError(t, err)
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": staleWorkspace}, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	require.NoError(t, json.Unmarshal(bs, &resolved))
+	assert.Equal(t, project.ID, resolved.Project.ID)
+	afterToml, err := os.ReadFile(staleTomlPath) //nolint:gosec // staleTomlPath is a test-owned temp path.
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeToml), string(afterToml))
+
+	// Discovery in a git folder only reads: an unregistered git folder fails
+	// cleanly, and a registered alias resolves.
 	gitDir := testfix.InitGitRepo(t)
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitDir}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+gitDir, "local")
 	require.NoError(t, err)
 	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",

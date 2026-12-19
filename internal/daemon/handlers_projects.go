@@ -185,19 +185,13 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return &api.ResolveProjectResponse{Body: *out}, nil
 		}
-		if authenticated && principal.readOnly() {
-			out, err := resolveProjectReadOnly(ctx, cfg.DB, in)
-			if err != nil {
-				return nil, err
-			}
-			return &api.ResolveProjectResponse{Body: *out}, nil
-		}
-		if resolveProjectRequestCanMutate(in) {
+		allowAttach := !authenticated || !principal.readOnly()
+		if allowAttach && resolveProjectRequestCanMutate(in) {
 			if err := ensureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 		}
-		out, err := resolveProject(ctx, cfg.DB, in.Body.Alias, in.Body.Name, in.Body.StartPath)
+		out, err := resolveProject(ctx, cfg.DB, in.Body.Alias, in.Body.Name, in.Body.StartPath, allowAttach)
 		if err != nil {
 			return nil, err
 		}
@@ -782,36 +776,6 @@ func resolveProjectRequestCanMutate(in *api.ResolveProjectRequest) bool {
 	return in.Body.Alias != nil || strings.TrimSpace(in.Body.StartPath) != ""
 }
 
-// resolveProjectReadOnly resolves a project for a read-only token without
-// writing. An alias is never attached on first sight. start_path discovery
-// through .kata.toml can attach a local alias or repair the file, so a folder
-// inside a .kata.toml workspace is refused; git and plain folders only read.
-func resolveProjectReadOnly(ctx context.Context, store db.Storage, in *api.ResolveProjectRequest) (*api.ProjectResolveBody, error) {
-	if in.Body.Alias != nil {
-		return resolveByAliasInput(ctx, store, in.Body.Alias, in.Body.Name, false)
-	}
-	startPath := strings.TrimSpace(in.Body.StartPath)
-	if in.Body.Name != "" || startPath == "" {
-		return resolveProject(ctx, store, nil, in.Body.Name, startPath)
-	}
-	abs, err := filepath.Abs(startPath)
-	if err != nil {
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
-	}
-	disc, err := config.DiscoverPaths(abs)
-	if err != nil {
-		return nil, projectDiscoveryError(err)
-	}
-	switch {
-	case disc.WorkspaceRoot != "":
-		return nil, errTokenReadOnly()
-	case disc.GitRoot != "":
-		return resolveByAlias(ctx, store, disc)
-	default:
-		return nil, errNoWorkspace()
-	}
-}
-
 func errNoWorkspace() error {
 	return api.NewError(404, "project_not_initialized",
 		"no .kata.toml ancestor and no git ancestor",
@@ -820,16 +784,19 @@ func errNoWorkspace() error {
 
 // resolveProject implements project resolution. Inputs are tried in
 // priority order: alias (path-free, with optional name fallback +
-// first-seen attach), then bare name (strict path-free lookup), then
-// start_path (legacy local-daemon walk). Resolve never creates
-// projects: alias misses without a name match return 404.
-func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput, name, startPath string) (*api.ProjectResolveBody, error) {
+// first-seen attach when allowAttach is true), then bare name (strict
+// path-free lookup), then start_path (legacy local-daemon walk). When
+// allowAttach is false (read-only tokens), resolution never attaches an
+// alias or repairs .kata.toml. Resolve never creates projects: alias misses
+// without a name match return 404.
+func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput, name, startPath string, allowAttach bool) (*api.ProjectResolveBody, error) {
 	if alias != nil {
-		return resolveByAliasInput(ctx, store, alias, name, true)
+		return resolveByAliasInput(ctx, store, alias, name, allowAttach)
 	}
 	if name != "" {
 		return resolveByName(ctx, store, name)
 	}
+	startPath = strings.TrimSpace(startPath)
 	if startPath == "" {
 		return nil, api.NewError(400, "validation",
 			"one of alias, name, or start_path is required", "", nil)
@@ -843,7 +810,7 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 		return nil, projectDiscoveryError(err)
 	}
 
-	if body, ok, err := resolveByKataToml(ctx, store, disc); err != nil {
+	if body, ok, err := resolveByKataToml(ctx, store, disc, allowAttach); err != nil {
 		return nil, err
 	} else if ok {
 		return body, nil
@@ -1066,7 +1033,9 @@ func resolveByName(ctx context.Context, store db.Storage, name string) (*api.Pro
 // resolveByKataToml returns (body, true, nil) when a .kata.toml binding
 // exists at the workspace root and resolves to a project. Returns
 // (nil, false, nil) when there is no .kata.toml. Surfaces parse errors.
-func resolveByKataToml(ctx context.Context, store db.Storage, disc config.DiscoveredPaths) (*api.ProjectResolveBody, bool, error) {
+// When allowAttach is false, it resolves by alias or recorded project name
+// without repairing .kata.toml or attaching a local alias.
+func resolveByKataToml(ctx context.Context, store db.Storage, disc config.DiscoveredPaths, allowAttach bool) (*api.ProjectResolveBody, bool, error) {
 	if disc.WorkspaceRoot == "" {
 		return nil, false, nil
 	}
@@ -1083,7 +1052,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 		if body == nil {
 			return nil, false, api.NewError(500, "internal", "alias resolver returned no project", "", nil)
 		}
-		if cfgFile.Project.Name != "" && body.Project.Name != cfgFile.Project.Name {
+		if allowAttach && cfgFile.Project.Name != "" && body.Project.Name != cfgFile.Project.Name {
 			if err := config.RepairProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
 				return nil, false, internalAPIError(err)
 			}
@@ -1099,6 +1068,12 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 	}
 	if err := authorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, false, err
+	}
+	if !allowAttach {
+		return &api.ProjectResolveBody{
+			Project:       dbProjectToOut(project),
+			WorkspaceRoot: disc.WorkspaceRoot,
+		}, true, nil
 	}
 	alias, err := upsertAliasFor(ctx, store, project.ID, disc, false)
 	if err != nil {

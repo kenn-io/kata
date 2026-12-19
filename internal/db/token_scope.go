@@ -41,29 +41,32 @@ func NormalizeAPITokenAccess(a APITokenAccess) (APITokenAccess, error) {
 	}
 }
 
-// readAPITokenDigestPrefix separates the stored digest of read-only tokens
-// from the plain sha256 that releases before read-only tokens look up.
-const readAPITokenDigestPrefix = "kata:api-token:read:v1\x00" //nolint:gosec // Domain-separation label for the stored digest, not a credential.
+// restrictedAPITokenDigestPrefix is the v1 restricted-token format generation
+// label. It separates restricted tokens (currently read-only) from the plain
+// sha256 that releases before schema 63 look up, so older daemons fail closed
+// and future token restrictions can share the same two-branch lookup.
+const restrictedAPITokenDigestPrefix = "kata:api-token:restricted:v1\x00" //nolint:gosec // Domain-separation label for the stored digest, not a credential.
 
-// APITokenDigest returns the value stored in api_tokens.token_hash. Write
-// tokens keep the plain hex sha256 of the plaintext; read tokens store a
-// domain-separated digest, so a daemon from before read-only tokens, which
-// looks tokens up by the plain digest, cannot find them and fails closed.
-// The digest depends on access, so a token's access cannot change after
-// creation: that would need the plaintext to store the other digest.
+// APITokenDigest returns the value stored in api_tokens.token_hash. Unrestricted
+// write tokens keep the plain hex sha256 of the plaintext; restricted tokens
+// (currently read-only) store a domain-separated v1 digest, so a daemon from
+// before schema 63, which looks tokens up by the plain digest, cannot find them
+// and fails closed. The digest depends on access, so a token's access cannot
+// change after creation: that would need the plaintext to store the other digest.
 func APITokenDigest(plaintext string, access APITokenAccess) string {
 	if access == APITokenAccessRead {
-		sum := sha256.Sum256([]byte(readAPITokenDigestPrefix + plaintext))
+		sum := sha256.Sum256([]byte(restrictedAPITokenDigestPrefix + plaintext))
 		return hex.EncodeToString(sum[:])
 	}
 	sum := sha256.Sum256([]byte(plaintext))
 	return hex.EncodeToString(sum[:])
 }
 
-// APITokenLookupDigests returns the digest a write token and a read token with
-// this plaintext would store. A lookup accepts a row only when the digest it
-// matched is the one for the row's access.
-func APITokenLookupDigests(plaintext string) (write, read string) {
+// APITokenLookupDigests returns the plain digest for unrestricted write tokens
+// and the v1 restricted-format digest for restricted (currently read-only)
+// tokens. A lookup accepts a row only when the matched digest matches the row's
+// stored access level.
+func APITokenLookupDigests(plaintext string) (write, restricted string) {
 	return APITokenDigest(plaintext, APITokenAccessWrite), APITokenDigest(plaintext, APITokenAccessRead)
 }
 

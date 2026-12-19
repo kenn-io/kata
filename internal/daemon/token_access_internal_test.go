@@ -14,11 +14,14 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-// Contract: a read-only token reaches no mutating operation except the two
-// named exceptions, so a write operation tagged with read capability fails
-// here. It is refused only the reads that need administrator or federation
-// authority, so a new read an ordinary identity token may call, tagged with
-// another capability, fails here too.
+// Contract: a read-only token reaches no operation tagged Mutation in the host
+// operation policy except the two named exceptions, so a write operation tagged
+// with read capability fails here. MCP event subscription POSTs are tagged
+// non-mutating (hostCapabilityRead) in host_operation_policy_tasks.go because
+// they store only daemon-owned delivery state, so they are allowed without
+// appearing in allowedMutations. A read-only token is refused only the reads
+// that need administrator or federation authority, so a new read an ordinary
+// identity token may call, tagged with another capability, fails here too.
 func TestReadOnlyTokenOperationPolicy(t *testing.T) {
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close() })

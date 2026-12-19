@@ -24,8 +24,8 @@ func errTokenReadOnly() error {
 // nothing a reader can see:
 //   - getIssueSyncStatus: a status read tagged manage with the other issue-sync
 //     routes; its handler admits every identity token.
-//   - resolveProject: resolveProjectReadOnly never attaches a first-seen alias
-//     and refuses start_path inside a .kata.toml workspace.
+//   - resolveProject: resolves by name, alias, or start_path with attach
+//     disabled so it never attaches an alias or repairs .kata.toml.
 //   - captureTelemetryEvent: anonymous usage capture with no project data. The
 //     CLI, TUI and MCP send it with the caller's token, and the issue-scoped
 //     allowlist admits it for the same reason.

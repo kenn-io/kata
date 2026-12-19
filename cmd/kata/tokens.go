@@ -250,9 +250,6 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	}, duration); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
 	}
-	if readOnly && response.Token.Access != string(generated.TokenOutAccessRead) {
-		return cleanupScopedTokenCreation(a, response.Token.ID, errors.New("daemon returned a scoped token without read-only access"))
-	}
 	if err := reservation.Commit(response.Plaintext); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
 	}

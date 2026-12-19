@@ -37,14 +37,15 @@ func TestDecodeReplayTokenCreatedAccess(t *testing.T) {
 }
 
 func TestAPITokenDigest(t *testing.T) {
-	// Write tokens keep the plain sha256 that releases before read-only tokens
-	// look up; read tokens store a digest no plain sha256 lookup can reach.
+	// Unrestricted write tokens keep the plain sha256 that releases before
+	// schema 63 look up; restricted (read-only) tokens store the v1 restricted
+	// digest that no plain sha256 lookup can reach.
 	const plain = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
-	const read = "39f3993aaf693abe57d4cc8182f3fb2361dcf7fc52bfe00ef76bc410d443351e"
+	const restricted = "3ebc9f92a3e9a2665cc715f07d8b5398ad22793099ffdf03270a12fa72cc6ccb"
 	require.Equal(t, plain, APITokenDigest("secret", APITokenAccessWrite))
 	require.Equal(t, plain, APITokenDigest("secret", ""))
-	require.Equal(t, read, APITokenDigest("secret", APITokenAccessRead))
+	require.Equal(t, restricted, APITokenDigest("secret", APITokenAccessRead))
 	w, r := APITokenLookupDigests("secret")
 	require.Equal(t, plain, w)
-	require.Equal(t, read, r)
+	require.Equal(t, restricted, r)
 }

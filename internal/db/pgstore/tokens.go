@@ -203,14 +203,14 @@ RETURNING id, token_hash, actor, name, scope_kind, scope_project_uid,
 
 // ResolveAPIToken resolves an active token and best-effort records recent use.
 func (s *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
-	writeHash, readHash := db.APITokenLookupDigests(plaintext)
+	writeHash, restrictedHash := db.APITokenLookupDigests(plaintext)
 	now := time.Now().UTC()
 	// A plaintext stored as both a write and a read token resolves to the read
 	// one: 'read' sorts first, so the lower privilege wins.
 	token, err := scanAPIToken(s.QueryRowContext(ctx,
 		apiTokenSelect+` WHERE ((token_hash = $1 AND access = 'write') OR (token_hash = $2 AND access = 'read'))
  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
- ORDER BY access ASC LIMIT 1`, writeHash, readHash, storedTime(now)))
+ ORDER BY access ASC LIMIT 1`, writeHash, restrictedHash, storedTime(now)))
 	if err != nil {
 		return db.APIToken{}, err
 	}
