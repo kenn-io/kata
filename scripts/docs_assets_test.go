@@ -352,12 +352,29 @@ func TestFederationScreenshotGeneratorProducesNormalizedSVGs(t *testing.T) {
 
 	assert.Contains(t, contents["tui/hero.svg"], "ship federation TUI enrollment")
 	assert.Contains(t, contents["tui/hero.svg"], "show selected spoke project everywhere")
+	assert.Contains(t, contents["tui/hero.svg"], "#k001")
 	assert.Contains(t, contents["federation-tui/list.svg"], "demo-spoke-project")
 	assert.Contains(t, contents["federation-tui/select-hub.svg"], "demo-hub.localhost:7777")
 	assert.Contains(t, contents["federation-tui/select-hub-project.svg"], "demo-hub-project")
 	assert.Contains(t, contents["federation-tui/preview.svg"], "demo-hub.localhost:7777")
 	assert.Contains(t, contents["federation-tui/result.svg"], "adopted")
 	assert.Contains(t, contents["federation-tui/result.svg"], "demo-operator")
+
+	secondOutputDir := filepath.Join(tempDir, "output-second")
+	secondCmd := exec.CommandContext(t.Context(), "bash", script, "--out", secondOutputDir) //nolint:gosec // fixed repository script and TempDir output
+	secondCmd.Dir = filepath.Join("..", "scripts")
+	secondCmd.Env = docsScreenshotTestEnv(
+		"TZ=America/Los_Angeles",
+		"DOCS_SCREENSHOTS_DATE=2030-01-15T08:30:00Z",
+		"DOCS_SCREENSHOTS_REVISION=deadbeef1234",
+	)
+	secondOutput, err := secondCmd.CombinedOutput()
+	require.NoError(t, err, string(secondOutput))
+	for _, asset := range expectedSVGs {
+		secondRaw, readErr := os.ReadFile(filepath.Join(secondOutputDir, asset)) //nolint:gosec // test-owned path under TempDir
+		require.NoError(t, readErr, asset)
+		assert.Equal(t, contents[asset], string(secondRaw), "%s must be byte-identical across runs", asset)
+	}
 }
 
 func requireDocsScriptTools(t *testing.T) {

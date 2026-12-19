@@ -41,10 +41,12 @@ created by this generator. Existing unrelated directories, symlinks, empty
 paths, and broad repository paths are rejected. Generation happens in a
 sibling temporary directory; only a validated result replaces the destination.
 
-The Web UI fixture normalizes generated issue identifiers and relative times
-to stable documentation values before capture. Each image must also reach two
-identical rendered frames, so rerunning the generator with unchanged source
-produces byte-identical PNGs instead of asset-branch churn.
+Both capture pipelines pin a constant clock (`2026-08-08T12:00:00Z`), UTC
+timezone, and deterministic identifiers (issue short IDs, comment handles,
+ULIDs, and hub authorities) before rendering so rerunning the generator across
+commits or dates produces byte-identical SVGs and PNGs instead of asset-branch
+churn. Each Web UI screenshot also disables GPU rasterization and waits for
+two identical rendered frames.
 
 `make docs-assets-branch` regenerates the same set and updates the local
 `docs-assets` branch. The publisher accepts only the declared screenshot files,
