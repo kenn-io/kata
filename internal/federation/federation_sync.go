@@ -1227,11 +1227,7 @@ func pullDirectSpoke(
 		if err := ensureDirectReceiptRoot(ctx, store, binding, page); err != nil {
 			return recordPullError(err)
 		}
-		currentBinding, err := store.FederationBindingByProject(ctx, binding.ProjectID)
-		if err != nil {
-			return recordPullError(err)
-		}
-		if err := store.ApplyDirectReceiptPage(ctx, currentBinding, receiptState, page); err != nil {
+		if err := store.ApplyDirectReceiptPage(ctx, binding, receiptState, page); err != nil {
 			return recordPullError(err)
 		}
 	}
@@ -1689,13 +1685,15 @@ func ensureDirectReceiptRoot(ctx context.Context, store db.Storage, binding db.F
 			current = *page.EnrollmentRoot
 		}
 		current.Retired = false
-		if err := store.PinRootAuthority(fencedCtx, current); err != nil {
-			return err
-		}
 	}
 	path, err := federationcoord.RelayRootTransitionPath(current, *page.Root, page.RootKeyTransitions)
 	if err != nil {
 		return err
+	}
+	if fresh {
+		if err := store.PinRootAuthority(fencedCtx, current); err != nil {
+			return err
+		}
 	}
 	for _, transition := range path {
 		if err := store.RotateRootAuthority(fencedCtx, transition); err != nil {

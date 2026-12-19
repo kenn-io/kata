@@ -70,7 +70,7 @@ func (s *Store) DirectReceiptState(ctx context.Context, projectID int64) (db.Dir
 }
 
 func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.RootKeyTransition, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT value FROM meta WHERE key LIKE $1 ORDER BY key`, db.RootKeyTransitionMetadataPrefix+projectUID+".%")
+	rows, err := tx.QueryContext(ctx, `SELECT value FROM meta WHERE key >= $1 AND key < $2 ORDER BY key`, db.RootKeyTransitionMetadataPrefix+projectUID+".", db.RootKeyTransitionMetadataPrefix+projectUID+"/")
 	if err != nil {
 		return nil, err
 	}
@@ -137,8 +137,8 @@ func attributionReceiptsAfterQuery(ctx context.Context, tx interface {
 	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
 		return nil, errors.New("invalid receipt cursor or limit")
 	}
-	args := []any{projectUID, epoch, epoch, after}
-	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND (reset_epoch>$2 OR (reset_epoch=$3 AND sequence>$4))`
+	args := []any{projectUID, epoch, after}
+	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND (reset_epoch,sequence)>($2,$3)`
 	if len(keyIDs) > 0 {
 		places := make([]string, len(keyIDs))
 		for i, keyID := range keyIDs {
@@ -318,8 +318,18 @@ func (s *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 			return nil
 		}
 		if !page.SignsDirect {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE left(key,length($1::text))=$1::text`, db.PendingCreationMetadataPrefix+page.ProjectUID+"."); err != nil {
+			result, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key >= $1 AND key < $2`, db.PendingCreationMetadataPrefix+page.ProjectUID+".", db.PendingCreationMetadataPrefix+page.ProjectUID+"/")
+			if err != nil {
 				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count > 0 {
+				if err := reserveAttributionUIResetTx(ctx, tx, page.ProjectUID); err != nil {
+					return err
+				}
 			}
 		}
 		raw, err := directReceiptStateJSON(next)

@@ -70,7 +70,7 @@ func (d *Store) DirectReceiptState(ctx context.Context, projectID int64) (db.Dir
 }
 
 func readDirectRootTransitionsTx(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.RootKeyTransition, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT value FROM meta WHERE key LIKE ? ORDER BY key`, db.RootKeyTransitionMetadataPrefix+projectUID+".%")
+	rows, err := tx.QueryContext(ctx, `SELECT value FROM meta WHERE key >= ? AND key < ? ORDER BY key`, db.RootKeyTransitionMetadataPrefix+projectUID+".", db.RootKeyTransitionMetadataPrefix+projectUID+"/")
 	if err != nil {
 		return nil, err
 	}
@@ -137,8 +137,8 @@ func attributionReceiptsAfterQuery(ctx context.Context, tx interface {
 	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
 		return nil, errors.New("invalid receipt cursor or limit")
 	}
-	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND (reset_epoch>? OR (reset_epoch=? AND sequence>?))`
-	args := []any{projectUID, epoch, epoch, after}
+	query := `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND (reset_epoch,sequence)>(?,?)`
+	args := []any{projectUID, epoch, after}
 	if len(keyIDs) > 0 {
 		places := make([]string, len(keyIDs))
 		for i, keyID := range keyIDs {
@@ -318,8 +318,18 @@ func (d *Store) ApplyDirectReceiptPage(ctx context.Context, binding db.Federatio
 			return nil
 		}
 		if !page.SignsDirect {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ?`, db.PendingCreationMetadataPrefix+page.ProjectUID+".%"); err != nil {
+			result, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key >= ? AND key < ?`, db.PendingCreationMetadataPrefix+page.ProjectUID+".", db.PendingCreationMetadataPrefix+page.ProjectUID+"/")
+			if err != nil {
 				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count > 0 {
+				if err := reserveAttributionUIResetTx(ctx, tx, page.ProjectUID); err != nil {
+					return err
+				}
 			}
 		}
 		raw, err := directReceiptStateJSON(next)
