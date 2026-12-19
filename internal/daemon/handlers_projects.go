@@ -864,7 +864,11 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 		if err != nil {
 			return nil, err
 		}
-		return nil, projectNotInitialized(ctx, store, "alias "+info.Identity+" is not registered", initName, `run "kata init"`, map[string]any{"alias": info.Identity})
+		data := map[string]any{"alias": info.Identity}
+		if initName != "" {
+			data["project"] = initName
+		}
+		return nil, projectNotInitialized(ctx, store, "alias "+info.Identity+" is not registered", initName, `run "kata init"`, data)
 	}
 	if err := config.ValidateProjectName(name); err != nil {
 		return nil, api.NewError(400, "validation", err.Error(), "", nil)
