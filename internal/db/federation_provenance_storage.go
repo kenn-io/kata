@@ -84,7 +84,7 @@ func ClearDirectReceiptNegotiationTx(ctx context.Context, tx interface {
 }, projectUID string) error {
 	pending := PendingCreationMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
-		WHERE key=$1 OR (key >= $2 AND key < $3)`, DirectReceiptMetadataKey(projectUID), pending, PendingCreationMetadataPrefix+projectUID+"/")
+		WHERE key=$1 OR substr(key,1,length($2))=$2`, DirectReceiptMetadataKey(projectUID), pending)
 	return err
 }
 

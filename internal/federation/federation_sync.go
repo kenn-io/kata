@@ -834,6 +834,10 @@ func syncDirectSpoke(
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
 ) (remaining bool, pushed bool, err error) {
+	receiptAllowed, err := store.ProjectAccessibleToActor(ctx, binding.Actor, binding.HubProjectUID)
+	if err != nil {
+		return false, false, err
+	}
 	canPull := strings.TrimSpace(creds.Capabilities) == "" || federationCredentialHasCapability(creds.Capabilities, "pull")
 	if !canPull {
 		// A replacement grant can remove pull without changing the binding.
@@ -868,9 +872,12 @@ func syncDirectSpoke(
 		}
 		return false, pushed, pushErr
 	}
-	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
+	err = pullDirectSpoke(ctx, store, binding, runStartBinding, receiptAllowed, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
 	if pushErr != nil && !errors.Is(err, pushErr) {
 		err = errors.Join(pushErr, err)
+	}
+	if !receiptAllowed {
+		return false, pushed, err
 	}
 	state, stateErr := store.DirectReceiptState(ctx, binding.ProjectID)
 	if stateErr != nil && err == nil {
@@ -894,6 +901,7 @@ func pullDirectSpoke(
 	ctx context.Context,
 	store db.Storage,
 	binding, runStartBinding db.FederationBinding,
+	receiptAllowed bool,
 	pushErr error,
 	awaited bool,
 	hubProjectID int64,
@@ -902,9 +910,13 @@ func pullDirectSpoke(
 	validateLease func(context.Context) error,
 	opts clientpkg.Opts,
 ) error {
-	receiptState, err := store.DirectReceiptState(ctx, binding.ProjectID)
-	if err != nil {
-		return err
+	var err error
+	var receiptState db.DirectReceiptState
+	if receiptAllowed {
+		receiptState, err = store.DirectReceiptState(ctx, binding.ProjectID)
+		if err != nil {
+			return err
+		}
 	}
 	receiptCursor := receiptState
 	if receiptCursor.Epoch <= 0 {
@@ -922,7 +934,17 @@ func pullDirectSpoke(
 	} else if !errors.Is(pinErr, db.ErrNotFound) {
 		return pinErr
 	}
-	forceReceiptPoll := !receiptState.Present || receiptState.More || binding.PushCursorEventID > runStartBinding.PushCursorEventID
+	poll := func(afterID int64) (api.PollEventsBody, hubPollAdvertisement, error) {
+		if receiptAllowed {
+			body, advertised, err := client.pollProjectEventsWithReceipt(ctx, hubProjectID, afterID, federationPollLimit, receiptCursor, receiptKeyID)
+			if !isLegacyDirectReceiptPollError(err) {
+				return body, advertised, err
+			}
+		}
+		return client.pollProjectEvents(ctx, hubProjectID, "", afterID, federationPollLimit, 0)
+	}
+	forceReceiptPoll := receiptAllowed &&
+		((!receiptState.Present && binding.PushEnabled) || receiptState.More || binding.PushCursorEventID > runStartBinding.PushCursorEventID)
 	// pollReason says why this pass polls the hub instead of leaving the
 	// pull to a held poll.
 	var pollReason string
@@ -985,10 +1007,7 @@ func pullDirectSpoke(
 	// still sent this one.
 	slog.DebugContext(ctx, "federation pass polls the hub",
 		"project_id", binding.ProjectID, "cursor", binding.PullCursorEventID, "reason", pollReason)
-	body, advertised, err := client.pollProjectEventsWithReceipt(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit, receiptCursor, receiptKeyID)
-	if isLegacyDirectReceiptPollError(err) {
-		body, advertised, err = client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
-	}
+	body, advertised, err := poll(binding.PullCursorEventID)
 	if err != nil {
 		return recordPullError(err)
 	}
@@ -1025,10 +1044,7 @@ func pullDirectSpoke(
 		}
 		binding.ReplayHorizonEventID = meta.ReplayHorizonEventID
 		binding.PullCursorEventID = cursor
-		body, _, err = client.pollProjectEventsWithReceipt(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit, receiptCursor, receiptKeyID)
-		if isLegacyDirectReceiptPollError(err) {
-			body, _, err = client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
-		}
+		body, _, err = poll(binding.PullCursorEventID)
 		if err != nil {
 			return recordPullError(err)
 		}
@@ -1212,8 +1228,10 @@ func pullDirectSpoke(
 			start = end
 		}
 	}
-	if err := applyDirectReceiptPage(ctx, store, binding, receiptState, body.DirectReceipts, validateLease); err != nil {
-		return recordPullError(err)
+	if receiptAllowed {
+		if err := applyDirectReceiptPage(ctx, store, binding, receiptState, body.DirectReceipts, validateLease); err != nil {
+			return recordPullError(err)
+		}
 	}
 	completedAt := time.Now().UTC()
 	if completedAt.Before(pullStartedAt) {

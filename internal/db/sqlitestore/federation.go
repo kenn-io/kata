@@ -705,8 +705,10 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}
-	if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, uid); err != nil {
-		return db.LeaveFederationResult{}, fmt.Errorf("clear direct receipt negotiation: %w", err)
+	if binding.IsDirectSpoke() {
+		if err := db.ClearDirectReceiptNegotiationTx(ctx, tx, uid); err != nil {
+			return db.LeaveFederationResult{}, fmt.Errorf("clear direct receipt negotiation: %w", err)
+		}
 	}
 	if err := reserveAttributionUIResetTx(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, err

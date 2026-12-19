@@ -291,7 +291,7 @@ type directPendingCreation struct {
 
 func directPendingCreations(ctx context.Context, tx *sql.Tx, projectUID string) (map[string]directPendingCreation, error) {
 	prefix := PendingCreationMetadataPrefix + projectUID + "."
-	rows, err := tx.QueryContext(ctx, `SELECT key,value FROM meta WHERE key >= $1 AND key < $2`, prefix, PendingCreationMetadataPrefix+projectUID+"/")
+	rows, err := tx.QueryContext(ctx, `SELECT key,value FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -444,8 +444,8 @@ func ApplyDirectReceiptPageTx(ctx context.Context, tx *sql.Tx, b DirectReceiptBa
 		return nil
 	}
 	if !page.SignsDirect {
-		result, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key >= $1 AND key < $2`,
-			PendingCreationMetadataPrefix+page.ProjectUID+".", PendingCreationMetadataPrefix+page.ProjectUID+"/")
+		result, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`,
+			PendingCreationMetadataPrefix+page.ProjectUID+".")
 		if err != nil {
 			return err
 		}

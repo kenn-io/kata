@@ -90,7 +90,7 @@ func ClearDirectLinksTx(ctx context.Context, tx interface {
 	if projectUID != "" {
 		prefix += "." + projectUID
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key >= $1 AND key < $2`, prefix+".", prefix+"/")
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix+".")
 	return err
 }
 
