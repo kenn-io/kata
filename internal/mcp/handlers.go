@@ -17,8 +17,8 @@ import (
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
