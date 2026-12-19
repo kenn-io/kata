@@ -28,6 +28,74 @@ interface TestSnapshot {
 }
 
 describe('SnapshotController', () => {
+  it('does not cancel a fresh request when an inactive cached list expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const expiry = new Date(Date.now() + 1000).toISOString()
+      const pending: Array<ReturnType<typeof deferredSnapshot>> = []
+      const request: SnapshotRequest<TestIntent, TestSnapshot> = () => {
+        const deferred = deferredSnapshot()
+        pending.push(deferred)
+        return deferred.promise
+      }
+      const controller = new SnapshotController(
+        request,
+        (intent) => intent.key,
+        undefined,
+        (intent) => intent.key,
+      )
+      const first = controller.load({ key: 'open' })
+      pending[0]!.resolve({
+        status: 200,
+        etag: 'open',
+        snapshot: {
+          ...snapshot('open', 1),
+          capabilities: { writable: true, updates: 'poll', expires_at: expiry },
+        },
+      })
+      await first
+      const second = controller.load({ key: 'logbook' })
+      pending[1]!.resolve({ status: 200, etag: 'logbook', snapshot: snapshot('logbook', 2) })
+      await second
+      const fresh = controller.load({ key: 'other' })
+      vi.advanceTimersByTime(1000)
+      pending[2]!.resolve({ status: 200, etag: 'other', snapshot: snapshot('other', 3) })
+      expect(await fresh).toBe(true)
+      expect(controller.state.snapshot?.value).toBe('other')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('fences a pending cached restore on roster replacement while keeping the shown list', async () => {
+    const pending: Array<ReturnType<typeof deferredSnapshot>> = []
+    const request: SnapshotRequest<TestIntent, TestSnapshot> = () => {
+      const deferred = deferredSnapshot()
+      pending.push(deferred)
+      return deferred.promise
+    }
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    const open = controller.load({ key: 'open' })
+    pending[0]!.resolve({ status: 200, etag: 'open', snapshot: snapshot('open', 1) })
+    await open
+    const logbook = controller.load({ key: 'logbook' })
+    pending[1]!.resolve({ status: 200, etag: 'logbook', snapshot: snapshot('logbook', 2) })
+    await logbook
+    const returning = controller.load({ key: 'open' })
+    controller.invalidateCache(true)
+    pending[2]!.resolve({ status: 304 })
+    expect(await returning).toBe(false)
+    expect(controller.state.snapshot?.value).toBe('logbook')
+    expect(controller.state.canMutate).toBe(false)
+    expect(controller.state.stale).toBe(true)
+    const reload = controller.load({ key: 'open' })
+    pending[3]!.resolve({ status: 200, etag: 'new', snapshot: snapshot('new', 3) })
+    expect(await reload).toBe(true)
+  })
   it('revalidates an inactive list before restoring it', async () => {
     const pending: Array<ReturnType<typeof deferredSnapshot>> = []
     const optionsSeen: Array<{ etag?: string }> = []

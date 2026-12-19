@@ -1733,8 +1733,21 @@
     try {
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
-      snapshots.clear()
-      invalidations.refreshAll()
+      if (JSON.stringify(daemonInfos) !== JSON.stringify(loaded.daemons)) {
+        const previous = daemonInfos.find((daemon) => daemon.id === activeDaemonID)
+        const next = loaded.daemons.find((daemon) => daemon.id === activeDaemonID)
+        const authorityChanged =
+          !previous ||
+          !next ||
+          previous.url !== next.url ||
+          previous.auth !== next.auth ||
+          previous.local !== next.local ||
+          previous.health !== next.health
+        snapshots.invalidateCache(authorityChanged)
+        if (authorityChanged && next?.health === 'connected' && snapshots.state.snapshot) {
+          invalidations.refreshAll()
+        }
+      }
       daemonInfos = loaded.daemons
       repositoryLinkingAllowed = loaded.repositoryLinkingAllowed
     } catch {

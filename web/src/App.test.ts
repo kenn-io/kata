@@ -1025,6 +1025,64 @@ describe('App', () => {
     await waitFor(() => expect(rosterHeaders.at(-1)).toBe('local'))
   })
 
+  it('keeps the menu and fenced workspace available when the current daemon is replaced', async () => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    let rosterReads = 0
+    let releaseRoster!: () => void
+    const delayedRoster = new Promise<void>((resolve) => {
+      releaseRoster = resolve
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/daemons') {
+          rosterReads++
+          if (rosterReads > 1) await delayedRoster
+          return Response.json({
+            daemons: [
+              {
+                id: 'local',
+                url: rosterReads > 1 ? 'https://replacement.example' : '',
+                default: true,
+                auth: 'none',
+                health: rosterReads > 1 ? 'down' : 'connected',
+              },
+              {
+                id: 'remote',
+                url: 'https://daemon.example',
+                default: false,
+                auth: 'none',
+                health: 'connected',
+              },
+            ],
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path.endsWith('/api/v1/ui/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (path.endsWith('/api/v1/ui/snapshot'))
+          return Response.json(snapshot(), { headers: { ETag: '"snapshot"' } })
+        throw new Error(`Unexpected request: ${path}`)
+      }),
+    )
+    render(App)
+    expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+    await fireEvent.click(screen.getByTestId('daemon-chip'))
+    await waitFor(() => expect(rosterReads).toBe(2))
+    releaseRoster()
+    expect(
+      await screen.findByText('Workspace data may be out of date. Editing is paused.'),
+    ).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: /remote/ }))
+    await waitFor(() => expect(screen.getByTestId('daemon-chip').textContent).toContain('remote'))
+  })
+
   it.each([false, true])(
     'honors an explicitly selected gateway daemon on first authority load, down: %s',
     async (down) => {
@@ -2066,7 +2124,8 @@ describe('App', () => {
     expect(await screen.findByText('Example issue')).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
     await waitFor(() => expect(rosterReads).toBe(2))
-    expect(screen.getByText('Example issue')).not.toBeNull()
+    expect(screen.queryByText('Example issue')).toBeNull()
+    expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session')
 
     releaseRoster()
     await waitFor(() => expect(screen.queryByText('Example issue')).toBeNull())
@@ -2574,7 +2633,7 @@ describe('App', () => {
       finishReturn!(
         status === 304
           ? new Response(null, { status })
-          : Response.json({ code: 'daemon_auth_required' }, { status }),
+          : Response.json({ error: { code: 'daemon_auth_required' } }, { status }),
       )
       if (status === 304) await screen.findByRole('heading', { name: 'All open' })
       else {

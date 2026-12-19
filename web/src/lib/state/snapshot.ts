@@ -172,6 +172,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
           requestOptions.full ||
           !requestOptions.etag ||
           !restored ||
+          (!sameAuthority && (!slot || this.#cache.get(slot) !== cached)) ||
           !this.#unexpired(restored)
         ) {
           this.#setFailure(generation)
@@ -210,7 +211,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         return false
       }
       if (full) this.#fullRequired = false
-      if (slot && response.etag && this.#unexpired(snapshot)) {
+      if (slot && response.etag) {
         this.#cache.set(slot, { key: requestedKey, snapshot, etag: response.etag })
       } else if (slot) {
         this.#cache.delete(slot)
@@ -254,6 +255,26 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     this.#abort?.abort()
     if (this.#expiryTimer !== undefined) clearTimeout(this.#expiryTimer)
     this.#expiryTimer = undefined
+  }
+
+  // A roster change invalidates inactive lists and any request using them.
+  // Keep the displayed workspace mounted so its daemon switcher remains usable.
+  invalidateCache(authorityChanged: boolean): void {
+    this.#cache.clear()
+    this.#abort?.abort()
+    if (authorityChanged) {
+      this.#acceptedKey = ''
+      this.#fullRequired = true
+    }
+    const stale = this.state.stale || authorityChanged || this.state.loading
+    this.#setState({
+      ...this.state,
+      generation: this.state.generation + 1,
+      loading: false,
+      stale,
+      canMutate: stale ? false : this.state.canMutate,
+    })
+    this.#scheduleExpiry()
   }
 
   clear(): void {
@@ -354,8 +375,6 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         this.clear()
         this.#fullRequired = fullRequired
         this.#setFailure(this.state.generation, 'Workspace access expired')
-      } else if (expiredCache && this.state.loading) {
-        this.markFailure('Workspace access expired')
       } else {
         this.#scheduleExpiry()
       }
@@ -561,7 +580,8 @@ export function createUISnapshotRequest(
       return etag ? { status: 304, etag } : { status: 304 }
     }
     if (status === 401) throw new AuthenticationRequiredError('Snapshot unavailable')
-    if (status === 403 || status === 502)
+    const error = response.data as { error?: { code?: string } } | undefined
+    if (status === 403 || (status === 502 && error?.error?.code === 'daemon_auth_required'))
       throw new SnapshotAccessDeniedError('Snapshot unavailable')
     if (status !== 200) throw new Error('Snapshot unavailable')
     if ((response.data as UISnapshot).contract_version !== '3')
