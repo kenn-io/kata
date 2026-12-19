@@ -2357,6 +2357,83 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 	}
 }
 
+func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/federation/enrollments" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+	for _, tc := range []struct {
+		flag     string
+		explicit bool
+	}{
+		{flag: "", explicit: false},
+		{flag: " ", explicit: false},
+		{flag: "TEST_LEAVE_ADMIN_TOKEN", explicit: true},
+	} {
+		resetFlags(t)
+		args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
+		t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "incorrect-token")
+		if tc.flag != "" {
+			args = append(args, "--hub-token-env", tc.flag)
+		}
+		_, err := runCmdOutput(t, env, args...)
+		require.Error(t, err)
+		var buf bytes.Buffer
+		emitErrorForMode(&buf, err, outputJSON, true)
+		got := parseErrorEnvelope(t, buf.Bytes())
+		assert.Equal(t, "not_found", got.Error.Kind)
+		assert.Equal(t, "resource not found", got.Error.Message)
+		assert.Contains(t, got.Error.Hint, "enrollment list")
+		assert.Contains(t, got.Error.Hint, "administrator token")
+		assert.Contains(t, got.Error.Hint, "--local-only")
+		if tc.explicit {
+			assert.NotContains(t, got.Error.Hint, "pass --hub-token-env")
+		} else {
+			assert.Contains(t, got.Error.Hint, "pass --hub-token-env")
+		}
+	}
+	_, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+}
+
+func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			resetFlags(t)
+			env := testenv.New(t)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":{"code":"error","message":"hub error"}}`))
+			}))
+			t.Cleanup(hub.Close)
+			project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+			_, err := runCmdOutput(t, env, "--json", "federation", "leave", "--project", "spoke-project", "--yes")
+			require.Error(t, err)
+			var buf bytes.Buffer
+			emitErrorForMode(&buf, err, outputJSON, true)
+			got := parseErrorEnvelope(t, buf.Bytes())
+			if status == http.StatusInternalServerError {
+				assert.NotContains(t, got.Error.Hint, "administrator token")
+			} else {
+				assert.Contains(t, got.Error.Hint, strconv.Itoa(status))
+				assert.Contains(t, got.Error.Hint, "administrator token")
+				assert.Contains(t, got.Error.Hint, "--hub-token-env")
+				assert.Contains(t, got.Error.Hint, "--local-only")
+			}
+			_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+		})
+	}
+}
+
 // TestFederationLeaveAbortsOnEnrollmentUIDMismatch: when no active enrollment
 // matches this spoke's instance UID but project-scoped enrollment(s) for the
 // hub project are still active, "zero matches is success" would silently
