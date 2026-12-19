@@ -43,7 +43,7 @@ func NormalizeAPITokenAccess(a APITokenAccess) (APITokenAccess, error) {
 
 // readAPITokenDigestPrefix separates the stored digest of read-only tokens
 // from the plain sha256 that releases before read-only tokens look up.
-const readAPITokenDigestPrefix = "kata:api-token:read:v1\x00"
+const readAPITokenDigestPrefix = "kata:api-token:read:v1\x00" //nolint:gosec // Domain-separation label for the stored digest, not a credential.
 
 // APITokenDigest returns the value stored in api_tokens.token_hash. Write
 // tokens keep the plain hex sha256 of the plaintext; read tokens store a
