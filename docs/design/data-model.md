@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-17
 ---
 
 # Data model and durability
@@ -380,8 +380,9 @@ one with `--force` without exposing partial restored state.
 `kata import --as-standalone` uses the same replay transaction for an independent
 copy. JSONL normalization removes federation bindings, sync status, quarantine,
 enrollments, root pins, signed provenance, root-key transition metadata, relay
-delivery and reset metadata, pending attribution state, claims, pending claim
-requests, and `token.created` / `token.revoked` events before replay. It keeps
+delivery and reset metadata, pending attribution state, federation write leases,
+pending lease requests, and `token.created` / `token.revoked` events before replay.
+Issue records retain their `owner` and `assignment_expires_on` fields. The copy keeps
 the fresh target's instance identity, preserves content and historical event
 identities, and requires a fresh target even when called through the library.
 Removing token events prevents a later ordinary restore of the copy from

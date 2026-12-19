@@ -3143,9 +3143,10 @@ explicitly upgrade the existing target before retrying. If a destination appears
 during import, `kata import` does not overwrite it.
 
 Pass `--as-standalone` to create an independent copy with a new instance
-identity and no source federation or API-token authority. It keeps content and
-cross-project links from a full export, requires a fresh target, and cannot be
-combined with `--force` or `--merge`. An ordinary restore, including
+identity and no source federation or API-token authority. It drops federation
+write leases but keeps issue owners, `kata claim --ttl` deadlines, content,
+and cross-project links from a full export. It requires a fresh target and
+cannot be combined with `--force` or `--merge`. An ordinary restore, including
 `--new-instance`, retains source authority. See
 [Make an independent copy](../operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub)
 for the exact retained and omitted data and an isolated-home example.
