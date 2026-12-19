@@ -834,6 +834,18 @@ func syncDirectSpoke(
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
 ) (remaining bool, pushed bool, err error) {
+	canPull := strings.TrimSpace(creds.Capabilities) == "" || federationCredentialHasCapability(creds.Capabilities, "pull")
+	if !canPull {
+		// A replacement grant can remove pull without changing the binding.
+		// Retire pending intent even if the push fails, keeping proof and progress.
+		state, err := store.DirectReceiptState(ctx, binding.ProjectID)
+		if err == nil && (state.SignsDirect || state.More) {
+			err = applyDirectReceiptPage(ctx, store, binding, state, nil, validateLease)
+		}
+		if err != nil {
+			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		}
+	}
 	runStartBinding, awaited := binding, false
 	var pushErr error
 	if pushThisTurn {
@@ -850,16 +862,11 @@ func syncDirectSpoke(
 		}
 	}
 	pushed = pushThisTurn && pushErr == nil && !awaited
-	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "pull") {
+	if !canPull {
 		if awaited {
 			return false, false, db.ErrFederationPushAwaitsPull
 		}
-		if pushErr != nil {
-			return false, pushed, pushErr
-		}
-		// A push-only grant has no authority to poll the hub, including for
-		// direct receipts. The explicit PushDirectSpoke path remains push-only.
-		return false, pushed, nil
+		return false, pushed, pushErr
 	}
 	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
 	if pushErr != nil && !errors.Is(err, pushErr) {
@@ -979,20 +986,11 @@ func pullDirectSpoke(
 	slog.DebugContext(ctx, "federation pass polls the hub",
 		"project_id", binding.ProjectID, "cursor", binding.PullCursorEventID, "reason", pollReason)
 	body, advertised, err := client.pollProjectEventsWithReceipt(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit, receiptCursor, receiptKeyID)
-	legacyReceiptHub := false
 	if isLegacyDirectReceiptPollError(err) {
-		legacyReceiptHub = true
 		body, advertised, err = client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
 	}
 	if err != nil {
 		return recordPullError(err)
-	}
-	// An older hub may accept the ordinary events request while ignoring the
-	// unknown receipt query parameters. A successful response without the
-	// negotiated page is the compatibility downgrade signal, just like a 404;
-	// clear direct pending intent below and remember the legacy state.
-	if body.DirectReceipts == nil {
-		legacyReceiptHub = true
 	}
 	hubPull.clear(client.baseURL, hubProbe)
 	pullVersion = 0
@@ -1029,14 +1027,10 @@ func pullDirectSpoke(
 		binding.PullCursorEventID = cursor
 		body, _, err = client.pollProjectEventsWithReceipt(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit, receiptCursor, receiptKeyID)
 		if isLegacyDirectReceiptPollError(err) {
-			legacyReceiptHub = true
 			body, _, err = client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
 		}
 		if err != nil {
 			return recordPullError(err)
-		}
-		if body.DirectReceipts == nil {
-			legacyReceiptHub = true
 		}
 		if body.ResetRequired {
 			return recordPullError(ErrFederationResetRequired)
@@ -1218,30 +1212,39 @@ func pullDirectSpoke(
 			start = end
 		}
 	}
-	if body.DirectReceipts != nil || legacyReceiptHub {
-		page := body.DirectReceipts
-		if page != nil && receiptState.Sequence > 0 {
-			page.Overlap = true
-		}
-		if page == nil {
-			page = &db.DirectReceiptPage{ProjectUID: binding.HubProjectUID, Receipts: []db.AttributionReceipt{}}
-		}
-		if page.ProjectUID == "" {
-			page.ProjectUID = binding.HubProjectUID
-		}
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return err
-		}
-		fencedCtx := db.WithAdditionalTransactionFence(ctx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
-		if err := store.ApplyDirectReceiptPage(fencedCtx, binding, receiptState, page); err != nil {
-			return recordPullError(err)
-		}
+	if err := applyDirectReceiptPage(ctx, store, binding, receiptState, body.DirectReceipts, validateLease); err != nil {
+		return recordPullError(err)
 	}
 	completedAt := time.Now().UTC()
 	if completedAt.Before(pullStartedAt) {
 		completedAt = pullStartedAt
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, completedAt)
+}
+
+func applyDirectReceiptPage(
+	ctx context.Context,
+	store db.Storage,
+	binding db.FederationBinding,
+	state db.DirectReceiptState,
+	page *db.DirectReceiptPage,
+	validateLease func(context.Context) error,
+) error {
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	if page == nil {
+		// Both a legacy hub and a grant without pull disable receipt delivery.
+		// An empty non-signing page must not trigger the overlap rewind.
+		page = &db.DirectReceiptPage{}
+	} else if state.Sequence > 0 {
+		page.Overlap = true
+	}
+	if page.ProjectUID == "" {
+		page.ProjectUID = binding.HubProjectUID
+	}
+	fencedCtx := db.WithAdditionalTransactionFence(ctx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
+	return store.ApplyDirectReceiptPage(fencedCtx, binding, state, page)
 }
 
 func startFederationPull(ctx context.Context, store db.Storage, projectID int64) (bool, time.Time, error) {

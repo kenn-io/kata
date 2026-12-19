@@ -7,10 +7,12 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/jsonl"
@@ -147,6 +149,64 @@ func enrollLegacyRelaySpoke(t *testing.T, root, direct *relayMatrixNode) {
 	require.NoError(t, json.Unmarshal(raw, &grant))
 	require.Nil(t, grant.Relay)
 	adoptRelayMatrixReplica(t, root, direct, "direct-"+root.project.Name, grant)
+}
+
+func TestDirectReceiptPushOnlyRotation(t *testing.T) {
+	ctx := t.Context()
+	root := newRecoveryRoot(t, "sqlite")
+	verified := createRootIssue(t, root, "Already signed")
+	direct := newRelayMatrixNode(t, "sqlite", "direct-member")
+	enrollLegacyRelaySpoke(t, root, direct)
+	syncRelayMatrixNode(t, direct)
+	before, err := direct.store.DirectReceiptState(ctx, direct.project.ID)
+	require.NoError(t, err)
+	require.True(t, before.SignsDirect)
+	require.Positive(t, before.Sequence)
+
+	grant, err := root.store.RotateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		ProjectID: &root.project.ID, SpokeInstanceUID: direct.store.InstanceUID(), Actor: root.account,
+		Token: "push-only-token", Capabilities: "push",
+	})
+	require.NoError(t, err)
+	direct.credential.Token, direct.credential.Capabilities = grant.Token, grant.Enrollment.Capabilities
+	_, err = daemon.EnsureFederationReplica(ctx, direct.store, direct.credentials, nil, daemon.EnsureFederationReplicaParams{
+		HubURL: root.http.URL, HubProjectID: root.project.ID, HubProjectUID: root.project.UID,
+		ProjectName: direct.project.Name, ReplayHorizonEventID: 1, PushEnabled: true, Credential: direct.credential,
+	})
+	require.NoError(t, err)
+	handler := *root.handler.Load()
+	var guard http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events") {
+			t.Error("push-only sync polled the hub")
+		}
+		handler.ServeHTTP(w, r)
+	})
+	root.handler.Store(&guard)
+
+	create := func(title string) db.Issue {
+		t.Helper()
+		issue, _, err := direct.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: direct.project.ID, Title: title, Author: root.account})
+		require.NoError(t, err)
+		return issue
+	}
+	check := func(issue db.Issue, want string) {
+		t.Helper()
+		got, err := direct.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, want, got.Verification, issue.Title)
+	}
+	pending := create("Before push-only sync")
+	check(pending, "pending")
+	syncRelayMatrixNode(t, direct)
+	_, err = root.store.IssueByUID(ctx, pending.UID, db.IncludeDeletedNo)
+	require.NoError(t, err, "push-only sync should still publish the issue")
+	check(pending, "legacy")
+	check(create("After push-only sync"), "legacy")
+	check(verified, "verified")
+	after, err := direct.store.DirectReceiptState(ctx, direct.project.ID)
+	require.NoError(t, err)
+	before.SignsDirect = false
+	require.Equal(t, before, after)
 }
 
 func TestDirectSignedCrossProjectLink(t *testing.T) {
