@@ -36,11 +36,12 @@ var ErrSchemaCutoverRequired = errors.New("schema cutover required")
 // schema bootstrapped.
 //
 // readQ is the queryable used by streaming read iterators (Export*). It
-// defaults to the embedded *sql.DB. BeginExportSnapshot returns a *Store
+// defaults to the read pool. BeginExportSnapshot returns a *Store
 // copy with readQ swapped for a read-only *sql.Tx so an Export ranges a
 // consistent snapshot even if other writers commit mid-export.
 type Store struct {
 	*sql.DB
+	readPool                     *sql.DB
 	path                         string
 	instanceUID                  string
 	replaceTargetMetadata        bool
@@ -113,8 +114,6 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 		fmt.Sprintf("_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()),
 	)
 	dsn := fmt.Sprintf("file:%s?%s", sqliteURIPath(path), strings.Join(pragmas, "&"))
-	// Writers on this handle take turns through one write queue; reads stay
-	// concurrent.
 	sdb, err := openQueuedSQLite(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -137,7 +136,34 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 		_ = sdb.Close()
 		return nil, err
 	}
+	// Writers wait in the driver, after taking a connection. Give WAL readers
+	// their own bounded pool so a full writer queue cannot block them.
+	d.readPool, err = openQueuedSQLite(dsn + "&mode=ro")
+	if err != nil {
+		_ = sdb.Close()
+		return nil, fmt.Errorf("open readers for %s: %w", path, err)
+	}
+	d.readQ = d.readPool
 	return d, nil
+}
+
+// queryDB keeps statements with side effects, including RETURNING and WAL
+// checkpoints, on the writable pool. Bootstrap and single-pool stores use DB.
+func (d *Store) queryDB(query string) *sql.DB {
+	if d.readPool != nil && classifyStatement(query) == statementRead {
+		return d.readPool
+	}
+	return d.DB
+}
+
+// QueryContext runs read queries on the read pool when available.
+func (d *Store) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return d.queryDB(query).QueryContext(ctx, query, args...)
+}
+
+// QueryRowContext uses the same pool selection as QueryContext for a single row.
+func (d *Store) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return d.queryDB(query).QueryRowContext(ctx, query, args...)
 }
 
 // BeginExportSnapshot returns a snapshot Storage whose Export* iterators all
@@ -366,14 +392,17 @@ func (d *Store) Close() error {
 	if d == nil || d.DB == nil {
 		return nil
 	}
-	var checkpointErr error
+	var readErr, checkpointErr error
+	if d.readPool != nil {
+		readErr = d.readPool.Close()
+	}
 	if !d.readOnly {
 		// Close takes no context; bound the final checkpoint on its own.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		checkpointErr = d.Checkpoint(ctx)
 		cancel()
 	}
-	return errors.Join(checkpointErr, d.DB.Close())
+	return errors.Join(readErr, checkpointErr, d.DB.Close())
 }
 
 // RetryTransient retries op while it returns a SQLite lock-contention error.

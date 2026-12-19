@@ -650,3 +650,79 @@ func TestShow_JSONIssueCarriesLabelStrings(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &shown))
 	assert.Equal(t, []string{"needs-review"}, shown.Issue.Labels)
 }
+func TestBriefReusesShowAgentPacket(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "brief task")
+	runCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
+
+	out := runCLI(t, env, dir, "--agent", "brief", ref)
+
+	assert.Contains(t, out, "OK brief "+ref+"\n")
+	assert.Contains(t, out, "Issue: "+ref+" \"brief task\"\n")
+	assert.Contains(t, out, "work.attention")
+}
+
+func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	created := postJSON[struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+	}](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues", map[string]any{"actor": "tester", "title": "parent task", "body": "parent specification"})
+	parent := created.Issue.ShortID
+	child := createIssue(t, env, pid, "child task")
+	blocker := createIssue(t, env, pid, "blocking task")
+	createLinkViaHTTP(t, env, pid, child, "parent", parent)
+	createLinkViaHTTP(t, env, pid, blocker, "blocks", child)
+
+	out := runCLI(t, env, dir, "--agent", "brief", child)
+
+	assert.Contains(t, out, "Parent body:")
+	assert.Contains(t, out, "parent specification")
+	assert.Contains(t, out, "kind=blocked-by")
+	assert.Contains(t, out, "status=open")
+}
+
+func TestBriefReadingListAndFindings(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "work item")
+	runCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.paths", `[".kata.toml","missing.md","../other"]`)
+	runCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.urls", `["https://example.com/spec"]`)
+	runCLI(t, env, dir, "comment", ref, "--body", "inspect this")
+	var result struct {
+		Context struct {
+			Paths []struct {
+				Path   string
+				Exists *bool
+			}
+			URLs     []string
+			Findings []string
+		}
+		Comments []struct{ UID string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "brief", ref, "--json")), &result))
+	require.Len(t, result.Context.Paths, 3)
+	assert.Equal(t, filepath.Join(dir, ".kata.toml"), result.Context.Paths[0].Path)
+	assert.Equal(t, new(true), result.Context.Paths[0].Exists)
+	assert.Equal(t, new(false), result.Context.Paths[1].Exists)
+	assert.Nil(t, result.Context.Paths[2].Exists)
+	assert.Equal(t, []string{"https://example.com/spec"}, result.Context.URLs)
+	assert.Contains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "reading_url=https://example.com/spec")
+	require.Len(t, result.Comments, 1)
+	assert.Equal(t, []string{result.Comments[0].UID}, result.Context.Findings)
+	runCLI(t, env, dir, "comment", ref, "--confirm", result.Comments[0].UID, "--body", "Confirmed the described behavior using the supplied fixture.")
+	assert.NotContains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "open_finding=")
+	assert.NotContains(t, runCLI(t, env, dir, "show", ref, "--agent"), "Brief context:")
+}
+
+func TestBriefPathsRequireMatchingProject(t *testing.T) {
+	_, dir, _ := setupCLIWorkspace(t)
+	flags.Workspace = dir
+	paths := briefPaths([]string{".kata.toml", "missing"}, "other-project")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
+	require.Nil(t, paths[1].Exists)
+	paths = briefPaths([]string{".kata.toml"}, "")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
+}

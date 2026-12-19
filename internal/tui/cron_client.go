@@ -45,9 +45,28 @@ type cronRuntimeAPI interface {
 var _ cronRuntimeAPI = (*Client)(nil)
 var _ cronRuntimeAPI = (*undoClient)(nil)
 
-// CronJobsRead is a project's job list with the missed-run cutoffs that apply.
+// cronTranscriptAPI reads the transcript link recorded when an issue closed.
+type cronTranscriptAPI interface {
+	CronIssueTranscript(ctx context.Context, projectID int64, issueUID string) (string, error)
+}
+
+var _ cronTranscriptAPI = (*Client)(nil)
+
+// CronIssueTranscript returns the transcript URL recorded on the issue's
+// effective close event, or "" when the issue is open or the close recorded
+// no valid link.
+func (c *Client) CronIssueTranscript(ctx context.Context, projectID int64, issueUID string) (string, error) {
+	events, closeUID, err := c.listIssueEvents(ctx, projectID, issueUID, true)
+	if err != nil || closeUID == "" {
+		return "", err
+	}
+	return closingTranscriptURL(events, closeUID), nil
+}
+
+// CronJobsRead is a project's job list with its latest runs and missed-run cutoffs.
 type CronJobsRead struct {
 	Jobs      []generated.CronJob              `json:"jobs"`
+	LastRuns  map[string]generated.CronRun     `json:"last_runs"` // nil on daemons before API 0.117.0
 	Passovers map[string]*db.CronPassoverState `json:"passovers"`
 }
 
@@ -450,6 +469,8 @@ func checkCronArchiveAnswer(raw []byte, change CronArchiveChange) error {
 type cronProjectState struct {
 	pause    *db.CronProjectPause
 	controls []string
+	// agentsView reports that the serving daemon has AgentsView configured.
+	agentsView bool
 }
 
 func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cronProjectState, error) {
@@ -462,13 +483,15 @@ func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cro
 		return cronProjectState{}, callErr
 	}
 	var response struct {
-		ProjectPause *db.CronProjectPause `json:"project_pause"`
-		Controls     []string             `json:"controls"`
+		ProjectPause *db.CronProjectPause       `json:"project_pause"`
+		Controls     []string                   `json:"controls"`
+		Usage        *generated.CronUsageSource `json:"usage"`
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response); err != nil {
 		return cronProjectState{}, err
 	}
-	return cronProjectState{pause: response.ProjectPause, controls: response.Controls}, nil
+	agentsView := response.Usage != nil && response.Usage.Source == generated.CronUsageSourceAgentsView
+	return cronProjectState{pause: response.ProjectPause, controls: response.Controls, agentsView: agentsView}, nil
 }
 
 // ShowCronRun reads the live observation used to confirm cancellation eligibility.

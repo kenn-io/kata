@@ -1,14 +1,22 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-16
+last_edited: 2026-12-17
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- Preview a close, move, or agent hook or instruction change with `--dry-run`.
+  Existing scripts can keep using `--dry`. Conflicting values stop the command
+  before it makes changes. This restores the spelling removed in
+  [0.19.0](#0190).
 
+- Record a PR as `open`, `merged`, or `closed` in
+  `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
+  using `kata list --status closed --meta work.pr_state=open`. See
+  [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 - `kata show --agent` and `kata next --full --agent` fit agent harnesses that
   cut long output. An output over 16 KiB lists every comment in a

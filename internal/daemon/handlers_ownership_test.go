@@ -301,13 +301,17 @@ func TestClaim_TimeoutBounds(t *testing.T) {
 }
 
 func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "pull,push,claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
 		Token:        token,
-		Capabilities: "claim",
+		Capabilities: "pull,push,claim",
 	}))
+
+	require.NoError(t, spoke.DB.MarkClaimStatusRefreshError(t.Context(), spokeProject.ID, issue.UID, 503, "temporary failure", time.Now().UTC()))
+	before := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
+	assert.Empty(t, before.TimedClaimActor)
 
 	resp, raw := envDoRaw(t, spoke, http.MethodPost,
 		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
@@ -331,6 +335,8 @@ func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testin
 	spokeIssue, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	assert.Equal(t, out.Issue.AssignmentExpiresOn, spokeIssue.AssignmentExpiresOn)
+	after := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
+	assert.Equal(t, "tester", after.TimedClaimActor)
 }
 
 func TestClaim_TimedAssignmentForwardsWithExistingFederationLease(t *testing.T) {

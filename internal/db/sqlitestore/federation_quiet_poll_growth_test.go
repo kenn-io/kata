@@ -38,9 +38,7 @@ func sqliteQuietPollGrowth(t *testing.T) (func(*testing.T) db.Storage, growthtes
 			t.Cleanup(func() { require.NoError(t, raw.Close()) })
 			raw.SetMaxOpenConns(1)
 			current = raw
-			measured := *store
-			measured.DB = raw
-			return &measured
+			return store.WithSinglePoolForTest(raw)
 		}, func(run, reset func()) float64 {
 			// Count database work instead of elapsed time, which varies with CI load.
 			// The first poll after the reset is the steady state.
