@@ -208,6 +208,7 @@ side. See [Comparisons](guide/comparisons.md) for the trade-offs.
 -   __External tracker sync__. Mirror issues with
     [GitHub](operations/github-sync.md),
     [GitLab](operations/gitlab-sync.md),
+    [Apple Reminders](operations/reminders-sync.md),
     [Linear](operations/linear-sync.md),
     [Notion](operations/notion-sync.md),
     [Plane](operations/plane-sync.md),

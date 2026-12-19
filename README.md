@@ -243,6 +243,7 @@ The [docs site](docs/) is the definitive reference:
   [Sharing models](docs/workflows/sharing.md)
 - Operations: [GitHub sync](docs/operations/github-sync.md) ·
   [GitLab sync](docs/operations/gitlab-sync.md) ·
+  [Apple Reminders sync](docs/operations/reminders-sync.md) ·
   [Notion sync](docs/operations/notion-sync.md) ·
   [Plane sync](docs/operations/plane-sync.md) ·
   [Linear sync](docs/operations/linear-sync.md) ·

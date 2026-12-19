@@ -91,6 +91,9 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 		if provider == "todoist" {
 			fields = []struct{ key, label string }{{"api_origin", "API origin"}, {"account_id", "Todoist account"}, {"project_id", "Todoist project"}, {"history_since", "History since"}, {"title_prefix", "Title prefix"}}
 		}
+		if provider == "reminders" {
+			fields = []struct{ key, label string }{{"list_id", "Reminders list ID"}, {"list_name", "Reminders list name"}, {"since", "Since"}, {"title_prefix", "Title prefix"}}
+		}
 		for _, field := range fields {
 			value := issueSyncConfigValue(binding.Config, field.key)
 			defaultGroupKey := ""

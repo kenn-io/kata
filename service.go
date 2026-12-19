@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
 	"go.kenn.io/kata/internal/twentysync"
@@ -137,6 +138,11 @@ type TodoistSyncConfig struct{ APIOrigin, TokenEnv string }
 // Credentials are never accepted from binding config.
 type TickTickSyncConfig struct{ TokenEnv string }
 
+// RemindersSyncConfig selects the daemon-local Apple Reminders helper and
+// explicitly grants the opaque list IDs it may access. An empty allowlist
+// denies all Reminders access.
+type RemindersSyncConfig = config.RemindersSyncConfig
+
 // GitLabSyncConfig selects the explicit GitLab token variable and the one host
 // allowed to receive it. Empty fields use KATA_GITLAB_TOKEN and gitlab.com;
 // other hosts fall back to the glab credential stored for that exact host.
@@ -213,18 +219,19 @@ func (a mcpEventsKeyAdapter) Create(ctx context.Context) ([]byte, error) {
 // Config contains the process-neutral inputs needed to construct a Service.
 type Config struct {
 	// DSN accepts a SQLite path, sqlite:// URL, or PostgreSQL URL.
-	DSN          string
-	Postgres     PostgresConfig
-	Auth         AuthConfig
-	GitHubSync   GitHubSyncConfig
-	NotionSync   NotionSyncConfig
-	PlaneSync    PlaneSyncConfig
-	LinearSync   LinearSyncConfig
-	TwentySync   TwentySyncConfig
-	TodoistSync  TodoistSyncConfig
-	TickTickSync TickTickSyncConfig
-	GitLabSync   GitLabSyncConfig
-	Docbank      DocbankConfig
+	DSN           string
+	Postgres      PostgresConfig
+	Auth          AuthConfig
+	GitHubSync    GitHubSyncConfig
+	NotionSync    NotionSyncConfig
+	PlaneSync     PlaneSyncConfig
+	LinearSync    LinearSyncConfig
+	TwentySync    TwentySyncConfig
+	TodoistSync   TodoistSyncConfig
+	TickTickSync  TickTickSyncConfig
+	RemindersSync RemindersSyncConfig
+	GitLabSync    GitLabSyncConfig
+	Docbank       DocbankConfig
 	// CronExecution is explicit local policy; services never read config.toml.
 	CronExecution CronExecutionConfig
 	Embeddings    EmbeddingsConfig
@@ -264,21 +271,23 @@ type Config struct {
 }
 
 type serviceDeps struct {
-	notionSyncFetcher          notionsync.Fetcher
-	notionSyncFetcherFactory   func(config.NotionSyncConfig) notionsync.Fetcher
-	planeSyncFetcher           planesync.Fetcher
-	twentySyncFetcher          twentysync.Fetcher
-	planeSyncFetcherFactory    func(config.PlaneSyncConfig) planesync.Fetcher
-	linearSyncFetcher          linearsync.Fetcher
-	linearSyncFetcherFactory   func(config.LinearSyncConfig) linearsync.Fetcher
-	twentySyncFetcherFactory   func(config.TwentySyncConfig) twentysync.Fetcher
-	gitHubSyncFetcher          githubsync.Fetcher
-	gitHubSyncFetcherFactory   func(config.GitHubSyncConfig) githubsync.Fetcher
-	todoistSyncFetcher         todoistsync.Fetcher
-	todoistSyncFetcherFactory  func(config.TodoistSyncConfig) todoistsync.Fetcher
-	tickTickSyncFetcher        tickticksync.Fetcher
-	tickTickSyncFetcherFactory func(config.TickTickSyncConfig) tickticksync.Fetcher
-	gitLabSyncFetcher          gitlabsync.Fetcher
+	notionSyncFetcher           notionsync.Fetcher
+	notionSyncFetcherFactory    func(config.NotionSyncConfig) notionsync.Fetcher
+	planeSyncFetcher            planesync.Fetcher
+	twentySyncFetcher           twentysync.Fetcher
+	planeSyncFetcherFactory     func(config.PlaneSyncConfig) planesync.Fetcher
+	linearSyncFetcher           linearsync.Fetcher
+	linearSyncFetcherFactory    func(config.LinearSyncConfig) linearsync.Fetcher
+	twentySyncFetcherFactory    func(config.TwentySyncConfig) twentysync.Fetcher
+	gitHubSyncFetcher           githubsync.Fetcher
+	gitHubSyncFetcherFactory    func(config.GitHubSyncConfig) githubsync.Fetcher
+	todoistSyncFetcher          todoistsync.Fetcher
+	todoistSyncFetcherFactory   func(config.TodoistSyncConfig) todoistsync.Fetcher
+	tickTickSyncFetcher         tickticksync.Fetcher
+	tickTickSyncFetcherFactory  func(config.TickTickSyncConfig) tickticksync.Fetcher
+	remindersSyncFetcher        reminderssync.Fetcher
+	remindersSyncFetcherFactory func(config.RemindersSyncConfig) reminderssync.Fetcher
+	gitLabSyncFetcher           gitlabsync.Fetcher
 	// mcpEventsWebhook replaces the production webhook client in tests.
 	mcpEventsWebhook *mcpevents.WebhookClient
 }
@@ -301,6 +310,9 @@ type Service struct {
 	tickTickSyncWake       chan struct{}
 	tickTickSyncFetcher    tickticksync.Fetcher
 	tickTickSyncProgress   *issuesync.ProgressTracker
+	remindersSyncWake      chan struct{}
+	remindersSyncFetcher   reminderssync.Fetcher
+	remindersSyncProgress  *issuesync.ProgressTracker
 	gitLabSyncWake         chan struct{}
 	gitLabSyncFetcher      gitlabsync.Fetcher
 	gitLabSyncProgress     *issuesync.ProgressTracker
@@ -426,6 +438,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	tickTickSyncConfig, err := config.NormalizeTickTickSyncConfig(config.TickTickSyncConfig{TokenEnv: cfg.TickTickSync.TokenEnv})
 	if err != nil {
 		return nil, fmt.Errorf("kata: TickTick sync config: %w", err)
+	}
+	remindersSyncConfig, err := config.NormalizeRemindersSyncConfig(cfg.RemindersSync)
+	if err != nil {
+		return nil, fmt.Errorf("kata: Reminders sync config: %w", err)
 	}
 	gitLabSyncConfig, err := config.NormalizeGitLabSyncConfig(config.GitLabSyncConfig{TokenEnv: cfg.GitLabSync.TokenEnv, TokenHost: cfg.GitLabSync.TokenHost})
 	if err != nil {
@@ -599,6 +615,22 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		tickTickSyncFetcher = factory(tickTickSyncConfig)
 	}
 	tickTickSyncProgress := issuesync.NewProgressTracker()
+	remindersSyncWake := make(chan struct{}, 1)
+	wakeRemindersSync := func() { signalWake(remindersSyncWake) }
+	remindersSyncFetcher := deps.remindersSyncFetcher
+	if remindersSyncFetcher == nil {
+		factory := deps.remindersSyncFetcherFactory
+		if factory == nil {
+			factory = func(cfg config.RemindersSyncConfig) reminderssync.Fetcher {
+				return reminderssync.NewClient(reminderssync.ClientConfig{HelperPath: cfg.HelperPath})
+			}
+		}
+		remindersSyncFetcher = factory(remindersSyncConfig)
+	}
+	// Injected test fetchers are subject to the same daemon allowlist as the
+	// production helper; the guard belongs at the session boundary.
+	remindersSyncFetcher = reminderssync.NewAllowlistFetcher(remindersSyncFetcher, remindersSyncConfig.AllowedListIDs)
+	remindersSyncProgress := issuesync.NewProgressTracker()
 	gitLabSyncWake := make(chan struct{}, 1)
 	wakeGitLabSync := func() { signalWake(gitLabSyncWake) }
 	gitLabSyncFetcher := deps.gitLabSyncFetcher
@@ -654,6 +686,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		TickTickSyncProgress:      tickTickSyncProgress,
 		TickTickSyncConfig:        tickTickSyncConfig,
 		TickTickSyncWake:          wakeTickTickSync,
+		RemindersSyncFetcher:      remindersSyncFetcher,
+		RemindersSyncProgress:     remindersSyncProgress,
+		RemindersSyncConfig:       remindersSyncConfig,
+		RemindersSyncWake:         wakeRemindersSync,
 		GitLabSyncFetcher:         gitLabSyncFetcher,
 		GitLabSyncProgress:        gitLabSyncProgress,
 		GitLabSyncConfig:          gitLabSyncConfig,
@@ -719,6 +755,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		tickTickSyncWake:       tickTickSyncWake,
 		tickTickSyncFetcher:    tickTickSyncFetcher,
 		tickTickSyncProgress:   tickTickSyncProgress,
+		remindersSyncWake:      remindersSyncWake,
+		remindersSyncFetcher:   remindersSyncFetcher,
+		remindersSyncProgress:  remindersSyncProgress,
 		gitLabSyncWake:         gitLabSyncWake,
 		gitLabSyncFetcher:      gitLabSyncFetcher,
 		gitLabSyncProgress:     gitLabSyncProgress,
@@ -1226,6 +1265,18 @@ func (s *Service) serviceWorkers() []namedWorker {
 			return nil
 		},
 	})
+	remindersSyncRunner := reminderssync.NewRunner(reminderssync.RunnerConfig{
+		Progress: s.remindersSyncProgress,
+		Store:    s.store,
+		Fetcher:  s.remindersSyncFetcher,
+		Logger:   s.logger,
+		Interval: 30 * time.Second,
+		Wake:     s.remindersSyncWake,
+		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
+			s.publishWorkerEvents(projectID, events)
+			return nil
+		},
+	})
 	gitLabSyncRunner := gitlabsync.NewRunner(gitlabsync.RunnerConfig{
 		Progress: s.gitLabSyncProgress,
 		Store:    s.store,
@@ -1259,6 +1310,7 @@ func (s *Service) serviceWorkers() []namedWorker {
 		{name: "twenty-sync", run: twentySyncRunner.Run},
 		{name: "todoist-sync", run: todoistSyncRunner.Run},
 		{name: "ticktick-sync", run: tickTickSyncRunner.Run},
+		{name: "reminders-sync", run: remindersSyncRunner.Run},
 		{name: "gitlab-sync", run: gitLabSyncRunner.Run},
 		{name: "timed-claim", run: sweeper.Run},
 		{name: "due-notification", run: dueNotificationSweeper.Run},

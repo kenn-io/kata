@@ -656,6 +656,10 @@ token_env = "KATA_PLANE_TOKEN"
 [notion_sync]
 token_env = "KATA_NOTION_TOKEN"
 
+[reminders_sync]
+helper_path = "/Users/you/.local/bin/kata-reminders"
+allowed_list_ids = ["LIST_ID"]
+
 [github_sync]
 token_env = "KATA_GITHUB_TOKEN"
 token_host = "github.com"
@@ -1758,6 +1762,20 @@ and status direction with `kata sync gitlab enable`. See
 to `https://api.ticktick.com`. Select project scope and status direction with
 `kata sync ticktick enable`. See [TickTick sync](../operations/ticktick-sync.md)
 for access tokens, field ownership, completion writeback, and recovery limits.
+
+## Apple Reminders helper
+
+`[reminders_sync]` is local-only and has no credential or token setting.
+`helper_path` must be an absolute path to the installed macOS EventKit helper;
+the daemon does not select a helper from `PATH` or provide a command-name
+default. Use a fully expanded path (for example,
+`/Users/you/.local/bin/kata-reminders`); `~` is not accepted. `allowed_list_ids`
+is required and fail-closed: only opaque list IDs in this array can be enabled
+or written.
+Discover IDs with the helper's `make discover` target, configure the list, and
+restart the daemon before running `kata sync reminders enable`. See
+[Apple Reminders sync](../operations/reminders-sync.md) for authorization,
+status limits, publication recovery, and permission repair.
 
 ## Docbank attachments
 

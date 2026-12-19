@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
 	"go.kenn.io/kata/internal/twentysync"
@@ -65,6 +66,8 @@ func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAda
 		return githubsync.NewPublishAdapter(githubSyncFetcher(cfg))
 	case "notion":
 		return notionsync.NewAdapter(cfg.DB, notionSyncFetcher(cfg))
+	case "reminders":
+		return reminderssync.NewAdapter(cfg.DB, remindersSyncFetcher(cfg))
 	case "linear":
 		return linearsync.NewAdapter(cfg.DB, linearSyncFetcher(cfg))
 	case "plane":

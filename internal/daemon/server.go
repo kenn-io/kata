@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
@@ -49,9 +50,9 @@ import (
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
-	CronExecution             config.CronConfig
-	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
-	AgentsView                *agentsview.Service
+	CronExecution           config.CronConfig
+	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	AgentsView              *agentsview.Service
 	// CronRuntimes owns ephemeral advertisements for this server lifetime.
 	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
@@ -146,6 +147,10 @@ type ServerConfig struct {
 	TodoistSyncFetcher       todoistsync.Fetcher
 	TodoistSyncProgress      *issuesync.ProgressTracker
 	TodoistSyncWake          func()
+	RemindersSyncConfig      config.RemindersSyncConfig
+	RemindersSyncFetcher     reminderssync.Fetcher
+	RemindersSyncProgress    *issuesync.ProgressTracker
+	RemindersSyncWake        func()
 	Hooks                    hooks.Sink
 	ExternalRootRegistry     *rootbridge.Registry
 	ExternalRootService      *rootbridge.Service
@@ -403,6 +408,12 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if cfg.NotionSyncFetcher == nil {
 		cfg.NotionSyncFetcher = notionSyncFetcher(cfg)
+	}
+	if cfg.RemindersSyncProgress == nil {
+		cfg.RemindersSyncProgress = issuesync.NewProgressTracker()
+	}
+	if cfg.RemindersSyncFetcher == nil {
+		cfg.RemindersSyncFetcher = reminderssync.NewClient(reminderssync.ClientConfig{HelperPath: cfg.RemindersSyncConfig.HelperPath})
 	}
 	if cfg.GitHubSyncProgress == nil {
 		cfg.GitHubSyncProgress = githubsync.NewProgressTracker()

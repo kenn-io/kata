@@ -1533,8 +1533,8 @@ discarding the reachable graph.
 ## Issue Sync Endpoints
 
 Issue sync endpoints are project-scoped and provider-qualified, configuring
-one-way external issue sync into a Kata project. The `github` and `notion`
-providers back the `kata sync github ...` and `kata sync notion ...` commands.
+one-way external issue sync into a Kata project. The `github`, `notion`, and
+`reminders` providers back the corresponding `kata sync ...` commands.
 Each project can have only one external issue-sync binding.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
@@ -1621,6 +1621,54 @@ HTTP `409` with error code `issue_sync_binding_changed`; read the current
 status before retrying your change. If Notion times out during enable, the
 route returns HTTP `504` with error code `notion_timeout`.
 
+Apple Reminders uses provider `reminders` and the same lifecycle routes. The
+helper is daemon-local: configure `[reminders_sync].helper_path` with the
+fully expanded absolute path to the installed `kata-reminders` executable and
+put the selected opaque list IDs in the required, fail-closed
+`allowed_list_ids`. The Swift helper must be built and installed separately on
+macOS; Kata release binaries do not include it. The HTTP request carries no
+Apple credential or helper command.
+
+Enable Reminders with an exact opaque list ID, or use an exact, case-sensitive
+`list_name` for initial discovery:
+
+```http
+POST /api/v1/projects/{project_id}/issue-sync/reminders/enable
+Content-Type: application/json
+
+{
+  "config": {
+    "list_id": "LIST_ID",
+    "title_prefix": true,
+    "since": "2026-12-01"
+  },
+  "status_sync": "two-way",
+  "interval": "5m"
+}
+```
+
+Initial enable requires exactly one of `config.list_id` or
+`config.list_name`; `list_id` is preferred. Name discovery considers only
+allow-listed lists and persists the resolved opaque ID, so a later re-enable
+cannot retarget the binding. Omit saved options on re-enable to keep them.
+`title_prefix` defaults to `true`; set it to `false` to keep the native title
+and add the source-managed `reminders` label. `since` accepts a UTC date or a
+whole-second RFC3339 timestamp, and an empty string clears the cutoff. Top-level
+`status_sync` defaults to `one-way` and accepts `one-way` or `two-way`; the
+interval accepts `interval` or `interval_seconds`.
+
+The daemon invokes the helper on the same logged-in Mac that owns the binding;
+a Linux daemon, federation spoke, or remote hub cannot invoke it. One-way mode
+imports title, notes, dates, priority, and completion from a complete helper
+snapshot. Two-way mode sends only explicit close or reopen events for mapped,
+non-recurring reminders, checks list write permission, and reads the exact
+item back before acknowledging the write. Titles, notes, dates, and priority
+remain incoming-only. Recurring reminders, read-only lists, partial snapshots,
+missing items, and ambiguous helper results fail closed; no destructive
+fallback is taken, and provider errors appear in binding status where
+applicable. See [Apple Reminders sync](../operations/reminders-sync.md) for
+helper installation, allow-list setup, and recovery.
+
 Disable sync:
 
 ```http
@@ -1632,8 +1680,8 @@ Content-Type: application/json
 
 Disabling stops polling while keeping the binding, cursor, status, and import
 mappings so re-enabling can resume against the same source identity. For Notion
-bindings, replace `github` with `notion` in the disable, status, and once
-paths.
+and Reminders bindings, replace `github` with `notion` or `reminders`,
+respectively, in the disable, status, and once paths.
 
 Read status:
 

@@ -1922,7 +1922,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 ```
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
-or `twenty`. Publish sends only the initial title and body of an open native
+`twenty`, or `reminders`. Publish sends only the initial title and body of an open native
 issue through that project's existing enabled binding. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
@@ -2166,6 +2166,33 @@ ordinary task completion and receives source status, while outbound reopen and
 recurring completion require manual action in TickTick. For field ownership,
 permissions, pending intent, and recovery, see
 [TickTick sync](../operations/ticktick-sync.md).
+
+### Apple Reminders
+
+```sh
+kata sync reminders enable --reminders-list LIST_ID
+kata sync reminders enable --list-name 'Work'
+kata sync reminders enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false]
+kata sync reminders enable --status-sync two-way
+kata sync reminders status
+kata sync reminders once
+kata sync reminders disable
+kata sync reminders publish abc4 [--adopt REMINDER_ID]
+```
+
+The first enable needs exactly one locator: `--reminders-list` accepts the
+opaque EventKit list ID, while `--list-name` resolves one exact, case-sensitive
+name. The daemon saves the resolved ID; later enables may omit the locator and
+cannot change the source identity. The native helper and its macOS Reminders
+permission stay on the daemon host, configured under `[reminders_sync]` with
+`helper_path` and a required fail-closed `allowed_list_ids` list.
+
+`--status-sync=two-way` sends only explicit close and reopen events for mapped
+non-recurring reminders and verifies each write. Titles, notes, dates, and
+priority remain incoming-only. Recurring reminders, read-only lists, partial
+snapshots, and unavailable helper results fail closed. Use `--adopt` to recover
+an already-created reminder after an uncertain publication; for setup and
+failure recovery, see the [Apple Reminders sync operating guide](../operations/reminders-sync.md).
 
 ### GitHub
 
