@@ -901,7 +901,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
-		initName, err := gitInitName(ctx, store, info)
+		initName, err := derivedInitName(ctx, store, info, gitNameCandidates(info))
 		if err != nil {
 			return nil, err
 		}
@@ -960,16 +960,13 @@ func boundProjectName(ctx context.Context, store db.Storage, identity string) (s
 	return project.Name, nil
 }
 
-// gitInitName is the project name init uses for an unattached git remote when
-// the caller named none. It tries the repository ("api"), then the path without
-// the host ("work-co-api"), then the whole remote ("github.com-work-co-api"),
-// and takes the first that no project holds, or whose project has no alias yet.
-// Non-git aliases get no name.
-func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
+// gitNameCandidates lists project names for a git remote, shortest first:
+// the repository ("api"), the path without the host ("work-co-api"), then the
+// whole remote ("github.com-work-co-api"). Other aliases get none.
+func gitNameCandidates(info config.AliasInfo) []string {
 	if info.Kind != "git" {
-		return "", nil
+		return nil
 	}
-
 	parts := strings.Split(info.Identity, "/")
 	candidates := []string{config.PickName("", info.Identity)}
 	if len(parts) > 2 {
@@ -978,31 +975,49 @@ func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (
 	if len(parts) > 1 {
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
+	return candidates
+}
+
+// derivedInitName is the name init uses for an unattached alias when the
+// caller named none: the first valid candidate no project holds, or whose
+// live project has no alias yet.
+// A git remote may take an archived project's name, so init reports that project for restore; a local path, which a removed project no longer records, skips it.
+// It returns "" without candidates.
+func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInfo, candidates []string) (string, error) {
+	available := func(name string) (bool, error) {
+		project, err := store.ProjectByNameIncludingArchived(ctx, name)
+		if errors.Is(err, db.ErrNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, internalAPIError(err)
+		}
+		if project.DeletedAt != nil {
+			return info.Kind == "git", nil
+		}
+		if authorizeIssueScopedProject(ctx, project) != nil {
+			return false, nil // another caller's project holds the name
+		}
+		aliases, err := store.ProjectAliases(ctx, project.ID)
+		if err != nil {
+			return false, internalAPIError(err)
+		}
+		return len(aliases) == 0, nil
+	}
 	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {
 			return "", api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		project, err := store.ProjectByName(ctx, name)
-		if errors.Is(err, db.ErrNotFound) {
-			return name, nil
-		}
-		if err != nil {
-			return "", internalAPIError(err)
-		}
-		if authorizeIssueScopedProject(ctx, project) != nil {
-			continue // another caller's project holds the name
-		}
-		aliases, err := store.ProjectAliases(ctx, project.ID)
-		if err != nil {
-			return "", internalAPIError(err)
-		}
-		if len(aliases) == 0 {
-			return name, nil
+		if ok, err := available(name); ok || err != nil {
+			return name, err
 		}
 	}
-	return "", api.NewError(400, "validation",
-		"every project name derived from "+info.Identity+" is taken",
-		"pass --project to name the project", nil)
+	if len(candidates) > 0 {
+		return "", api.NewError(400, "validation",
+			"every project name derived from "+info.Identity+" is taken",
+			"pass --project to name the project", nil)
+	}
+	return "", nil
 }
 
 func projectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string, data map[string]any) error {
@@ -1137,7 +1152,7 @@ func resolveByAlias(ctx context.Context, store db.Storage, disc config.Discovere
 	}
 	alias, err := store.AliasByIdentity(ctx, info.Identity)
 	if errors.Is(err, db.ErrNotFound) {
-		name, err := gitInitName(ctx, store, info)
+		name, err := derivedInitName(ctx, store, info, gitNameCandidates(info))
 		if err != nil {
 			return nil, err
 		}
@@ -1243,8 +1258,12 @@ func initProject(
 		if !explicitName && !keepWorkspaceName {
 			name = boundName
 		}
-	case !explicitName && !tomlName && aliasInfo.Kind == "git":
-		if name, err = gitInitName(ctx, store, aliasInfo); err != nil {
+	case !explicitName && !tomlName:
+		candidates := gitNameCandidates(aliasInfo)
+		if aliasInfo.Kind == "local" {
+			candidates = config.LocalNameCandidates(aliasWorkspaceRoot(disc))
+		}
+		if name, err = derivedInitName(ctx, store, aliasInfo, candidates); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
 	}
@@ -1318,13 +1337,17 @@ func initByName(
 		}
 		aliasInfo = &info
 	}
-	if name == "" && aliasInfo != nil && aliasInfo.Kind == "git" {
+	if name == "" && aliasInfo != nil {
 		var err error
 		if name, err = boundProjectName(ctx, store, aliasInfo.Identity); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
 		if name == "" {
-			if name, err = gitInitName(ctx, store, *aliasInfo); err != nil {
+			candidates := gitNameCandidates(*aliasInfo)
+			if aliasInfo.Kind == "local" {
+				candidates = req.Body.NameCandidates
+			}
+			if name, err = derivedInitName(ctx, store, *aliasInfo, candidates); err != nil {
 				return nil, projectInitMutation{}, false, err
 			}
 		}

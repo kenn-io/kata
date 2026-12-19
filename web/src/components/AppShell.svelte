@@ -29,7 +29,13 @@
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
-  import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
+  import {
+    serializeRoute,
+    type KataRoute,
+    type SettingsSectionID,
+    type ShareableFilters,
+    type SystemView,
+  } from '../lib/router'
   import {
     deriveKataAreas,
     defaultKataTaskSearchFilters,
@@ -72,12 +78,14 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
   import type { IssueNavigationTarget } from './issueEditorProps'
   import IssueFilters from './IssueFilters.svelte'
   import IssueGraph from './IssueGraph.svelte'
   import KataDaemonSwitcher from './KataDaemonSwitcher.svelte'
+  import type { MatchingTask } from './MatchingTasks.svelte'
   import QuickCapture from './QuickCapture.svelte'
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
@@ -107,6 +115,8 @@
     daemons?: WebDaemonInfo[] | undefined
     repositoryLinkingAllowed?: boolean | undefined
     activeDaemonID?: string | undefined
+    /** The page was launched against one direct target, which a new tab must keep. */
+    directDaemonTarget?: boolean | undefined
     daemonSwitching?: boolean | undefined
     reconnecting?: boolean | undefined
     stale?: boolean | undefined
@@ -150,6 +160,7 @@
       title: string,
       parent?: ChildParent,
       target?: string | { id: number; uid: string },
+      forceNew?: boolean,
     ) => void | Promise<void>
     searchReferences: (query: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
@@ -193,9 +204,16 @@
       | ((issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>)
       | undefined
     /** Creates an issue in a project from the board's Open column. */
-    onCreateBoardIssue?: ((projectID: number, title: string) => Promise<boolean>) | undefined
+    onCreateBoardIssue?:
+      | ((
+          projectID: number,
+          title: string,
+          forceNew?: boolean,
+        ) => Promise<boolean | { candidates: MatchingTask[] }>)
+      | undefined
     /** Loads the next page of the board's closed issues from the server. */
     onShowMoreBoardDone?: (() => void) | undefined
+    onShowMoreLogbook?: (() => void) | undefined
   }
 
   let {
@@ -215,6 +233,7 @@
     daemons = [],
     repositoryLinkingAllowed = false,
     activeDaemonID = undefined,
+    directDaemonTarget = false,
     daemonSwitching = false,
     reconnecting = false,
     stale = false,
@@ -266,6 +285,7 @@
     onCompleteBoardIssue = async () => false,
     onAskBoardIssue = undefined,
     onShowMoreBoardDone = undefined,
+    onShowMoreLogbook = undefined,
     onCreateBoardIssue = undefined,
   }: Props = $props()
 
@@ -676,13 +696,27 @@
     return true
   }
 
+  function issueRoute(issueUID: string): AppRoute {
+    const next: AppRoute = { ...withResolvedView(filterRoute), issueUID, graph: false }
+    if (next.view === 'settings') next.view = 'all-open'
+    // A short link names the task it opened, so a route for another task drops it.
+    delete next.link
+    return next
+  }
+
   function selectIssue(issueUID: string): void {
     statusRequest = null
-    navigate({
-      ...withResolvedView(filterRoute),
-      issueUID,
-      graph: false,
-    })
+    navigate(issueRoute(issueUID))
+  }
+
+  // The link opens the same view of the task on the selected daemon, in a plain click or a new tab.
+  function matchHref(issueUID: string): string {
+    const fragment = [
+      ...(activeDaemonID ? [`daemon=${encodeURIComponent(activeDaemonID)}`] : []),
+      ...(directDaemonTarget ? ['direct=1'] : []),
+    ].join('&')
+    const path = serializeRoute(issueRoute(issueUID))
+    return fragment ? `${path}#${fragment}` : path
   }
 
   let statusRequest = $state<{ uid: string; generation: number } | null>(null)
@@ -857,9 +891,13 @@
     }
   }
 
-  async function writeFirstTask(title: string): Promise<void> {
+  async function writeFirstTask(
+    title: string,
+    _projectUID?: string,
+    forceNew?: boolean,
+  ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
-    await onCreateIssue(title, undefined, created)
+    await onCreateIssue(title, undefined, created, forceNew)
   }
 
   async function beginNewTask(): Promise<void> {
@@ -902,10 +940,14 @@
     openProject(projectUID)
   }
 
-  function submitCapture(title: string, projectUID?: string): void | Promise<void> {
+  function submitCapture(
+    title: string,
+    projectUID?: string,
+    forceNew?: boolean,
+  ): void | Promise<void> {
     return scopedAuthority && childParent
-      ? onCreateIssue(title, childParent)
-      : onCreateIssue(title, undefined, projectUID)
+      ? onCreateIssue(title, childParent, undefined, forceNew)
+      : onCreateIssue(title, undefined, projectUID, forceNew)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1078,6 +1120,8 @@
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
+            taskHref={matchHref}
+            onOpenIssue={selectIssue}
           />
           {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
         </section>
@@ -1607,6 +1651,21 @@
             ? noProjects
             : undefined}
       />
+      {#if viewName === 'logbook' && onShowMoreLogbook}
+        {@const loaded = snapshot.collection.filter((issue) => issue.status === 'closed').length}
+        {@const total = snapshot.closed_total ?? loaded}
+        <div class="logbook-page">
+          <span aria-live="polite">{loaded} of {total} closed tasks</span>
+          {#if loaded < total}
+            <Button
+              size="sm"
+              label={loaded >= maxDoneLimit ? 'Load all' : 'Show more'}
+              disabled={loading}
+              onclick={onShowMoreLogbook}
+            />
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
 {/snippet}
@@ -1688,6 +1747,8 @@
         moveBlockedReason={writeBlockedReason ??
           (scopedAuthority ? 'This credential can only change one task.' : undefined)}
         onOpenIssue={(issue: KataTaskSummary) => selectIssue(issue.uid)}
+        taskHref={matchHref}
+        onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         onAskIssue={onAskBoardIssue}
@@ -1705,7 +1766,8 @@
         !readOnly &&
         snapshot.capabilities.writable &&
         !scopedAuthority
-          ? (title: string) => onCreateBoardIssue(selectedProject.id, title)
+          ? (title: string, forceNew = false) =>
+              onCreateBoardIssue(selectedProject.id, title, forceNew)
           : undefined}
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}
@@ -1820,6 +1882,11 @@
     captureOpen = false
   }}
   onSubmit={submitCapture}
+  taskHref={matchHref}
+  onOpenIssue={(uid: string) => {
+    captureOpen = false
+    selectIssue(uid)
+  }}
 />
 
 <style>
@@ -2141,6 +2208,17 @@
     background: var(--bg-surface);
     container-type: inline-size;
     container-name: list-pane;
+  }
+
+  .logbook-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px;
+    border-top: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .board-pane {

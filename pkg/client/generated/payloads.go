@@ -96,6 +96,8 @@ type RetryFederationQuarantineBody = RetryFederationQuarantineRequestBody
 
 type SkipFederationQuarantineBody = SkipFederationQuarantineRequestBody
 
+type RelayRootKeyTransitionsBody = RelayRootKeyTransitionsRequestBody
+
 type AcceptRelayDeliveriesBody = RelayBatch
 
 type AckRelayDeliveriesBody = RelayAckRequestBody

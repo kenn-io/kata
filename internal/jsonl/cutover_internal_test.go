@@ -86,8 +86,7 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
 	require.NoError(t, err)
-	require.NoError(t, source.Checkpoint(ctx))
-	require.NoError(t, source.DB.Close())
+	require.NoError(t, source.Close())
 	err = autoCutover(ctx, path, cutoverOperations{replaceFile: atomicfile.Replace, exportSource: func(ctx context.Context, sourcePath, exportPath string) (int64, error) {
 		count, err := exportCutoverSource(ctx, sourcePath, exportPath)
 		if err != nil {
@@ -127,8 +126,7 @@ func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
 	require.NoError(t, err)
-	require.NoError(t, source.Checkpoint(ctx))
-	require.NoError(t, source.DB.Close())
+	require.NoError(t, source.Close())
 	installErr := errors.New("injected install failure")
 	restoreErr := errors.New("injected restore failure")
 	var backup string
@@ -242,7 +240,7 @@ func indexOnlySource(t *testing.T, version int) string {
 	path := filepath.Join(t.TempDir(), "kata.db")
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = source.DB.Close() })
+	t.Cleanup(func() { _ = source.Close() })
 	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)

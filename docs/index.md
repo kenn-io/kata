@@ -37,23 +37,32 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 Or install from [PyPI](https://pypi.org/project/kenn-kata/) with
 `uv tool install kenn-kata` or `pip install kenn-kata`.
 
-## New in 0.25.0
+## New in 0.27.0
 
-The web UI adds a [**Board** view](guide/web-ui.md#work-on-a-board) for
-projects and **All open**, a [**Needs attention**](guide/web-ui.md#needs-attention)
-sidebar view, empty-Inbox onboarding with GitHub import, local checkout
-linking, per-person API token creation in **Settings** > **Access**, and daemon
-time zone and backup settings. `kata tui` gains Docbank attachment management,
-daemon-backed search, a configurable issue limit, and cron schedule presets.
-Cron adds pause and runtime controls, validation, history, statistics,
-staleness flags, skipped runs, declared inputs, replica execution opt-in, agent
-session evidence, and live AgentsView run costs. This release also adds Linux
-systemd Unix socket activation, `If-Match` write guards, MCP attention requests
-and waits with underscore tool names, and faster CLI startup and federation
-sync. Read the [0.25.0 release notes](changelog.md#0250) for the schema 59
-upgrade, breaking MCP tool-name and replica cron changes, and contributor
-credits, and see [Updating Kata](get-started/install.md#updating-kata) for
-installation and federation upgrade guidance.
+Built-in [semantic search](guide/semantic-search.md) switches from Nomic to
+Granite (384 dimensions) for faster local indexing and powers meaning matches
+from the [Web UI](guide/web-ui.md) search box. The web app also lets local
+sessions close a task with **Done** without a note or evidence, clear **Needs
+attention** from the task page with **Mark handled**, link repositories from
+the empty Inbox, connect [Docbank](guide/attachments.md) in **Settings ›
+Attachments**, switch shared-token servers to per-person tokens in **Access**,
+and keep unsaved description and comment drafts across views and reloads.
+External sync adds [GitLab issue sync](operations/gitlab-sync.md) and upstream
+issue publishing (`kata sync <provider> publish`). Closing issues now supports
+claim verification (`--confirmed`/`--refuted`, `verify.required`) and local
+[file evidence](reference/configuration.md#file-evidence) (`--file`,
+`kata evidence`), and `kata show`, `search`, and `list` display close reasons
+and successors. [Cron](reference/cron.md) adds cross-project fleet reads and
+latest-run filters, portable export/import/copy bundles, local runtime
+heartbeats, batch run pruning, delivery and `--why` dispatch diagnostics,
+mutation receipts, separate `define` and `observe` team grants, and TUI
+archive/restore and 30-day run stats. This release also adds teammate
+contributor attribution, `notify_on_unblock` wakeups, `kata notify --follow-up`,
+configured-daemon pinning in `.kata.local.toml`, and faster keyed closes and
+comment verdict lookups. Read the [0.27.0 release notes](changelog.md#0270) for
+the schema 62 upgrade, built-in Granite migration, and contributor credits, and
+see [Updating Kata](get-started/install.md#updating-kata) for installation and
+federation upgrade guidance.
 
 ## Quickstart
 

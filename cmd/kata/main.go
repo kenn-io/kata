@@ -129,6 +129,7 @@ func newRootCmd() *cobra.Command {
 		newInitCmd(),
 		newCreateCmd(),
 		newShowCmd(),
+		newBriefCmd(),
 		newStatusCmd(),
 		newListCmd(),
 		newEditCmd(),
@@ -356,7 +357,8 @@ func emitHumanError(w io.Writer, err error, runEReached bool) {
 		}
 		_, _ = fmt.Fprintln(w, "kata:", message) //nolint:gosec // G705: CLI stderr error text, not HTML.
 	}
-	if cli.Hint != "" {
+	// The parent-close message already lists the children with their titles.
+	if cli.Code != "parent_has_open_children" && cli.Hint != "" {
 		_, _ = fmt.Fprintln(w, "hint:", cli.Hint)
 	}
 }
