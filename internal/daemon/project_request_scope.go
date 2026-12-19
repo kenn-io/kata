@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/projectscope"
 )
 
-func requestProjectScope(ctx context.Context, store db.Storage, header http.Header) ([]string, *api.APIError) {
+func requestProjectScope(ctx context.Context, store db.Storage, header http.Header) ([]string, error) {
 	values, present := header[http.CanonicalHeaderKey(projectscope.Header)]
 	if !present {
 		return nil, nil
@@ -40,7 +41,7 @@ func requestProjectScope(ctx context.Context, store db.Storage, header http.Head
 					return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 				}
 				if err != nil {
-					return nil, api.NewError(http.StatusInternalServerError, "internal", "internal error", "", nil)
+					return nil, fmt.Errorf("resolving project scope: %w", err)
 				}
 				projectUID = project.UID
 			}

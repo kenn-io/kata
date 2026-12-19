@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/projectscope"
 )
@@ -65,12 +66,15 @@ func (s *requestScopeLookupStore) ProjectByID(context.Context, int64) (db.Projec
 func TestRequestProjectScopeLookupErrors(t *testing.T) {
 	header := http.Header{}
 	header.Set(projectscope.Header, `["id:7"]`)
-	for _, tc := range []struct {
-		err    error
-		status int
-	}{{db.ErrNotFound, http.StatusNotFound}, {errors.New("database unavailable"), http.StatusInternalServerError}} {
-		_, apiErr := requestProjectScope(t.Context(), &requestScopeLookupStore{err: tc.err}, header)
-		require.NotNil(t, apiErr)
-		require.Equal(t, tc.status, apiErr.Status)
-	}
+	t.Run("missing project", func(t *testing.T) {
+		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: db.ErrNotFound}, header)
+		var apiErr *api.APIError
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, http.StatusNotFound, apiErr.Status)
+	})
+	t.Run("storage failure", func(t *testing.T) {
+		failure := errors.New("database unavailable")
+		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: failure}, header)
+		require.ErrorIs(t, err, failure)
+	})
 }
