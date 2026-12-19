@@ -1726,6 +1726,19 @@
     return true
   }
 
+  function selectedDaemonChanged(nextDaemons: WebDaemonInfo[]): boolean {
+    const previous = daemonInfos.find((daemon) => daemon.id === activeDaemonID)
+    const next = nextDaemons.find((daemon) => daemon.id === activeDaemonID)
+    return (
+      !previous ||
+      !next ||
+      previous.url !== next.url ||
+      previous.auth !== next.auth ||
+      previous.local !== next.local ||
+      previous.health !== next.health
+    )
+  }
+
   async function refreshDaemonRoster(): Promise<void> {
     if (directDaemonTarget) return loadDirectLinkingPermission()
     daemonRefreshAbort?.abort()
@@ -1734,19 +1747,17 @@
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
       if (JSON.stringify(daemonInfos) !== JSON.stringify(loaded.daemons)) {
-        const previous = daemonInfos.find((daemon) => daemon.id === activeDaemonID)
         const next = loaded.daemons.find((daemon) => daemon.id === activeDaemonID)
-        const authorityChanged =
-          !previous ||
-          !next ||
-          previous.url !== next.url ||
-          previous.auth !== next.auth ||
-          previous.local !== next.local ||
-          previous.health !== next.health
+        const authorityChanged = selectedDaemonChanged(loaded.daemons)
+        const pending = snapshots.state.loading
         snapshots.invalidateCache(authorityChanged)
-        if (authorityChanged && next?.health === 'connected' && snapshots.state.snapshot) {
+        if (
+          authorityChanged &&
+          next?.health === 'connected' &&
+          (snapshots.state.snapshot || pending)
+        )
           invalidations.refreshAll()
-        }
+        else if (!authorityChanged && pending) invalidations.refresh()
       }
       daemonInfos = loaded.daemons
       repositoryLinkingAllowed = loaded.repositoryLinkingAllowed

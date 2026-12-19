@@ -2588,6 +2588,72 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'All open' })).not.toBeNull()
   })
 
+  it.each([false, true])(
+    'restarts pending navigation after a roster change, selected daemon changed: %s',
+    async (selectedChanged) => {
+      history.replaceState(null, '', '/kata?view=all-open')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      let rosterReads = 0
+      const logbookRequests: Request[] = []
+      let completeLogbook!: (response: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const url = new URL(request.url)
+          if (url.pathname === '/api/v1/ui/daemons') {
+            rosterReads++
+            return Response.json({
+              daemons: [
+                {
+                  id: 'local',
+                  url: selectedChanged && rosterReads > 1 ? 'https://replacement.example' : '',
+                  local: true,
+                  default: true,
+                  auth: 'none',
+                  health: 'connected',
+                },
+                {
+                  id: 'other',
+                  url: rosterReads === 1 ? 'https://old.example' : 'https://new.example',
+                  default: false,
+                  auth: 'none',
+                  health: 'connected',
+                },
+              ],
+            })
+          }
+          if (url.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (url.pathname.endsWith('/api/v1/ui/references'))
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
+            if (url.searchParams.get('view') === 'logbook') {
+              logbookRequests.push(request)
+              return new Promise<Response>((resolve) => {
+                if (logbookRequests.length === 2) completeLogbook = resolve
+              })
+            }
+            return Response.json(snapshot(), { headers: { ETag: '"open"' } })
+          }
+          throw new Error(`Unexpected request: ${url.pathname}`)
+        }),
+      )
+      render(App)
+      await screen.findByRole('heading', { name: 'All open' })
+      await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+      await waitFor(() => expect(logbookRequests).toHaveLength(1))
+      await fireEvent.click(screen.getByTestId('daemon-chip'))
+      await waitFor(() => expect(logbookRequests).toHaveLength(2))
+      expect(logbookRequests[0]!.signal.aborted).toBe(true)
+      expect(logbookRequests[1]!.headers.get('If-None-Match')).toBeNull()
+      completeLogbook(Response.json(snapshot(), { headers: { ETag: '"logbook"' } }))
+      await screen.findByRole('heading', { name: 'Logbook' })
+    },
+  )
+
   it.each([304, 502])(
     'revalidates the saved open list before showing it after Logbook (status %s)',
     async (status) => {
