@@ -843,3 +843,28 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 		})
 	}
 }
+
+func TestRecurrenceAcceptsLoadableAliases(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "src")
+	base := fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "t", Author: "tester"})
+	require.NoError(t, err)
+	body := fmt.Sprintf(`{"actor":"tester","initial_issue_ref":%q,"rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"EST","template":{"title":"t","metadata":{"timezone":"Japan"}}}`, issue.ShortID)
+	resp := doPost(t, env, base, body)
+	raw := readClose(t, resp)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, string(raw))
+	var out struct {
+		Recurrence struct {
+			UID      string `json:"uid"`
+			Revision int64  `json:"revision"`
+		} `json:"recurrence"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &out))
+	issue, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-15","timezone":"EST"}`, string(issue.Metadata))
+	resp = doPatch(t, env, base+"/"+out.Recurrence.UID, `{"actor":"tester","timezone":"Japan","template":{"metadata":{"timezone":"EST"}}}`, fmt.Sprintf(`"rev-%d"`, out.Recurrence.Revision))
+	raw = readClose(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+}

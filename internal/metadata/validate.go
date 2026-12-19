@@ -5,7 +5,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
+	"strings"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
 
@@ -163,13 +165,35 @@ func validateChecklist(raw jsontext.Value) error {
 	return nil
 }
 
-func validateTimezoneIANA(raw jsontext.Value) error {
+// ValidateLoadableTimezone accepts the timezone metadata used by recurrence templates
+// and generated issues, including historical aliases and the empty UTC zone.
+func ValidateLoadableTimezone(raw jsontext.Value) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return fmt.Errorf("%w: null values are not allowed at creation", ErrInvalidValue)
+	}
+	_, err := loadTimezone(raw)
+	return err
+}
+
+func loadTimezone(raw jsontext.Value) (string, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return fmt.Errorf("%w: timezone must be a JSON string: %v", ErrInvalidValue, err)
+		return "", fmt.Errorf("%w: timezone must be a JSON string: %v", ErrInvalidValue, err)
 	}
 	if _, err := time.LoadLocation(s); err != nil {
-		return fmt.Errorf("%w: timezone %q is not a valid IANA name: %v", ErrInvalidValue, s, err)
+		return "", fmt.Errorf("%w: timezone %q is not a valid IANA name: %v", ErrInvalidValue, s, err)
+	}
+	return s, nil
+}
+
+func validateTimezoneIANA(raw jsontext.Value) error {
+	s, err := loadTimezone(raw)
+	if err != nil {
+		return err
+	}
+	area, _, slash := strings.Cut(s, "/")
+	if s != "UTC" && (!slash || !fs.ValidPath(s) || strings.EqualFold(area, "posix") || strings.EqualFold(area, "right")) {
+		return fmt.Errorf("%w: timezone %q must be UTC or an IANA name such as America/New_York", ErrInvalidValue, s)
 	}
 	return nil
 }

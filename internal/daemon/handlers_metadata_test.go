@@ -279,15 +279,17 @@ func TestPatchMetadata_StaleIfMatch_412(t *testing.T) {
 }
 
 // TestPatchMetadata_InvalidValueOnKnownKey_400 covers the validator path for
-// both subjects: a registered key with a wrong JSON type must produce a 400
+// both subjects: a registered key with an invalid value must produce a 400
 // envelope, not a 500.
 func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 	cases := []struct {
 		subject metadataSubject
-		patch   string // registered key with a value of the wrong JSON type
+		patch   string
+		key     string
 	}{
-		{metadataSubjects()[0], `{"scheduled_on":123}`}, // scheduled_on expects a date string
-		{metadataSubjects()[1], `{"area":123}`},         // area is TypeString
+		{metadataSubjects()[0], `{"scheduled_on":123}`, "scheduled_on"}, // scheduled_on expects a date string
+		{metadataSubjects()[0], `{"timezone":"Japan"}`, "timezone"},
+		{metadataSubjects()[1], `{"area":123}`, "area"}, // area is TypeString
 	}
 	for _, c := range cases {
 		t.Run(c.subject.name, func(t *testing.T) {
@@ -296,8 +298,9 @@ func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 			ifMatch := fmt.Sprintf(`"rev-%d"`, rev)
 			body := fmt.Sprintf(`{"actor":"tester","patch":%s}`, c.patch)
 			resp := doPostWithIfMatch(t, env, url, body, ifMatch)
-			defer func() { _ = resp.Body.Close() }()
+			raw := readClose(t, resp)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			assert.Contains(t, string(raw), c.key)
 		})
 	}
 }
@@ -593,4 +596,13 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+}
+
+func TestIssueTimezoneWriteValidation(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "src")
+	resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues", env.URL, p.ID), `{"actor":"tester","title":"test","metadata":{"timezone":"EST"}}`)
+	raw := readClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+	assert.Contains(t, string(raw), "timezone")
 }

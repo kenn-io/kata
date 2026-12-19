@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Metadata
@@ -69,11 +69,19 @@ values of the wrong shape. Everything else is stored verbatim.
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
 | `checklist` | Issue | Checklist structure |
-| `timezone` | Issue | IANA timezone name |
+| `timezone` | Issue | `UTC` or an IANA timezone name containing `/`, such as `America/New_York` |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
+
+New direct issue timezone metadata must be `UTC` or a clean, loadable IANA
+name containing `/`. Hosts may accept differently cased names, so use exact
+IANA spelling. Slashless aliases such as `Japan`, abbreviations such as `EST`,
+and `Local` are rejected on direct writes, even when resubmitting an existing
+value. Existing values remain readable. Omit a legacy key from a patch to retain
+it or clear it with `null`. Recurrence timezones follow the
+[recurrence API](http-api.md#recurrence-timezones) contract.
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
 local date-time (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`) becomes ready at

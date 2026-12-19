@@ -115,8 +115,13 @@ func TestValidateChecklist_MissingDoneRejected(t *testing.T) {
 }
 
 func TestValidateTimezone(t *testing.T) {
-	assert.NoError(t, Validate(IssueRegistry, "timezone", jsontext.Value(`"America/New_York"`)))
-	assert.Error(t, Validate(IssueRegistry, "timezone", jsontext.Value(`"NotAReal/Zone"`)))
+	for _, zone := range []string{"UTC", "America/New_York", "Etc/GMT+5", "US/Eastern"} {
+		assert.NoError(t, Validate(IssueRegistry, "timezone", jsontext.Value(fmt.Sprintf("%q", zone))), zone)
+	}
+	for _, zone := range []string{"", "Local", "EST", "Japan", "GMT", "CET", "EST5EDT", "+01:00", "NotAReal/Zone", "./UTC"} {
+		err := Validate(IssueRegistry, "timezone", jsontext.Value(fmt.Sprintf("%q", zone)))
+		assert.ErrorIs(t, err, ErrInvalidValue, zone)
+	}
 }
 
 // TestValidate_UnknownKeysAcceptedOpaquely covers the contract that anything
@@ -133,6 +138,7 @@ func TestValidate_UnknownKeysAcceptedOpaquely(t *testing.T) {
 }
 
 func TestValidateNullClears(t *testing.T) {
+	assert.NoError(t, Validate(IssueRegistry, "timezone", jsontext.Value(`null`)))
 	assert.NoError(t, Validate(IssueRegistry, "scheduled_on", jsontext.Value(`null`)))
 	assert.NoError(t, Validate(IssueRegistry, "checklist", jsontext.Value(`null`)))
 }

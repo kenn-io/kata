@@ -183,7 +183,13 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, sou
 		if work && source == retainedMetadata {
 			continue
 		}
-		if err := metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key]); err != nil {
+		var err error
+		if key == "timezone" {
+			err = metadata.ValidateLoadableTimezone(object[key])
+		} else {
+			err = metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key])
+		}
+		if err != nil {
 			if work && source == inheritedTemplate {
 				delete(object, key)
 				continue

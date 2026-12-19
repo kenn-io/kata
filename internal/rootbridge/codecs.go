@@ -182,9 +182,7 @@ func optionalMetadataTimezone(values map[string]jsontext.Value) (string, bool, e
 	if !ok || string(raw) == "null" {
 		return "", false, nil
 	}
-	if err := metadata.Validate(metadata.IssueRegistry, "timezone", raw); err != nil {
-		return "", false, err
-	}
+	// canonicalFieldValue loads the stored zone, including legacy names.
 	var timezone string
 	if err := json.Unmarshal(raw, &timezone); err != nil {
 		return "", false, fmt.Errorf("decode timezone: %w", err)
