@@ -53,3 +53,13 @@ func TestServiceCronExecutionConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceServesTheCronDispatchLog(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	service, err := New(t.Context(), Config{DSN: filepath.Join(t.TempDir(), "db"), Auth: AuthConfig{TrustCallerAuthentication: true}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	recorder := httptest.NewRecorder()
+	service.Handler().ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/cron/dispatch", nil))
+	require.Equalf(t, http.StatusOK, recorder.Code, "%s", recorder.Body.String())
+}

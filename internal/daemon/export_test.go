@@ -41,3 +41,19 @@ func FederationReplicaLeavePreparedForTest(store db.Storage, projectName string)
 
 // OutcomeTransport shares the functional HTTP transport with external daemon tests.
 type OutcomeTransport = outcomeTransport
+
+// SetCronDispatchLogCapForTest shrinks the dispatch log's entry cap.
+func SetCronDispatchLogCapForTest(t testing.TB, entries int) {
+	t.Helper()
+	previous := cronDispatchLogCap
+	cronDispatchLogCap = entries
+	t.Cleanup(func() { cronDispatchLogCap = previous })
+}
+
+// SetRecurringSweepPageSizeForTest shrinks how many recurring jobs a sweep lists.
+func SetRecurringSweepPageSizeForTest(t testing.TB, jobs int) {
+	t.Helper()
+	previous := recurringSweepPageSize
+	recurringSweepPageSize = jobs
+	t.Cleanup(func() { recurringSweepPageSize = previous })
+}

@@ -1669,6 +1669,19 @@ func (c CronDefinitionVersion) Validate() error {
 	return errors
 }
 
+type CronDispatchDecision struct {
+	At                 time.Time `json:"at" validate:"required"`
+	DefinitionEventUID string    `json:"definition_event_uid" validate:"required"`
+	Delivered          int64     `json:"delivered"`
+	Detail             *string   `json:"detail,omitempty"`
+	More               bool      `json:"more"`
+	Reason             string    `json:"reason" validate:"required"`
+}
+
+func (c CronDispatchDecision) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type CronDispatchExplanation struct {
 	EvaluatedAt    time.Time                            `json:"evaluated_at" validate:"required"`
 	Gate           RecurringExplanation                 `json:"gate"`
@@ -1737,6 +1750,55 @@ func (c CronDispatchExplanation_LastNonIdle) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type CronDispatchLogEntry struct {
+	Decision  CronDispatchDecision `json:"decision"`
+	JobUID    string               `json:"job_uid" validate:"required"`
+	ProjectID int64                `json:"project_id"`
+}
+
+func (c CronDispatchLogEntry) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(c.Decision).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Decision", err)
+		}
+	}
+	if err := typesValidator.Var(c.JobUID, "required"); err != nil {
+		errors = errors.Append("JobUID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type CronDispatchLogResponseBody struct {
+	// Entries Deliveries, skips, and reason changes since observing_since, oldest first; the daemon keeps the most recent 1000
+	Entries        []CronDispatchLogEntry `json:"entries" validate:"required"`
+	ObservingSince time.Time              `json:"observing_since" validate:"required"`
+}
+
+func (c CronDispatchLogResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.Entries, "required"); err != nil {
+		errors = errors.Append("Entries", err)
+	}
+	for i, item := range c.Entries {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Entries[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(c.ObservingSince, "required"); err != nil {
+		errors = errors.Append("ObservingSince", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CronExecutionPolicy struct {
 	MemberActor *string                   `json:"member_actor,omitempty"`
 	Mode        CronExecutionPolicyMode   `json:"mode" validate:"required"`
@@ -1787,6 +1849,19 @@ type CronGrantResponse struct {
 }
 
 func (c CronGrantResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronHealth struct {
+	// ByReason Jobs counted by their latest decision reason
+	ByReason map[string]int64 `json:"by_reason"`
+
+	// Jobs Jobs the sweeper evaluated and still enumerates
+	Jobs           int64     `json:"jobs"`
+	ObservingSince time.Time `json:"observing_since" validate:"required"`
+}
+
+func (c CronHealth) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
@@ -4629,6 +4704,7 @@ func (h HLC) Validate() error {
 
 type HealthResponseBody struct {
 	APISchemaVersion *string                 `json:"api_schema_version,omitempty"`
+	Cron             *CronHealth             `json:"cron,omitempty"`
 	DBPath           *string                 `json:"db_path,omitempty"`
 	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
@@ -4646,6 +4722,13 @@ type HealthResponseBody struct {
 
 func (h HealthResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if h.Cron != nil {
+		if v, ok := any(h.Cron).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Cron", err)
+			}
+		}
+	}
 	if h.Docbank != nil {
 		if v, ok := any(h.Docbank).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

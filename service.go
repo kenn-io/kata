@@ -290,6 +290,7 @@ type Service struct {
 	server                 *daemon.Server
 	broadcaster            *daemon.EventBroadcaster
 	publish                daemon.EventPublisher
+	cronRecorder           *daemon.CronDispatchRecorder
 	federationWake         *federation.WakeQueue
 	federationRetries      *federation.SyncRetries
 	gitHubSyncWake         chan struct{}
@@ -617,7 +618,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		}
 	}
 	federationRetries := federation.NewSyncRetries()
+	cronRecorder := daemon.NewCronDispatchRecorder()
 	serverConfig := daemon.ServerConfig{
+		CronRecorder:  cronRecorder,
 		DB:            store,
 		EmbeddingsOff: cfg.Embeddings.Off,
 		Embedder:      embedder, VectorIndex: index, EmbeddingUnavailableReason: unavailable,
@@ -708,6 +711,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		server:                 server,
 		broadcaster:            broadcaster,
 		publish:                publisher,
+		cronRecorder:           cronRecorder,
 		federationWake:         federationWake,
 		federationRetries:      federationRetries,
 		gitHubSyncWake:         gitHubSyncWake,
@@ -1243,6 +1247,7 @@ func (s *Service) serviceWorkers() []namedWorker {
 		s.logger.Error("kata timed-claim worker", "err", err)
 	}
 	dueNotificationSweeper := daemon.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
+	dueNotificationSweeper.CronRecorder = s.cronRecorder
 	dueNotificationSweeper.OnError = func(err error) {
 		s.logger.Error("kata due-notification worker", "err", err)
 	}

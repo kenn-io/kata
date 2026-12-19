@@ -51,6 +51,7 @@ type HealthResponse struct {
 		FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 		IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
 		RootSigning      *RootSigningHealth      `json:"root_signing,omitempty"`
+		Cron             *CronHealth             `json:"cron,omitempty"`
 	}
 }
 

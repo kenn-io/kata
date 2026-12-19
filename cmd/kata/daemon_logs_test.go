@@ -125,6 +125,8 @@ func TestDaemonLogs_Hooks_PrintsChronological(t *testing.T) {
 	if idx1 >= idx2 || idx2 >= idx3 || idx3 >= idx4 {
 		t.Fatalf("chronological order violated: %v %v %v %v", idx1, idx2, idx3, idx4)
 	}
+	_, err = runHookLogOnce(failingWriter{}, io.Discard, 100, &hookLogFilter{hookIndex: -1})
+	require.ErrorIs(t, err, errDiskFull, "a lost write fails the command")
 }
 
 func TestDaemonLogs_Hooks_FailedOnly(t *testing.T) {

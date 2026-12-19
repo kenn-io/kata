@@ -14,10 +14,11 @@ const defaultDueNotificationSweepInterval = 30 * time.Second
 
 // maxRecurringBatchesPerSweep bounds one job's work per sweep so a huge
 // backlog cannot starve other jobs; the next sweep continues from progress.
-const (
-	maxRecurringBatchesPerSweep = 20
-	recurringSweepPageSize      = 100
-)
+const maxRecurringBatchesPerSweep = 20
+
+// recurringSweepPageSize is how many recurring jobs one sweep lists; tests
+// shrink it to cross page boundaries with a few jobs.
+var recurringSweepPageSize = 100
 
 // DueNotificationSweeper surfaces reached planning dates and native recurring
 // child issues through the same notify.* inbox slots written by kata notify,
@@ -123,6 +124,9 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 		errs = append(errs, err)
 		s.recurringAfterUID = ""
 	} else {
+		if s.CronRecorder != nil {
+			s.CronRecorder.Unlist(s.recurringAfterUID, candidates, len(candidates) < recurringSweepPageSize)
+		}
 		for _, candidate := range candidates {
 			s.recurringAfterUID = candidate.JobUID
 			if err := s.dispatchRecurring(ctx, candidate, now, fork); err != nil {

@@ -37,6 +37,20 @@ func cronFleetProjects(ctx context.Context, store db.Storage, ids []int64) ([]ap
 }
 
 func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
+	huma.Register(h, huma.Operation{
+		OperationID: "listCronDispatchLog", Method: http.MethodGet, Path: "/api/v1/cron/dispatch",
+		Summary: "Read this daemon's recent native recurring dispatch changes", Errors: []int{404},
+	}, func(ctx context.Context, _ *struct{}) (*api.CronDispatchLogResponse, error) {
+		// Same callers as health's diagnostics blocks, and only unscoped ones:
+		// the log names jobs in every project.
+		if !projectDiagnosticOwnerAuthority(ctx) || restrictedProjectLookup(ctx) || cfg.CronRecorder == nil {
+			return nil, projectAccessDenied()
+		}
+		out := &api.CronDispatchLogResponse{}
+		out.Body.ObservingSince = cfg.CronRecorder.ObservingSince()
+		out.Body.Entries = cfg.CronRecorder.Log()
+		return out, nil
+	})
 	huma.Register(h, huma.Operation{OperationID: "listAllCronRuns", Method: http.MethodGet, Path: "/api/v1/cron/runs"}, func(ctx context.Context, in *api.AllCronRunsRequest) (*api.AllCronRunsResponse, error) {
 		ctx, ids, err := cronFleetScope(ctx, in.ProjectIDs)
 		if err != nil {
