@@ -49,13 +49,14 @@ func TestNativeSerializationFixture(t *testing.T) {
 	tmpDir := t.TempDir()
 	fixture := filepath.Join(packageDir, "testdata", "eventkit_serialization_fixture.m")
 	executable := filepath.Join(tmpDir, "eventkit-serialization-fixture")
-	compile := exec.Command("xcrun", "clang", "-fobjc-arc", fixture,
+	//nolint:gosec // G204: fixed repository fixture and output under t.TempDir.
+	compile := exec.CommandContext(t.Context(), "/usr/bin/xcrun", "clang", "-fobjc-arc", fixture,
 		"-framework", "EventKit", "-framework", "Foundation", "-o", executable)
 	compile.Dir = tmpDir
 	compiled, err := compile.CombinedOutput()
 	require.NoErrorf(t, err, "fixture compiler output: %s", compiled)
 
-	run := exec.Command(executable)
+	run := exec.CommandContext(t.Context(), executable) //nolint:gosec // G204: only the fixture just built under t.TempDir.
 	output, err := run.CombinedOutput()
 	require.NoErrorf(t, err, "fixture output: %s", output)
 	var result struct {
