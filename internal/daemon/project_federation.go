@@ -172,7 +172,8 @@ func recordedUpstream(credential config.FederationCredentialMetadata) *api.Proje
 
 func (b projectFederationBuilder) bound(project db.Project, binding db.FederationBinding) api.ProjectFederationSummaryOut {
 	syncStatus := b.syncStatuses[project.ID]
-	lastSuccess := latestTime(binding.LastSyncAt, syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
+	// Binding timestamps from older daemons can record a quarantine skip, not a sync.
+	lastSuccess := latestTime(syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
 	summary := api.ProjectFederationSummaryOut{LastSuccessfulSyncAt: lastSuccess}
 	if binding.Role == db.FederationRoleHub {
 		summary.Role = api.ProjectFederationRoleRoot

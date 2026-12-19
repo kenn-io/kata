@@ -285,7 +285,7 @@ func TestProjectFederationConnectionStateTable(t *testing.T) {
 	}
 }
 
-func TestProjectFederationLastSuccessIsNewestOfThreeSources(t *testing.T) {
+func TestProjectFederationLastSuccessUsesExplicitSyncRecords(t *testing.T) {
 	t.Parallel()
 	project := db.Project{ID: 1, UID: "00000000000000000000000020", Name: "alpha"}
 	t0 := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -297,10 +297,10 @@ func TestProjectFederationLastSuccessIsNewestOfThreeSources(t *testing.T) {
 		want    *time.Time
 	}{
 		{"none", nil, db.FederationSyncStatus{}, nil},
-		{"binding only", new(t0), db.FederationSyncStatus{}, new(t0)},
+		{"binding only is ambiguous", new(t0), db.FederationSyncStatus{}, nil},
 		{"pull newest", new(t0), db.FederationSyncStatus{LastPullSuccessAt: new(t0.Add(2 * time.Hour)), LastPushSuccessAt: new(t0.Add(time.Hour))}, new(t0.Add(2 * time.Hour))},
 		{"push newest", new(t0), db.FederationSyncStatus{LastPullSuccessAt: new(t0.Add(time.Hour)), LastPushSuccessAt: new(t0.Add(3 * time.Hour))}, new(t0.Add(3 * time.Hour))},
-		{"binding newest", new(t0.Add(4 * time.Hour)), db.FederationSyncStatus{LastPullSuccessAt: new(t0)}, new(t0.Add(4 * time.Hour))},
+		{"binding newest is ambiguous", new(t0.Add(4 * time.Hour)), db.FederationSyncStatus{LastPullSuccessAt: new(t0)}, new(t0)},
 	} {
 		binding := pfSpoke(project, nil)
 		binding.LastSyncAt = tc.binding

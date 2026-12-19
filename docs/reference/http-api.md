@@ -62,7 +62,7 @@ live health guarantee. The top-level `name` and `uid` identify the local project
 | `upstream.project_uid` | The upstream project's UID. |
 | `upstream.project_name` | The upstream project's name, only when the daemon recorded one and the caller may see it. |
 | `root_authority_uid` | The root authority's instance UID. For a root project it is this daemon. Omitted when unknown, as for a native spoke binding recorded before relay negotiation. It is never copied from the immediate upstream. |
-| `last_successful_sync_at` | The newest recorded successful sync, or `null` when none is recorded. |
+| `last_successful_sync_at` | The newest explicitly recorded pull or push success, or `null` when none is recorded. |
 
 Project readers see the role, recorded state, last successful sync and, for
 active spokes, the upstream project UID available in project status. Only
@@ -89,10 +89,10 @@ An unreadable credential store leaves credential-dependent fields `unknown`.
 When credentials are withheld, the daemon uses recorded sync results and
 administrative state alone.
 
-Skipping a quarantined push advances the cursor without changing the binding's
-sync or update time. Older daemons recorded skips as successful syncs. Those
-timestamps remain in place, so `last_successful_sync_at` can reflect a past
-skip until a later successful sync.
+Skipping a quarantined push advances the cursor without changing the binding's sync or update time. Older daemons also recorded skips in the binding sync
+timestamp, so discovery excludes that ambiguous field. A legacy success with
+no explicit pull or push success record is reported as `null` and may leave the
+connection state `unknown` until a later successful sync.
 
 The summary omits URLs, tokens, accounts, helper commands, paths and error
 text. See [federation discovery](../operations/federation.md#find-which-hub-a-project-belongs-to)
