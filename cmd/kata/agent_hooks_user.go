@@ -45,6 +45,7 @@ type agentHookMutation struct {
 	State      string                     `json:"state"`
 	Reason     string                     `json:"reason"`
 	Warnings   []string                   `json:"warnings"`
+	foreign    bool                       // Reason names another manager's hook.
 }
 
 func validateAgentHookConfigFlag(cmd *cobra.Command, config string) error {

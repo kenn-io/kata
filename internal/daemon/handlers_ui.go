@@ -14,6 +14,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
@@ -98,6 +99,8 @@ type uiPolicy struct {
 	OriginStable       bool               `json:"origin_stable"`
 	ProjectAccessActor string             `json:"project_access_actor,omitempty"`
 	ProjectAccessEpoch int64              `json:"project_access_epoch,omitempty"`
+	HistoryTargets     []string           `json:"history_targets,omitempty"`
+	historyService     *agentsview.Service
 }
 
 type uiETagBasis struct {
@@ -202,6 +205,10 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
 				policy.ProjectAccessActor = decision.Actor
 				policy.ProjectAccessEpoch = decision.PolicyRevision
+			}
+			if intent.IncludeHistory && intent.SelectedIssueUID != "" {
+				policy.HistoryTargets = cfg.AgentsView.HistoryTargets()
+				policy.historyService = cfg.AgentsView
 			}
 			intent.SearchByMeaning = intent.Text != "" && policy.Capabilities.SearchByMeaning
 			var observedCursor *int64
@@ -1062,7 +1069,7 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 			State: state, Issue: data.SelectedIssue,
 			Comments: []api.CommentOut{}, Labels: nonNil(data.SelectedLabels),
 			Links: nonNil(data.SelectedLinks), Recurrences: nonNil(data.Recurrences),
-			History: uiHistoryEvents(data.History),
+			History: uiHistoryEvents(data.History, policy.historyService),
 		}
 	}
 	if out.Body.Selected != nil && data.SelectedIssue != nil {
@@ -1136,10 +1143,14 @@ func nonNil[S ~[]E, E any](value S) S {
 	return value
 }
 
-func uiHistoryEvents(events []db.Event) []api.UIHistoryEvent {
+func uiHistoryEvents(events []db.Event, service *agentsview.Service) []api.UIHistoryEvent {
 	out := make([]api.UIHistoryEvent, 0, len(events))
 	for _, event := range events {
-		out = append(out, api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))})
+		history := api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))}
+		if event.Type == "issue.closed" {
+			history.TranscriptURL = service.CloseHistoryURL(event.Payload)
+		}
+		out = append(out, history)
 	}
 	return out
 }

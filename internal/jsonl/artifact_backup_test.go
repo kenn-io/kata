@@ -35,7 +35,7 @@ func artifactBackupStore(t *testing.T, backend string) db.Storage {
 
 // seedArtifactBackupProject retains two complete artifacts for one issue in
 // "artifact-project": an ordinary two-dimension artifact and one wider than
-// PostgreSQL's halfvec index limit, which a backup must still carry.
+// PostgreSQL's halfvec storage limit, which a backup must still carry.
 func seedArtifactBackupProject(t *testing.T, store db.Storage) {
 	t.Helper()
 	ctx := t.Context()
@@ -49,8 +49,8 @@ func seedArtifactBackupProject(t *testing.T, store db.Storage) {
 	identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", ModelRevision: "revision-1", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
 	ordinary, err := embedding.NewArtifact(identity, input, [][]float32{{1, 0}, {0, 1}})
 	require.NoError(t, err)
-	identity.Dimensions = 4001
-	wide, err := embedding.NewArtifact(identity, input, [][]float32{make([]float32, 4001), make([]float32, 4001)})
+	identity.Dimensions = 16_001
+	wide, err := embedding.NewArtifact(identity, input, [][]float32{make([]float32, identity.Dimensions), make([]float32, identity.Dimensions)})
 	require.NoError(t, err)
 	for _, artifact := range []embedding.EmbeddingArtifact{ordinary, wide} {
 		durable, err := artifacts.RetainEmbeddingArtifact(ctx, artifact)
@@ -114,7 +114,7 @@ func TestArtifactBackupRoundTrip(t *testing.T) {
 							require.NoError(t, err)
 							retained, err := restored.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, project.UID, manifest.Digest)
 							require.NoError(t, err)
-							require.Equal(t, original, retained, "original float32 bytes, including above-index dimensions, survive restore")
+							require.Equal(t, original, retained, "original float32 bytes survive restore even above the halfvec storage limit")
 						}
 					})
 				}

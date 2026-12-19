@@ -42,7 +42,7 @@ func TestExportStopsAfterCancellation(t *testing.T) {
 				_, err = d.ExecContext(t.Context(), `INSERT INTO federation_relay_cursors(project_uid,binding_uid,stream,reset_epoch) VALUES(?,?,?,1)`, p.UID, binding, db.RelayStreamEvent)
 			}
 			require.NoError(t, err)
-			d.SetMaxOpenConns(1)
+			d.readPool.SetMaxOpenConns(1)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var seq iter.Seq2[db.ImportRecord, error]
@@ -59,7 +59,7 @@ func TestExportStopsAfterCancellation(t *testing.T) {
 				// Acquiring the sole connection waits for database/sql to close the
 				// canceled rows and record their context error before the consumer stops.
 				waitCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
-				conn, err := d.Conn(waitCtx)
+				conn, err := d.readPool.Conn(waitCtx)
 				stop()
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())

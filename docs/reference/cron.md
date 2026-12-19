@@ -1,21 +1,22 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-17
+last_edited: 2026-12-18
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
 
 For native notification jobs, the owning hub daemon handles delivery, and consumers read the ordinary inbox and decide what to do. For other jobs, external adapters schedule the work, resolve checkout and provider configuration, create or update ordinary issues, deliver notifications, and launch processes. Run observations record evidence only; an observation's status does not control whether anything runs.
 
-You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
+You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. On **Jobs**, press `s` to [filter by latest run status](#latest-run-per-job). From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#terminal-ui).
 
 ### Actor and runtime visibility
 
 The Jobs and Workflows lists add an **Author** column: the definition's
 creator, preserved when someone edits it. On narrow terminals the lists drop
 Author first, then other columns, so each list keeps its name and Jobs keeps
-**State**. Filtering still matches every column.
+**State**. When latest run status is available, Jobs drops Action before Last
+run. Filtering still matches every column.
 
 Open a definition to see who is responsible for running it:
 
@@ -1173,6 +1174,17 @@ Invalid or empty values return `400 validation`. `last_run`, `last_runs`, and
 job `status` filtering require daemon API `0.117.0` or newer; older daemons
 omit the fields and ignore the filter.
 
+In `kata tui`, the **Jobs** tab shows the latest run in **Last run** even when
+it falls outside the newest 100 runs loaded on **Runs**. Press `s` to cycle
+through `failed`, `running`, `succeeded`, `cancelled`, `unknown`, `skipped`,
+`never_ran`, then back to all jobs. Use `/` to narrow the list by text too.
+
+When the latest run was skipped, the row shows `skipped`. If **Runs** has an
+earlier run that was not skipped, the row adds its most recent outcome, for
+example `skipped·failed`. A stale running outcome appears as `skipped·run·stale`. That job matches the `skipped` status filter only.
+On daemons before API `0.117.0`, **Last loaded run** shows the newest loaded
+run that was not skipped, or `—` if none is loaded. The `s` filter is unavailable.
+
 ### Filter runs by reason
 
 `kata cron run list --reason agent_quota --limit 20 --json` selects one reason
@@ -1298,6 +1310,11 @@ references are never opened or fetched. Run details show Trigger after the
 occurrence key, with `(derived)` on values inferred from older run evidence.
 Unknown triggers stay hidden. The three shared drop reasons show
 `(not launched)` after the selected reason code.
+
+When a run links to an issue, its TUI detail shows the latest comment below
+**Message** and before **Recorded with**, or tells you if the issue has no
+comments, is no longer in this project (deleted or moved), or could not be
+read. Matching issue changes refresh the comment. Press `r` to retry.
 
 ### Reason codes
 
@@ -1486,6 +1503,19 @@ history keeps its loaded observation; if its sessions no longer match, return
 to the job, press `r` to refresh history, and reopen the run. Leaving the detail
 discards its price. Runs with no recorded sessions need no pricing request.
 With AgentsView off, the TUI omits Live cost and makes no usage request.
+
+### Issue transcript in the TUI
+
+When the serving daemon has [AgentsView usage](configuration.md#agentsview-usage)
+configured and a run's linked issue is closed with a recorded transcript URL,
+the `kata tui` run detail shows an **Issue transcript** section. Press Enter on
+**Open in AgentsView** to open that URL in your browser; the URL is shown
+below it. The link is the URL recorded on the issue's current close, as
+written; the web history's `former_urls` rewrite does not apply here. It is the
+session that closed the issue, not proof of what the run did, and its cost is
+not counted against the run. The section follows the issue as it closes,
+reopens, is deleted or restored, or moves; a failed read says so, and `r`
+retries.
 
 ## Runtime observations
 

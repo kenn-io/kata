@@ -67,6 +67,7 @@ func (in *UISnapshotRequest) Resolve(ctx huma.Context) []error {
 type UIHistoryEvent struct {
 	db.Event
 	AttributedTeammate string `json:"attributed_teammate,omitempty"`
+	TranscriptURL      string `json:"transcript_url,omitempty"`
 }
 
 // UISelectedAuthority is the selected issue and its authoritative detail.

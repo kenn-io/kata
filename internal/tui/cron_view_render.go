@@ -141,19 +141,50 @@ func cronTime(t *time.Time) string {
 	return t.Format("01-02 15:04")
 }
 
-// cronLast shows the newest loaded run that was not skipped: a skipped run is
-// a decision not to run, so it never stands for the last real outcome.
-func cronLast(runs []generated.CronRun, uid string, workflow bool) string {
-	for _, r := range runs {
+// cronLastReal finds the newest loaded outcome, optionally before a skip.
+// Runs are read after Jobs and may already include a newer occurrence.
+func cronLastReal(runs []generated.CronRun, uid string, workflow bool, before *generated.CronRun) *generated.CronRun {
+	for i := range runs {
+		r := &runs[i]
 		ref := r.JobUID
 		if workflow {
 			ref = r.WorkflowUID
 		}
-		if deref(ref) == uid && r.Status != "skipped" {
-			return cronRunStatus(r) + " " + humanizeRelative(r.CreatedAt)
+		if deref(ref) == uid && r.Status != "skipped" && (before == nil || r.CreatedAt.Before(before.CreatedAt) || r.CreatedAt.Equal(before.CreatedAt) && r.UID < before.UID) {
+			return r
 		}
 	}
+	return nil
+}
+
+func cronLast(runs []generated.CronRun, uid string, workflow bool) string {
+	if r := cronLastReal(runs, uid, workflow, nil); r != nil {
+		return cronRunStatus(*r) + " " + humanizeRelative(r.CreatedAt)
+	}
 	return "—"
+}
+
+// cronJobLastRun keeps the latest status used for filtering separate from
+// the label, which may also show an earlier outcome or a stale marker.
+func cronJobLastRun(p *cronData, uid string) (status, label string) {
+	if p.lastRuns == nil {
+		return "", cronLast(p.runs, uid, false)
+	}
+	r, ok := p.lastRuns[uid]
+	if !ok {
+		return string(generated.ListCronJobsQueryStatusNeverRan), "never ran"
+	}
+	if r.Status != "skipped" {
+		return r.Status, cronRunStatus(r) + " " + humanizeRelative(r.CreatedAt)
+	}
+	if prev := cronLastReal(p.runs, uid, false, &r); prev != nil {
+		outcome := cronRunStatus(*prev)
+		if outcome == "running · stale" {
+			outcome = "run·stale"
+		}
+		return r.Status, "skipped·" + outcome
+	}
+	return r.Status, "skipped"
 }
 
 func cronRunStatus(r generated.CronRun) string {
@@ -237,10 +268,17 @@ func cronScreen(m Model) (string, string, []cronLine) {
 		return cronDetail(m, m.cron.stack[len(m.cron.stack)-1].ref)
 	}
 	cols := cronColumns[m.cron.tab]
-	if m.cron.showArchived && m.cron.data != nil && m.cron.tab == cronJobs && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }) {
-		// Reserve the longer state word only when an archived job is listed.
+	jobStatus := ""
+	if m.cron.tab == cronJobs && m.cron.data != nil {
 		cols = slices.Clone(cols)
-		cols[1].width = 8
+		if m.cronJobStatusAvailable() {
+			jobStatus = m.cron.jobStatus
+			cols[4].header = "Last run"
+			cols[3].drop, cols[4].drop = 2, 3
+		}
+		if m.cron.showArchived && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }) {
+			cols[1].width = 8
+		}
 	}
 	if m.cron.tab == cronRuns && m.cron.data != nil && slices.ContainsFunc(m.cron.data.runs, func(r generated.CronRun) bool {
 		return cronRunStatus(r) != r.Status
@@ -284,8 +322,13 @@ func cronScreen(m Model) (string, string, []cronLine) {
 				if j.DeletedAt != nil && !m.cron.showArchived {
 					continue
 				}
+				status, last := cronJobLastRun(p, j.UID)
+				if jobStatus != "" && status != jobStatus {
+					continue
+				}
 				r, _ := cronJobResponsibility(j)
-				add(j.UID, []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), cronLast(runs, j.UID, false), authorname.Display(j.Author)}, cronPreferenceSearch(r))
+				cells := []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
+				add(j.UID, cells, cronPreferenceSearch(r))
 			}
 		case cronRuns:
 			for _, r := range runs {
@@ -307,6 +350,9 @@ func cronScreen(m Model) (string, string, []cronLine) {
 	}
 	noun := []string{"", "job", "run", "workflow"}[m.cron.tab]
 	title := cronCount(len(lines), noun)
+	if jobStatus != "" {
+		title += " · status " + jobStatus
+	}
 	if m.cron.tab == cronRuns {
 		title = cronCount(len(lines), "loaded run") + " · newest 100"
 		if m.cron.data != nil && m.cron.data.skippedLeftOut {
@@ -474,6 +520,10 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			cronSummaryDetails(&d, r.Summary)
 			d.section("Message")
 			d.text(cronSummaryMessage(r.Summary), cronRef{})
+			if n := len(m.cron.stack); n > 0 && deref(r.IssueUID) != "" {
+				cronRunCommentSection(&d, r, m.cron.stack[n-1].comment)
+			}
+			cronTranscriptSection(&d, m, deref(r.IssueUID), cronRunIssue(r))
 			d.section("Recorded with")
 			cronDefinitionLink(&d, p, deref(r.JobUID), deref(r.JobName), deref(r.DefinitionEventUID), false)
 			cronDefinitionLink(&d, p, deref(r.WorkflowUID), deref(r.WorkflowName), deref(r.WorkflowDefinitionEventUID), true)
@@ -737,6 +787,9 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "a", Description: "archived"})
 		}
 	}
+	if m.cronJobStatusAvailable() && !m.cron.filtering {
+		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "s", Description: "status"})
+	}
 	if m.cron.data != nil {
 		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help || m.cronRunRequestAvailable()) {
 			rows = append(rows, helplayout.HelpItem{Key: "R", Description: "request run"})
@@ -838,6 +891,9 @@ func renderCron(m Model) string {
 	start, end := windowBounds(len(lines), cursor, budget)
 	if len(lines) == 0 {
 		empty := "no " + cronTabNames[m.cron.tab]
+		if m.cronJobStatusAvailable() && m.cron.jobStatus != "" {
+			empty += " with status " + m.cron.jobStatus
+		}
 		switch {
 		case m.cron.data == nil:
 			empty = "loading cron data…"

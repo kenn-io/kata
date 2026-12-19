@@ -1708,15 +1708,17 @@ func TestAllowlistListAndReadyApplyLimitAfterScopedFanout(t *testing.T) {
 			require.NoError(t, err)
 			handlers := toolHandlers{options: Options{Client: client, Scope: scope}}
 
-			var output IssueListOutput
 			if ready {
-				_, output, err = handlers.ready(t.Context(), nil, ReadyInput{Limit: 1})
+				_, output, err := handlers.ready(t.Context(), nil, ReadyInput{Limit: 1})
+				require.NoError(t, err)
+				require.True(t, output.Truncated)
+				require.Equal(t, "hub-project#hub1", output.Issues[0].QualifiedRef)
 			} else {
-				_, output, err = handlers.list(t.Context(), nil, ListInput{Limit: 1})
+				_, output, err := handlers.list(t.Context(), nil, ListInput{Limit: 1})
+				require.NoError(t, err)
+				require.True(t, output.Truncated)
+				require.Equal(t, "hub-project#hub1", output.Issues[0].QualifiedRef)
 			}
-			require.NoError(t, err)
-			require.True(t, output.Truncated)
-			require.Equal(t, "hub-project#hub1", output.Issues[0].QualifiedRef)
 			require.Equal(t, map[bool]int64{true: 0, false: 1}[ready], globalRequests.Load())
 		})
 	}
