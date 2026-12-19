@@ -49,9 +49,9 @@ import (
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
-	CronExecution             config.CronConfig
-	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
-	AgentsView                *agentsview.Service
+	CronExecution           config.CronConfig
+	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	AgentsView              *agentsview.Service
 	// CronRuntimes owns ephemeral advertisements for this server lifetime.
 	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
@@ -427,7 +427,7 @@ func NewServer(cfg ServerConfig) *Server {
 	humaConfig.Components.Schemas = newAPISchemaRegistry()
 	jsonFormat := huma.Format{
 		Marshal: func(w io.Writer, value any) error {
-			return jsonv2.MarshalWrite(w, value)
+			return snapshotMarshalJSON(w, value, func(w io.Writer, value any) error { return jsonv2.MarshalWrite(w, value) })
 		},
 		Unmarshal: func(data []byte, value any) error {
 			return unmarshalAPIJSON(data, value)
@@ -483,19 +483,19 @@ func NewServer(cfg ServerConfig) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withEventTeammate(withHubBusy(mux), policy.SelfAuthenticatedRoutes)
+	s.baseHandler = withEventTeammate(withHubBusy(withSnapshotEncoding(mux)), policy.SelfAuthenticatedRoutes)
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }
 
-// withGzip compresses responses with gzip when the client sends
-// Accept-Encoding: gzip. Eligibility is limited to the JSON API surface and
+// withCompression negotiates gzip or zstd from Accept-Encoding. Eligibility
+// is limited to the JSON API surface and
 // the OpenAPI YAML document; text/event-stream is deliberately excluded so
 // SSE frames flush through to the client unbuffered (the events handler
 // also depends on the ResponseWriter passing http.Flusher through, which
 // gzhttp's wrapper preserves). Responses under gzhttp's default minimum
 // size are sent as-is since gzip overhead would outweigh the savings.
-func withGzip(next http.Handler) http.Handler {
+func withCompression(next http.Handler) http.Handler {
 	wrap, err := gzhttp.NewWrapper(gzhttp.ContentTypes([]string{
 		"application/json",
 		"application/openapi+yaml",
@@ -503,7 +503,7 @@ func withGzip(next http.Handler) http.Handler {
 	if err != nil {
 		// The options above are static; NewWrapper only fails on invalid
 		// option values, so any error here is a programming error.
-		panic(fmt.Errorf("build gzip middleware: %w", err))
+		panic(fmt.Errorf("build compression middleware: %w", err))
 	}
 	return wrap(next)
 }
@@ -532,7 +532,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 		base = withTrustedProxyActor(s.cfg)(base)
 		base = withScopedPrincipalRevalidation(s.cfg.DB, base)
 		base = requireBearer(s.authPolicy, s.cfg.DB)(base)
-		base = withGzip(base)
+		base = withCompression(base)
 		base = withOwnerLocalTransport(base)
 	}
 	if policy.RequireBrowserSession {
@@ -546,7 +546,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return withRequestBudget(s.cfg, handler), nil
+	return withRequestBudget(s.cfg, withSnapshotTiming(s.cfg, handler)), nil
 }
 
 // API returns the underlying huma.API for handler registration in tests.

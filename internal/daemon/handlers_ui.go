@@ -215,7 +215,9 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// Indexing changes which tasks match by meaning without moving the
 			// cursor, so those searches are never revalidated or cached.
 			if in.IfNoneMatch != "" && !intent.SearchByMeaning {
+				started := time.Now()
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
+				recordSnapshotPhase(ctx, "cursor", started)
 				if err != nil {
 					return nil, internalAPIError(err)
 				}
@@ -294,7 +296,9 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if responseCached {
 				if observedCursor == nil {
+					started := time.Now()
 					cursor, err := cfg.UIStore.UIEventCursor(ctx)
+					recordSnapshotPhase(ctx, "cursor", started)
 					if err != nil {
 						return nil, internalAPIError(err)
 					}
@@ -333,7 +337,9 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// The build records into its own registry so the cache can keep the
 			// exact dependency set beside the parts it stores.
 			buildCtx := db.WithExposedIssues(ctx)
+			started := time.Now()
 			data, err := cfg.UIStore.ReadUISnapshot(buildCtx, query)
+			recordSnapshotPhase(ctx, "store", started)
 			if err != nil {
 				return nil, internalAPIError(err)
 			}

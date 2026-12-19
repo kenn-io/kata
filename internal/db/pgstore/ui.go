@@ -38,6 +38,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		return db.UISnapshotData{}, err
 	}
 
+	phaseStarted := time.Now()
 	reuseAuthority := query.ReuseAuthorityCursor != nil && *query.ReuseAuthorityCursor == cursor
 	projects := []db.UIProject{}
 	var projectNames map[int64]string
@@ -49,6 +50,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 	if err != nil {
 		return db.UISnapshotData{}, err
 	}
+	db.RecordUISnapshotTiming(ctx, "projects", phaseStarted)
 	if s.uiReadStage != nil {
 		if err := s.uiReadStage(ctx); err != nil {
 			return db.UISnapshotData{}, fmt.Errorf("UI read stage: %w", err)
@@ -66,14 +68,18 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		data.AuthorityReused = true
 	} else {
 		data.Projects = projects
+		phaseStarted = time.Now()
 		data.Issues, data.ClosedTotal, err = readUIIssues(ctx, tx, query, projectNames)
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
+		db.RecordUISnapshotTiming(ctx, "issues", phaseStarted)
+		phaseStarted = time.Now()
 		data.CollectionLinks, err = readUICollectionLinks(ctx, tx, data.Issues, query.AllowedIssueIDs, s.uiLinkDetailRead)
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
+		db.RecordUISnapshotTiming(ctx, "links", phaseStarted)
 		if query.IncludeDescendants {
 			data.DescendantIssues, data.DescendantLinks, err = readUIDescendants(ctx, tx, query, projectNames, data.Issues)
 			if err != nil {
@@ -81,6 +87,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 			}
 		}
 	}
+	phaseStarted = time.Now()
 	if query.SelectedIssueUID != "" {
 		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
 		if err != nil {
@@ -169,6 +176,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 			}
 		}
 	}
+	db.RecordUISnapshotTiming(ctx, "detail", phaseStarted)
 	if err := tx.Commit(); err != nil {
 		return db.UISnapshotData{}, fmt.Errorf("commit UI snapshot read: %w", mapSQLError(err, nil))
 	}

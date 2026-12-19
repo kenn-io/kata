@@ -233,6 +233,47 @@ does not use an installed daemon or a developer database.
 Install PowerShell (`pwsh`) to run the copied PowerShell diagnostic in the
 project sync browser test. The Bash diagnostic runs without it.
 
+#### Snapshot performance traces
+
+Use an isolated synthetic workspace for performance traces; do not export or
+copy a personal database. Record the fixture seed, open and closed issue counts,
+body sizes, links, server revision, browser version, network latency and
+bandwidth. Run the same fixture and network conditions directly and through a
+gateway to a separate daemon. Keep the browser tab visible and disable unrelated
+traffic. Repeat each scenario before and after a change, reporting individual
+runs and a median rather than comparing different datasets.
+
+In the browser network and performance panels, preserve the request log and
+capture first open, selecting a task, a quiet return to Inbox, a return after a
+synthetic write, and five minutes idle on the visible proxied tab. Mark each
+click, the destination heading appearing, and the selected detail becoming
+editable; pending detail is not editable detail. For every snapshot request,
+record status (including 200 and 304), encoded transfer bytes, decoded body
+bytes, first-byte time, and the `Server-Timing` fields. Sum statuses and wire
+bytes separately for each scenario and the idle interval. Note whether the
+cache was cold or warm and whether a synthetic write occurred. Preserve the
+sanitized trace and report direct and gateway results separately: downstream
+wire bytes do not describe bytes between gateway and upstream.
+
+`Server-Timing` gives rounded milliseconds for completed pre-header phases:
+`cursor`, total `store` and its `projects`, `issues`, `links`, and `detail`
+subphases, and the gateway's `upstream`, `body`, and `rewrite`. A gateway
+prefixes recognized upstream metrics with `target_`; it drops unrecognized
+upstream timing fields. Missing phases mean that path was not executed (for
+example, a 304 does not read a snapshot body). `upstream` includes time to
+upstream headers, while `body` includes the upstream body read and any automatic
+transport decompression. The direct daemon's completion log reports JSON
+serialization time as `encode_ms`; the gateway rewrite is measured separately.
+Both logs include status, downstream bytes written, and `transfer_ms`, the
+time blocked in downstream writes. This is not proof of delivery to the browser,
+and compression work is not included in `encode_ms`. Browser transfer bytes
+are authoritative for browser-side comparison.
+
+Compare request timings with the corresponding daemon completion logs by time;
+headers cannot include work performed after they were sent. Do not include issue titles,
+bodies, authorization headers, cookies, or query values in shared traces. Stop
+both fixture daemons and remove their temporary homes after the run.
+
 Before release packaging, run:
 
 ```sh

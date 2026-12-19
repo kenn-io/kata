@@ -289,6 +289,41 @@ func TestWebDaemonGatewayIntersectsSnapshotAuthorityAndPreservesConditionalReads
 	assert.Equal(t, 2, snapshotReads)
 }
 
+func TestWebDaemonSnapshotTimingDoesNotForwardUntrustedFields(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Server-Timing", `store;dur=12, private-sentinel;desc="issue data"`)
+		w.Header().Set("ETag", `"synthetic-snapshot"`)
+		if r.Header.Get("If-None-Match") == `"synthetic-snapshot"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.UISnapshotResponseBody{
+			ContractVersion: api.UISnapshotContractVersion,
+		})
+	}))
+	t.Cleanup(upstream.Close)
+	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
+	})
+	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata")
+	require.NoError(t, err)
+	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
+		"/api/v1/ui/snapshot", nil, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	timing := response.Header().Get("Server-Timing")
+	require.Contains(t, timing, "upstream;dur=")
+	require.Contains(t, timing, "target_store;dur=12")
+	require.Contains(t, timing, "body;dur=")
+	require.Contains(t, timing, "rewrite;dur=")
+	require.NotContains(t, timing, "private-sentinel")
+	unchanged := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
+		"/api/v1/ui/snapshot", nil, response.Header().Get("ETag"))
+	require.Equal(t, http.StatusNotModified, unchanged.Code)
+	require.Contains(t, unchanged.Header().Get("Server-Timing"), "upstream;dur=")
+	require.NotContains(t, unchanged.Header().Get("Server-Timing"), "private-sentinel")
+}
+
 func TestWebDaemonGatewayPreservesIdentitySourceAttribution(t *testing.T) {
 	var mutationCalls int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

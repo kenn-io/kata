@@ -744,6 +744,13 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 			request.Out.Header = webDaemonOutboundHeaders(request.In.Header)
 		},
 		ModifyResponse: func(response *http.Response) error {
+			if response.Request.URL.Path == "/api/v1/ui/snapshot" {
+				if started, ok := response.Request.Context().Value(snapshotProxyStartKey{}).(time.Time); ok {
+					recordSnapshotPhase(response.Request.Context(), "upstream", started)
+				}
+				recordUpstreamSnapshotTimings(response.Request.Context(), response.Header.Values("Server-Timing"))
+				response.Header.Del("Server-Timing")
+			}
 			response.Header.Del("Set-Cookie")
 			response.Header.Del(daemonruntime.WebOriginHeader)
 			response.Header.Del(daemonruntime.WebAuthenticationHeader)
@@ -806,6 +813,7 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
+		ctx = context.WithValue(ctx, snapshotProxyStartKey{}, time.Now())
 		reverse.ServeHTTP(w, r.WithContext(ctx))
 	})
 	g.mu.Lock()
@@ -833,12 +841,22 @@ func webDaemonCapabilityPath(path string) bool {
 	return path == "/api/v1/ui/snapshot" || path == "/api/v1/ui/references"
 }
 
+type snapshotProxyStartKey struct{}
+
 func restrictWebDaemonCapabilities(response *http.Response, policy webDaemonSourcePolicy) error {
+	started := time.Now()
 	body, err := io.ReadAll(response.Body)
+	if response.Request.URL.Path == "/api/v1/ui/snapshot" {
+		recordSnapshotPhase(response.Request.Context(), "body", started)
+	}
 	if err != nil {
 		return fmt.Errorf("read daemon capability response: %w", err)
 	}
 	_ = response.Body.Close()
+	started = time.Now()
+	if response.Request.URL.Path == "/api/v1/ui/snapshot" {
+		defer recordSnapshotPhase(response.Request.Context(), "rewrite", started)
+	}
 	var envelope map[string]jsontext.Value
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return fmt.Errorf("decode daemon capability response: %w", err)

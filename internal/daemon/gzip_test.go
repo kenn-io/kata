@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +20,40 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 	kataweb "go.kenn.io/kata/internal/web"
 )
+
+func TestSnapshotCompressionNegotiation(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "github.com/test/a", "a")
+	mkLargeIssue(t, env, pid, "synthetic compression fixture")
+	for _, encoding := range []string{"gzip", "zstd"} {
+		t.Run(encoding, func(t *testing.T) {
+			resp, wire := envDoRaw(t, env, http.MethodGet, "/api/v1/ui/snapshot?view=all-open", nil,
+				map[string]string{"Accept-Encoding": encoding})
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Equal(t, encoding, resp.Header.Get("Content-Encoding"))
+			if encoding == "gzip" {
+				require.Contains(t, resp.Header.Get("Server-Timing"), "projects;dur=")
+				require.Contains(t, resp.Header.Get("Server-Timing"), "issues;dur=")
+				require.Contains(t, resp.Header.Get("Server-Timing"), "links;dur=")
+			}
+			var plain []byte
+			if encoding == "gzip" {
+				reader, err := gzip.NewReader(bytes.NewReader(wire))
+				require.NoError(t, err)
+				plain, err = io.ReadAll(reader)
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+			} else {
+				reader, err := zstd.NewReader(nil)
+				require.NoError(t, err)
+				defer reader.Close()
+				plain, err = reader.DecodeAll(wire, nil)
+				require.NoError(t, err)
+			}
+			require.Contains(t, string(plain), "synthetic compression fixture")
+		})
+	}
+}
 
 // The tests in this file set Accept-Encoding explicitly on every request so
 // net/http's transparent gzip handling stays out of the way and the assertions

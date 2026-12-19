@@ -136,6 +136,20 @@ func TestUISnapshotReadyTimeAdvanceInvalidatesETagAndAuthorityCache(t *testing.T
 	require.Equal(t, 2, store.snapshotReads)
 }
 
+func TestUISnapshotServerTimingDoesNotIncludeIssueData(t *testing.T) {
+	store := &countingUIStore{cursor: 41, snapshotCursor: 41}
+	ts := newUISnapshotServerWithClock(t, store, true, time.Now)
+	response, _ := getUISnapshot(t, ts, url.Values{"view": {"all-open"}, "text": {"private-sentinel"}}, "")
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Contains(t, response.Header.Get("Server-Timing"), "store;dur=")
+	require.NotContains(t, response.Header.Get("Server-Timing"), "private-sentinel")
+	unchanged, body := getUISnapshot(t, ts, url.Values{"view": {"all-open"}, "text": {"private-sentinel"}}, response.Header.Get("ETag"))
+	require.Equal(t, http.StatusNotModified, unchanged.StatusCode)
+	require.Empty(t, body)
+	require.Contains(t, unchanged.Header.Get("Server-Timing"), "cursor;dur=")
+	require.NotContains(t, unchanged.Header.Get("Server-Timing"), "private-sentinel")
+}
+
 func getUISnapshot(t *testing.T, ts *httptest.Server, query url.Values, etag string) (*http.Response, []byte) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/ui/snapshot?"+query.Encode(), nil)
