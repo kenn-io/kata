@@ -110,7 +110,7 @@ the project the hint names.
 | Request | `data` |
 | --- | --- |
 | An alias that points at an archived project | `alias` |
-| Only a Git alias, not registered (the CLI in a git workspace without `.kata.toml`) | `alias`, `project` |
+| Only a Git alias, not registered (the CLI in a git workspace with a remote, without `.kata.toml`) | `alias`, `project` |
 | Only a local alias, not registered | `alias` |
 | A project name that is not registered, from `--project`, `.kata.toml`, or a `name:` project selector, with or without an alias | `project` |
 | A `start_path` whose `.kata.toml` names an unregistered project | `project` |
