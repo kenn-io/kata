@@ -18,9 +18,9 @@ import (
 const (
 	rootRepinConsequencePin      = "The project has no root pin yet; the loaded key becomes its root key."
 	rootRepinConsequenceRotation = "Downstream relays accept the new key through the signed rotation on their next sync."
-	rootRepinConsequenceUnsigned = "Downstream relays that pinned the previous key reject receipts signed by the new key " +
+	rootRepinConsequenceUnsigned = "Downstream relays and direct spokes that pinned the previous key reject receipts signed by the new key " +
 		"and cannot follow an unsigned repin; Kata has no command that moves them to the new key. " +
-		"New relays can still connect. Receipts signed by the previous key stay verifiable."
+		"Restore the previous key or use a signed rotation if possible. Otherwise direct spokes need a fresh replica; preserve their local history. New relays can still connect. Receipts signed by the previous key stay verifiable."
 	rootRepinConsequenceNewKey = "Creates a new federation-root.key. Other projects pinned to the missing key " +
 		"stay unavailable until each is repinned."
 	rootRepinConsequenceStrands = "This project has %d active relay enrollment(s) pinned to the previous key; " +

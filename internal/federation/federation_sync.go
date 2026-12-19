@@ -2,7 +2,6 @@ package federation
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -1224,8 +1223,10 @@ func pullDirectSpoke(
 		if page.ProjectUID == "" {
 			page.ProjectUID = binding.HubProjectUID
 		}
-		fencedCtx := db.WithAdditionalTransactionFence(ctx, directReceiptBindingFence(binding))
-		fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		fencedCtx := db.WithAdditionalTransactionFence(ctx, store.ProjectAccessTransactionFence(binding.Actor, []string{binding.HubProjectUID}))
 		if err := store.ApplyDirectReceiptPage(fencedCtx, binding, receiptState, page); err != nil {
 			return recordPullError(err)
 		}
@@ -1662,28 +1663,6 @@ func isFederationRootSigningKeyUnavailableError(err error) bool {
 func isLegacyDirectReceiptPollError(err error) bool {
 	statusErr, ok := errors.AsType[*HubStatusError](err)
 	return ok && statusErr.StatusCode == http.StatusNotFound
-}
-
-func directReceiptBindingFence(binding db.FederationBinding) db.TransactionFence {
-	return func(ctx context.Context, tx db.Transaction) error {
-		var role, actor, projectUID, hubURL string
-		var hubProjectID int64
-		var enabled, relay bool
-		err := tx.QueryRowContext(ctx, `SELECT role,hub_url,hub_project_id,hub_project_uid,bound_actor,enabled,(relay_config IS NOT NULL)
-			FROM federation_bindings WHERE project_id=$1`, binding.ProjectID).
-			Scan(&role, &hubURL, &hubProjectID, &projectUID, &actor, &enabled, &relay)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errors.New("direct receipt binding disappeared while pinning root")
-		}
-		if err != nil {
-			return err
-		}
-		if role != string(db.FederationRoleSpoke) || !enabled || relay || hubURL != binding.HubURL ||
-			hubProjectID != binding.HubProjectID || projectUID != binding.HubProjectUID || actor != binding.Actor {
-			return errors.New("direct receipt binding changed while pinning root")
-		}
-		return nil
-	}
 }
 
 func federationDependencyEvent(ev db.Event) db.RemoteEvent {

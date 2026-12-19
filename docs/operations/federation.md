@@ -2718,7 +2718,12 @@ Recover in this order:
    active relay enrollments, the command refuses with
    `409 root_repin_strands_relays` and changes nothing. Pass `--strand-relays`
    to accept that those relays can no longer sync the project. The repin
-   reports their count and never revokes them.
+   reports their count and never revokes them. Direct spokes with the old pin
+   also reject the new receipts: event progress may commit while receipt progress
+   stops. Restore the previous key or use a signed rotation whenever possible.
+   If the previous key is permanently lost, preserve each spoke’s local history
+   and create a fresh replica to trust the new key; rejoining the existing
+   replica does not replace its retained pin.
 
 Run the command with `--preflight` first. Without changing state, the preview
 reports whether `method` is `signed_rotation`, `unsigned_repin`, or `pin`,

@@ -1,8 +1,10 @@
 package dbtest
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +64,27 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	missing := second
 	missing.Signature = append([]byte(nil), missing.Signature...)
 	missing.Signature[0] ^= 1
+	// Revoke access after the page was fetched; its project fence must reject it.
+	accessCtx := db.WithAdditionalTransactionFence(ctx, store.ProjectAccessTransactionFence(binding.Actor, []string{project.UID}))
+	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams"}, "admin")
+	require.NoError(t, err)
+	require.ErrorIs(t, store.ApplyDirectReceiptPage(accessCtx, binding, state, &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt}}), db.ErrNotFound)
+	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "all"}, "admin")
+	require.NoError(t, err)
+	// An inherited authorization rejection must prevent every page mutation.
+	denied := errors.New("access revoked")
+	fenced := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error { return denied })
+	require.ErrorIs(t, store.ApplyDirectReceiptPage(fenced, binding, state, &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt}}), denied)
+	_, err = store.RootAuthority(ctx, project.UID)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	unchangedDenied, err := store.DirectReceiptState(ctx, project.ID)
+	require.NoError(t, err)
+	require.False(t, unchangedDenied.Present)
+	deniedReceipts, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100)
+	require.NoError(t, err)
+	require.Empty(t, deniedReceipts)
+	_, err = db.DecodeDirectReceiptState(`{"version":2,"epoch":1,"sequence":0,"signs_direct":true,"more":false}`)
+	require.ErrorContains(t, err, "unsupported direct receipt state version")
 	badPage := &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: pin.KeyID, Root: &pin, Receipts: []db.AttributionReceipt{receipt, missing}}
 	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, badPage))
 	_, err = store.RootAuthority(ctx, project.UID)
@@ -82,6 +105,15 @@ func RunDirectReceiptConformance(t *testing.T, store db.Storage) {
 	require.EqualValues(t, 1, state.Epoch)
 	require.EqualValues(t, 2, state.Sequence)
 	require.True(t, state.SignsDirect)
+	// A direct spoke retains its pin when an unsigned repin substitutes a key.
+	replacementPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	replacement := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: authority, KeyID: db.RootPublicKeyID(replacementPublic), PublicKey: replacementPublic}
+	require.Error(t, store.ApplyDirectReceiptPage(ctx, binding, state, &db.DirectReceiptPage{ProjectUID: project.UID, KeyID: replacement.KeyID, Root: &replacement}))
+	afterRefusal, err := store.DirectReceiptState(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, state, afterRefusal)
+
 	got, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 100, pin.KeyID)
 	require.NoError(t, err)
 	require.Equal(t, []db.AttributionReceipt{receipt, second}, got)

@@ -214,6 +214,7 @@ func sameDirectReceiptBinding(a, b db.FederationBinding) bool {
 
 func directReceiptStateJSON(state db.DirectReceiptState) (string, error) {
 	state.Present = false
+	state.Version = 1
 	raw, err := json.Marshal(state)
 	return string(raw), err
 }

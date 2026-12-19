@@ -37,7 +37,9 @@ type DirectReceiptPage struct {
 // DirectReceiptState is the local direct-receipt cursor and negotiation state.
 // Present distinguishes a legacy hub (no negotiated page yet) from the default
 // epoch-one cursor used for a negotiated but empty stream.
+// Persisted format version 1 is strict; incompatible changes require a new version.
 type DirectReceiptState struct {
+	Version     int   `json:"version"`
 	Epoch       int64 `json:"epoch"`
 	Sequence    int64 `json:"sequence"`
 	SignsDirect bool  `json:"signs_direct"`
@@ -50,6 +52,9 @@ func DecodeDirectReceiptState(raw string) (DirectReceiptState, error) {
 	var state DirectReceiptState
 	if err := json.Unmarshal([]byte(raw), &state, json.RejectUnknownMembers(true)); err != nil {
 		return state, fmt.Errorf("decode direct receipt state: %w", err)
+	}
+	if state.Version != 1 {
+		return state, errors.New("unsupported direct receipt state version")
 	}
 	if state.Epoch <= 0 || state.Sequence < 0 {
 		return state, errors.New("invalid direct receipt state cursor")
