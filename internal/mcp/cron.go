@@ -21,7 +21,7 @@ import (
 
 // CronProjectInput selects one project inside the MCP startup scope.
 type CronProjectInput struct {
-	Project string `json:"project,omitempty" jsonschema:"Project name; required outside a single bound project"`
+	Project string `json:"project,omitempty" jsonschema:"Project name"`
 }
 
 // CronListInput includes reversible tombstones when requested.
@@ -30,10 +30,10 @@ type CronListInput struct {
 	IncludeDeleted bool `json:"include_deleted,omitempty"`
 }
 
-// CronIdentityInput selects a retained definition UID.
+// CronIdentityInput selects an existing resource or a new UID for creation.
 type CronIdentityInput struct {
 	CronProjectInput
-	UID string `json:"uid" jsonschema:"Stable UID retained before creation; obtain one with kata_cron_new_uid"`
+	UID string `json:"uid" jsonschema:"Existing UID or one from kata_cron_new_uid"`
 }
 
 // CronActionInput requires the caller's current definition event.
@@ -202,6 +202,15 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 			delete(job.Properties, "delivery")
 		}
 	}
+	if name == "kata.cron_run_usage" {
+		// Usage responses may gain fields independently of this client.
+		sessions := schema.Properties["sessions"]
+		if sessions == nil || sessions.Items == nil {
+			panic("cron run usage output schema lacks sessions items")
+		}
+		schema.AdditionalProperties = &jsonschema.Schema{}
+		sessions.Items.AdditionalProperties = &jsonschema.Schema{}
+	}
 	if name == "kata.cron_job_history" {
 		versions := schema.Properties["versions"]
 		if versions == nil || versions.Items == nil {
@@ -294,6 +303,9 @@ func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description st
 		result, output, err := handler(ctx, req, input)
 		if err != nil {
 			return failure(err)
+		}
+		if result != nil && result.StructuredContent != nil {
+			return result, nil
 		}
 		var encoded []byte
 		if name == "kata.cron_job_inputs" {

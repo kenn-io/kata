@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -51,12 +53,31 @@ func newToolAdmission(perSecond rate.Limit, burst, concurrency int) *ToolAdmissi
 	return &ToolAdmission{limiter: rate.NewLimiter(perSecond, burst), concurrent: make(chan struct{}, concurrency)}
 }
 
+type cronUsageState struct {
+	mu            sync.Mutex
+	enabled       atomic.Bool
+	refreshLocked func(context.Context)
+}
+
+func (s *cronUsageState) refresh(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refreshLocked != nil {
+		s.refreshLocked(ctx)
+	}
+}
+
 // Options fixes the Kata daemon scope and actor for one MCP process.
 type Options struct {
 	// Events registers the MCP Events methods, which forward to the daemon. Set
 	// it for stdio and the 2026-07-28 HTTP server only; the legacy-session
 	// server must not serve Events.
 	Events bool
+	// CronUsage exposes live usage when the serving daemon enables it.
+	CronUsage bool
+	// RefreshCronUsage refreshes standalone availability; nil keeps the static catalog.
+	RefreshCronUsage func(context.Context) bool
+	cronUsageState   *cronUsageState
 	// Admission is shared across servers of one process; nil creates its own.
 	Admission *ToolAdmission
 	// LoadedSections shares selected section IDs across servers; nil keeps selections local.
@@ -155,6 +176,8 @@ func New(options Options) (*sdkmcp.Server, error) {
 			Tools: &sdkmcp.ToolCapabilities{ListChanged: true},
 		},
 	})
+	options.cronUsageState = &cronUsageState{}
+	options.cronUsageState.enabled.Store(options.CronUsage)
 	if options.Admission == nil {
 		options.Admission = NewToolAdmission()
 	}
@@ -163,7 +186,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.Admission.concurrent,
 		options.ObserveToolCall,
 	))
-	server.AddReceivingMiddleware(cacheHintsMiddleware)
+	server.AddReceivingMiddleware(cacheHintsMiddleware(options.RefreshCronUsage != nil))
 	server.AddReceivingMiddleware(projectSchemaMiddleware(options))
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
@@ -175,6 +198,16 @@ func New(options Options) (*sdkmcp.Server, error) {
 	}
 	registerSkillsTool(server)
 	registerToolSearch(server, options)
+	if options.RefreshCronUsage != nil {
+		server.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+			return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
+				if method == "initialize" || method == "server/discover" {
+					options.cronUsageState.refresh(ctx)
+				}
+				return next(ctx, method, request)
+			}
+		})
+	}
 	return server, nil
 }
 
@@ -251,21 +284,25 @@ func toolAdmissionMiddleware(limiter *rate.Limiter, concurrent chan struct{}, ob
 	}
 }
 
-func cacheHintsMiddleware(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
-	return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
-		result, err := next(ctx, method, request)
-		if err != nil {
-			return nil, err
+func cacheHintsMiddleware(dynamic bool) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
+			result, err := next(ctx, method, request)
+			if err != nil {
+				return nil, err
+			}
+			switch result := result.(type) {
+			case *sdkmcp.DiscoverResult:
+				result.TTLMs = int(catalogTTL.Milliseconds())
+				result.CacheScope = "private"
+			case *sdkmcp.ListToolsResult:
+				if !dynamic {
+					result.TTLMs = int(catalogTTL.Milliseconds())
+				}
+				result.CacheScope = "private"
+			}
+			return result, nil
 		}
-		switch result := result.(type) {
-		case *sdkmcp.DiscoverResult:
-			result.TTLMs = int(catalogTTL.Milliseconds())
-			result.CacheScope = "private"
-		case *sdkmcp.ListToolsResult:
-			result.TTLMs = int(catalogTTL.Milliseconds())
-			result.CacheScope = "private"
-		}
-		return result, nil
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,9 @@ import (
 
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon"
+	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestMCPServeProjectModesRejectFlagConflicts(t *testing.T) {
@@ -72,12 +75,12 @@ func serveMCPTestHealth(writer http.ResponseWriter, request *http.Request) bool 
 
 func startMCPHTTPTestServer(t *testing.T, daemonURL string, extraArgs ...string) string {
 	t.Helper()
-	return startMCPHTTPTestServerWithScope(t, daemonURL, []string{"--all"}, extraArgs...)
+	return startMCPHTTPTestServerWithScope(t, daemonURL, []string{"--all"}, nil, extraArgs...)
 }
 
 // startMCPHTTPTestServerWithScope runs `kata mcp serve --http` with the given
 // project-scope flags and returns its MCP endpoint.
-func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs []string, extraArgs ...string) string {
+func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs []string, startupLines *[]string, extraArgs ...string) string {
 	t.Helper()
 	t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
 	command := newRootCmd()
@@ -98,26 +101,34 @@ func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs [
 		_ = stderrWriter.Close()
 	}()
 
-	firstLine := make(chan string, 1)
+	const prefix = "kata mcp: listening on "
+	type listenerOutput struct {
+		endpoint string
+		lines    []string
+	}
+	listening := make(chan listenerOutput, 1)
 	go func() {
 		scanner := bufio.NewScanner(stderrReader)
-		if scanner.Scan() {
-			firstLine <- scanner.Text()
-		}
+		var lines []string
 		for scanner.Scan() {
+			line := scanner.Text()
+			if endpoint, ok := strings.CutPrefix(line, prefix); ok {
+				listening <- listenerOutput{endpoint: endpoint, lines: lines}
+				for scanner.Scan() {
+				}
+				return
+			}
+			lines = append(lines, line)
 		}
 	}()
 
-	const prefix = "kata mcp: listening on "
 	var endpoint string
 	select {
-	case line := <-firstLine:
-		if !strings.HasPrefix(line, prefix) {
-			cancel()
-			<-done
-			t.Fatalf("unexpected MCP listener output %q", line)
+	case output := <-listening:
+		endpoint = output.endpoint
+		if startupLines != nil {
+			*startupLines = output.lines
 		}
-		endpoint = strings.TrimPrefix(line, prefix)
 	case err := <-done:
 		cancel()
 		require.NoError(t, err, "MCP HTTP server exited before listening")
@@ -507,6 +518,11 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	var requests int
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
+			return
+		}
+		if request.URL.Path == "/api/v1/projects" {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(writer, `{"projects":[]}`)
 			return
 		}
 		requests++
@@ -933,6 +949,8 @@ func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
+		case "/api/v1/projects/42/cron/capabilities":
+			_, _ = io.WriteString(writer, `{"project_uid":"01HAAAAAAAAAAAAAAAAAAAAAAA","event_features":[],"usage":{"source":"none"}}`)
 		case "/api/v1/projects/resolve":
 			resolved = true
 			_, _ = writer.Write([]byte(`{"project":{"id":42,"name":"spoke-project"}}`))
@@ -999,4 +1017,245 @@ func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {
 	require.Contains(t, response.Result.SupportedVersions, currentMCPProtocolVersion)
 	require.Equal(t, "kata", response.Result.Meta.ServerInfo.Name)
 	require.Equal(t, version.Version, response.Result.Meta.ServerInfo.Version)
+}
+
+// The standalone server exposes usage only for the advertised source.
+func TestMCPCronUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, source                                   string
+		catalogFailure, capabilityFailure, empty, warn bool
+	}{
+		{name: "agentsview", source: "agentsview"},
+		{name: "none", source: "none"},
+		{name: "empty scope", empty: true, warn: true},
+		{name: "catalog failure", catalogFailure: true, warn: true},
+		{name: "capability failure", capabilityFailure: true, warn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupKataEnv(t)
+			t.Setenv("KATA_AUTHOR", "example-agent")
+			const secret = "fixture-secret-do-not-log"
+			t.Setenv("KATA_AUTH_TOKEN", secret)
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_, _ = fmt.Fprintf(w, `{"ok":true,"api_schema_version":%q}`, mcpserver.CronUsageAPIFloor)
+				case "/api/v1/projects":
+					if tc.catalogFailure {
+						http.Error(w, secret, http.StatusInternalServerError)
+					} else if tc.empty {
+						_, _ = io.WriteString(w, `{"projects":[]}`)
+					} else {
+						_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","name":"spoke-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+					}
+				case "/api/v1/projects/42/cron/capabilities":
+					if tc.capabilityFailure {
+						http.Error(w, secret, http.StatusForbidden)
+					} else {
+						_, _ = fmt.Fprintf(w, `{"project_uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","event_features":[],"usage":{"source":%q}}`, tc.source)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(daemon.Close)
+			var lines []string
+			endpoint := startMCPHTTPTestServerWithScope(t, daemon.URL, []string{"--all"}, &lines)
+			session, err := newMCPHTTPTestClient().Connect(t.Context(), newAuthenticatedMCPHTTPTestTransport(endpoint), nil)
+			require.NoError(t, err)
+			defer func() { _ = session.Close() }()
+			loaded, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_cron", Arguments: map[string]any{}})
+			require.NoError(t, err)
+			require.False(t, loaded.IsError)
+			tools, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			found := slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata_cron_run_usage" })
+			require.Equal(t, tc.source == "agentsview", found)
+			require.True(t, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata_cron_runs" }))
+			diagnostic := strings.ToLower(strings.Join(lines, "\n"))
+			require.NotContains(t, diagnostic, secret)
+			require.NotContains(t, diagnostic, strings.ToLower(daemon.URL))
+			if tc.warn {
+				require.Contains(t, diagnostic, "cron")
+				require.Contains(t, diagnostic, "usage")
+				require.Contains(t, diagnostic, "load cron")
+			} else {
+				require.NotContains(t, diagnostic, "usage")
+			}
+		})
+	}
+}
+
+func TestMCPCronUsageSkipsForbiddenProject(t *testing.T) {
+	var paths []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","name":"first","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01HCCCCCCCCCCCCCCCCCCCCCCC","name":"second","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+		case "/api/v1/projects/42/cron/capabilities":
+			http.Error(w, `{"error":{"code":"forbidden","message":"forbidden"}}`, http.StatusForbidden)
+		case "/api/v1/projects/43/cron/capabilities":
+			_, _ = io.WriteString(w, `{"project_uid":"01HCCCCCCCCCCCCCCCCCCCCCCC","event_features":[],"usage":{"source":"agentsview"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	require.True(t, resolveMCPCronUsage(t.Context(), io.Discard, mcpserver.NewAllScope(), client))
+	require.Len(t, paths, 3)
+}
+
+func TestMCPCronUsageSkipsMoreThanFiveForbiddenProjects(t *testing.T) {
+	var paths []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/projects" {
+			_, _ = io.WriteString(w, `{"projects":[`)
+			for i := 1; i <= 6; i++ {
+				if i > 1 {
+					_, _ = io.WriteString(w, ",")
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%d,"uid":"01HBBBBBBBBBBBBBBBBBBBBBB%d","name":"project-%d","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}`, i, i, i)
+			}
+			_, _ = io.WriteString(w, `]}`)
+			return
+		}
+		if r.URL.Path == "/api/v1/projects/6/cron/capabilities" {
+			_, _ = io.WriteString(w, `{"project_uid":"01HBBBBBBBBBBBBBBBBBBBBBB6","event_features":[],"usage":{"source":"agentsview"}}`)
+			return
+		}
+		http.Error(w, `{"error":{"code":"forbidden","message":"forbidden"}}`, http.StatusForbidden)
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	require.True(t, resolveMCPCronUsage(t.Context(), io.Discard, mcpserver.NewAllScope(), client))
+	require.Len(t, paths, 7)
+}
+
+func TestMCPCronUsageStartupDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, projects, capabilities string
+		status                       int
+		want                         bool
+		wantRequests                 int
+	}{
+		{name: "no projects", projects: `{"projects":[]}`, wantRequests: 1},
+		{name: "capability failure", projects: `{"projects":[{"id":42,"uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","name":"spoke-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`, status: http.StatusForbidden, wantRequests: 2},
+		{name: "catalog failure", status: http.StatusInternalServerError, wantRequests: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/projects" && tc.projects != "" {
+					_, _ = io.WriteString(w, tc.projects)
+					return
+				}
+				if r.URL.Path == "/api/v1/projects/42/cron/capabilities" && tc.capabilities != "" {
+					_, _ = io.WriteString(w, tc.capabilities)
+					return
+				}
+				http.Error(w, `{"error":{"code":"forbidden","message":"fixture failure"}}`, tc.status)
+			}))
+			t.Cleanup(daemon.Close)
+			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+			require.NoError(t, err)
+			got := resolveMCPCronUsage(t.Context(), io.Discard, mcpserver.NewAllScope(), client)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.wantRequests, requests)
+		})
+	}
+	project := mcpserver.ProjectIdentity{ID: 42, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "spoke-project"}
+	bound, err := mcpserver.NewBoundScope(project)
+	require.NoError(t, err)
+	allowlist, err := mcpserver.NewAllowlistScope([]mcpserver.ProjectIdentity{project})
+	require.NoError(t, err)
+	for name, scope := range map[string]*mcpserver.Scope{"bound": bound, "allowlist": allowlist} {
+		t.Run(name, func(t *testing.T) {
+			var paths []string
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path != "/api/v1/projects/42/cron/capabilities" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = io.WriteString(w, `{"project_uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","event_features":[],"usage":{"source":"agentsview"}}`)
+			}))
+			t.Cleanup(daemon.Close)
+			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+			require.NoError(t, err)
+			require.True(t, resolveMCPCronUsage(t.Context(), io.Discard, scope, client))
+			require.Equal(t, []string{"/api/v1/projects/42/cron/capabilities"}, paths)
+		})
+	}
+}
+
+func TestMCPCronUsageRefreshStandalone(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	var state atomic.Int32 // 0: no projects, 1: enabled, 2: disabled
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = fmt.Fprintf(w, `{"ok":true,"api_schema_version":%q}`, mcpserver.CronUsageAPIFloor)
+		case "/api/v1/projects":
+			if state.Load() == 0 {
+				_, _ = io.WriteString(w, `{"projects":[]}`)
+			} else {
+				_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","name":"spoke-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+			}
+		case "/api/v1/projects/42/cron/capabilities":
+			source := "none"
+			if state.Load() == 1 {
+				source = "agentsview"
+			}
+			_, _ = fmt.Fprintf(w, `{"project_uid":"01HBBBBBBBBBBBBBBBBBBBBBBB","event_features":[],"usage":{"source":%q}}`, source)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	endpoint := startMCPHTTPTestServerWithScope(t, daemon.URL, []string{"--all"}, nil)
+	connect := func() *sdkmcp.ClientSession {
+		t.Helper()
+		session, err := newMCPHTTPTestClient().Connect(t.Context(), newAuthenticatedMCPHTTPTestTransport(endpoint), nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	check := func(session *sdkmcp.ClientSession, want bool) {
+		t.Helper()
+		loaded, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_cron", Arguments: map[string]any{}})
+		require.NoError(t, err)
+		require.False(t, loaded.IsError)
+		tools, err := session.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		require.Equal(t, want, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata_cron_run_usage" }))
+	}
+	first := connect()
+	check(first, false)
+	state.Store(1)
+	check(first, true)
+	state.Store(2)
+	second := connect()
+	tools, err := second.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.NotContains(t, func() []string {
+		names := make([]string, 0, len(tools.Tools))
+		for _, tool := range tools.Tools {
+			names = append(names, tool.Name)
+		}
+		return names
+	}(), "kata_cron_run_usage")
+	check(second, false)
 }

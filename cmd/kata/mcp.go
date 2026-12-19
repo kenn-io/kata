@@ -150,6 +150,16 @@ func newMCPServeCmd() *cobra.Command {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
 			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
+			supportsUsage, _ := apiVersionAtLeast(health.APISchemaVersion, mcpserver.CronUsageAPIFloor)
+			cronUsage := supportsUsage && resolveMCPCronUsage(ctx, command.ErrOrStderr(), scope, apiClient)
+			refreshCronUsage := func(ctx context.Context) bool {
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				if _, err := requireDaemonAPIVersionHealth(ctx, httpClient, baseURL, mcpserver.CronUsageAPIFloor, "cron usage discovery"); err != nil {
+					return false
+				}
+				return resolveMCPCronUsage(ctx, command.ErrOrStderr(), scope, apiClient)
+			}
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -161,6 +171,8 @@ func newMCPServeCmd() *cobra.Command {
 					StartupSections:   mcpserver.ServeStartupSections(),
 					ServeStartup:      true,
 					Events:            events,
+					CronUsage:         cronUsage,
+					RefreshCronUsage:  refreshCronUsage,
 					Admission:         admission,
 					Client:            apiClient,
 					ObserveToolCall:   observe,
@@ -426,4 +438,32 @@ func resolveMCPRuntime(ctx context.Context, directory string) (client.ResolvedDa
 		return client.ResolvedDaemon{}, fmt.Errorf("no running daemon in runtime directory %q", directory)
 	}
 	return resolved, nil
+}
+
+// resolveMCPCronUsage probes projects in the configured scope within a deadline.
+func resolveMCPCronUsage(ctx context.Context, stderr io.Writer, scope *mcpserver.Scope, client *kataclient.Client) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var catalogClient *kataclient.Client
+	if scope.Mode() == mcpserver.ScopeAll {
+		catalogClient = client
+	}
+	projects, err := scope.Projects(ctx, catalogClient, false)
+	if err == nil && len(projects) == 0 {
+		_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage unavailable: create a project, then load cron again")
+		return false
+	}
+	if err == nil {
+		for _, project := range projects {
+			if ctx.Err() != nil {
+				break
+			}
+			capabilities, callErr := client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}})
+			if callErr == nil {
+				return capabilities.Usage != nil && capabilities.Usage.Source == generated.CronUsageSourceAgentsView
+			}
+		}
+	}
+	_, _ = fmt.Fprintln(stderr, "kata mcp: cron usage discovery failed; load cron again to retry")
+	return false
 }

@@ -1715,7 +1715,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
 | `POST` | `/api/v1/projects/{project_id}/cron/runs/actions/prune` | `pruneCronRuns` | `run prune` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
-| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | `cron_run_usage` (when enabled) |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/pause` | `pauseCronJob` | `job pause` | `cron_job_pause` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/resume` | `resumeCronJob` | `job resume` | `cron_job_resume` |

@@ -102,12 +102,24 @@ func (loader *toolSearchCatalogLoader) get(ctx context.Context) (*toolSearchCata
 func registerToolSearch(server *sdkmcp.Server, options Options) {
 	// A private SDK catalog reuses the actual typed registrations, without
 	// activating public sections or calling any operation.
-	registerToolSearchCatalog(server, &toolSearchCatalogLoader{build: func() (*toolSearchCatalog, error) {
-		return newToolSearchCatalog(options)
-	}})
+	if options.RefreshCronUsage == nil {
+		registerToolSearchCatalog(server, &toolSearchCatalogLoader{build: func() (*toolSearchCatalog, error) { return newToolSearchCatalog(options) }})
+		return
+	}
+	loaders := [2]*toolSearchCatalogLoader{}
+	for i := range loaders {
+		catalogOptions := options
+		catalogOptions.CronUsage = i == 1
+		loaders[i] = &toolSearchCatalogLoader{build: func() (*toolSearchCatalog, error) { return newToolSearchCatalog(catalogOptions) }}
+	}
+	registerDynamicToolSearchCatalog(server, loaders, options.cronUsageState)
 }
 
 func registerToolSearchCatalog(server *sdkmcp.Server, catalog *toolSearchCatalogLoader) {
+	registerDynamicToolSearchCatalog(server, [2]*toolSearchCatalogLoader{catalog, catalog}, nil)
+}
+
+func registerDynamicToolSearchCatalog(server *sdkmcp.Server, catalogs [2]*toolSearchCatalogLoader, state *cronUsageState) {
 	addTool(server, "kata.search_tools", "Find Kata tools", "Find typed MCP tools for a task, with loader, guide and input details. Searches tool metadata only; kata_search searches issues. Available before loading sections.", toolHints(true, false, false),
 		func(ctx context.Context, request *sdkmcp.CallToolRequest, input ToolSearchInput) (*sdkmcp.CallToolResult, ToolSearchOutput, error) {
 			// The SDK repairs malformed Unicode while validating its typed
@@ -118,7 +130,11 @@ func registerToolSearchCatalog(server *sdkmcp.Server, catalog *toolSearchCatalog
 			if err := validateToolSearch(input); err != nil {
 				return nil, ToolSearchOutput{}, err
 			}
-			index, err := catalog.get(ctx)
+			which := 0
+			if state != nil && state.enabled.Load() {
+				which = 1
+			}
+			index, err := catalogs[which].get(ctx)
 			if err != nil {
 				return nil, ToolSearchOutput{}, fmt.Errorf("tool metadata catalog is temporarily unavailable, retry the search: %w", err)
 			}
@@ -139,7 +155,7 @@ func validateToolSearch(input ToolSearchInput) error {
 func newToolSearchCatalog(options Options) (*toolSearchCatalog, error) {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "kata-tool-metadata", Version: options.Version}, nil)
 	server.AddReceivingMiddleware(projectSchemaMiddleware(options))
-	sections := toolSections(options.StorageAdmin != nil, options.EnableTokenAdmin && options.Scope.Mode() == ScopeAll)
+	sections := options.toolSections()
 	for _, section := range sections {
 		if section.available {
 			section.register(server, toolHandlers{options: options})

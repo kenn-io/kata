@@ -66,6 +66,7 @@ func TestToolCatalogStaysWithinBudget(t *testing.T) {
 			options.StartupSections = test.startup
 			options.ServeStartup = test.serve
 			options.Events = test.events
+			options.CronUsage = true
 			session := test.connect(t, options)
 			result, err := session.ListTools(t.Context(), nil)
 			require.NoError(t, err)
