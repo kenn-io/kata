@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/similarity"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 type lookalikeBudgetCase struct {
@@ -445,5 +446,101 @@ func TestSearchFTSAny_LookalikeStopWordTitle(t *testing.T) {
 			require.NotEmpty(t, hits)
 			require.Equal(t, original.ID, hits[0].Issue.ID)
 		})
+	}
+}
+
+// With TitleOnly the large-store title filter and its ranking ignore bodies:
+// a title that needs body overlap to reach the threshold drops out, and a
+// same-title issue ranks first whatever its body says.
+func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
+	ctx := t.Context()
+	store := openTestDB(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	sqlitestore.SetLookalikeLargeStoreThresholdForTest(store, 10)
+	for range 15 {
+		createTesterIssueWithBody(ctx, t, store, project.ID, "unrelated issue", "other content")
+	}
+	title, body := "login callback drop session token", "paper tray sensor jams after pickup"
+	partial := createTesterIssueWithBody(ctx, t, store, project.ID, "login callback token", body)
+	sameTitle := createTesterIssueWithBody(ctx, t, store, project.ID, title, "completely different words here")
+	params := db.SearchFTSParams{
+		ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body),
+		TitleQuery: title, TitleBody: body, Limit: 20,
+	}
+
+	withBody, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, withBody, 2)
+	require.Equal(t, partial.ID, withBody[0].Issue.ID)
+	require.InDelta(t, 0.76, withBody[0].Score, 1e-9)
+
+	params.Query, params.TitleBody, params.TitleOnly = title, "", true
+	titleOnly, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, titleOnly, 1)
+	require.Equal(t, sameTitle.ID, titleOnly[0].Issue.ID)
+	require.InDelta(t, 1.0, titleOnly[0].Score, 1e-9)
+
+	// One-character words are words of a title: an issue that adds two of
+	// them to the query's two words shares half of its words and stays out.
+	// This is the one case that fails when the filter compares longer words
+	// only, which would score the two titles as equal.
+	createTesterIssueWithBody(ctx, t, store, project.ID, "migrate table 1 2", "")
+	params.Query, params.TitleQuery = "migrate table", "migrate table"
+	numbered, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Empty(t, numbered)
+
+	// A title can qualify through its one-character words alone: three words
+	// of four here. No longer word is shared, so a lookup by longer words
+	// would never read the issue.
+	lettered := createTesterIssueWithBody(ctx, t, store, project.ID, "x y z", "")
+	params.Query, params.TitleQuery = "x y z coordinates", "x y z coordinates"
+	shared, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, shared, 1)
+	require.Equal(t, lettered.ID, shared[0].Issue.ID)
+
+	// A numbered title keeps the title lookup: its backlog issue is read
+	// however many shorter issues a relevance-ranked page would put first.
+	for n := range 21 {
+		createTesterIssueWithBody(ctx, t, store, project.ID, fmt.Sprintf("phase 2 rollout plan step %d", n+10), "short")
+	}
+	backlog := createTesterIssueWithBody(ctx, t, store, project.ID, "phase 2: rollout plan", strings.Repeat("unrelated log detail ", 300))
+	params.Query, params.TitleQuery = "Phase 2 rollout plan", "Phase 2 rollout plan"
+	numberedTitle, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, numberedTitle, 1)
+	require.Equal(t, backlog.ID, numberedTitle[0].Issue.ID)
+}
+
+// The look-alike candidate reads cost one statement whatever the candidate count.
+func TestLookalikeBatchReadsUseOneStatement(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	ctx := t.Context()
+	store := openTestDB(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	var ids []int64
+	var uids []string
+	for n := range 20 {
+		issue := createTesterIssueWithBody(ctx, t, store, project.ID, fmt.Sprintf("closed work %d", n), "")
+		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
+		require.NoError(t, err)
+		ids = append(ids, issue.ID)
+		uids = append(uids, issue.UID)
+	}
+	for _, n := range []int{1, 20} {
+		var claimStatements, messageStatements sqlcount.Counter
+		claims, err := store.LiveClaimsByIssues(claimStatements.Context(ctx), project.ID, ids[:n])
+		require.NoError(t, err)
+		require.Empty(t, claims)
+		require.Equal(t, int64(1), claimStatements.Count(), "live claims for %d issues", n)
+
+		messages, err := store.EffectiveCloseMessages(messageStatements.Context(ctx), project.ID, uids[:n])
+		require.NoError(t, err)
+		require.Len(t, messages, n)
+		require.Equal(t, int64(1), messageStatements.Count(), "close messages for %d issues", n)
 	}
 }

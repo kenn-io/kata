@@ -21,6 +21,23 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
+- Catch a duplicate that shares a title when you run `kata create`. When the
+  look-alike search finds an existing issue with the same title, such as
+  `Fix login race` for a new `fix login race`, it now blocks the create
+  whatever the bodies say, and the refusal shows each match's status, for
+  example `example-project#abc4 (closed: done)`. Titles need two or more words
+  to match this way, and `migrate table 1` and `migrate table 2` are not the
+  same title. A title with a single word, including a title in a script
+  written without spaces, no longer matches on the title alone and needs body
+  overlap, unless the caller asks for titles only. Clients that create issues
+  in code can pass `--boilerplate-body` to compare titles only,
+  `--lookalike-exclude-label` to leave their own issues out, or
+  `--lookalikes report` to create anyway and get the matches back; these need
+  daemon API `0.150.0` or newer. Matches come sorted by score, each with its
+  status, owner, labels, metadata, lease holder, and close message. See
+  [issue lifecycle](reference/cli.md#issue-lifecycle) for the exact rule, what
+  counts as a word, and the limits of the search.
+
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's

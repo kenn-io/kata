@@ -29,8 +29,9 @@ func (d *Store) SearchFTS(ctx context.Context, p db.SearchFTSParams) ([]db.Searc
 // Look-alike checks score title and body overlap, so comments don't contribute
 // candidates, scores, or MatchedIn flags. A single OR match sums BM25 relevance
 // across query words for each issue. With TitleQuery on stores of 5k+ issues,
-// SQLite can rank eligible titles by similarity score, then ID. When more
-// than Limit rows reach the warning threshold, it retains BM25 ranking.
+// SQLite can rank eligible titles by similarity score, then ID; TitleOnly makes
+// that score the title overlap alone. When more than Limit rows reach the
+// warning threshold, it retains BM25 ranking.
 func (d *Store) SearchFTSAny(ctx context.Context, p db.SearchFTSParams) ([]db.SearchCandidate, error) {
 	return d.searchFTS(ctx, searchFTSReq{params: p, mode: searchAny})
 }
@@ -120,7 +121,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		}
 	}
 	if issueCount == largeStoreThreshold {
-		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery)
+		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery, r.params.TitleOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -151,8 +152,15 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					_ = rows.Close()
 					return nil, err
 				}
-				titleScore := similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title)))
-				if titleScore >= similarity.MinTitleJaccard {
+				// With a body, a title may still reach the threshold on body
+				// overlap; scored alone, it must reach it by itself.
+				var eligible bool
+				if r.params.TitleOnly {
+					eligible = similarity.TitleScore(r.params.TitleQuery, title) >= similarity.Threshold
+				} else {
+					eligible = similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title))) >= similarity.MinTitleJaccard
+				}
+				if eligible {
 					ids = append(ids, id)
 					if len(ids) > 200 {
 						break
@@ -181,7 +189,11 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 				}
 				warnings := 0
 				for i := range out {
-					out[i].Score = similarity.Score(r.params.TitleQuery, r.params.TitleBody, out[i].Issue.Title, out[i].Issue.Body)
+					if r.params.TitleOnly {
+						out[i].Score = similarity.TitleScore(r.params.TitleQuery, out[i].Issue.Title)
+					} else {
+						out[i].Score = similarity.Score(r.params.TitleQuery, r.params.TitleBody, out[i].Issue.Title, out[i].Issue.Body)
+					}
 					if out[i].Score >= similarity.Threshold {
 						warnings++
 					}
@@ -537,17 +549,32 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 	return counts, rows.Err()
 }
 
-func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string) (string, bool, error) {
+// lookalikeMatch returns a title query built from the rarer half of the
+// title's words, plus one: an issue sharing none of them shares under half of
+// the words and cannot reach the look-alike threshold. A word the index
+// splits differently from the scorer, such as "x²", is missed here as it is
+// by ordinary retrieval. It reports common instead when even the rarest word
+// is too frequent to walk, or when the title has no word to filter on.
+func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly bool) (string, bool, error) {
 	titles := similarity.Tokenize(titleQuery)
 	slices.Sort(titles)
 	titles = slices.Compact(titles)
-	if len(titles) == 0 {
-		// Stop words and one-letter words leave no title words to filter on,
-		// but full-text search still indexes them, so use ordinary retrieval.
-		return "", true, nil
-	}
 	for i, token := range titles {
 		titles[i] = `{title} : "` + token + `"*`
+	}
+	if titleOnly {
+		// Title-only scoring counts one-letter words too, so an issue can
+		// qualify through them alone. They have no ending to stem: match
+		// them as whole terms.
+		for _, word := range similarity.OneRuneTitleWords(titleQuery) {
+			titles = append(titles, `{title} : "`+word+`"`)
+		}
+	}
+	if len(titles) == 0 {
+		// Stop words and, with a body, one-letter words leave no title words
+		// to filter on, but full-text search still indexes them, so use
+		// ordinary retrieval.
+		return "", true, nil
 	}
 	words, err := json.Marshal(titles)
 	if err != nil {
@@ -565,7 +592,7 @@ func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string) (string, 
 		if n := cmp.Compare(frequencies[a], frequencies[b]); n != 0 {
 			return n
 		}
-		// Prefer longer prefixes when the bounded probe can't distinguish them.
+		// Prefer longer terms when the bounded probe can't distinguish them.
 		return cmp.Compare(len(b), len(a))
 	})
 	if frequencies[titles[0]] == 5_000 {

@@ -411,6 +411,44 @@ func (d *Store) RecentSameMessageClose(
 	return nil, nil
 }
 
+// EffectiveCloseMessages returns the close message each closed issue of
+// projectID still rests on. Status history is read by issue UID in every
+// project, because a move leaves an issue's earlier events where they were.
+func (d *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	if len(issueUIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	encoded, err := json.Marshal(issueUIDs)
+	if err != nil {
+		return nil, err
+	}
+	eventTypes := db.FoldStatusEventTypes()
+	args := []any{projectID, string(encoded)}
+	for _, eventType := range eventTypes {
+		args = append(args, eventType)
+	}
+	rows, err := d.QueryContext(ctx, eventSelect+`
+ WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
+                        WHERE candidate.project_id = ? AND candidate.uid IN (SELECT value FROM json_each(?)))
+   AND e.type IN (?`+strings.Repeat(",?", len(eventTypes)-1)+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("effective close messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var events []db.Event
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("effective close messages: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("effective close messages: %w", err)
+	}
+	return db.EffectiveCloseMessages(events), nil
+}
+
 // MaxLocalOriginEventID returns the largest events.id row whose project_id
 // matches and whose origin_instance_uid is this database's instance. Federation
 // uses it to seed the push cursor at "everything we authored so far". Returns 0

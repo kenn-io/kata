@@ -5,6 +5,8 @@
 package similarity
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -103,14 +105,7 @@ func Jaccard(a, b []string) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}
-	setA := make(map[string]struct{}, len(a))
-	for _, t := range a {
-		setA[t] = struct{}{}
-	}
-	setB := make(map[string]struct{}, len(b))
-	for _, t := range b {
-		setB[t] = struct{}{}
-	}
+	setA, setB := tokenSet(a), tokenSet(b)
 	intersect := 0
 	for t := range setA {
 		if _, ok := setB[t]; ok {
@@ -124,6 +119,14 @@ func Jaccard(a, b []string) float64 {
 	return float64(intersect) / float64(union)
 }
 
+func tokenSet(tokens []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(tokens))
+	for _, t := range tokens {
+		set[t] = struct{}{}
+	}
+	return set
+}
+
 const (
 	titleWeight = 0.6
 	bodyWeight  = 0.4
@@ -133,19 +136,101 @@ const (
 	MinTitleJaccard = (Threshold - bodyWeight) / titleWeight
 )
 
+// SameTitle reports whether the first 500 code points of both titles hold the
+// same set of two or more tokens. Tokenize lowercases and drops punctuation
+// and stop words, so case, punctuation and word order do not matter. A title
+// with fewer than two distinct tokens never matches this way: one word alone
+// is too weak a signal. Tokenize also drops one-character words, which leaves
+// "migrate table 1" and "migrate table 2" with equal token sets, so those
+// words, the stop word "a" aside, must be the same in both titles too.
+func SameTitle(a, b string) bool {
+	a, b = TitlePrefix(a), TitlePrefix(b)
+	setA := tokenSet(Tokenize(a))
+	return len(setA) >= 2 && sameSet(setA, tokenSet(Tokenize(b))) &&
+		sameSet(oneRuneWords(a), oneRuneWords(b))
+}
+
+func sameSet(a, b map[string]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for t := range a {
+		if _, ok := b[t]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// oneRuneWords returns the lowercased letter-or-digit runs of s that are one
+// rune long and no stop word: the words Tokenize drops for their length alone.
+func oneRuneWords(s string) map[string]struct{} {
+	words := map[string]struct{}{}
+	var word []rune
+	flush := func() {
+		if len(word) == 1 {
+			if _, isStop := stopWords[string(word)]; !isStop {
+				words[string(word)] = struct{}{}
+			}
+		}
+		word = word[:0]
+	}
+	for _, r := range strings.ToLower(norm.NFC.String(s)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			word = append(word, r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return words
+}
+
+// TitleScore returns the Jaccard overlap of the words in the first 500 code
+// points of both titles: their tokens plus the one-character words SameTitle
+// compares, so "migrate table 1" and "migrate table 2" overlap in two words
+// of four. A title with no words scores 1 against identical title text and 0
+// otherwise.
+func TitleScore(a, b string) float64 {
+	wordsA := titleWords(a)
+	if len(wordsA) == 0 && a == b {
+		return 1
+	}
+	return Jaccard(wordsA, titleWords(b))
+}
+
+// OneRuneTitleWords returns, sorted, the one-character words in the first 500
+// code points of title that TitleScore counts and Tokenize drops.
+func OneRuneTitleWords(title string) []string {
+	return slices.Sorted(maps.Keys(oneRuneWords(TitlePrefix(title))))
+}
+
+func titleWords(title string) []string {
+	title = TitlePrefix(title)
+	words := Tokenize(title)
+	for word := range oneRuneWords(title) {
+		words = append(words, word)
+	}
+	return words
+}
+
 // Score returns the weighted similarity between two issues:
 //
 //	0.6 * Jaccard(title[:500] tokens) + 0.4 * Jaccard(body[:500] tokens)
 //
 // Field slicing is rune-based: the first 500 Unicode codepoints of each title
-// and body are tokenized. Spec §3.7. If either bounded body has no tokens,
-// identical full title strings score 1.
+// and body are tokenized. Spec §3.7. A title without tokens (punctuation,
+// emoji, one rune, stop words only) cannot overlap anything, so identical
+// full title strings of that kind score 1 when either bounded body has no
+// tokens. A title with tokens gets no such shortcut: identical one-token
+// titles score 0.6 without body overlap.
 func Score(titleA, bodyA, titleB, bodyB string) float64 {
+	titleTokensA := Tokenize(TitlePrefix(titleA))
 	bodyTokensA, bodyTokensB := Tokenize(BodyPrefix(bodyA)), Tokenize(BodyPrefix(bodyB))
-	if (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) && titleA == titleB {
+	if len(titleTokensA) == 0 && titleA == titleB && (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) {
 		return 1
 	}
-	titleScore := Jaccard(Tokenize(TitlePrefix(titleA)), Tokenize(TitlePrefix(titleB)))
+	titleScore := Jaccard(titleTokensA, Tokenize(TitlePrefix(titleB)))
 	bodyScore := Jaccard(bodyTokensA, bodyTokensB)
 	return titleWeight*titleScore + bodyWeight*bodyScore
 }

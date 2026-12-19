@@ -384,12 +384,33 @@ func emitAgentError(w io.Writer, command string, err error) {
 	}
 }
 
+// lookalikeForCLI is the part of a look-alike candidate the CLI prints.
+type lookalikeForCLI struct {
+	QualifiedID  string  `json:"qualified_id"`
+	Status       string  `json:"status"`
+	ClosedReason *string `json:"closed_reason"`
+}
+
+// String renders the candidate as "ref (status)", or "ref (closed: reason)"
+// for a closed issue. A daemon that sends no status gets the bare ref.
+func (c lookalikeForCLI) String() string {
+	ref := agentValue(c.QualifiedID)
+	status := textsafe.Line(c.Status)
+	if status == "" {
+		return ref
+	}
+	if status == "closed" && c.ClosedReason != nil {
+		if reason := textsafe.Line(*c.ClosedReason); reason != "" {
+			return ref + " (closed: " + reason + ")"
+		}
+	}
+	return ref + " (" + status + ")"
+}
+
 func appendCreateConflictRefs(message string, cli *cliError) string {
 	var data struct {
-		QualifiedID string `json:"qualified_id"`
-		Candidates  []struct {
-			QualifiedID string `json:"qualified_id"`
-		} `json:"candidates"`
+		QualifiedID string            `json:"qualified_id"`
+		Candidates  []lookalikeForCLI `json:"candidates"`
 	}
 	if json.Unmarshal(cli.Data, &data) == nil {
 		var refs []string
@@ -398,7 +419,7 @@ func appendCreateConflictRefs(message string, cli *cliError) string {
 		}
 		for _, candidate := range data.Candidates {
 			if candidate.QualifiedID != "" {
-				refs = append(refs, agentValue(candidate.QualifiedID))
+				refs = append(refs, candidate.String())
 			}
 		}
 		if len(refs) > 0 {

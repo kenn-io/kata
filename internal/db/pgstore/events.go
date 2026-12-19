@@ -389,6 +389,35 @@ func (s *Store) RecentSameMessageClose(
 	return nil, nil
 }
 
+// EffectiveCloseMessages returns the close message each closed issue of
+// projectID still rests on. Status history is read by issue UID in every
+// project, because a move leaves an issue's earlier events where they were.
+func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	if len(issueUIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	rows, err := s.QueryContext(ctx, eventSelect+`
+ WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
+                        WHERE candidate.project_id = $1 AND candidate.uid = ANY($2::text[]))
+   AND e.type = ANY($3::text[])`, projectID, issueUIDs, db.FoldStatusEventTypes())
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	var events []db.Event
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	return db.EffectiveCloseMessages(events), nil
+}
+
 func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
 	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
 	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {

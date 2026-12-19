@@ -1,6 +1,20 @@
 package db
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
+
+var foldStatusEventTypes = [...]string{
+	"issue.created", "issue.snapshot", "issue.updated", RepeatedImportEventType, "issue.closed", "issue.reopened",
+}
+
+// FoldStatusEventTypes returns the issue events whose order decides an
+// issue's status and the explicit close or reopen it rests on. The snapshot
+// inside an issue.moved event only seeds a baseline before them.
+func FoldStatusEventTypes() []string {
+	return slices.Clone(foldStatusEventTypes[:])
+}
 
 // ReconcileFoldStatusIntent advances private write intent from the previously
 // effective status writer. Late historical events cannot replace or cancel an
@@ -23,8 +37,7 @@ func ReconcileFoldStatusIntent(previous, current FoldIssue, pendingUID string, a
 		if compareClock(clockOf(event), previous.StatusClock) <= 0 || event.IssueUID != current.UID {
 			continue
 		}
-		switch event.Type {
-		case "issue.created", "issue.snapshot", "issue.updated", RepeatedImportEventType, "issue.closed", "issue.reopened":
+		if slices.Contains(foldStatusEventTypes[:], event.Type) {
 			projection.apply(event)
 		}
 	}
