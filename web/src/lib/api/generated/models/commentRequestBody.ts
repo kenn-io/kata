@@ -14,7 +14,7 @@ export interface CommentRequestBody {
   teammate?: string
   transcript?: Transcript
   /**
-   * Project whose transcript settings the client applied. Requires a transcript.
+   * Project whose transcript settings the client applied, including an opt-out.
    * @minimum 1
    */
   transcript_project_id?: number

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -85,6 +86,15 @@ func TestEventTranscriptTools(t *testing.T) {
 		call(a, tool, "missing-"+tool, source.Name, nil)
 	}
 	wrapped.requestsMu.Lock()
+	wrapped.failHealth = true
+	wrapped.requestsMu.Unlock()
+	call(a, "kata_create", "health-create", source.Name, one)
+	call(a, "kata_comment", "health-comment", source.Name, one)
+	require.Equal(t, "mcp: transcript: daemon availability check failed; skipping attachment\n"+
+		"mcp: transcript: daemon availability check failed; skipping attachment\n", stderr.String())
+	stderr.Reset()
+	wrapped.requestsMu.Lock()
+	wrapped.failHealth = false
 	wrapped.failIssueShow = true
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_comment", "lookup", source.Name, one)
@@ -113,6 +123,7 @@ func TestEventTranscriptTools(t *testing.T) {
 	// would produce a warning for the opt-out or the moved issue.
 	wrapped.requestsMu.Lock()
 	wrapped.requests = nil
+	wrapped.strictOldComment = true
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_create", "opt-out", target.Name, one)
 	issue, err = store.IssueByID(t.Context(), issue.ID)
@@ -122,8 +133,13 @@ func TestEventTranscriptTools(t *testing.T) {
 	wrapped.requestsMu.Lock()
 	requests := wrapped.requests
 	wrapped.requestsMu.Unlock()
-	require.NotContains(t, requests, "GET /api/v1/health")
+	require.Contains(t, requests, "GET /api/v1/health")
 	require.Empty(t, stderr.String())
+	wrapped.requestsMu.Lock()
+	wrapped.failHealth = true
+	wrapped.requestsMu.Unlock()
+	call(b, "kata_comment", "moved-health-failure", source.Name, two)
+	require.Contains(t, stderr.String(), "daemon availability check failed")
 
 	recorded := map[string]string{}
 	for _, p := range []db.Project{source, target} {
@@ -158,7 +174,7 @@ func TestEventTranscriptTools(t *testing.T) {
 		"second-kata_create": "two", "second-kata_comment": "two",
 		"missing-kata_create": "", "missing-kata_comment": "", "disabled-kata_create": "", "disabled-kata_comment": "",
 		"old": "", "old-create": "", "opt-out": "", "moved": "",
-		"lookup": "", "bad-url": "one",
+		"lookup": "", "bad-url": "one", "health-create": "", "health-comment": "", "moved-health-failure": "",
 	}, recorded)
 }
 
@@ -189,4 +205,30 @@ func TestEventTranscriptForcedLookupFailure(t *testing.T) {
 	require.Nil(t, guard)
 	require.Nil(t, session)
 	require.Contains(t, stderr.String(), "0.147.0")
+}
+
+func TestEventTranscriptCommentMoveDuringWrite(t *testing.T) {
+	for _, offSource := range []bool{true, false} {
+		t.Run(fmt.Sprintf("source_off_%t", offSource), func(t *testing.T) {
+			store, wrapped, _, source, target, _, issue := mcpFixedScopeFixture(t)
+			off := config.CloseTranscriptOff
+			offProject := target.Name
+			if offSource {
+				offProject = source.Name
+			}
+			scope, err := NewAllowlistScope([]ProjectIdentity{{ID: source.ID, UID: source.UID, Name: source.Name}, {ID: target.ID, UID: target.UID, Name: target.Name}})
+			require.NoError(t, err)
+			client := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: scope, Actor: "worker", Version: "test", Transcript: config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, Project: map[string]config.CloseTranscriptTarget{offProject: {Mode: &off}}}})
+			wrapped.beforeComment = func() { mcpMoveOutside(t, store, source, target, issue) }
+			res, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_comment", Arguments: map[string]any{
+				"ref": source.Name + "#" + issue.ShortID, "body": "finding", "idempotency_key": "move-comment", "transcript": map[string]string{"agent": "example", "session_id": "one"},
+			}})
+			require.NoError(t, err)
+			require.True(t, res.IsError, string(mustJSON(t, res)))
+			require.Contains(t, string(mustJSON(t, res.Content)), "moved")
+			comments, err := store.CommentsByIssue(t.Context(), issue.ID)
+			require.NoError(t, err)
+			require.Empty(t, comments)
+		})
+	}
 }

@@ -1013,7 +1013,7 @@ type CommentRequest struct {
 		Kind                string                 `json:"kind,omitempty" enum:"reply,confirm,refute,supersede" doc:"reply is a general response; confirm asserts verification or reproduction"`
 		Force               bool                   `json:"force,omitempty"`
 		Transcript          *transcript.Transcript `json:"transcript,omitempty"`
-		TranscriptProjectID int64                  `json:"transcript_project_id,omitempty" minimum:"1" doc:"Project whose transcript settings the client applied. Requires a transcript."`
+		TranscriptProjectID int64                  `json:"transcript_project_id,omitempty" minimum:"1" doc:"Project whose transcript settings the client applied, including an opt-out."`
 	}
 }
 

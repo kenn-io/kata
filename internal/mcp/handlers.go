@@ -616,11 +616,29 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 		}
 	}
 	if *target.Mode == config.CloseTranscriptOff {
-		return nil, nil, nil
+		if projectID == nil {
+			return nil, nil, nil
+		}
+		ok, err := h.daemonSupportsAPIVersion(ctx, transcript.EventAPIVersion)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			h.warnTranscript("daemon availability check failed; skipping project guard")
+			return nil, nil, nil
+		}
+		if !ok {
+			return nil, nil, nil
+		}
+		return nil, projectID, nil
 	}
 	ok, err := h.daemonSupportsAPIVersion(ctx, transcript.EventAPIVersion)
 	if err != nil {
-		return nil, nil, err
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		h.warnTranscript("daemon availability check failed; skipping attachment")
+		return nil, nil, nil
 	}
 	if !ok {
 		h.warnTranscript("requires daemon API " + transcript.EventAPIVersion + " or newer; skipping attachment")

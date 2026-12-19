@@ -41,9 +41,6 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}
-		if in.Body.TranscriptProjectID != 0 && in.Body.Transcript == nil {
-			return nil, api.NewError(400, "validation", "transcript_project_id requires a transcript", "", nil)
-		}
 		var issue db.Issue
 		resolved := false
 		fingerprint := ""

@@ -849,7 +849,7 @@ components:
         transcript:
           $ref: "#/components/schemas/Transcript"
         transcript_project_id:
-          description: Project whose transcript settings the client applied. Requires a transcript.
+          description: Project whose transcript settings the client applied, including an opt-out.
           format: int64
           minimum: 1
           type: integer

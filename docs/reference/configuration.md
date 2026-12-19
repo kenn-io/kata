@@ -48,14 +48,19 @@ identifier. To omit a project's transcript, set its `enabled` key to `false`.
 With project entries and a session, the CLI resolves the project before
 creating an issue or adding a comment. It sends the write to a numeric
 project ID, without alias headers or a second workspace binding repair step.
-If the project opts out, the CLI skips the transcript version check and
-writes without a session. If the CLI cannot look up the issue's current
-project, it omits the session unless a process override enables it. With
-that override, it sends only the agent and session ID.
+If the project opts out, the CLI writes without a session. For a comment
+with project-specific settings, it may check daemon health to determine whether
+it can guard the selected project against a concurrent move. If the CLI cannot
+look up the issue's current project, it omits the session unless a process
+override enables it. With that override, it sends only the agent and session ID.
 
-Attaching a session on create or comment requires HTTP API `0.135.0`.
-On older daemons the CLI warns and writes without the session. If the issue
-moves after selection, retry the `issue_moved` conflict.
+Attaching a session on create or comment requires HTTP API `0.147.0`.
+When attachment is enabled, the CLI warns and writes without the session if
+the daemon is older or its health check fails. When a comment
+has a project guard and the issue moves after selection, retry the
+`issue_moved` conflict. The guard is omitted on older daemons or when the health
+check fails, so a move may go undetected; an opted-out comment still carries
+no session. The CLI warns if the health check fails.
 Keyed create and comment retries can change or omit the session and retain
 the original event. Follow-up comments from `edit --comment` and
 `close --comment` carry no session.

@@ -47,8 +47,11 @@ func TestEventTranscriptRequests(t *testing.T) {
 	}{
 		{name: "default off", wantRequests: 1},
 		{name: "enabled", override: "true", attach: true},
+		{name: "health unavailable", override: "true", healthFails: true, warning: "daemon availability check failed"},
 		{name: "old daemon", override: "auto", oldDaemon: true, warning: "0.147.0"},
-		{name: "opted out", config: "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", healthFails: true, wantNoHealth: true},
+		{name: "opted out", config: "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", wantProjectID: 1},
+		{name: "opted out old daemon", config: "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", oldDaemon: true},
+		{name: "opted out health unavailable", config: "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", healthFails: true, skipCreate: true, warning: "daemon availability check failed"},
 		{name: "no session", config: "[close.transcript.project.example]\nenabled='auto'", clearSession: true, wantRequests: 1},
 		{name: "bound", config: projectOn, attach: true, wantProjectID: 1},
 		{name: "failed lookup", config: projectOn, lookupFails: true, skipCreate: true, warning: "project unavailable", wantNoHealth: true},
@@ -87,6 +90,12 @@ func TestEventTranscriptRequests(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/comments"), strings.HasSuffix(r.URL.Path, "/issues"):
 					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 						t.Error(err)
+					}
+					if tc.oldDaemon {
+						if _, unknown := sent["transcript_project_id"]; unknown {
+							http.Error(w, "unknown field transcript_project_id", http.StatusBadRequest)
+							return
+						}
 					}
 					issue := map[string]any{"id": 2, "project_id": 1, "short_id": "abc1", "title": "An issue", "status": "open"}
 					receipt := map[string]any{"changed": true, "issue": issue}

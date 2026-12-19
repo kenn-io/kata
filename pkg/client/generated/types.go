@@ -1077,7 +1077,7 @@ type CommentRequestBody struct {
 	Teammate   *string                 `json:"teammate,omitempty"`
 	Transcript *Transcript             `json:"transcript,omitempty"`
 
-	// TranscriptProjectID Project whose transcript settings the client applied. Requires a transcript.
+	// TranscriptProjectID Project whose transcript settings the client applied, including an opt-out.
 	TranscriptProjectID *int64 `json:"transcript_project_id,omitempty" validate:"omitempty,gte=1"`
 }
 

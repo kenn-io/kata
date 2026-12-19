@@ -95,9 +95,6 @@ func TestEventTranscriptCommentMove(t *testing.T) {
 	require.NoError(t, err)
 	path := issueURLRef(pid, issue.UID, "comments")
 	body := map[string]any{"actor": "writer", "body": "note", "transcript_project_id": pid}
-	bad := postWithHeader(t, ts, path, nil, body)
-	assertAPIError(t, bad.status, bad.body, 400, "validation")
-	body["transcript"] = map[string]string{"agent": "example", "session_id": "one"}
 	wrapped.toProjectID = target.ID
 	race := postWithHeader(t, ts, path, nil, body)
 	require.True(t, wrapped.moved)

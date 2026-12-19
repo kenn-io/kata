@@ -89,12 +89,28 @@ func prepareEventTranscript(ctx context.Context, cmd *cobra.Command, project *pr
 		}
 	}
 	if *target.Mode == config.CloseTranscriptOff {
-		return nil, nil, nil
+		if projectID == nil {
+			return nil, nil, nil
+		}
+		if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, transcript.EventAPIVersion, cmd.Name()+" transcript"); err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			if tooOld, ok := errors.AsType[*cliError](err); !ok || tooOld.Code != "daemon_api_too_old" {
+				warnTranscript(cmd, "daemon availability check failed; skipping project guard")
+			}
+			return nil, nil, nil
+		}
+		return nil, projectID, nil
 	}
 	if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, transcript.EventAPIVersion, cmd.Name()+" transcript"); err != nil {
 		tooOld, ok := errors.AsType[*cliError](err)
 		if !ok || tooOld.Code != "daemon_api_too_old" {
-			return nil, nil, err
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			warnTranscript(cmd, "daemon availability check failed; skipping attachment")
+			return nil, nil, nil
 		}
 		warnTranscript(cmd, tooOld.Message+"; skipping attachment")
 		return nil, nil, nil
