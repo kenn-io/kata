@@ -233,8 +233,8 @@ func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {
 		},
 		{
 			loader: "kata.load_issue_discovery", section: "issue_discovery", title: "Load issue discovery tools",
-			description: "Load typed issue search, list, show, ready, next, label, and graph tools, then refresh the MCP tool list.",
-			tools:       []string{"kata.graph", "kata.labels", "kata.list", "kata.next", "kata.ready", "kata.search", "kata.show"},
+			description: "Load typed issue search, list, show, brief, ready, next, label, and graph tools, then refresh the MCP tool list.",
+			tools:       []string{"kata.brief", "kata.graph", "kata.labels", "kata.list", "kata.next", "kata.ready", "kata.search", "kata.show"},
 			available:   true, register: registerIssueDiscoveryTools,
 		},
 		{

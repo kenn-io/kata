@@ -1110,6 +1110,35 @@ func TestMCPCronUsageSkipsForbiddenProject(t *testing.T) {
 	require.Len(t, paths, 3)
 }
 
+func TestMCPCronUsageSkipsMoreThanFiveForbiddenProjects(t *testing.T) {
+	var paths []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/projects" {
+			_, _ = io.WriteString(w, `{"projects":[`)
+			for i := 1; i <= 6; i++ {
+				if i > 1 {
+					_, _ = io.WriteString(w, ",")
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%d,"uid":"01HBBBBBBBBBBBBBBBBBBBBBB%d","name":"project-%d","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}`, i, i, i)
+			}
+			_, _ = io.WriteString(w, `]}`)
+			return
+		}
+		if r.URL.Path == "/api/v1/projects/6/cron/capabilities" {
+			_, _ = io.WriteString(w, `{"project_uid":"01HBBBBBBBBBBBBBBBBBBBBBB6","event_features":[],"usage":{"source":"agentsview"}}`)
+			return
+		}
+		http.Error(w, `{"error":{"code":"forbidden","message":"forbidden"}}`, http.StatusForbidden)
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	require.True(t, resolveMCPCronUsage(t.Context(), io.Discard, mcpserver.NewAllScope(), client))
+	require.Len(t, paths, 7)
+}
+
 func TestMCPCronUsageStartupDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, projects, capabilities string

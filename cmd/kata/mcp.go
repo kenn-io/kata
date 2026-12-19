@@ -78,7 +78,7 @@ func newMCPServeCmd() *cobra.Command {
 			ctx := command.Context()
 			var storage *storageadmin.Admin
 			if strings.TrimSpace(storageRoot) != "" {
-				if err := requireHostLocalExport(ctx); err != nil {
+				if _, err := inspectHostLocalStorage(ctx, false); err != nil {
 					return fmt.Errorf("enable MCP storage: %w", err)
 				}
 				targets, err := parseMCPStorageTargets(storageTargets)
@@ -440,7 +440,7 @@ func resolveMCPRuntime(ctx context.Context, directory string) (client.ResolvedDa
 	return resolved, nil
 }
 
-// resolveMCPCronUsage probes a bounded number of projects in the configured scope.
+// resolveMCPCronUsage probes projects in the configured scope within a deadline.
 func resolveMCPCronUsage(ctx context.Context, stderr io.Writer, scope *mcpserver.Scope, client *kataclient.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -454,8 +454,8 @@ func resolveMCPCronUsage(ctx context.Context, stderr io.Writer, scope *mcpserver
 		return false
 	}
 	if err == nil {
-		for i, project := range projects {
-			if i == 5 || ctx.Err() != nil {
+		for _, project := range projects {
+			if ctx.Err() != nil {
 				break
 			}
 			capabilities, callErr := client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}})
