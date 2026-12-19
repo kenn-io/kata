@@ -183,6 +183,13 @@
     (references?.owners ?? []).map((owner) => ({ name: owner, label: owner })),
   )
   let mutationPending = $state(false)
+  let closeWarning = $state('')
+  let warningSelection: string | undefined
+  $effect(() => {
+    const selection = selectedIssue()?.uid
+    if (selection !== warningSelection) closeWarning = ''
+    warningSelection = selection
+  })
   let issued = $state<
     { daemonID: string | undefined; account: string | undefined; plaintext: string } | undefined
   >()
@@ -1229,13 +1236,15 @@
   async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
-    if (!target) return false
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
-        { projectId: target.project_id, ref: target.ref },
-        context.body({ ...request }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web' } },
-      ),
+    if (!selected || !target) return false
+    return runMutation(
+      { draft: request, actionKind: 'issue_closed', closeRef: selected.qualified_id },
+      (context) =>
+        closeIssueRequest(
+          { projectId: target.project_id, ref: target.ref },
+          context.body({ ...request }, requestActor),
+          { headers: { 'X-Kata-Surface': 'web' } },
+        ),
     )
   }
 
@@ -1381,12 +1390,14 @@
   ): Promise<boolean> {
     // Close only the issue the board showed, like every other board move. The
     // daemon requires the close retry protocol whenever If-Match is sent.
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
-        { projectId: issue.project_id, ref: issue.uid },
-        context.body({ ...request, retry_protocol: 'close-v1' }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web', 'If-Match': `"rev-${issue.revision}"` } },
-      ),
+    return runMutation(
+      { draft: request, actionKind: 'issue_closed', closeRef: issue.short_id },
+      (context) =>
+        closeIssueRequest(
+          { projectId: issue.project_id, ref: issue.uid },
+          context.body({ ...request, retry_protocol: 'close-v1' }, requestActor),
+          { headers: { 'X-Kata-Surface': 'web', 'If-Match': `"rev-${issue.revision}"` } },
+        ),
     )
   }
 
@@ -1446,13 +1457,31 @@
   }
 
   async function runMutation(
-    options: { draft?: unknown; revision?: string; createKey?: string; actionKind?: string },
+    options: {
+      draft?: unknown
+      revision?: string
+      createKey?: string
+      actionKind?: string
+      closeRef?: string
+    },
     mutate: (context: MutationContext) => Promise<MutationResult>,
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    closeWarning = ''
+    const selectionAtStart = selectedIssue()?.uid
     try {
       const result = await controller.execute(options, mutate)
+      if (result !== false && options.closeRef && selectedIssue()?.uid === selectionAtStart) {
+        const findings = (result as { open_blocker_findings?: unknown }).open_blocker_findings
+        if (
+          Array.isArray(findings) &&
+          findings.every((ref) => typeof ref === 'string') &&
+          findings.length
+        ) {
+          closeWarning = `Closed ${options.closeRef}; open blocker findings: ${findings.join(', ')}`
+        }
+      }
       mutationState = { ...controller.state }
       if (options.actionKind && mutationMessage(controller.state))
         reportOutcome('error_shown', options.actionKind)
@@ -2026,6 +2055,9 @@
       />
     {/if}
     {#if authority?.snapshot && mode === 'ready'}
+      {#if closeWarning}<p role="status">
+          {closeWarning} <button onclick={() => (closeWarning = '')}>Dismiss</button>
+        </p>{/if}
       <AppShell
         {syncRefreshGeneration}
         {searchSettingsPostFetch}

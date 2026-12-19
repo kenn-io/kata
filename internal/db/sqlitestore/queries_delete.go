@@ -418,6 +418,9 @@ func purgeCascade(
 	if err := deleteIssuePendingCreationTx(ctx, c, issue); err != nil {
 		return 0, fmt.Errorf("delete pending creation intent: %w", err)
 	}
+	if err := db.DeleteCommentReceipts(ctx, c, issue.UID); err != nil {
+		return 0, fmt.Errorf("delete comment receipts: %w", err)
+	}
 	if _, err := c.ExecContext(ctx,
 		`DELETE FROM comments WHERE issue_id = ?`, issue.ID); err != nil {
 		return 0, fmt.Errorf("delete comments: %w", err)

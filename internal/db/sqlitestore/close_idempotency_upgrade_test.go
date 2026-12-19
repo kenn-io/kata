@@ -42,6 +42,7 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	require.NotEmpty(t, fresh)
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency`)
 	require.NoError(t, err)
+	dropCommentFindingColumns(ctx, t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='61' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

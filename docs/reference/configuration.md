@@ -1228,6 +1228,37 @@ A user who can close an issue can cite a file under that root with
 `--file docs:runbooks/restore.md`. Readers with access to the evidence on the
 origin daemon can request the current contents with `kata evidence --content`.
 
+## Close verification
+
+`[close.verification]` sets what close does while the issue still has
+unresolved `blocker` review findings, the ones `kata show --findings open`
+lists. A finding is resolved once a confirm, refute, supersede, or
+`accept_risk` reply targets it and that reply is not withdrawn by a standing
+refute. The check
+applies to `done` and `audit-no-change` closes; other close reasons skip it.
+
+```toml
+[close.verification]
+open_blockers = "warn"
+```
+
+- `warn` (the default) closes the issue and returns the open blockers' handles
+  in the close response's `open_blocker_findings`. The CLI prints them as a
+  hint on a fresh close and a dry-run. Idempotent replays do not reconstruct
+  the handles or print hints.
+  A typed reply needs an open issue, so answer them after `kata reopen`
+  or from another open issue.
+- `block` refuses the close with `409 open_blocker_findings`, naming each open
+  blocker. No per-close override exists; answer or accept each blocker first,
+  or close with a reason other than `done` or `audit-no-change`.
+- `off` skips the check.
+
+The policy is daemon-wide and is read at startup; another value stops the
+daemon from starting. Resolving replies count wherever they were posted in the
+project, including issues outside the closing caller's token scope, so every
+caller gets the same answer here and in `kata show` finding status; the
+response names only findings on the closed issue. Major and nit findings never affect close.
+
 ## MCP Events
 
 `[mcp_events]` turns on daemon-owned MCP Events. While the daemon runs, it

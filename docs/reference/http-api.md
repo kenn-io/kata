@@ -473,6 +473,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | Version | Change |
 | --- | --- |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
+| `0.147.0` | Comments accept and return review finding fields: `finding_severity` (`blocker`, `major`, or `nit`), `finding_scope`, and `finding_key`. A typed reply with `kind: accept_risk` accepts a finding's risk without a fix. A create whose `finding_key` the issue already holds returns that finding with `changed: false`; if multiple findings share the key, it returns `409 ambiguous_finding_key`. Issue detail accepts `findings=open` or `findings=all` to list the issue's findings, most severe first, with `finding_status` (`open` or `resolved`). Other comment views omit `finding_status`. Close responses list unresolved blocker findings in `open_blocker_findings`, or refuse with `409 open_blocker_findings` when `[close.verification] open_blockers = "block"`. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |

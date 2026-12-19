@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestCommentTeammateFingerprintPreservesLegacy(t *testing.T) {
@@ -17,6 +18,6 @@ func TestCommentTeammateFingerprintPreservesLegacy(t *testing.T) {
 	}{"01ARZ3NDEKTSV4RRFFQ69G5FAV", "coordinator", "check retries"})
 	require.NoError(t, err)
 	sum := sha256.Sum256(old)
-	require.Equal(t, hex.EncodeToString(sum[:]), commentIdempotencyFingerprint("01ARZ3NDEKTSV4RRFFQ69G5FAV", "coordinator", "check retries", ""))
-	require.NotEqual(t, hex.EncodeToString(sum[:]), commentIdempotencyFingerprint("01ARZ3NDEKTSV4RRFFQ69G5FAV", "coordinator", "check retries", "reviewer-7"))
+	require.Equal(t, hex.EncodeToString(sum[:]), commentIdempotencyFingerprint("01ARZ3NDEKTSV4RRFFQ69G5FAV", "coordinator", "check retries", "", db.CommentFinding{}))
+	require.NotEqual(t, hex.EncodeToString(sum[:]), commentIdempotencyFingerprint("01ARZ3NDEKTSV4RRFFQ69G5FAV", "coordinator", "check retries", "reviewer-7", db.CommentFinding{}))
 }

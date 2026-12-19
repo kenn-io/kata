@@ -212,7 +212,7 @@ func TestMCPReplyKindSchemasUseCanonicalKinds(t *testing.T) {
 		}
 		properties := schemaObject(t, tool.InputSchema)["properties"].(map[string]any)
 		kind := properties["kind"].(map[string]any)
-		require.Equal(t, []any{"reply", "confirm", "refute", "supersede"}, kind["enum"], tool.Name)
+		require.Equal(t, []any{"reply", "confirm", "refute", "supersede", "accept_risk"}, kind["enum"], tool.Name)
 	}
 }
 

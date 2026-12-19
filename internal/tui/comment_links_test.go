@@ -272,3 +272,27 @@ func TestCommentNavigationWaitsForBothFetchesAndRevealsTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestFindingMetadataRendered(t *testing.T) {
+	var c CommentEntry
+	require.NoError(t, json.Unmarshal([]byte(`{"uid":"f","body":"Finding","finding_severity":"blocker","finding_scope":"parser.go:12","finding_status":"open"}`), &c))
+	rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 100, 30, 0, tabState{}))
+	for _, s := range []string{"blocker", "parser.go:12", "open"} {
+		require.Contains(t, rendered, s)
+	}
+}
+
+func TestCloseWarningStatus(t *testing.T) {
+	var resp MutationResp
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"short_id":"abcd"},"open_blocker_findings":["c:abc123"]}`), &resp))
+	for _, text := range []string{mutationSuccessText(mutationDoneMsg{kind: "close", resp: &resp}, nil), listMutationSuccessText(mutationDoneMsg{kind: "close", resp: &resp})} {
+		require.Contains(t, text, "closed")
+		require.Contains(t, text, "c:abc123")
+	}
+}
+
+func TestBlockerCloseErrorIsActionable(t *testing.T) {
+	err := decodeError([]byte(`{"error":{"code":"open_blocker_findings","message":"issue has open blocker finding: c:abc123","hint":"resolve the finding, then close again"}}`), 409, "POST", "/close")
+	require.Contains(t, err.Error(), "c:abc123")
+	require.Contains(t, err.Error(), "resolve the finding")
+}

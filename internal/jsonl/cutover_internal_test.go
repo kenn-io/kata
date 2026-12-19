@@ -189,6 +189,9 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 					if entry[0].String == "table" && entry[1].String == "pending_claim_requests" {
 						entry[3].String = strings.Replace(entry[3].String, ", accepted_upstream INTEGER NOT NULL DEFAULT 0,\n", ",\n  accepted_upstream INTEGER NOT NULL DEFAULT 0,\n", 1)
 					}
+					if entry[0].String == "table" && entry[1].String == "comments" {
+						entry[3].String = strings.Replace(entry[3].String, ", finding_severity TEXT, finding_scope TEXT, finding_key TEXT,\n", ",\n  finding_severity TEXT,\n  finding_scope TEXT,\n  finding_key TEXT,\n", 1)
+					}
 					entries = append(entries, entry)
 				}
 				require.NoError(t, rows.Err())
@@ -240,6 +243,11 @@ func indexOnlySource(t *testing.T, version int) string {
 	t.Cleanup(func() { _ = source.Close() })
 	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
+	// Schema 66 added the comment finding columns.
+	for _, column := range []string{"finding_severity", "finding_scope", "finding_key"} {
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE comments DROP COLUMN `+column)
+		require.NoError(t, err)
+	}
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte

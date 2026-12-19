@@ -204,7 +204,7 @@ func mutationSuccessText(m mutationDoneMsg, iss *Issue) string {
 		ref = m.resp.Issue.ShortID
 	}
 	if tpl, ok := successTemplates[m.kind]; ok && (m.resp == nil || m.resp.Changed || !strings.HasPrefix(m.kind, "recurrence.")) {
-		return fmt.Sprintf(tpl.success, ref)
+		return closeWarningText(m, fmt.Sprintf(tpl.success, ref))
 	}
 	return ""
 }
@@ -410,4 +410,11 @@ func parseFailedCmd(kind, input string, gen int64) tea.Cmd {
 			err:    fmt.Errorf("parse %q failed: expected a short_id (e.g. abc4)", input),
 		}
 	}
+}
+
+func closeWarningText(m mutationDoneMsg, success string) string {
+	if m.kind == "close" && m.resp != nil && len(m.resp.OpenBlockerFindings) > 0 {
+		return success + " · open blocker findings: " + sanitizeForDisplay(strings.Join(m.resp.OpenBlockerFindings, ", "))
+	}
+	return success
 }

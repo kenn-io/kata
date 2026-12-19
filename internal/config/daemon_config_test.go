@@ -1686,3 +1686,27 @@ request_dimensions = true
 	assert.Equal(t, " query end ", ec.QuerySuffix)
 	assert.True(t, ec.RequestDimensions)
 }
+
+func TestReadDaemonConfig_CloseVerificationOpenBlockers(t *testing.T) {
+	for _, tc := range []struct {
+		toml, want, wantErr string
+	}{
+		{toml: "", want: "warn"},
+		{toml: "[close.verification]\nopen_blockers = \"block\"\n", want: "block"},
+		{toml: "[close.verification]\nopen_blockers = \"off\"\n", want: "off"},
+		{toml: "[close.verification]\nopen_blockers = \"refuse\"\n", wantErr: "warn, block, or off"},
+	} {
+		home := t.TempDir()
+		t.Setenv("KATA_HOME", home)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.toml), 0o600))
+		cfg, err := config.ReadDaemonConfig()
+		require.NoError(t, err)
+		mode, err := cfg.Close.Verification.OpenBlockersMode()
+		if tc.wantErr != "" {
+			require.ErrorContains(t, err, tc.wantErr)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, mode)
+	}
+}

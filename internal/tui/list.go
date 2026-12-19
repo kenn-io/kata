@@ -1007,7 +1007,7 @@ func listMutationSuccessText(m mutationDoneMsg) string {
 	case "create":
 		return fmt.Sprintf("created #%s", ref)
 	case "close":
-		return fmt.Sprintf("closed #%s", ref)
+		return closeWarningText(m, fmt.Sprintf("closed #%s", ref))
 	case "reopen":
 		return fmt.Sprintf("reopened #%s", ref)
 	case "priority.set":

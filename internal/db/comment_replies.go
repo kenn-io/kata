@@ -4,9 +4,92 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
+
+// Finding severities, in the order open findings are listed.
+const (
+	FindingSeverityBlocker = "blocker"
+	FindingSeverityMajor   = "major"
+	FindingSeverityNit     = "nit"
+)
+
+// ReplyKindAcceptRisk marks a reply that accepts a finding's risk without a
+// fix.
+const ReplyKindAcceptRisk = "accept_risk"
+
+const (
+	maxFindingScopeRunes = 512
+	maxFindingKeyRunes   = 256
+)
+
+// ResolvesFinding reports whether a reply of this kind answers the finding it
+// targets: confirm, refute, supersede and accept_risk do. A plain reply leaves
+// it open.
+func ResolvesFinding(replyKind string) bool {
+	switch replyKind {
+	case "confirm", "refute", "supersede", ReplyKindAcceptRisk:
+		return true
+	default:
+		return false
+	}
+}
+
+// FindingSeverityRank orders severities from most to least severe. Unknown
+// severities rank last.
+func FindingSeverityRank(severity string) int {
+	switch severity {
+	case FindingSeverityBlocker:
+		return 0
+	case FindingSeverityMajor:
+		return 1
+	case FindingSeverityNit:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// ValidateCommentFinding checks the persisted finding shape. Only a root
+// comment carries a severity, scope and key. Native writes, JSONL import and
+// federation ingest share it.
+func ValidateCommentFinding(replyTo string, f CommentFinding) error {
+	severity, scope, key := f.FindingSeverity, f.FindingScope, f.FindingKey
+	if severity == "" {
+		if scope != "" || key != "" {
+			return fmt.Errorf("finding_scope and finding_key require finding_severity")
+		}
+	} else {
+		if FindingSeverityRank(severity) > 2 {
+			return fmt.Errorf("invalid finding_severity %q: use blocker, major or nit", severity)
+		}
+		if replyTo != "" {
+			return fmt.Errorf("a finding must be a root comment, not a reply")
+		}
+		if err := validateFindingScope(scope); err != nil {
+			return err
+		}
+		if utf8.RuneCountInString(key) > maxFindingKeyRunes || strings.IndexFunc(key, findingKeyInvalidRune) >= 0 {
+			return fmt.Errorf("invalid finding_key: use at most %d characters without spaces", maxFindingKeyRunes)
+		}
+	}
+	return nil
+}
+
+// validateFindingScope accepts the scope as opaque text: a path, a path with a
+// line range, or a section. Nothing parses it later.
+func validateFindingScope(scope string) error {
+	if strings.TrimSpace(scope) != scope || utf8.RuneCountInString(scope) > maxFindingScopeRunes ||
+		strings.IndexFunc(scope, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid finding_scope: use a trimmed path or section of at most %d characters", maxFindingScopeRunes)
+	}
+	return nil
+}
+
+func findingKeyInvalidRune(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 
 // ValidateCommentReply checks the persisted link shape without resolving its
 // target. Federation and restores may deliver the target later.
@@ -31,7 +114,7 @@ func ValidateCommentReply(uid, target, kind string) error {
 // reply metadata.
 func ValidCommentReplyKind(kind string) bool {
 	switch kind {
-	case "reply", "confirm", "refute", "supersede":
+	case "reply", "confirm", "refute", "supersede", ReplyKindAcceptRisk:
 		return true
 	default:
 		return false
@@ -41,7 +124,7 @@ func ValidCommentReplyKind(kind string) bool {
 func validateCommentEntry(entry map[string]jsontext.Value) error {
 	values := map[string]string{}
 	present := map[string]bool{}
-	for _, field := range []string{"comment_uid", "reply_to_uid", "reply_kind", "edited_at"} {
+	for _, field := range []string{"comment_uid", "reply_to_uid", "reply_kind", "edited_at", "finding_severity", "finding_scope", "finding_key", "body"} {
 		raw := entry[field]
 		if len(raw) == 0 {
 			continue
@@ -62,6 +145,14 @@ func validateCommentEntry(entry map[string]jsontext.Value) error {
 		return fmt.Errorf("reply fields must be nonempty when present")
 	}
 	if err := ValidateCommentReply(values["comment_uid"], values["reply_to_uid"], values["reply_kind"]); err != nil {
+		return err
+	}
+	if err := ValidateCommentFinding(values["reply_to_uid"], CommentFinding{
+		FindingSeverity: values["finding_severity"], FindingScope: values["finding_scope"], FindingKey: values["finding_key"],
+	}); err != nil {
+		return err
+	}
+	if err := ValidateFindingRationale(values["reply_kind"], values["body"]); err != nil {
 		return err
 	}
 	if present["edited_at"] {

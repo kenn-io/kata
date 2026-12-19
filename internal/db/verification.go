@@ -82,6 +82,15 @@ func CloseVerificationFence(ctx context.Context, store Storage, projectID int64)
 	return max(maxID, purgeResetID), nil
 }
 
+// HasBlockerFindings queries only the existence of blocker roots on an issue.
+func HasBlockerFindings(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, issueID int64, placeholder string) (bool, error) {
+	var exists bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM comments WHERE issue_id = `+placeholder+` AND finding_severity = 'blocker')`, issueID).Scan(&exists)
+	return exists, err
+}
+
 // CheckCloseVerificationTx enforces verify.required=true and the project
 // comment/lifecycle/link/purge event fence atomically inside the close
 // transaction. movedFromExpr extracts payload.from_project_uid using the
@@ -95,6 +104,7 @@ func CheckCloseVerificationTx(
 	reason string,
 	evidence []Evidence,
 	fenceEventID *int64,
+	blockerOnly bool,
 	movedFromExpr string,
 	bind func(int) string,
 ) error {
@@ -112,6 +122,15 @@ func CheckCloseVerificationTx(
 	}
 	if fenceEventID == nil {
 		return nil
+	}
+	if blockerOnly {
+		exists, err := HasBlockerFindings(ctx, q, issue.ID, bind(1))
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
 	}
 	var changed bool
 	// #nosec G202 -- Only backend placeholders and static indexed JSON expressions are concatenated into static SQL.

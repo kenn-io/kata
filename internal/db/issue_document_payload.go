@@ -80,6 +80,7 @@ type IssueDocumentComment struct {
 	Teammate           string         `json:"teammate,omitempty"`
 	Body               string         `json:"body"`
 	CreatedAt          string         `json:"created_at"`
+	CommentFinding
 }
 
 // issueDocumentRequiredFields lists the fields every issue.created and

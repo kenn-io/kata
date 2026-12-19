@@ -14,6 +14,8 @@ var (
 	ErrCommentReplyTarget = errors.New("reply target must be a visible comment in the same project")
 	// ErrCommentReplyInvalid reports malformed reply fields or insufficient evidence.
 	ErrCommentReplyInvalid = errors.New("invalid comment reply")
+	// ErrAmbiguousFindingKey indicates multiple findings share the requested key.
+	ErrAmbiguousFindingKey = errors.New("multiple findings have this key")
 )
 
 // DuplicateCommentReplyError identifies a prior assertion by the same actor
@@ -60,6 +62,43 @@ func ValidateLocalCommentReply(commentUID string, p CreateCommentParams, source 
 	}
 	if duplicate != nil && !p.Force {
 		return &DuplicateCommentReplyError{Comment: *duplicate}
+	}
+	return nil
+}
+
+// DuplicateFindingError reports a finding key the issue already holds. The
+// existing finding is on the same issue, so the caller may return it.
+type DuplicateFindingError struct{ Comment Comment }
+
+func (e *DuplicateFindingError) Error() string {
+	return "a finding with this key already exists on the issue"
+}
+
+// ValidateLocalCommentFinding applies local finding contracts to rows read
+// inside the comment-create transaction. targetSeverity is the reply target's
+// finding severity, and existing is the issue's finding with the same key.
+func ValidateLocalCommentFinding(p CreateCommentParams, targetSeverity string, existing *Comment) error {
+	if !p.ValidateReply {
+		return nil
+	}
+	if p.ReplyKind == ReplyKindAcceptRisk {
+		if targetSeverity == "" {
+			return fmt.Errorf("%w: accepted risk must reply to a finding", ErrCommentReplyInvalid)
+		}
+		if err := ValidateFindingRationale(p.ReplyKind, p.Body); err != nil {
+			return err
+		}
+	}
+	if existing != nil {
+		return &DuplicateFindingError{Comment: *existing}
+	}
+	return nil
+}
+
+// ValidateFindingRationale keeps the same minimum on create and edit.
+func ValidateFindingRationale(replyKind, body string) error {
+	if replyKind == ReplyKindAcceptRisk && !VerdictBodyQualifies(body) {
+		return fmt.Errorf("%w: accepted risk needs at least 40 characters of rationale after whitespace normalization", ErrCommentReplyInvalid)
 	}
 	return nil
 }

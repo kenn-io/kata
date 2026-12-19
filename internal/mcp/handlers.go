@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
@@ -414,6 +415,9 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
+	if input.FindingsOffset != nil && (input.Findings == "" || *input.FindingsOffset < 0) {
+		return nil, ShowOutput{}, fmt.Errorf("findings_offset must be nonnegative and requires findings")
+	}
 	commentLimit := input.CommentLimit
 	if commentLimit == 0 {
 		commentLimit = defaultCommentLimit
@@ -421,14 +425,18 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	if commentLimit < 0 || commentLimit > maximumResultLimit {
 		return nil, ShowOutput{}, fmt.Errorf("comment_limit must be between 1 and %d when set", maximumResultLimit)
 	}
-	if input.Thread != "" || input.Inbound != "" || input.Kind != "" || input.Since != "" {
+	if input.Findings != "" {
+		if err := h.requireDaemonAPI(ctx, api.CommentFindingsAPIVersion, "review findings"); err != nil {
+			return nil, ShowOutput{}, err
+		}
+	} else if input.Thread != "" || input.Inbound != "" || input.Kind != "" || input.Since != "" {
 		if err := h.requireCommentLinksAPI(ctx); err != nil {
 			return nil, ShowOutput{}, err
 		}
 	}
 	response, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
 		PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
-		Query:      &generated.ShowIssueQuery{Thread: optionalString(input.Thread), Inbound: optionalString(input.Inbound), Kind: optionalCommentEnum[generated.ShowIssueQueryKind](input.Kind), Since: optionalString(input.Since)},
+		Query:      &generated.ShowIssueQuery{Thread: optionalString(input.Thread), Inbound: optionalString(input.Inbound), Kind: optionalCommentEnum[generated.ShowIssueQueryKind](input.Kind), Since: optionalString(input.Since), Findings: optionalCommentEnum[generated.ShowIssueQueryFindings](input.Findings)},
 	})
 	if err != nil {
 		return nil, ShowOutput{}, err
@@ -476,7 +484,20 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 		commentSummaries = append(commentSummaries, summary)
 	}
 	truncated := len(commentSummaries) > commentLimit || offset > 0 || (response.CommentsTruncated != nil && *response.CommentsTruncated)
-	if output != nil {
+	if input.Findings != "" {
+		offset := 0
+		if input.FindingsOffset != nil {
+			offset = *input.FindingsOffset
+		}
+		if offset > len(commentSummaries) {
+			offset = len(commentSummaries)
+		}
+		commentSummaries = commentSummaries[offset:]
+		truncated = len(commentSummaries) > commentLimit || (response.CommentsTruncated != nil && *response.CommentsTruncated)
+		if len(commentSummaries) > commentLimit {
+			commentSummaries = commentSummaries[:commentLimit]
+		}
+	} else if output != nil {
 		end := len(commentSummaries)
 		if offset >= end {
 			end = 0
@@ -750,7 +771,11 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 }
 
 func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, input CommentInput) (*sdkmcp.CallToolResult, CommentOutput, error) {
-	if input.ReplyTo != "" || input.Kind != "" || input.Force {
+	if input.FindingSeverity != "" || input.FindingScope != "" || input.FindingKey != "" || input.Kind == string(generated.AcceptRisk) {
+		if err := h.requireDaemonAPI(ctx, api.CommentFindingsAPIVersion, "review findings"); err != nil {
+			return nil, CommentOutput{}, err
+		}
+	} else if input.ReplyTo != "" || input.Kind != "" || input.Force {
 		if err := h.requireCommentLinksAPI(ctx); err != nil {
 			return nil, CommentOutput{}, err
 		}
@@ -788,6 +813,9 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if input.Force {
 		body.Force = &input.Force
 	}
+	body.FindingSeverity = optionalCommentEnum[generated.CommentRequestBodyFindingSeverity](input.FindingSeverity)
+	body.FindingScope = optionalString(input.FindingScope)
+	body.FindingKey = optionalString(input.FindingKey)
 	response, err := h.options.Client.CreateComment(ctx, &generated.CreateCommentRequestOptions{
 		PathParams: &generated.CreateCommentPath{ProjectID: strconv.FormatInt(project.ID, 10), Ref: ref},
 		Body:       body,
@@ -940,23 +968,23 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 	return h.mutationResult(ctx, project, response.Issue, response.Changed, nil, response.Event)
 }
 
-func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
+func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, CloseOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, CloseOutput{}, err
 	}
 	reason := generated.CloseActionRequestBodyReason(input.Reason)
 	if err := reason.Validate(); err != nil || reason == generated.CloseActionRequestBodyReasonEmpty {
-		return nil, MutationOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
+		return nil, CloseOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
 	}
 	if strings.TrimSpace(input.Message) == "" {
-		return nil, MutationOutput{}, errors.New("message must not be empty")
+		return nil, CloseOutput{}, errors.New("message must not be empty")
 	}
 	evidence := make([]generated.Evidence, 0, len(input.Evidence))
 	for index, item := range input.Evidence {
 		converted, err := h.convertEvidence(ctx, project, item)
 		if err != nil {
-			return nil, MutationOutput{}, fmt.Errorf("evidence %d: %w", index+1, err)
+			return nil, CloseOutput{}, fmt.Errorf("evidence %d: %w", index+1, err)
 		}
 		evidence = append(evidence, converted)
 	}
@@ -971,7 +999,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		}
 		if input.Revision != nil {
 			if *input.Revision < 0 {
-				return nil, MutationOutput{}, errors.New("revision must not be negative")
+				return nil, CloseOutput{}, errors.New("revision must not be negative")
 			}
 			ifMatch := `"rev-` + strconv.FormatInt(*input.Revision, 10) + `"`
 			headers.IfMatch = &ifMatch
@@ -990,7 +1018,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		Header: headers,
 	})
 	if err != nil {
-		return nil, MutationOutput{}, h.scopedCloseError(err)
+		return nil, CloseOutput{}, h.scopedCloseError(err)
 	}
 	event := &response.Event
 	if response.OriginalEvent != nil {
@@ -998,9 +1026,10 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	project, err = h.closeMutationProject(ctx, project, response.Issue)
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, CloseOutput{}, err
 	}
-	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
+	result, out, err := h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
+	return result, CloseOutput{MutationOutput: out, OpenBlockerFindings: response.OpenBlockerFindings}, err
 }
 
 // closeMutationProject keeps replayed close receipts inside the immutable MCP
@@ -1561,6 +1590,9 @@ func commentSummary(comment generated.Comment) CommentSummary {
 		AuthorityUID:       comment.AuthorityUID,
 		Verification:       (*string)(comment.Verification),
 		Teammate:           handle,
+		FindingSeverity:    commentValue(comment.FindingSeverity),
+		FindingScope:       commentValue(comment.FindingScope),
+		FindingKey:         commentValue(comment.FindingKey),
 		UID:                comment.UID,
 		Author:             authorname.Display(comment.Author),
 		AuthorFilter:       comment.Author,
@@ -1944,6 +1976,10 @@ func commentReadSummary(c generated.CommentOut) CommentSummary {
 		BacklinksTruncated: commentValue(c.BacklinksTruncated),
 		UID:                c.UID,
 		Handle:             commentValue(c.Handle),
+		FindingSeverity:    commentValue(c.FindingSeverity),
+		FindingScope:       commentValue(c.FindingScope),
+		FindingKey:         commentValue(c.FindingKey),
+		FindingStatus:      string(commentValue(c.FindingStatus)),
 		Author:             authorname.Display(c.Author),
 		AuthorFilter:       c.Author,
 		Teammate:           commentValue(c.Teammate),

@@ -505,6 +505,9 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 	if err := db.DeleteCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
+	if err := db.DeleteProjectCommentReceipts(ctx, tx, projectID); err != nil {
+		return fmt.Errorf("delete comment receipts: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = $1`, projectID); err != nil {
 		return mapSQLError(err, nil)
 	}

@@ -26,9 +26,9 @@ func FuzzTypedCommentFingerprint(f *testing.F) {
 		kinds := []string{"reply", "confirm", "refute", "supersede"}
 		target, otherTarget := targets[int(targetIndex)%len(targets)], targets[(int(targetIndex)+1)%len(targets)]
 		kind, otherKind := kinds[int(kindIndex)%len(kinds)], kinds[(int(kindIndex)+1)%len(kinds)]
-		a := commentIdempotencyFingerprint("issue", "worker", body, tm, target, kind)
-		b := commentIdempotencyFingerprint("issue", "worker", body, tm, otherTarget, kind)
-		c := commentIdempotencyFingerprint("issue", "worker", body, tm, target, otherKind)
+		a := commentIdempotencyFingerprint("issue", "worker", body, tm, db.CommentFinding{}, target, kind)
+		b := commentIdempotencyFingerprint("issue", "worker", body, tm, db.CommentFinding{}, otherTarget, kind)
+		c := commentIdempotencyFingerprint("issue", "worker", body, tm, db.CommentFinding{}, target, otherKind)
 		if a == b || a == c {
 			t.Fatal("changed reply identity reused fingerprint")
 		}

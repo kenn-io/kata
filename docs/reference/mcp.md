@@ -281,7 +281,7 @@ existing compatibility floor.
 With daemon API `0.28.0` or newer, `kata_comment` accepts `reply_to` (a
 comment handle or full UID), `kind` (`reply`, `confirm`, `refute`, or
 `supersede`, where `reply` is a general response and `confirm` asserts
-verification or reproduction), and an optional `force` flag to bypass
+verification or reproduction, or on a review finding a verified fix), and an optional `force` flag to bypass
 duplicate-reply rejection. The required `idempotency_key` includes the
 resolved target and kind in its request identity. `kata_show` accepts
 `thread`, `inbound`, `kind`, and `since` selectors and returns handles, reply
@@ -290,6 +290,20 @@ requested comment limit and report truncation. Use a comment's `author_filter` a
 backlinks stay inside the server's fixed startup project UID scope, even after
 project moves or renames. See the [CLI reference](cli.md#issue-lifecycle) for
 selector behavior, reply validation, and handle syntax.
+
+With daemon API `0.147.0` or newer, `kata_comment` also accepts
+`finding_severity` (`blocker`, `major`, or `nit`), `finding_scope`, and
+`finding_key` to record a root review finding, and `kind: "accept_risk"` to
+accept the `reply_to` finding's risk with at least 40 characters of rationale. A finding key the issue already holds
+returns that finding with `changed: false`. Older daemons produce a tool error
+before the request is sent. `kata_show` accepts `findings: "open"` or
+`findings: "all"` to return the issue's review findings most severe first, with
+`finding_status` on each. Use `comment_limit` (up to 100) and the nonnegative
+`findings_offset` to page through this ordered list. `comments_truncated` is true
+when more results remain after the page. `findings_offset` requires `findings`.
+`kata_close` returns `open_blocker_findings` when it closes an issue with
+unresolved blocker findings under the default `warn` policy. See the
+[CLI reference](cli.md#issue-lifecycle) for scope and resolution rules.
 
 When a lexical multi-word `kata_search` returns an empty first page, it
 includes

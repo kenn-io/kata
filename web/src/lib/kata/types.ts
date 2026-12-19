@@ -156,6 +156,9 @@ export interface KataCommentReplyIntent {
 }
 
 export interface KataComment extends KataCreationAttributionWire {
+  finding_severity?: string
+  finding_scope?: string
+  finding_status?: string
   attributed_teammate?: string | null
   uid?: string
   handle?: string

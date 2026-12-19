@@ -154,6 +154,24 @@ func (c CommentVerification) Validate() error {
 	}
 }
 
+// CommentOutFindingStatus Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding
+type CommentOutFindingStatus string
+
+const (
+	Open     CommentOutFindingStatus = "open"
+	Resolved CommentOutFindingStatus = "resolved"
+)
+
+// Validate checks if the CommentOutFindingStatus value is valid
+func (c CommentOutFindingStatus) Validate() error {
+	switch c {
+	case Open, Resolved:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CommentOutFindingStatus value, got: %v", c))
+	}
+}
+
 type CommentOutVerification string
 
 const (
@@ -172,20 +190,40 @@ func (c CommentOutVerification) Validate() error {
 	}
 }
 
-// CommentRequestBodyKind reply is a general response; confirm asserts verification or reproduction
+// CommentRequestBodyFindingSeverity Marks a root comment as a review finding
+type CommentRequestBodyFindingSeverity string
+
+const (
+	Blocker CommentRequestBodyFindingSeverity = "blocker"
+	Major   CommentRequestBodyFindingSeverity = "major"
+	Nit     CommentRequestBodyFindingSeverity = "nit"
+)
+
+// Validate checks if the CommentRequestBodyFindingSeverity value is valid
+func (c CommentRequestBodyFindingSeverity) Validate() error {
+	switch c {
+	case Blocker, Major, Nit:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CommentRequestBodyFindingSeverity value, got: %v", c))
+	}
+}
+
+// CommentRequestBodyKind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
 type CommentRequestBodyKind string
 
 const (
-	Confirm   CommentRequestBodyKind = "confirm"
-	Refute    CommentRequestBodyKind = "refute"
-	Reply     CommentRequestBodyKind = "reply"
-	Supersede CommentRequestBodyKind = "supersede"
+	AcceptRisk CommentRequestBodyKind = "accept_risk"
+	Confirm    CommentRequestBodyKind = "confirm"
+	Refute     CommentRequestBodyKind = "refute"
+	Reply      CommentRequestBodyKind = "reply"
+	Supersede  CommentRequestBodyKind = "supersede"
 )
 
 // Validate checks if the CommentRequestBodyKind value is valid
 func (c CommentRequestBodyKind) Validate() error {
 	switch c {
-	case Confirm, Refute, Reply, Supersede:
+	case AcceptRisk, Confirm, Refute, Reply, Supersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CommentRequestBodyKind value, got: %v", c))
@@ -580,14 +618,14 @@ func (i ImportIssueInputClosedReason) Validate() error {
 type ImportIssueInputStatus string
 
 const (
-	Closed ImportIssueInputStatus = "closed"
-	Open   ImportIssueInputStatus = "open"
+	Closed                     ImportIssueInputStatus = "closed"
+	ImportIssueInputStatusOpen ImportIssueInputStatus = "open"
 )
 
 // Validate checks if the ImportIssueInputStatus value is valid
 func (i ImportIssueInputStatus) Validate() error {
 	switch i {
-	case Closed, Open:
+	case Closed, ImportIssueInputStatusOpen:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ImportIssueInputStatus value, got: %v", i))
@@ -1143,19 +1181,38 @@ func (l ListAllIssuesQuerySort) Validate() error {
 type ShowIssueByUIDQueryKind string
 
 const (
-	ShowIssueByUIDQueryKindConfirm   ShowIssueByUIDQueryKind = "confirm"
-	ShowIssueByUIDQueryKindRefute    ShowIssueByUIDQueryKind = "refute"
-	ShowIssueByUIDQueryKindReply     ShowIssueByUIDQueryKind = "reply"
-	ShowIssueByUIDQueryKindSupersede ShowIssueByUIDQueryKind = "supersede"
+	ShowIssueByUIDQueryKindAcceptRisk ShowIssueByUIDQueryKind = "accept_risk"
+	ShowIssueByUIDQueryKindConfirm    ShowIssueByUIDQueryKind = "confirm"
+	ShowIssueByUIDQueryKindRefute     ShowIssueByUIDQueryKind = "refute"
+	ShowIssueByUIDQueryKindReply      ShowIssueByUIDQueryKind = "reply"
+	ShowIssueByUIDQueryKindSupersede  ShowIssueByUIDQueryKind = "supersede"
 )
 
 // Validate checks if the ShowIssueByUIDQueryKind value is valid
 func (s ShowIssueByUIDQueryKind) Validate() error {
 	switch s {
-	case ShowIssueByUIDQueryKindConfirm, ShowIssueByUIDQueryKindRefute, ShowIssueByUIDQueryKindReply, ShowIssueByUIDQueryKindSupersede:
+	case ShowIssueByUIDQueryKindAcceptRisk, ShowIssueByUIDQueryKindConfirm, ShowIssueByUIDQueryKindRefute, ShowIssueByUIDQueryKindReply, ShowIssueByUIDQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryKind value, got: %v", s))
+	}
+}
+
+// ShowIssueByUIDQueryFindings List this issue's review findings, most severe first: open (unresolved only) or all
+type ShowIssueByUIDQueryFindings string
+
+const (
+	ShowIssueByUIDQueryFindingsAll  ShowIssueByUIDQueryFindings = "all"
+	ShowIssueByUIDQueryFindingsOpen ShowIssueByUIDQueryFindings = "open"
+)
+
+// Validate checks if the ShowIssueByUIDQueryFindings value is valid
+func (s ShowIssueByUIDQueryFindings) Validate() error {
+	switch s {
+	case ShowIssueByUIDQueryFindingsAll, ShowIssueByUIDQueryFindingsOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryFindings value, got: %v", s))
 	}
 }
 
@@ -1295,38 +1352,76 @@ func (l ListIssuesQuerySort) Validate() error {
 type ShowIssueQueryKind string
 
 const (
-	ShowIssueQueryKindConfirm   ShowIssueQueryKind = "confirm"
-	ShowIssueQueryKindRefute    ShowIssueQueryKind = "refute"
-	ShowIssueQueryKindReply     ShowIssueQueryKind = "reply"
-	ShowIssueQueryKindSupersede ShowIssueQueryKind = "supersede"
+	ShowIssueQueryKindAcceptRisk ShowIssueQueryKind = "accept_risk"
+	ShowIssueQueryKindConfirm    ShowIssueQueryKind = "confirm"
+	ShowIssueQueryKindRefute     ShowIssueQueryKind = "refute"
+	ShowIssueQueryKindReply      ShowIssueQueryKind = "reply"
+	ShowIssueQueryKindSupersede  ShowIssueQueryKind = "supersede"
 )
 
 // Validate checks if the ShowIssueQueryKind value is valid
 func (s ShowIssueQueryKind) Validate() error {
 	switch s {
-	case ShowIssueQueryKindConfirm, ShowIssueQueryKindRefute, ShowIssueQueryKindReply, ShowIssueQueryKindSupersede:
+	case ShowIssueQueryKindAcceptRisk, ShowIssueQueryKindConfirm, ShowIssueQueryKindRefute, ShowIssueQueryKindReply, ShowIssueQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueQueryKind value, got: %v", s))
 	}
 }
 
+// ShowIssueQueryFindings List this issue's review findings, most severe first: open (unresolved only) or all
+type ShowIssueQueryFindings string
+
+const (
+	ShowIssueQueryFindingsAll  ShowIssueQueryFindings = "all"
+	ShowIssueQueryFindingsOpen ShowIssueQueryFindings = "open"
+)
+
+// Validate checks if the ShowIssueQueryFindings value is valid
+func (s ShowIssueQueryFindings) Validate() error {
+	switch s {
+	case ShowIssueQueryFindingsAll, ShowIssueQueryFindingsOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueQueryFindings value, got: %v", s))
+	}
+}
+
 type IssuePlanningDatesQueryKind string
 
 const (
-	IssuePlanningDatesQueryKindConfirm   IssuePlanningDatesQueryKind = "confirm"
-	IssuePlanningDatesQueryKindRefute    IssuePlanningDatesQueryKind = "refute"
-	IssuePlanningDatesQueryKindReply     IssuePlanningDatesQueryKind = "reply"
-	IssuePlanningDatesQueryKindSupersede IssuePlanningDatesQueryKind = "supersede"
+	IssuePlanningDatesQueryKindAcceptRisk IssuePlanningDatesQueryKind = "accept_risk"
+	IssuePlanningDatesQueryKindConfirm    IssuePlanningDatesQueryKind = "confirm"
+	IssuePlanningDatesQueryKindRefute     IssuePlanningDatesQueryKind = "refute"
+	IssuePlanningDatesQueryKindReply      IssuePlanningDatesQueryKind = "reply"
+	IssuePlanningDatesQueryKindSupersede  IssuePlanningDatesQueryKind = "supersede"
 )
 
 // Validate checks if the IssuePlanningDatesQueryKind value is valid
 func (i IssuePlanningDatesQueryKind) Validate() error {
 	switch i {
-	case IssuePlanningDatesQueryKindConfirm, IssuePlanningDatesQueryKindRefute, IssuePlanningDatesQueryKindReply, IssuePlanningDatesQueryKindSupersede:
+	case IssuePlanningDatesQueryKindAcceptRisk, IssuePlanningDatesQueryKindConfirm, IssuePlanningDatesQueryKindRefute, IssuePlanningDatesQueryKindReply, IssuePlanningDatesQueryKindSupersede:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid IssuePlanningDatesQueryKind value, got: %v", i))
+	}
+}
+
+// IssuePlanningDatesQueryFindings List this issue's review findings, most severe first: open (unresolved only) or all
+type IssuePlanningDatesQueryFindings string
+
+const (
+	IssuePlanningDatesQueryFindingsAll  IssuePlanningDatesQueryFindings = "all"
+	IssuePlanningDatesQueryFindingsOpen IssuePlanningDatesQueryFindings = "open"
+)
+
+// Validate checks if the IssuePlanningDatesQueryFindings value is valid
+func (i IssuePlanningDatesQueryFindings) Validate() error {
+	switch i {
+	case IssuePlanningDatesQueryFindingsAll, IssuePlanningDatesQueryFindingsOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid IssuePlanningDatesQueryFindings value, got: %v", i))
 	}
 }
 

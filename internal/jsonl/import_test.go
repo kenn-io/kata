@@ -19,6 +19,34 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+func TestCommentReuseReceiptBackupScope(t *testing.T) {
+	ctx := t.Context()
+	src := openExportTestDB(t)
+	project, err := src.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "reviewer"})
+	require.NoError(t, err)
+	params := db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding", FindingSeverity: "major", FindingKey: "finding", ValidateReply: true}
+	finding, _, err := src.CreateComment(ctx, params)
+	require.NoError(t, err)
+	params.IdempotencyKey, params.IdempotencyFingerprint = "retry", "fingerprint"
+	_, _, err = src.CreateComment(ctx, params)
+	require.Error(t, err)
+	var projectExport bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &projectExport, jsonl.ExportOptions{ProjectID: project.ID}))
+	require.NotContains(t, projectExport.String(), db.CommentReceiptPrefix)
+	var fullExport bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &fullExport, jsonl.ExportOptions{}))
+	require.Contains(t, fullExport.String(), db.CommentReceiptPrefix)
+	dst := openImportTargetDB(t)
+	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(fullExport.Bytes()), dst))
+	match, err := dst.LookupCommentIdempotency(ctx, issue.UID, "retry", time.Now().Add(-db.IdempotencyWindow))
+	require.NoError(t, err)
+	require.NotNil(t, match)
+	require.Equal(t, finding.UID, match.Comment.UID)
+	require.Equal(t, "fingerprint", match.Fingerprint)
+}
+
 func TestRestoreSetsAsidePreUpgradeClaims(t *testing.T) {
 	ctx := t.Context()
 	src := openExportTestDB(t)

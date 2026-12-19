@@ -208,7 +208,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 		p.setLink(from, to, link.Type, true, clockOf(e), author, link.CreatedAt)
 	}
 	for _, comment := range in.Comments {
-		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clockOf(e))
+		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, comment.CommentFinding, clockOf(e))
 	}
 }
 
@@ -306,7 +306,7 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 		existing, known := p.Comments[comment.CommentUID]
 		if !known || existing.CreatedAt == "" {
 			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt,
-				comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clock)
+				comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, comment.CommentFinding, clock)
 			continue
 		}
 		// A comment both sides hold keeps the text with the later edit.
@@ -517,10 +517,14 @@ func (p *FoldProjection) applyComment(e FoldEvent, payload map[string]jsontext.V
 	replyTo, _ := stringValue(payload["reply_to_uid"])
 	replyKind, _ := stringValue(payload["reply_kind"])
 	editedAt, _ := stringValue(payload["edited_at"])
+	var finding CommentFinding
+	finding.FindingSeverity, _ = stringValue(payload["finding_severity"])
+	finding.FindingScope, _ = stringValue(payload["finding_scope"])
+	finding.FindingKey, _ = stringValue(payload["finding_key"])
 	if createdAt == "" {
 		createdAt = e.CreatedAt
 	}
-	p.setComment(commentUID, uid, author, teammate, DisplayContribution(e.Type, e.Payload), body, createdAt, replyTo, replyKind, editedAt, clockOf(e))
+	p.setComment(commentUID, uid, author, teammate, DisplayContribution(e.Type, e.Payload), body, createdAt, replyTo, replyKind, editedAt, finding, clockOf(e))
 	p.touchIssue(uid, createdAt)
 }
 
@@ -542,7 +546,7 @@ func (p *FoldProjection) applyCommentEdited(e FoldEvent, payload map[string]json
 	p.touchIssue(uid, editedAt)
 }
 
-func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attributedTeammate, body, createdAt, replyTo, replyKind, editedAt string, clock FoldClock) {
+func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attributedTeammate, body, createdAt, replyTo, replyKind, editedAt string, finding CommentFinding, clock FoldClock) {
 	if commentUID == "" {
 		return
 	}
@@ -553,14 +557,19 @@ func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attr
 	comment.Body = body
 	comment.CreatedAt = createdAt
 	comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = replyTo, replyKind, editedAt
+	comment.CommentFinding = finding
 	if existing, exists := p.Comments[commentUID]; exists {
 		if existing.CreatedAt == "" {
-			comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock
+			if ValidateFindingRationale(comment.ReplyKind, existing.Body) == nil {
+				comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock
+			} else {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
+			}
 			p.Comments[commentUID] = comment
 			return
 		}
 		if existing.Author != comment.Author || existing.Teammate != comment.Teammate ||
-			existing.Body != comment.Body || existing.CreatedAt != comment.CreatedAt || existing.ReplyToUID != comment.ReplyToUID || existing.ReplyKind != comment.ReplyKind {
+			existing.Body != comment.Body || existing.CreatedAt != comment.CreatedAt || existing.ReplyToUID != comment.ReplyToUID || existing.ReplyKind != comment.ReplyKind || existing.CommentFinding != comment.CommentFinding {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("conflicting duplicate comment %s", commentUID))
 		}
 		return
@@ -575,6 +584,10 @@ func (p *FoldProjection) editCommentBody(commentUID, issueUID, body, editedAt st
 	comment, exists := p.Comments[commentUID]
 	if !exists {
 		comment = FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}
+	}
+	if err := ValidateFindingRationale(comment.ReplyKind, body); err != nil {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("invalid accepted risk edit %s", commentUID))
+		return
 	}
 	if comment.IssueUID == "" {
 		comment.IssueUID = issueUID

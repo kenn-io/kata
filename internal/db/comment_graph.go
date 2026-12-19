@@ -22,7 +22,7 @@ type CommentGraphQuery struct {
 	// SelectedIssueID limits bodies and endpoint evidence to one issue and its
 	// direct neighbors. Zero retains the project graph used by selectors.
 	SelectedIssueID int64
-	// VerdictClosure follows transitive confirm/refute/supersede chains from SelectedIssueID.
+	// VerdictClosure follows verdicts and accepted-risk replies from SelectedIssueID.
 	VerdictClosure bool
 	// Reference reads at most two matching identities, without graph hydration.
 	Reference *CommentGraphReference
@@ -94,7 +94,7 @@ func ReadCommentGraphTx(
 			return bind(len(*args))
 		})
 	}
-	commentGraphSelect := `SELECT c.id,c.uid,c.issue_id,c.author,c.body,c.created_at,c.teammate,c.reply_to_uid,c.reply_kind,c.edited_at,` + attributionExpr + `,i.uid,i.short_id,i.project_id,p.uid,p.name` + commentGraphFrom
+	commentGraphSelect := `SELECT c.id,c.uid,c.issue_id,c.author,c.body,c.created_at,c.teammate,c.reply_to_uid,c.reply_kind,c.edited_at,` + commentGraphFindingColumns + `,` + attributionExpr + `,i.uid,i.short_id,i.project_id,p.uid,p.name` + commentGraphFrom
 	args := []any{query.ProjectID}
 	where := " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND i.deleted_at IS NULL"
 	if query.IncludeDeletedSourceIssueID > 0 {
@@ -263,7 +263,7 @@ func ReadCommentGraphTx(
 	return data, nil
 }
 
-const commentGraphVerdictKinds = `('confirm','refute','supersede')`
+const commentGraphVerdictKinds = `('confirm','refute','supersede','accept_risk')`
 
 func selectedCommentGraphSQL(commentSelect, where, issueParam string, closure bool) string {
 	with, step := `WITH `, ``
@@ -347,13 +347,17 @@ type commentGraphScanner interface{ Scan(...any) error }
 
 const commentGraphFrom = ` FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id`
 
+const commentGraphFindingColumns = `COALESCE(c.finding_severity,''),COALESCE(c.finding_scope,''),COALESCE(c.finding_key,'')`
+
 func scanCommentGraphRecord(row commentGraphScanner, parseTime func(string) (time.Time, error)) (CommentGraphRecord, error) {
 	var record CommentGraphRecord
 	var created string
 	var teammate, replyTo, replyKind, edited sql.NullString
 	comment := &record.Comment
 	err := row.Scan(&comment.ID, &comment.UID, &comment.IssueID, &comment.Author, &comment.Body,
-		&created, &teammate, &replyTo, &replyKind, &edited, &comment.AttributionView, &record.IssueUID,
+		&created, &teammate, &replyTo, &replyKind, &edited,
+		&comment.FindingSeverity, &comment.FindingScope, &comment.FindingKey,
+		&comment.AttributionView, &record.IssueUID,
 		&record.IssueShortID, &record.ProjectID, &record.ProjectUID, &record.ProjectName)
 	if err != nil {
 		return record, err
