@@ -5,11 +5,14 @@ import { assertValidIssueScopedCapabilities } from '../auth/scopedAuthority'
 import { defaultDoneLimit, logbookPageSize } from '../kata/doneLimits'
 import type { KataRoute } from '../router'
 
+class SnapshotAccessDeniedError extends Error {}
+
 export interface SnapshotAuthority {
   cursor: number
   capabilities: {
     writable: boolean
     updates: 'sse' | 'poll'
+    expires_at?: string
   }
 }
 
@@ -50,6 +53,10 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   readonly #request: SnapshotRequest<TIntent, TSnapshot>
   readonly #key: (intent: TIntent) => string
   readonly #sameList: (accepted: TIntent, requested: TIntent) => boolean
+  readonly #cacheSlot: (intent: TIntent) => string | undefined
+  readonly #cache = new Map<string, { key: string; snapshot: TSnapshot; etag: string }>()
+  #expiryTimer: ReturnType<typeof setTimeout> | undefined
+  #fullRequired = false
   readonly #listeners = new Set<StateListener<TIntent, TSnapshot>>()
   #abort: AbortController | undefined
   #acceptedKey = ''
@@ -72,10 +79,12 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     request: SnapshotRequest<TIntent, TSnapshot>,
     key: (intent: TIntent) => string,
     sameList: (accepted: TIntent, requested: TIntent) => boolean = () => false,
+    cacheSlot: (intent: TIntent) => string | undefined = () => undefined,
   ) {
     this.#request = request
     this.#key = key
     this.#sameList = sameList
+    this.#cacheSlot = cacheSlot
   }
 
   subscribe(listener: StateListener<TIntent, TSnapshot>): () => void {
@@ -99,16 +108,35 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   }
 
   async #load(intent: TIntent, options: { full?: boolean }): Promise<boolean> {
+    if (this.state.snapshot && !this.#unexpired(this.state.snapshot)) {
+      const fullRequired = this.#fullRequired
+      this.clear()
+      this.#fullRequired = fullRequired
+    }
+    if ([...this.#cache.values()].some((entry) => !this.#unexpired(entry.snapshot)))
+      this.#cache.clear()
+    if (options.full) {
+      this.#fullRequired = true
+      this.#cache.clear()
+    }
+    const full = this.#fullRequired
     const generation = this.state.generation + 1
     const requestedKey = this.#key(intent)
+    const slot = this.#cacheSlot(intent)
+    let cached = slot ? this.#cache.get(slot) : undefined
+    if (cached && (!this.#unexpired(cached.snapshot) || cached.key !== requestedKey))
+      cached = undefined
     this.#abort?.abort()
     const abort = new AbortController()
     this.#abort = abort
-    const sameAuthority = requestedKey === this.#acceptedKey
+    const sameAuthority =
+      requestedKey === this.#acceptedKey &&
+      this.state.snapshot !== undefined &&
+      this.#unexpired(this.state.snapshot)
     // Revalidating the shown intent keeps it usable: a 304 or a newer copy of
     // the same intent replaces it, and a failure still withdraws authority. A
     // full reload or another intent hides authority until its snapshot arrives.
-    const usable = options.full !== true && this.state.snapshot !== undefined && !this.state.stale
+    const usable = !full && this.state.snapshot !== undefined && !this.state.stale
     const revalidation = sameAuthority && usable
     // Selecting another task in the shown list keeps that list's write
     // authority: the list and its projects stay as they are while the selected
@@ -127,34 +155,66 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     try {
       const requestOptions: SnapshotRequestOptions = {
         signal: abort.signal,
-        full: options.full === true,
+        full,
         retry: this.state.snapshot === undefined,
       }
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
+      } else if (cached && !requestOptions.full) {
+        requestOptions.etag = cached.etag
       }
       const response = await this.#request(intent, requestOptions)
       if (abort.signal.aborted || generation !== this.state.generation) return false
 
       if (response.status === 304) {
-        if (requestOptions.full || !sameAuthority || !this.state.snapshot) {
+        const restored = sameAuthority ? this.state.snapshot : cached?.snapshot
+        if (
+          requestOptions.full ||
+          !requestOptions.etag ||
+          !restored ||
+          !this.#unexpired(restored)
+        ) {
           this.#setFailure(generation)
           return false
         }
+        this.#acceptedKey = requestedKey
+        if (slot)
+          this.#cache.set(slot, {
+            key: requestedKey,
+            snapshot: restored,
+            etag: response.etag ?? requestOptions.etag,
+          })
         this.#setState({
           ...this.state,
+          intent,
+          snapshot: restored,
+          cursor: restored.cursor,
           loading: false,
           stale: false,
           error: undefined,
-          etag: response.etag ?? this.state.etag,
-          canMutate: this.state.snapshot.capabilities.writable,
+          etag: response.etag ?? requestOptions.etag,
+          canMutate: restored.capabilities.writable,
           authenticationRequired: false,
         })
+        this.#scheduleExpiry()
         return true
       }
 
       this.#acceptedKey = requestedKey
       const snapshot = Object.freeze(response.snapshot)
+      if (!this.#unexpired(snapshot)) {
+        const fullRequired = this.#fullRequired
+        this.clear()
+        this.#fullRequired = fullRequired
+        this.#setFailure(this.state.generation, 'Workspace access expired')
+        return false
+      }
+      if (full) this.#fullRequired = false
+      if (slot && response.etag && this.#unexpired(snapshot)) {
+        this.#cache.set(slot, { key: requestedKey, snapshot, etag: response.etag })
+      } else if (slot) {
+        this.#cache.delete(slot)
+      }
       this.#setState({
         generation,
         intent,
@@ -167,11 +227,22 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         canMutate: snapshot.capabilities.writable,
         authenticationRequired: false,
       })
+      this.#scheduleExpiry()
       return true
     } catch (error) {
       if (abort.signal.aborted || generation !== this.state.generation) return false
       if (isAuthenticationRequiredError(error)) {
-        this.#setAuthenticationRequired(generation)
+        const fullRequired = this.#fullRequired
+        this.clear()
+        this.#fullRequired = fullRequired
+        this.#setAuthenticationRequired(this.state.generation)
+        return false
+      }
+      if (error instanceof SnapshotAccessDeniedError) {
+        const fullRequired = this.#fullRequired
+        this.clear()
+        this.#fullRequired = fullRequired
+        this.#setFailure(this.state.generation)
         return false
       }
       this.#setFailure(generation)
@@ -181,12 +252,18 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
 
   abort(): void {
     this.#abort?.abort()
+    if (this.#expiryTimer !== undefined) clearTimeout(this.#expiryTimer)
+    this.#expiryTimer = undefined
   }
 
   clear(): void {
     this.#abort?.abort()
+    if (this.#expiryTimer !== undefined) clearTimeout(this.#expiryTimer)
+    this.#expiryTimer = undefined
     this.#abort = undefined
     this.#acceptedKey = ''
+    this.#cache.clear()
+    this.#fullRequired = false
     this.#setState({
       generation: this.state.generation + 1,
       intent: undefined,
@@ -202,7 +279,9 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   }
 
   markAuthenticationRequired(): void {
-    this.#abort?.abort()
+    const fullRequired = this.#fullRequired
+    this.clear()
+    this.#fullRequired = fullRequired
     this.#setAuthenticationRequired(this.state.generation)
   }
 
@@ -212,6 +291,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   }
 
   #setFailure(generation: number, message = "Couldn't load workspace"): void {
+    this.#cache.clear()
+    this.#acceptedKey = ''
     this.#setState({
       ...this.state,
       generation,
@@ -224,6 +305,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   }
 
   #setAuthenticationRequired(generation: number): void {
+    this.#cache.clear()
+    this.#acceptedKey = ''
     this.#setState({
       ...this.state,
       generation,
@@ -238,6 +321,45 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   #setState(state: SnapshotState<TIntent, TSnapshot>): void {
     this.state = state
     for (const listener of this.#listeners) listener(state)
+  }
+
+  #unexpired(snapshot: TSnapshot): boolean {
+    const expiry = snapshot.capabilities.expires_at
+    return (
+      expiry === undefined ||
+      (Number.isFinite(Date.parse(expiry)) && Date.parse(expiry) > Date.now())
+    )
+  }
+
+  #scheduleExpiry(): void {
+    if (this.#expiryTimer !== undefined) clearTimeout(this.#expiryTimer)
+    const snapshots = [...this.#cache.values()].map((entry) => entry.snapshot)
+    if (this.state.snapshot) snapshots.push(this.state.snapshot)
+    const expiries = snapshots
+      .map((snapshot) => Date.parse(snapshot.capabilities.expires_at ?? ''))
+      .filter(Number.isFinite)
+    if (!expiries.length) {
+      this.#expiryTimer = undefined
+      return
+    }
+    const delay = Math.min(2_147_483_647, Math.max(0, Math.min(...expiries) - Date.now()))
+    this.#expiryTimer = setTimeout(() => {
+      this.#expiryTimer = undefined
+      const expiredCache = [...this.#cache.values()].some(
+        (entry) => !this.#unexpired(entry.snapshot),
+      )
+      if (expiredCache) this.#cache.clear()
+      if (this.state.snapshot && !this.#unexpired(this.state.snapshot)) {
+        const fullRequired = this.#fullRequired
+        this.clear()
+        this.#fullRequired = fullRequired
+        this.#setFailure(this.state.generation, 'Workspace access expired')
+      } else if (expiredCache && this.state.loading) {
+        this.markFailure('Workspace access expired')
+      } else {
+        this.#scheduleExpiry()
+      }
+    }, delay)
   }
 }
 
@@ -375,6 +497,13 @@ export function uiSnapshotIntentKey(intent: UISnapshotIntent): string {
   return JSON.stringify(intent)
 }
 
+export function cacheableListSlot(intent: UISnapshotIntent): string | undefined {
+  if (intent.selectedIssueUID || intent.includeGraph || intent.includeHistory) return undefined
+  if (intent.view === 'all-open' && intent.closedLimit === undefined) return 'all-open'
+  if (intent.view === 'logbook' && intent.closedLimit === logbookPageSize) return 'logbook'
+  return undefined
+}
+
 // Names the task list an intent loads, ignoring which task it selects. Two
 // routes with the same key show the same list.
 export function collectionIntentKey(intent: UISnapshotIntent): string {
@@ -432,7 +561,11 @@ export function createUISnapshotRequest(
       return etag ? { status: 304, etag } : { status: 304 }
     }
     if (status === 401) throw new AuthenticationRequiredError('Snapshot unavailable')
+    if (status === 403 || status === 502)
+      throw new SnapshotAccessDeniedError('Snapshot unavailable')
     if (status !== 200) throw new Error('Snapshot unavailable')
+    if ((response.data as UISnapshot).contract_version !== '3')
+      throw new SnapshotAccessDeniedError('Unsupported snapshot contract')
     assertValidIssueScopedCapabilities(
       (response.data as UISnapshot).capabilities,
       'Invalid issue-scoped authority',

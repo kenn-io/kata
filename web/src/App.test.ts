@@ -2529,6 +2529,61 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'All open' })).not.toBeNull()
   })
 
+  it.each([304, 502])(
+    'revalidates the saved open list before showing it after Logbook (status %s)',
+    async (status) => {
+      history.replaceState(null, '', '/kata?view=all-open')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const reads: Request[] = []
+      let finishReturn: ((response: Response) => void) | undefined
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const target = new URL(request.url)
+          if (target.pathname === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+          if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (target.pathname.endsWith('/api/v1/ui/references'))
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+            reads.push(request)
+            if (reads.length === 3)
+              return new Promise<Response>((resolve) => {
+                finishReturn = resolve
+              })
+            return Response.json(snapshot(), {
+              headers: {
+                ETag: target.searchParams.get('view') === 'logbook' ? '"logbook"' : '"open"',
+              },
+            })
+          }
+          throw new Error(`Unexpected request: ${target.pathname}`)
+        }),
+      )
+      render(App)
+      await screen.findByRole('heading', { name: 'All open' })
+      await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+      await screen.findByRole('heading', { name: 'Logbook' })
+      await fireEvent.click(screen.getByRole('button', { name: 'All open' }))
+      await waitFor(() => expect(reads).toHaveLength(3))
+      expect(reads[2]!.headers.get('If-None-Match')).toBe('"open"')
+      expect(screen.getByRole('heading', { name: 'Logbook' })).not.toBeNull()
+      finishReturn!(
+        status === 304
+          ? new Response(null, { status })
+          : Response.json({ code: 'daemon_auth_required' }, { status }),
+      )
+      if (status === 304) await screen.findByRole('heading', { name: 'All open' })
+      else {
+        await screen.findByText("Couldn't load workspace")
+        expect(screen.queryByRole('heading', { name: 'All open' })).toBeNull()
+      }
+    },
+  )
+
   it('loads credential audit metadata from Settings without sending the credential route to snapshots', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001&graph=1#direct=1')
     sessionStorage.setItem(
@@ -6880,7 +6935,7 @@ function availableSelection(issue: ReturnType<typeof snapshot>['collection'][num
 
 function snapshot() {
   return {
-    contract_version: '2',
+    contract_version: '3',
     cursor: 12,
     capabilities: {
       writable: true,

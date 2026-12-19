@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { parseRoute } from '../router'
 import {
+  cacheableListSlot,
   createUISnapshotRequest,
   projectUISnapshot,
   reuseOpenSnapshotIntent,
@@ -11,6 +12,7 @@ import {
   snapshotRequestIntent,
   uiSnapshotIntentKey,
   type SnapshotRequest,
+  type SnapshotResponse,
   type UISnapshot,
   type UISnapshotIntent,
 } from './snapshot'
@@ -21,11 +23,228 @@ interface TestIntent {
 
 interface TestSnapshot {
   cursor: number
-  capabilities: { writable: boolean; updates: 'sse' | 'poll' }
+  capabilities: { writable: boolean; updates: 'sse' | 'poll'; expires_at?: string }
   value: string
 }
 
 describe('SnapshotController', () => {
+  it('revalidates an inactive list before restoring it', async () => {
+    const pending: Array<ReturnType<typeof deferredSnapshot>> = []
+    const optionsSeen: Array<{ etag?: string }> = []
+    const request: SnapshotRequest<TestIntent, TestSnapshot> = (_intent, options) => {
+      optionsSeen.push(options)
+      const deferred = deferredSnapshot()
+      pending.push(deferred)
+      return deferred.promise
+    }
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    const first = controller.load({ key: 'open' })
+    pending[0]!.resolve({ status: 200, etag: '"open"', snapshot: snapshot('open', 1) })
+    await first
+    const second = controller.load({ key: 'logbook' })
+    pending[1]!.resolve({ status: 200, etag: '"logbook"', snapshot: snapshot('logbook', 2) })
+    await second
+    const returning = controller.load({ key: 'open' })
+    expect(optionsSeen[2]?.etag).toBe('"open"')
+    expect(controller.state.snapshot?.value).toBe('logbook')
+    expect(controller.state.loading).toBe(true)
+    pending[2]!.resolve({ status: 304 })
+    expect(await returning).toBe(true)
+    expect(controller.state.snapshot?.value).toBe('open')
+    expect(controller.state.cursor).toBe(1)
+  })
+
+  it('restores read-only authority and replaces its validator on 304', async () => {
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValueOnce({
+        status: 200,
+        etag: 'old',
+        snapshot: { ...snapshot('open', 1), capabilities: { writable: false, updates: 'poll' } },
+      })
+      .mockResolvedValueOnce({ status: 200, etag: 'other', snapshot: snapshot('other', 2) })
+      .mockResolvedValueOnce({ status: 304, etag: 'new' })
+      .mockResolvedValueOnce({ status: 200, etag: 'other', snapshot: snapshot('other', 2) })
+      .mockResolvedValueOnce({ status: 304 })
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    await controller.load({ key: 'open' })
+    await controller.load({ key: 'other' })
+    await controller.load({ key: 'open' })
+    expect(controller.state.canMutate).toBe(false)
+    await controller.load({ key: 'other' })
+    await controller.load({ key: 'open' })
+    expect(request.mock.calls[4]?.[1].etag).toBe('new')
+  })
+
+  it('forgets cached lists after denied navigation', async () => {
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValueOnce({ status: 200, etag: 'open', snapshot: snapshot('open', 1) })
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce({ status: 200, etag: 'fresh', snapshot: snapshot('fresh', 2) })
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    await controller.load({ key: 'open' })
+    await controller.load({ key: 'other' })
+    await controller.load({ key: 'open' })
+    expect(request.mock.calls[2]?.[1].etag).toBeUndefined()
+  })
+
+  it('does not reuse a list after its authority expires', async () => {
+    const expiry = new Date(Date.now() + 60_000).toISOString()
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValueOnce({
+        status: 200,
+        etag: 'open',
+        snapshot: {
+          ...snapshot('open', 1),
+          capabilities: { writable: false, updates: 'poll', expires_at: expiry },
+        },
+      })
+      .mockResolvedValueOnce({ status: 200, etag: 'other', snapshot: snapshot('other', 2) })
+      .mockResolvedValueOnce({ status: 200, etag: 'fresh', snapshot: snapshot('fresh', 3) })
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    await controller.load({ key: 'open' })
+    await controller.load({ key: 'other' })
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(Date.parse(expiry) + 1))
+      await controller.load({ key: 'open' })
+      expect(request.mock.calls[2]?.[1].etag).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('withdraws an active snapshot when its authority expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const expiry = new Date(Date.now() + 1000).toISOString()
+      const controller = new SnapshotController<TestIntent, TestSnapshot>(
+        async () => ({
+          status: 200,
+          etag: 'open',
+          snapshot: {
+            ...snapshot('open', 1),
+            capabilities: { writable: true, updates: 'poll', expires_at: expiry },
+          },
+        }),
+        (intent) => intent.key,
+        undefined,
+        (intent) => intent.key,
+      )
+      await controller.load({ key: 'open' })
+      vi.advanceTimersByTime(1000)
+      expect(controller.state.snapshot).toBeUndefined()
+      expect(controller.state.canMutate).toBe(false)
+      expect(controller.state.error).toBe('Workspace access expired')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never accepts a snapshot that arrives after its authority expires', async () => {
+    const controller = new SnapshotController<TestIntent, TestSnapshot>(
+      async () => ({
+        status: 200,
+        etag: 'expired',
+        snapshot: {
+          ...snapshot('expired', 1),
+          capabilities: { writable: true, updates: 'poll', expires_at: '2000-01-01T00:00:00Z' },
+        },
+      }),
+      (intent) => intent.key,
+    )
+    expect(await controller.load({ key: 'open' })).toBe(false)
+    expect(controller.state.snapshot).toBeUndefined()
+  })
+
+  it('does not reuse a validator for a different request in the same slot', async () => {
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValue({ status: 200, etag: 'etag', snapshot: snapshot('list', 1) })
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      () => 'list',
+    )
+    await controller.load({ key: 'daemon-a-filter-a' })
+    await controller.load({ key: 'daemon-b-filter-a' })
+    expect(request.mock.calls[1]?.[1].etag).toBeUndefined()
+  })
+
+  it('keeps a full reload required when an older response arrives', async () => {
+    const pending: Array<ReturnType<typeof deferredSnapshot>> = []
+    const options: Array<{ full: boolean; etag?: string }> = []
+    const request: SnapshotRequest<TestIntent, TestSnapshot> = (_intent, opts) => {
+      options.push(opts)
+      const deferred = deferredSnapshot()
+      pending.push(deferred)
+      return deferred.promise
+    }
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    const first = controller.load({ key: 'open' })
+    pending[0]!.resolve({ status: 200, etag: 'open', snapshot: snapshot('open', 1) })
+    await first
+    const old = controller.load({ key: 'open' })
+    const reset = controller.load({ key: 'other' }, { full: true })
+    pending[1]!.resolve({ status: 304 })
+    await old
+    const replacement = controller.load({ key: 'open' })
+    expect(options[3]?.full).toBe(true)
+    expect(options[3]?.etag).toBeUndefined()
+    pending[2]!.resolve({ status: 200, etag: 'old', snapshot: snapshot('old', 2) })
+    await reset
+    pending[3]!.resolve({ status: 200, etag: 'new', snapshot: snapshot('new', 3) })
+    await replacement
+    expect(controller.state.snapshot?.value).toBe('new')
+  })
+
+  it('drops an old validator when a fresh response has no ETag', async () => {
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValueOnce({ status: 200, etag: 'old', snapshot: snapshot('open', 1) })
+      .mockResolvedValueOnce({ status: 200, etag: '', snapshot: snapshot('open', 2) })
+      .mockResolvedValueOnce({ status: 200, etag: 'other', snapshot: snapshot('other', 3) })
+      .mockResolvedValueOnce({ status: 200, etag: 'new', snapshot: snapshot('open', 4) })
+    const controller = new SnapshotController(
+      request,
+      (intent) => intent.key,
+      undefined,
+      (intent) => intent.key,
+    )
+    await controller.load({ key: 'open' })
+    await controller.load({ key: 'open' })
+    await controller.load({ key: 'other' })
+    await controller.load({ key: 'open' })
+    expect(request.mock.calls[3]?.[1].etag).toBeUndefined()
+  })
   it('aborts the previous generation and rejects a slow old route', async () => {
     const pending: Array<ReturnType<typeof deferredSnapshot>> = []
     const request: SnapshotRequest<TestIntent, TestSnapshot> = (intent, options) => {
@@ -253,6 +472,23 @@ describe('SnapshotController', () => {
 })
 
 describe('snapshotIntentForRoute', () => {
+  it('caches only unselected open lists and the first Logbook page', () => {
+    const base: UISnapshotIntent = {
+      view: 'all-open',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      includeGraph: false,
+      includeHistory: false,
+    }
+    expect(cacheableListSlot(base)).toBe('all-open')
+    expect(cacheableListSlot({ ...base, selectedIssueUID: 'issue' })).toBeUndefined()
+    expect(cacheableListSlot({ ...base, closedLimit: 100 })).toBeUndefined()
+    expect(cacheableListSlot({ ...base, view: 'logbook', closedLimit: 100 })).toBe('logbook')
+    expect(cacheableListSlot({ ...base, view: 'logbook', closedLimit: 200 })).toBeUndefined()
+    expect(cacheableListSlot({ ...base, view: 'logbook' })).toBeUndefined()
+  })
   it('loads open and closed issues for the board so Done has cards', () => {
     const route = parseRoute(new URL('https://daemon.example/kata?layout=board'))
     if (route.kind === 'route-error') throw new Error('expected a Kata route')
@@ -493,7 +729,7 @@ describe('projectUISnapshot', () => {
       type: 'blocks',
     })
     const all = {
-      contract_version: '2',
+      contract_version: '3',
       cursor: 41,
       capabilities: { writable: true, updates: 'sse' },
       origin: 'https://daemon.example',
@@ -529,6 +765,7 @@ describe('createUISnapshotRequest', () => {
       status: 200 as const,
       headers: new Headers({ ETag: '"snapshot"' }),
       data: {
+        contract_version: '3',
         cursor: 9,
         capabilities: { writable: true, updates: 'poll' },
       } as UISnapshot,
@@ -624,7 +861,7 @@ describe('createUISnapshotRequest', () => {
       status: 200 as const,
       headers: new Headers({ ETag: '"snapshot"' }),
       data: {
-        contract_version: '2',
+        contract_version: '3',
         cursor: 9,
         capabilities,
         catalog: [],
@@ -658,12 +895,8 @@ function snapshot(value: string, cursor: number): TestSnapshot {
 }
 
 function deferredSnapshot() {
-  let resolve!: (value: { status: 200; etag: string; snapshot: TestSnapshot }) => void
-  const promise = new Promise<{
-    status: 200
-    etag: string
-    snapshot: TestSnapshot
-  }>((done) => {
+  let resolve!: (value: SnapshotResponse<TestSnapshot>) => void
+  const promise = new Promise<SnapshotResponse<TestSnapshot>>((done) => {
     resolve = done
   })
   return {

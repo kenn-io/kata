@@ -107,6 +107,7 @@
     type MutationState,
   } from './lib/mutations/controller'
   import {
+    cacheableListSlot,
     collectionIntentKey,
     createUISnapshotRequest,
     projectUISnapshot,
@@ -327,6 +328,7 @@
     createUISnapshotRequest(),
     uiSnapshotIntentKey,
     selectsInSameList,
+    cacheableListSlot,
   )
   const mutations = new MutationController({
     authority: () => ({
@@ -420,6 +422,9 @@
   }
   const unsubscribe = snapshots.subscribe((state) => {
     authority = { ...state }
+    if (!state.snapshot && state.error && !state.loading && !state.authenticationRequired) {
+      mode = 'loading'
+    }
     if (
       state.snapshot &&
       !state.loading &&
@@ -481,6 +486,7 @@
     }
     const environment = () => scheduler.environmentChanged()
     const showVersionMismatch = () => {
+      snapshots.clear()
       versionMismatch = true
     }
     const popstate = () => {
@@ -553,6 +559,7 @@
   }
 
   function invalidateDaemonRoster(): void {
+    snapshots.clear()
     daemonRosterAbort?.abort()
     daemonRefreshAbort?.abort()
     directLinkingAbort?.abort()
@@ -1726,6 +1733,8 @@
     try {
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
+      snapshots.clear()
+      invalidations.refreshAll()
       daemonInfos = loaded.daemons
       repositoryLinkingAllowed = loaded.repositoryLinkingAllowed
     } catch {
