@@ -79,7 +79,7 @@ func doctorFederationSigningConfig() diagnostics.Check {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Not checked; config.daemon reports the configuration error"}
 	}
 	if cfg.Federation.Signing.ExternalURL == "" {
-		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Federation signing is not configured"}
+		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Optional hub-side federation request signing is off"}
 	}
 	if err := signingpolicy.CheckDistinctSecrets(cfg.Federation.Signing.Keys, time.Now()); err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: err.Error(), Fix: "Rotate the shared secret."}
