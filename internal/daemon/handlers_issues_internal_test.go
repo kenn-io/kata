@@ -232,6 +232,24 @@ func TestEditBlockingCycleTimeout(t *testing.T) {
 	})
 }
 
+func TestEditBlockingCycleRetainsCompletedPathOnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &blockingCycleStore{
+			onLinkRead: func(int64) { time.Sleep(6 * time.Millisecond) },
+			extra:      []db.Link{cycleTestLink(2, 1), cycleTestLink(1, 1001)},
+		}
+		for id := int64(3); id <= 1001; id++ {
+			store.extra = append(store.extra, cycleTestLink(id, id-1))
+		}
+		result := db.EditIssueAtomicResult{Issue: db.Issue{ID: 1, UID: "1", ProjectID: 1, Status: "open"}}
+		result.Changes.BlocksAdded = []db.PeerIdentity{{UID: "2", Status: "open"}, {UID: "1001", Status: "open"}}
+		cycles := blockingCyclesForEdit(t.Context(), store, result, nil)
+		require.Len(t, cycles, 1, "a later timeout must not erase an already found cycle")
+		require.Len(t, cycles[0].Path, 2)
+		assert.Equal(t, "2", cycles[0].Path[1].UID)
+	})
+}
+
 func TestEditBlockingCycleTraversal(t *testing.T) {
 	store := &blockingCycleStore{}
 	result := db.EditIssueAtomicResult{Issue: db.Issue{ID: 1, UID: "1", ProjectID: 1, Status: "open"}}

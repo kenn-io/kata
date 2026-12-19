@@ -135,6 +135,30 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 
 }
 
+func TestBlockingCycleFindsPathWithinMCPStartupScope(t *testing.T) {
+	store, _, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
+	create := func(project db.Project) db.Issue {
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "worker"})
+		require.NoError(t, err)
+		return issue
+	}
+	peer, hidden, visible, longer := create(source), create(excluded), create(target), create(target)
+	for _, edge := range [][2]db.Issue{{peer, hidden}, {hidden, subject}, {peer, visible}, {visible, longer}, {longer, subject}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker"})
+		require.NoError(t, err)
+	}
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{"ref": source.Name + "#" + subject.ShortID, "add_blocks": []string{source.Name + "#" + peer.ShortID}})
+	require.Equal(t, true, out["changed"])
+	require.NotContains(t, string(mustJSON(t, out)), hidden.UID)
+	cycles, ok := out["blocking_cycles"].([]any)
+	require.True(t, ok, "visible alternate cycle should be reported")
+	require.Len(t, cycles, 1)
+	path := cycles[0].(map[string]any)["path"].([]any)
+	require.Len(t, path, 4)
+	require.Equal(t, visible.UID, path[2].(map[string]any)["uid"])
+	require.Equal(t, longer.UID, path[3].(map[string]any)["uid"])
+}
+
 func TestBlockingCycleUndoForAddedBlocker(t *testing.T) {
 	store, _, session, source, _, _, subject := mcpFixedScopeFixture(t)
 	peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Peer", Author: "worker"})

@@ -726,17 +726,12 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 			reverse[link.ToIssueID] = true
 		}
 	}
-	accepted := &cycleProjectScope{}
-	blockedBy, err := w.blockingPaths(ctx, forward, false, accepted)
-	if err != nil {
-		return nil
-	}
-	blocks, err := w.blockingPaths(ctx, reverse, true, accepted)
+	paths, err := searchBlockingPaths(ctx, w, forward, reverse)
 	if err != nil {
 		return nil
 	}
 	members := make(map[int64]struct{})
-	cycles, err := w.blockingCycles(ctx, append(blockedBy, blocks...), members)
+	cycles, err := w.blockingCycles(ctx, paths, members)
 	if err != nil || ctx.Err() != nil {
 		return nil
 	}
@@ -745,6 +740,24 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 		db.RecordExposedIssue(requestCtx, id)
 	}
 	return cycles
+}
+
+// Reserve part of the advisory budget for authorizing and rendering paths
+// already found if a later search exhausts its share of the deadline.
+func searchBlockingPaths(ctx context.Context, w *graphWalk, forward, reverse map[int64]bool) ([][]int64, error) {
+	searchCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	accepted := &cycleProjectScope{}
+	paths, err := w.blockingPaths(searchCtx, forward, false, accepted)
+	if err == nil {
+		var more [][]int64
+		more, err = w.blockingPaths(searchCtx, reverse, true, accepted)
+		paths = append(paths, more...)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return paths, nil
+	}
+	return paths, err
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship

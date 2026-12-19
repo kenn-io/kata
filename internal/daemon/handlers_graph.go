@@ -265,7 +265,7 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 	queue := []int64{w.sourceID}
 	for len(queue) > 0 && len(targets) > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return paths, err
 		}
 		id := queue[0]
 		queue = queue[1:]
@@ -281,7 +281,7 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
 				continue
 			}
-			return nil, err
+			return paths, err
 		}
 		if !ok || issue.Status != "open" {
 			continue
@@ -304,7 +304,7 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 		}
 		links, err := w.links(probe, id)
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
 		for _, link := range links {
 			from, to := link.FromIssueID, link.ToIssueID
@@ -343,7 +343,7 @@ func (w *graphWalk) hostedBlockingPaths(ctx context.Context, targets map[int64]b
 	var paths [][]int64
 	for len(queue) > 0 && len(targets) > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return paths, err
 		}
 		node := queue[0]
 		queue = queue[1:]
@@ -353,14 +353,14 @@ func (w *graphWalk) hostedBlockingPaths(ctx context.Context, targets map[int64]b
 			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
 				continue
 			}
-			return nil, err
+			return paths, err
 		}
 		if !ok || issue.Status != "open" {
 			continue
 		}
 		project, err := w.project(probe, issue.ProjectID)
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
 		ids := appendUniqueInt64(slices.Clone(node.scope.ids), project.ID)
 		uids := appendUniqueString(slices.Clone(node.scope.uids), project.UID)
@@ -376,7 +376,7 @@ func (w *graphWalk) hostedBlockingPaths(ctx context.Context, targets map[int64]b
 			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
 				continue
 			}
-			return nil, err
+			return paths, err
 		}
 		sortedIDs := slices.Clone(ids)
 		slices.Sort(sortedIDs)
@@ -403,7 +403,7 @@ func (w *graphWalk) hostedBlockingPaths(ctx context.Context, targets map[int64]b
 		}
 		links, err := w.links(probe, node.id)
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
 		for _, link := range links {
 			from, to := link.FromIssueID, link.ToIssueID
