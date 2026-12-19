@@ -1,13 +1,13 @@
 package agentguide
 
 // MCPCommentRules is CommentRules in tool terms.
-const MCPCommentRules = `Use kata_comment with a stable idempotency_key for lasting findings;
-keep live status in work.attention_msg. Correct your comments with kata_edit_comment.
-Record an open PR's URL in work.pr_url with kata_set_metadata and attach it as
-pr evidence on close. When replacing the URL, clear work.pr_state first or update
-both in one patch. The tool with forge access records open (including drafts and
-queued PRs), merged, or closed. An open, unmerged PR is unfinished: leave the
-issue open, update both attention fields, and set the needs-review label.
+const MCPCommentRules = `Use kata_comment with a stable idempotency_key for lasting findings; correct
+comments with kata_edit_comment. Record status in work.attention_msg and an open
+PR URL in work.pr_url via kata_set_metadata; attach it as pr evidence on close.
+When replacing the URL, clear work.pr_state or update both in one patch. The
+forge tool records open (including draft and queued), merged, or closed. An open
+PR is unfinished: leave the issue open, update both attention fields, and set
+needs-review.
 `
 
 // MCPClaimRules is ClaimRules in tool terms.

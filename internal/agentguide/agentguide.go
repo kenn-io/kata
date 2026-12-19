@@ -60,21 +60,21 @@ Renew before expiry by claiming again with --ttl, without --if-unowned.
 // CommentRules says what a comment is for and how to pass its text. Its
 // heredoc uses <<- so the tab-indented body and terminator stay copyable at
 // the indentation of the surrounding command blocks.
-const CommentRules = `Comment only with findings a later reader needs. Use a quoted heredoc;
-replies such as --reply c:<id> take --body-stdin too:
+const CommentRules = `Comment lasting findings using a quoted heredoc; replies (--reply c:<id>)
+also take --body-stdin:
 
     kata comment <ref> --body-stdin --agent <<-'EOF'
 	<finding>
 	EOF
 
-Correct your own comment with kata comment edit <ref> <comment-uid>. Keep
-live status in work.attention_msg and an open PR's URL in work.pr_url:
+Correct comments with kata comment edit <ref> <comment-uid>. Record status
+and an open PR URL:
 
     kata meta set <ref> work.attention_msg "<what remains>"
     kata meta set <ref> work.pr_url <url>
 
-Before replacing the URL, clear work.pr_state. The tool with forge access
-records open (including draft and queued PRs), merged, or closed.
+Clear work.pr_state before replacing the URL. The forge tool records open
+(including draft and queued), merged, or closed.
 
 ` + HandoffRules
 
