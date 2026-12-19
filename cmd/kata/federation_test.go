@@ -2370,12 +2370,19 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
-	for _, explicit := range []bool{false, true} {
+	for _, tc := range []struct {
+		flag     string
+		explicit bool
+	}{
+		{flag: "", explicit: false},
+		{flag: " ", explicit: false},
+		{flag: "TEST_LEAVE_ADMIN_TOKEN", explicit: true},
+	} {
 		resetFlags(t)
 		args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
-		if explicit {
-			t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "token")
-			args = append(args, "--hub-token-env", "TEST_LEAVE_ADMIN_TOKEN")
+		t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "incorrect-token")
+		if tc.flag != "" {
+			args = append(args, "--hub-token-env", tc.flag)
 		}
 		_, err := runCmdOutput(t, env, args...)
 		require.Error(t, err)
@@ -2387,7 +2394,7 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 		assert.Contains(t, got.Error.Hint, "enrollment list")
 		assert.Contains(t, got.Error.Hint, "administrator token")
 		assert.Contains(t, got.Error.Hint, "--local-only")
-		if explicit {
+		if tc.explicit {
 			assert.NotContains(t, got.Error.Hint, "pass --hub-token-env")
 		} else {
 			assert.Contains(t, got.Error.Hint, "pass --hub-token-env")

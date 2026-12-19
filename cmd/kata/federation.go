@@ -1232,7 +1232,7 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 		if callResp.StatusCode == http.StatusUnauthorized || callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound {
 			cli := err.(*cliError) // HTTP error responses are classified by externalCLIResponseError.
 			hint := fmt.Sprintf("hub enrollment list returned %d; the hub may require its administrator token", callResp.StatusCode)
-			if in.hubTokenEnv == "" {
+			if strings.TrimSpace(in.hubTokenEnv) == "" {
 				hint += "; pass --hub-token-env with that token"
 			}
 			hint += ", or use --local-only and revoke on the hub later"
