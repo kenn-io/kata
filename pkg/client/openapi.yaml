@@ -530,6 +530,9 @@ components:
           type: string
         lease:
           $ref: "#/components/schemas/IssueClaimOut"
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim.
+          type: string
       required:
         - held
         - holder
@@ -2529,6 +2532,22 @@ components:
       required:
         - revoked
       type: object
+    DocbankConfigHealth:
+      properties:
+        configured:
+          description: Whether a Docbank integration is configured for this daemon.
+          type: boolean
+        state:
+          description: Docbank configuration mode, independent of reachability.
+          enum:
+            - unconfigured
+            - local
+            - remote
+          type: string
+      required:
+        - configured
+        - state
+      type: object
     DocbankDescriptor:
       properties:
         attachment:
@@ -4234,6 +4253,8 @@ components:
           type: string
         docbank:
           $ref: "#/components/schemas/DocbankHealth"
+        docbank_config:
+          $ref: "#/components/schemas/DocbankConfigHealth"
         embeddings:
           $ref: "#/components/schemas/EmbeddingsHealth"
         federation_config:
@@ -7742,6 +7763,54 @@ components:
         - snapshot_digest
         - hop_baselines
       type: object
+    RelayRootKeyPin:
+      additionalProperties: false
+      properties:
+        authority_uid:
+          type: string
+        key_id:
+          type: string
+        project_uid:
+          type: string
+        public_key:
+          format: base64
+          type: string
+        retired:
+          type: boolean
+      required:
+        - project_uid
+        - authority_uid
+        - key_id
+        - public_key
+      type: object
+    RelayRootKeyTransition:
+      additionalProperties: false
+      properties:
+        next:
+          $ref: "#/components/schemas/RelayRootKeyPin"
+        previous_key_id:
+          type: string
+        signature:
+          format: base64
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - version
+        - previous_key_id
+        - next
+      type: object
+    RelayRootKeyTransitionsRequestBody:
+      additionalProperties: false
+      properties:
+        transitions:
+          items:
+            $ref: "#/components/schemas/RelayRootKeyTransition"
+          type: array
+      required:
+        - transitions
+      type: object
     RelayStreamCursors:
       properties:
         artifacts:
@@ -8738,6 +8807,9 @@ components:
           items:
             $ref: "#/components/schemas/PendingClaimOut"
           type: array
+        timed_claim_actor:
+          description: Actor the hub assigns to a forwarded timed claim, when known.
+          type: string
         verification:
           $ref: "#/components/schemas/Verification"
         web_url:
@@ -9303,6 +9375,8 @@ components:
           type: string
         related_issue_uid:
           type: string
+        transcript_url:
+          type: string
         type:
           type: string
         uid:
@@ -9752,7 +9826,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.139.0
+  version: 0.147.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -13620,6 +13694,35 @@ paths:
             X-Kata-Required-Event-Features:
               schema:
                 type: string
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/federation/relay/root-key-transitions:
+    post:
+      operationId: relayRootKeyTransitions
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelayRootKeyTransitionsRequestBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
         default:
           content:
             application/json:

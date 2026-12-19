@@ -75,7 +75,7 @@ func TestCloseAttachmentCLISuffixAndCanonicalReplay(t *testing.T) {
 	}
 }
 func TestCloseDocbankPreflight(t *testing.T) {
-	for i, args := range [][]string{{"--done", "--dry"}, {"--done", "--if-match", "1"}, {"--done", "--idempotency-key", "key"}, {"--wontfix"}, {"--done", "--docbank", "bad"}, {"--done", "--commit", "invalid"}, {"--done", "-m", "short"}} {
+	for i, args := range [][]string{{"--done", "--dry"}, {"--done", "--dry-run"}, {"--done", "--if-match", "1"}, {"--done", "--idempotency-key", "key"}, {"--wontfix"}, {"--done", "--docbank", "bad"}, {"--done", "--commit", "invalid"}, {"--done", "-m", "short"}} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			env, f, ref := attachmentCLIEnv(t)
 			seedCLILink(f)

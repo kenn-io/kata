@@ -822,5 +822,5 @@ func TestSearchAllValidation(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "search", "history", "--all", "--lexical")
-	require.ErrorContains(t, err, "requires daemon API 0.139.0 or newer")
+	require.ErrorContains(t, err, "requires daemon API 0.147.0 or newer")
 }

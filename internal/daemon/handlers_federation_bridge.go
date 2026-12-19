@@ -12,10 +12,59 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/uid"
 )
 
 func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
+	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions", MaxBodyBytes: federationsigning.MaxBodyBytes}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
+		ctx, _, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "push", "relayRootKeyTransitions")
+		if err != nil {
+			return nil, err
+		}
+		conflict := func() error {
+			return api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key cannot be recovered from these transitions", "", nil)
+		}
+		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		binding, err := cfg.DB.FederationBindingByProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, relayTransportError(err)
+		}
+		if binding.Role != db.FederationRoleHub || !binding.Enabled || cfg.RootSigning == nil {
+			return nil, conflict()
+		}
+		signer := cfg.RootSigning.Signer()
+		if db.RootSignerKeyID(signer) == "" {
+			return nil, conflict()
+		}
+		pin, err := cfg.DB.RootAuthority(ctx, project.UID)
+		if err != nil {
+			return nil, relayTransportError(err)
+		}
+		if pin.AuthorityUID != cfg.DB.InstanceUID() {
+			return nil, conflict()
+		}
+		expected := signerRootPin(project.UID, signer)
+		transitions := make([]db.RootKeyTransition, len(in.Body.Transitions))
+		for i, transition := range in.Body.Transitions {
+			next := transition.Next
+			transitions[i] = db.RootKeyTransition{Version: transition.Version, PreviousKeyID: transition.PreviousKeyID, Next: db.RootKeyPin{ProjectUID: next.ProjectUID, AuthorityUID: next.AuthorityUID, KeyID: next.KeyID, PublicKey: next.PublicKey, Retired: next.Retired}, Signature: transition.Signature}
+		}
+		path, err := federationcoord.RelayRootTransitionPath(pin, expected, transitions)
+		if err != nil {
+			return nil, conflict()
+		}
+		for _, transition := range path {
+			if err := cfg.DB.RotateRootAuthority(ctx, transition); err != nil {
+				return nil, relayTransportError(err)
+			}
+		}
+		return &api.RelayRootKeyTransitionsResponse{}, nil
+	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "disconnectRelayEnrollment", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay:disconnect", Summary: "Revoke only the presented relay transport grant"}, func(ctx context.Context, in *api.DisconnectRelayRequest) (*api.DisconnectRelayResponse, error) {
 		token := ""
 		if after, ok := strings.CutPrefix(in.Authorization, authBearerPrefix); ok {
@@ -251,7 +300,7 @@ func createRelayEnrollment(ctx context.Context, cfg ServerConfig, in *api.Create
 		}
 	}
 	// Resolve the public pin and topology before issuing the durable secret.
-	handshake, err := relayHandshake(ctx, cfg.DB, *in.Body.ProjectID, in.Body.SpokeInstanceUID, options.ServeDownstream)
+	handshake, err := relayHandshake(ctx, cfg.DB, cfg.RootSigning, *in.Body.ProjectID, in.Body.SpokeInstanceUID, options.ServeDownstream)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +363,12 @@ func requireRelayDownstreamAuthority(ctx context.Context, store db.Storage, proj
 	return nil
 }
 
-func relayHandshake(ctx context.Context, store db.Storage, projectID int64, peer string, serveDownstream bool) (*api.RelayHandshake, error) {
+func signerRootPin(projectUID string, signer db.RootAttributionSigner) db.RootKeyPin {
+	public := signer.PrivateKey.Public().(ed25519.PublicKey)
+	return db.RootKeyPin{ProjectUID: projectUID, AuthorityUID: signer.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+}
+
+func relayHandshake(ctx context.Context, store db.Storage, signing *RootSigning, projectID int64, peer string, serveDownstream bool) (*api.RelayHandshake, error) {
 	project, err := activeProjectByID(ctx, store, projectID)
 	if err != nil {
 		return nil, err
@@ -327,20 +381,18 @@ func relayHandshake(ctx context.Context, store db.Storage, projectID int64, peer
 		return nil, relayTransportError(err)
 	}
 	pin, err := store.RootAuthority(ctx, project.UID)
-	if signer, _, configured := db.RootAttributionFromContext(ctx); configured && binding.Role == db.FederationRoleHub {
+	if signing != nil && binding.Role == db.FederationRoleHub {
+		signer := signing.Signer()
 		if signer.AuthorityUID != store.InstanceUID() || len(signer.PrivateKey) != ed25519.PrivateKeySize {
 			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key is unavailable", "restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project "+project.Name, nil)
 		}
-		public := signer.PrivateKey.Public().(ed25519.PublicKey)
-		expected := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
+		expected := signerRootPin(project.UID, signer)
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
 			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project "+project.Name, nil)
 		}
-		if errors.Is(err, db.ErrNotFound) && binding.Enabled {
-			// The normal daemon already loaded its owner-only signing key. A
-			// project's first enrollment may precede its first signed mutation.
-			// Persist the public pin through the existing policy-fenced store;
-			// never replace a retained pin or generate another private key here.
+		if _, _, attributed := db.RootAttributionFromContext(ctx); attributed && errors.Is(err, db.ErrNotFound) && binding.Enabled {
+			// An authorized first enrollment may precede the project's first signed
+			// mutation. Persist the public pin; never replace a retained pin.
 			if err := store.PinRootAuthority(ctx, expected); err != nil {
 				return nil, relayTransportError(err)
 			}

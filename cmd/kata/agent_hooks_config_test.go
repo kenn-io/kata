@@ -135,7 +135,7 @@ func TestAgentHooksMutationUsesCapturedSnapshot(t *testing.T) {
 	snapshot := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo foreign"},{"type":"command","command":"kata agent-contract-hook"}]}]}}`)
 	// Another installer replaced the file after this operation captured its bytes.
 	require.NoError(t, os.WriteFile(path, []byte(`{"hooks":{}}`), 0o600))
-	result, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil)
+	result, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil, false)
 	require.NoError(t, err)
 	require.True(t, result.result.Changed)
 	entries, err := parseAgentHookEntries(agenthook.AgentCodex, result.result.Data)
@@ -148,7 +148,7 @@ func TestAgentHooksMutationRefusesToOverwriteConfigChangedAfterPlanning(t *testi
 	path := filepath.Join(t.TempDir(), "hooks.json")
 	snapshot := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo foreign"},{"type":"command","command":"kata agent-contract-hook"}]}]}}`)
 	require.NoError(t, os.WriteFile(path, snapshot, 0o600))
-	plan, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil)
+	plan, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil, false)
 	require.NoError(t, err)
 	require.True(t, plan.result.Changed)
 
@@ -167,7 +167,7 @@ func TestAgentHooksMutationRechecksAfterReplacementIsStaged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hooks.json")
 	snapshot := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo foreign"},{"type":"command","command":"kata agent-contract-hook"}]}]}}`)
 	require.NoError(t, os.WriteFile(path, snapshot, 0o600))
-	plan, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil)
+	plan, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, nil, false)
 	require.NoError(t, err)
 
 	staged, err := stageOwnedAgentHookPlan(plan)
@@ -202,7 +202,7 @@ func TestAgentHooksMutationValidatesCapturedSnapshot(t *testing.T) {
 				snapshot, err = json.Marshal(document)
 				require.NoError(t, err)
 			}
-			_, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, opts)
+			_, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, path, snapshot, true, contractHook, opts, false)
 			require.Error(t, err)
 		})
 	}

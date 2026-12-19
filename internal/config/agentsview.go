@@ -11,14 +11,18 @@ import (
 
 // AgentsViewConfig selects the serving daemon's optional usage source.
 type AgentsViewConfig struct {
-	URL        string `toml:"url"`
-	BrowserURL string `toml:"browser_url"`
-	TokenFile  string `toml:"token_file"`
-	TokenEnv   string `toml:"token_env"`
+	URL        string   `toml:"url"`
+	BrowserURL string   `toml:"browser_url"`
+	FormerURLs []string `toml:"former_urls"`
+	TokenFile  string   `toml:"token_file"`
+	TokenEnv   string   `toml:"token_env"`
 }
 
 // ResolvedAgentsView contains validated targets and a startup-resolved secret.
-type ResolvedAgentsView struct{ URL, BrowserURL, Token string }
+type ResolvedAgentsView struct {
+	URL, BrowserURL, Token string
+	FormerURLs             []string
+}
 
 // Enabled reports whether a usage source is configured.
 func (c ResolvedAgentsView) Enabled() bool { return c.URL != "" }
@@ -29,23 +33,42 @@ func (c AgentsViewConfig) Resolve(ctx context.Context, trustPrivate bool) (Resol
 	if err := ctx.Err(); err != nil {
 		return ResolvedAgentsView{}, err
 	}
+	base := ""
 	if strings.TrimSpace(c.URL) == "" {
-		return ResolvedAgentsView{}, nil
-	}
-	base, err := httpurl.CanonicalHTTPBaseURL(c.URL)
-	if err != nil {
-		return ResolvedAgentsView{}, errors.New("[agentsview] invalid URL")
-	}
-	if _, err = (BearerPolicy{TrustPrivateNetwork: trustPrivate}).OriginForBaseURL(base); err != nil {
-		return ResolvedAgentsView{}, errors.New("[agentsview] URL is not a permitted bearer target")
+		if len(c.FormerURLs) == 0 {
+			return ResolvedAgentsView{}, nil
+		}
+	} else {
+		var err error
+		base, err = httpurl.CanonicalHTTPBaseURL(c.URL)
+		if err != nil {
+			return ResolvedAgentsView{}, errors.New("[agentsview] invalid URL")
+		}
+		if _, err = (BearerPolicy{TrustPrivateNetwork: trustPrivate}).OriginForBaseURL(base); err != nil {
+			return ResolvedAgentsView{}, errors.New("[agentsview] URL is not a permitted bearer target")
+		}
 	}
 	browser := strings.TrimSpace(c.BrowserURL)
 	if browser == "" {
 		browser = base
 	}
-	browser, err = httpurl.CanonicalHTTPBaseURL(browser)
+	if browser == "" {
+		return ResolvedAgentsView{}, errors.New("[agentsview] former_urls requires browser_url or url")
+	}
+	browser, err := httpurl.CanonicalHTTPBaseURL(browser)
 	if err != nil {
 		return ResolvedAgentsView{}, errors.New("[agentsview] invalid browser URL")
+	}
+	former := make([]string, 0, len(c.FormerURLs))
+	for _, value := range c.FormerURLs {
+		base, err := httpurl.CanonicalHTTPBaseURL(value)
+		if err != nil {
+			return ResolvedAgentsView{}, errors.New("[agentsview] invalid former URL")
+		}
+		former = append(former, base)
+	}
+	if base == "" {
+		return ResolvedAgentsView{BrowserURL: browser, FormerURLs: former}, nil
 	}
 	token, _, err := ResolveSecret("", c.TokenFile, c.TokenEnv)
 	source := "token_env"
@@ -61,7 +84,7 @@ func (c AgentsViewConfig) Resolve(ctx context.Context, trustPrivate bool) (Resol
 	if !validHTTPHeaderValue(token) {
 		return ResolvedAgentsView{}, fmt.Errorf("[agentsview] %w", &CredentialSourceError{Source: source, Reason: "credential contains invalid HTTP header bytes"})
 	}
-	return ResolvedAgentsView{URL: base, BrowserURL: browser, Token: token}, nil
+	return ResolvedAgentsView{URL: base, BrowserURL: browser, Token: token, FormerURLs: former}, nil
 }
 
 // validHTTPHeaderValue rejects control bytes other than HTAB and DEL, matching
