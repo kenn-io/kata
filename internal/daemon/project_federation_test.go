@@ -327,7 +327,7 @@ func TestProjectFederationPendingEnrollmentOverlay(t *testing.T) {
 		{"owner with other project name", true, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "beta" })), nil, "unconfigured"},
 		{"owner with no credential", true, nil, nil, "unconfigured"},
 		{"owner credential read fails", true, nil, errors.New("canary"), "unknown"},
-		{"non-owner never sees pending setup", false, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "unconfigured"},
+		{"non-owner never sees pending setup", false, new(pfCredential(func(c *config.FederationCredential) { c.RelayEnrollmentPending = true; c.SpokeProjectName = "alpha" })), nil, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

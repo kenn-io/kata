@@ -148,7 +148,7 @@ func (b projectFederationBuilder) unbound(project db.Project) api.ProjectFederat
 	key, reserved := b.reservations[project.UID]
 	credential := b.credentials[cmp.Or(key, project.UID)]
 	switch {
-	case b.credentialErr != nil || (reserved && key == ""):
+	case !b.owner || b.credentialErr != nil || (reserved && key == ""):
 		summary.ConnectionState = api.ProjectFederationStateUnknown
 	case credential.LeavePending:
 		summary.ConnectionState = api.ProjectFederationStateOffline

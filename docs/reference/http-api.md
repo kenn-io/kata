@@ -74,7 +74,8 @@ for the catalog and no upstream or root instance UIDs.
 Owners see `enrollment_pending` for retained enrollment requests before
 attachment or while a bridge replaces a native spoke. Pending provider
 cleanup reports `offline`. An unbound project reports `unknown` to an owner
-when credential records are unreadable or ambiguous. Embedded stores without
+when credential records are unreadable or ambiguous, and to other callers
+because pending enrollment records are withheld. Embedded stores without
 bulk credential reads report the catalog as `unknown` and use recorded sync
 and administrative state for bound projects.
 

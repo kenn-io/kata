@@ -513,9 +513,7 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			require.NoError(t, readErr)
 			require.True(t, found)
 			wantCredential := credential
-			if !tc.credentialTarget {
-				wantCredential.HubCatalog = "primary-hub"
-			}
+			wantCredential.HubCatalog = "primary-hub"
 			wantCredential.HubURL = rebindTargetURL
 			wantCredential.AllowInsecure = false
 			assert.Equal(t, wantCredential, storedCredential)
