@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -15,6 +17,71 @@ import (
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
+
+// plainTokenDigest is the hex sha256 that a release before read-only tokens
+// looks tokens up by.
+func plainTokenDigest(plaintext string) string {
+	sum := sha256.Sum256([]byte(plaintext))
+	return hex.EncodeToString(sum[:])
+}
+
+func checkReadOnlyTokenDigestIsolation(t *testing.T, store db.Storage, backend Backend) error {
+	t.Helper()
+	ctx := t.Context()
+	require.NotNil(t, backend.LegacyAPITokenLookup)
+	require.NotNil(t, backend.SetAPITokenHash)
+	create := func(plaintext string, access db.APITokenAccess) (db.APIToken, error) {
+		token, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{
+			PlaintextToken: plaintext, Actor: "automation", AdminActor: db.BootstrapActor, Access: access,
+		})
+		return token, err
+	}
+	writer, err := create("digest-writer-secret", db.APITokenAccessWrite)
+	if err != nil {
+		return err
+	}
+	reader, err := create("digest-reader-secret", db.APITokenAccessRead)
+	if err != nil {
+		return err
+	}
+
+	id, found, err := backend.LegacyAPITokenLookup(ctx, store, plainTokenDigest("digest-writer-secret"))
+	if err != nil {
+		return err
+	}
+	assert.True(t, found, "the previous release must still authenticate an existing writable token")
+	assert.Equal(t, writer.ID, id)
+	_, found, err = backend.LegacyAPITokenLookup(ctx, store, plainTokenDigest("digest-reader-secret"))
+	if err != nil {
+		return err
+	}
+	assert.False(t, found, "the previous release must not authenticate a read-only token")
+
+	resolved, err := store.ResolveAPIToken(ctx, "digest-writer-secret")
+	if err != nil {
+		return err
+	}
+	assert.Equal(t, writer.ID, resolved.ID)
+	assert.Equal(t, db.APITokenAccessWrite, resolved.Access)
+	resolved, err = store.ResolveAPIToken(ctx, "digest-reader-secret")
+	if err != nil {
+		return err
+	}
+	assert.Equal(t, reader.ID, resolved.ID)
+	assert.Equal(t, db.APITokenAccessRead, resolved.Access)
+
+	// A row whose digest and access disagree authenticates nowhere: a read
+	// row under the plain digest (what a daemon from before this release,
+	// or a hand edit, would leave) and a write row under the read digest.
+	require.NoError(t, backend.SetAPITokenHash(ctx, store, reader.ID, plainTokenDigest("digest-reader-secret")))
+	_, err = store.ResolveAPIToken(ctx, "digest-reader-secret")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	readDigest := sha256.Sum256([]byte("kata:api-token:read:v1\x00digest-writer-secret"))
+	require.NoError(t, backend.SetAPITokenHash(ctx, store, writer.ID, hex.EncodeToString(readDigest[:])))
+	_, err = store.ResolveAPIToken(ctx, "digest-writer-secret")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	return nil
+}
 
 func issueIDs(issues []db.Issue) []int64 {
 	ids := make([]int64, 0, len(issues))

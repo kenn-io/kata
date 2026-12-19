@@ -35,3 +35,16 @@ func TestDecodeReplayTokenCreatedAccess(t *testing.T) {
 	_, err := DecodeReplayTokenCreated([]byte(`{"token_id":1,"token_hash":"` + hash + `","target_actor":"viewer","access":"admin"}`))
 	require.ErrorContains(t, err, `unknown token access "admin"`)
 }
+
+func TestAPITokenDigest(t *testing.T) {
+	// Write tokens keep the plain sha256 that releases before read-only tokens
+	// look up; read tokens store a digest no plain sha256 lookup can reach.
+	const plain = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
+	const read = "39f3993aaf693abe57d4cc8182f3fb2361dcf7fc52bfe00ef76bc410d443351e"
+	require.Equal(t, plain, APITokenDigest("secret", APITokenAccessWrite))
+	require.Equal(t, plain, APITokenDigest("secret", ""))
+	require.Equal(t, read, APITokenDigest("secret", APITokenAccessRead))
+	w, r := APITokenLookupDigests("secret")
+	require.Equal(t, plain, w)
+	require.Equal(t, read, r)
+}

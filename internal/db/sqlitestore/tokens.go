@@ -2,9 +2,7 @@ package sqlitestore
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -68,16 +66,6 @@ func hideSystemProject(p db.Project, err error) (db.Project, error) {
 	return p, nil
 }
 
-func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
-
-// HashTokenForTest exposes the token hash contract to black-box db tests.
-func HashTokenForTest(token string) string {
-	return tokenHash(token)
-}
-
 // CreateAPIToken stores a hashed API token and appends its token.created event.
 func (d *Store) CreateAPIToken(ctx context.Context, p db.CreateAPITokenParams) (db.APIToken, db.Event, error) {
 	return retryWrite2(ctx, d, func() (db.APIToken, db.Event, error) {
@@ -136,7 +124,7 @@ func (d *Store) createAPIToken(ctx context.Context, p db.CreateAPITokenParams) (
 		}
 	}
 
-	hash := tokenHash(p.PlaintextToken)
+	hash := db.APITokenDigest(p.PlaintextToken, p.Access)
 	var scopeKind, scopeProjectUID, scopeRootIssueUID any
 	if p.Scope != nil {
 		scopeKind = string(p.Scope.Kind)
@@ -273,24 +261,26 @@ func (d *Store) revokeAPIToken(ctx context.Context, id int64, adminActor string)
 
 // ResolveAPIToken resolves a plaintext bearer token to its active token row.
 func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
-	hash := tokenHash(plaintext)
+	writeHash, readHash := db.APITokenLookupDigests(plaintext)
 	tok, err := scanAPIToken(d.QueryRowContext(ctx,
-		apiTokenSelect+` WHERE token_hash = ? AND revoked_at IS NULL
-		AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-		hash))
+		apiTokenSelect+` WHERE ((token_hash = ? AND access = 'write') OR (token_hash = ? AND access = 'read'))
+		AND revoked_at IS NULL
+		AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		ORDER BY access ASC LIMIT 1`,
+		writeHash, readHash))
 	if err != nil {
 		return db.APIToken{}, err
 	}
 	res, err := d.ExecContext(ctx, `
 		 UPDATE api_tokens
 		   SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE token_hash = ?
+		 WHERE id = ?
 		   AND revoked_at IS NULL
 		   AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 		   AND (
 		     last_used_at IS NULL OR
 		     last_used_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')
-		   )`, hash)
+		   )`, tok.ID)
 	if err != nil {
 		return tok, nil
 	}

@@ -836,8 +836,10 @@ or alias without attaching a first-seen alias. A `start_path` resolve in a
 plain or git folder answers as for a write token; inside a `.kata.toml`
 workspace, where discovery can attach a local alias or repair the file, it
 returns `403 token_read_only`. The access level is fixed when the token is
-created. Creating a read-only token requires identity mode; otherwise the
-request returns `409 token_identity_mode_required`.
+created. A token created read-only is stored so that a daemon from before this
+release cannot authenticate it, including after a backup restore. Creating a
+read-only token requires identity mode; otherwise the request returns
+`409 token_identity_mode_required`.
 
 Token rows include `access`. `GET /api/v1/instance` reports `auth.access` for a
 database-backed token, and reports `web_ui_capabilities.writable` as `false`

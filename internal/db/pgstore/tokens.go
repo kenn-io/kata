@@ -2,9 +2,7 @@ package pgstore
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -104,7 +102,7 @@ func (s *Store) CreateAPIToken(
 		if err != nil {
 			return err
 		}
-		hash := apiTokenHash(params.PlaintextToken)
+		hash := db.APITokenDigest(params.PlaintextToken, params.Access)
 		var tokenID int64
 		var scopeKind, scopeProjectUID, scopeRootIssueUID any
 		if params.Scope != nil {
@@ -205,19 +203,20 @@ RETURNING id, token_hash, actor, name, scope_kind, scope_project_uid,
 
 // ResolveAPIToken resolves an active token and best-effort records recent use.
 func (s *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
-	hash := apiTokenHash(plaintext)
+	writeHash, readHash := db.APITokenLookupDigests(plaintext)
 	now := time.Now().UTC()
 	token, err := scanAPIToken(s.QueryRowContext(ctx,
-		apiTokenSelect+` WHERE token_hash = $1 AND revoked_at IS NULL
- AND (expires_at IS NULL OR expires_at > $2)`, hash, storedTime(now)))
+		apiTokenSelect+` WHERE ((token_hash = $1 AND access = 'write') OR (token_hash = $2 AND access = 'read'))
+ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
+ ORDER BY access ASC LIMIT 1`, writeHash, readHash, storedTime(now)))
 	if err != nil {
 		return db.APIToken{}, err
 	}
 	result, err := s.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = $1
- WHERE token_hash = $2 AND revoked_at IS NULL
+ WHERE id = $2 AND revoked_at IS NULL
    AND (expires_at IS NULL OR expires_at > $4)
    AND (last_used_at IS NULL OR last_used_at < $3)`,
-		storedTime(now), hash, storedTime(now.Add(-time.Hour)), storedTime(now))
+		storedTime(now), token.ID, storedTime(now.Add(-time.Hour)), storedTime(now))
 	if err != nil {
 		return token, nil
 	}
@@ -341,9 +340,4 @@ func scanAPIToken(row rowScanner) (db.APIToken, error) {
 		return db.APIToken{}, fmt.Errorf("scan api token access: %w", err)
 	}
 	return token, nil
-}
-
-func apiTokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }
