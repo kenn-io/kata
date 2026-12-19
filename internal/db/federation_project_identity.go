@@ -23,6 +23,7 @@ func IsFederationLocalMetaKey(key string) bool {
 		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, DirectReceiptMetadataPrefix) ||
+		strings.HasPrefix(key, directLinkPrefix) ||
 		strings.HasPrefix(key, DisplacedRelayReceiptPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
 		strings.HasPrefix(key, FederationLeaveFencePrefix) ||

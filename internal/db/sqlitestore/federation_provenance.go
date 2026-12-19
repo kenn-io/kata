@@ -520,6 +520,9 @@ func (d *Store) issueDirectRootReceiptTx(ctx context.Context, tx *sql.Tx, projec
 	if err := d.ProjectAccessTransactionFence(actor, []string{projectUID})(ctx, tx); err != nil {
 		return err
 	}
+	if err := db.RecordDirectLinkTx(ctx, tx, event); err != nil {
+		return err
+	}
 	_, err = issueRootReceiptTx(ctx, tx, projectID, event, *signer, actor, ingress, false)
 	return err
 }

@@ -39,7 +39,7 @@ type federationMaterialization struct {
 	// those read only for links. If another project holds one, only a full
 	// replay can reconcile it, so apply rechecks them under the writer.
 	foldedIssueUIDs []string
-	relayOrigins    relayOriginClassifier
+	relayOrigins    db.RelayLinkOrigins
 	projection      db.FoldProjection
 	cronOnly        bool
 	cronAffected    bool
@@ -359,7 +359,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 	if raw != nil {
 		*raw = events
 		if len(m.linkProjects) > 0 {
-			m.relayOrigins, err = loadRelayOriginClassifier(ctx, tx, m.linkProjects)
+			m.relayOrigins, err = db.LoadRelayLinkOrigins(ctx, tx, m.linkProjects, events, false)
 		}
 		return err
 	}

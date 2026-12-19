@@ -1,6 +1,7 @@
 package federation_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/jsonl"
 )
 
 // A newly accepted direct-spoke creation traverses a root and serving relay
@@ -143,5 +146,67 @@ func enrollLegacyRelaySpoke(t *testing.T, root, direct *relayMatrixNode) {
 	var grant api.FederationEnrollmentOut
 	require.NoError(t, json.Unmarshal(raw, &grant))
 	require.Nil(t, grant.Relay)
-	adoptRelayMatrixReplica(t, root, direct, "direct-project", grant)
+	adoptRelayMatrixReplica(t, root, direct, "direct-"+root.project.Name, grant)
+}
+
+func TestDirectSignedCrossProjectLink(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRelayMatrixNode(t, backend, "root-member")
+			writer := newRelayMatrixNode(t, backend, "writer")
+			reader := newRelayMatrixNode(t, backend, "reader")
+			join := func(name string) {
+				t.Helper()
+				project, err := root.store.CreateProject(ctx, name)
+				require.NoError(t, err)
+				root.project = project
+				_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true,
+				})
+				require.NoError(t, err)
+				for _, node := range []*relayMatrixNode{writer, reader} {
+					enrollLegacyRelaySpoke(t, root, node)
+					syncRelayMatrixNode(t, node)
+				}
+			}
+			join("target")
+			peer, _, err := writer.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: writer.project.ID, Title: "Peer", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, writer)
+			syncRelayMatrixNode(t, reader)
+			join("source")
+			source, event, err := writer.store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: writer.project.ID, Title: "Linked issue", Author: root.account,
+				Links: []db.InitialLink{{Type: "blocks", ToNumber: peer.ID}},
+			})
+			require.NoError(t, err)
+			binding, err := writer.store.FederationBindingByProject(ctx, writer.project.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, writer.store, binding, writer.credential, writer.credentials))
+			syncRelayMatrixNode(t, reader)
+
+			var backup bytes.Buffer
+			require.NoError(t, jsonl.Export(ctx, root.store, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
+			restored := openRelayMatrixStore(t, backend, false)
+			require.NoError(t, jsonl.Import(ctx, &backup, restored))
+			for name, store := range map[string]db.Storage{"hub": root.store, "replica": reader.store, "restored": restored} {
+				t.Run(name, func(t *testing.T) {
+					project, err := store.ProjectByUID(ctx, root.project.UID)
+					require.NoError(t, err)
+					receipt, err := store.EntityAttribution(ctx, project.UID, "issue", source.UID)
+					require.NoError(t, err)
+					require.Equal(t, event.UID, receipt.EventUID)
+					require.Equal(t, writer.store.InstanceUID(), receipt.IngressInstanceUID)
+					require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+					mirrored, err := store.IssueByUID(ctx, source.UID, db.IncludeDeletedYes)
+					require.NoError(t, err)
+					links, err := store.LinksByIssue(ctx, mirrored.ID)
+					require.NoError(t, err)
+					require.Len(t, links, 1)
+					require.Equal(t, peer.UID, links[0].ToIssueUID)
+				})
+			}
+		})
+	}
 }

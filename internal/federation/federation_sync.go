@@ -1112,7 +1112,7 @@ func pullDirectSpoke(
 			for j, i := range pending {
 				batch[j] = remoteEventFromEnvelope(body.Events[i])
 			}
-			inserted, err := store.InsertRemoteEvents(ctx, binding.ProjectID, batch)
+			inserted, err := store.InsertRemoteEvents(db.WithDirectPull(ctx, binding), binding.ProjectID, batch)
 			if err != nil {
 				return err
 			}
