@@ -317,6 +317,25 @@ func (c CronUsageSourceSource) Validate() error {
 	}
 }
 
+// DocbankConfigHealthState Docbank configuration mode, independent of reachability.
+type DocbankConfigHealthState string
+
+const (
+	Local        DocbankConfigHealthState = "local"
+	Remote       DocbankConfigHealthState = "remote"
+	Unconfigured DocbankConfigHealthState = "unconfigured"
+)
+
+// Validate checks if the DocbankConfigHealthState value is valid
+func (d DocbankConfigHealthState) Validate() error {
+	switch d {
+	case Local, Remote, Unconfigured:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DocbankConfigHealthState value, got: %v", d))
+	}
+}
+
 type DoctorAgentsViewState string
 
 const (

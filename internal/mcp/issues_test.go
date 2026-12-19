@@ -248,6 +248,17 @@ func TestSchedulingMetadataAcceptsCivilTimeFormatsAndSomeday(t *testing.T) {
 	require.Nil(t, patch["scheduled_on"])
 }
 
+func TestPRStateMetadata(t *testing.T) {
+	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.pr_state": "approved"}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
+	_, err = editMetadata(EditInput{Metadata: map[string]any{"work.pr_state": true}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
+	patch, err := editMetadata(EditInput{Metadata: map[string]any{"work.pr_state": nil}})
+	require.NoError(t, err)
+	require.Contains(t, patch, "work.pr_state")
+	require.Nil(t, patch["work.pr_state"])
+}
+
 func TestEditSchedulingRejectsSetClearAndMetadataCollisions(t *testing.T) {
 	value := "2026-09-01"
 	zone := "UTC"
@@ -306,7 +317,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		sent    bool
-	}{{"0.132.0", false}, {"0.133.0", true}} {
+	}{{"0.132.0", false}, {"0.150.0", true}} {
 		t.Run(tc.version, func(t *testing.T) {
 			var creates [][]byte
 			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -333,7 +344,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 			require.NoError(t, err)
 			if !tc.sent {
 				require.True(t, result.IsError)
-				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.133.0 or newer")
+				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.150.0 or newer")
 				require.Empty(t, creates)
 				return
 			}

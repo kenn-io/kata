@@ -1211,10 +1211,11 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if cfg.Auth.Token == "" && cfg.InsecureReadonly {
 		return out, nil
 	}
-	refreshedHubNow, err := refreshShowClaimStatus(ctx, cfg, issue)
+	refreshedHubNow, timedClaimActor, err := refreshShowClaimStatus(ctx, cfg, issue)
 	if err != nil {
 		return nil, err
 	}
+	out.Body.TimedClaimActor = timedClaimActor
 	if err := hydrateClaimViolationsForIssue(ctx, cfg.DB, issue, out); err != nil {
 		return nil, internalAPIError(err)
 	}

@@ -12,9 +12,11 @@
   } from './lib/kata/types'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
+  import { logbookPageSize } from './lib/kata/doneLimits'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
+  import type { MatchingTask } from './components/MatchingTasks.svelte'
   import LoginView from './components/LoginView.svelte'
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
@@ -110,6 +112,8 @@
     projectUISnapshot,
     selectsInSameList,
     SnapshotController,
+    isOpenSubview,
+    reuseOpenSnapshotIntent,
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
@@ -217,6 +221,7 @@
   let preferences = $state(loadPreferences())
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
+  let logbookLimit: number | 'all' = logbookPageSize
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
@@ -479,6 +484,7 @@
       versionMismatch = true
     }
     const popstate = () => {
+      logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
       if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
         fenceCredentialAudit()
@@ -561,6 +567,7 @@
         ? `${routePath}${parsed.search}`
         : `${parsed.pathname}${parsed.search}`
     history.replaceState(null, '', canonicalTarget)
+    logbookLimit = logbookPageSize
     route = parseRoute(new URL(window.location.href))
     mode = route.kind === 'route-error' ? 'route-error' : authority?.snapshot ? 'ready' : 'loading'
     return route.kind !== 'route-error' && (await startAuthority())
@@ -602,7 +609,9 @@
       serializeFilters(route) !== serializeFilters(next)
     ) {
       boardClosedLimit = defaultDoneLimit
+      logbookLimit = logbookPageSize
     }
+    if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
     mode = authority?.snapshot ? 'ready' : 'loading'
@@ -622,27 +631,42 @@
       void startAuthority()
       return
     }
+    // Skip warm switches both into and out of Delegated or Today within a
+    // project; project changes, the poll timer, and focus still refresh.
+    const switchingOpenView =
+      snapshots.state.intent?.view === 'all-open' &&
+      !next.board &&
+      acceptedRoute?.projectUID === next.projectUID &&
+      acceptedRoute?.view !== next.view &&
+      (isOpenSubview(next.view) || isOpenSubview(acceptedRoute?.view))
     acceptedRoute = next
     listFromLoadedSnapshot = next
     mode = 'ready'
-    if (authority?.snapshot?.capabilities.updates === 'poll') invalidations.refresh()
+    if (!switchingOpenView && authority?.snapshot?.capabilities.updates === 'poll')
+      invalidations.refresh()
   }
 
   function showsFromAcceptedSnapshot(next: AppRoute): boolean {
-    const accepted = snapshots.state
+    const accepted = usableAcceptedIntent()
     return (
       next.issueUID === undefined &&
       !next.link &&
       !isDaemonView(next.view) &&
-      accepted.snapshot !== undefined &&
-      accepted.intent !== undefined &&
+      accepted !== undefined &&
+      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next))
+    )
+  }
+
+  function usableAcceptedIntent(): UISnapshotIntent | undefined {
+    const accepted = snapshots.state
+    return accepted.snapshot !== undefined &&
       !accepted.loading &&
       !accepted.stale &&
       !accepted.authenticationRequired &&
       !daemonSwitching &&
-      daemonError === undefined &&
-      collectionIntentKey(accepted.intent) === collectionIntentKey(requestIntentForRoute(next))
-    )
+      daemonError === undefined
+      ? accepted.intent
+      : undefined
   }
 
   // Reads the route afresh after an await; TypeScript would keep a narrowing
@@ -653,9 +677,13 @@
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
     const intent = snapshotRequestIntent(
-      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
+      snapshotIntentForRoute(next, undefined, undefined, {
+        closedLimit: boardClosedLimit,
+        logbookLimit,
+      }),
     )
-    return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
+    const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
+    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -784,10 +812,20 @@
     )
   }
 
+  function takeDuplicateCandidates() {
+    if (mutationState.kind !== 'domain-error' || mutationState.code !== 'duplicate_candidates')
+      return
+    const { detail, data } = mutationState
+    const candidates = data?.candidates as MatchingTask[]
+    mutationState = { kind: 'idle' }
+    return { detail, candidates }
+  }
+
   async function createIssue(
     title: string,
     parent?: { projectID: number; projectUID: string; issueUID: string },
     target?: string | { id: number; uid: string },
+    forceNew?: boolean,
   ): Promise<void> {
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
@@ -818,6 +856,7 @@
         context.body(
           {
             title,
+            ...(forceNew ? { force_new: true } : {}),
             ...(parent
               ? {
                   links: [
@@ -835,7 +874,12 @@
         { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
       ),
     )
-    if (!accepted) throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    if (!accepted) {
+      const duplicate = takeDuplicateCandidates()
+      if (duplicate)
+        throw Object.assign(new Error(duplicate.detail), { candidates: duplicate.candidates })
+      throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    }
     pendingCreate = undefined
   }
 
@@ -1348,7 +1392,7 @@
 
   // A card added from the board's Open column, created in that project.
   let pendingBoardCreate: { identity: string; key: string } | undefined
-  async function createBoardIssue(projectID: number, title: string): Promise<boolean> {
+  async function createBoardIssue(projectID: number, title: string, forceNew?: boolean) {
     const identity = JSON.stringify([projectID, title])
     const create =
       pendingBoardCreate?.identity === identity
@@ -1360,17 +1404,41 @@
       (context) =>
         createIssueRequest(
           { projectId: String(projectID) },
-          context.body({ title }, requestActor),
+          context.body({ title, ...(forceNew ? { force_new: true } : {}) }, requestActor),
           { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
         ),
     )
-    if (accepted) pendingBoardCreate = undefined
-    return accepted
+    if (accepted) {
+      pendingBoardCreate = undefined
+      return true
+    }
+    const duplicate = takeDuplicateCandidates()
+    return duplicate ? { candidates: duplicate.candidates } : false
   }
 
   function showMoreBoardDone(): void {
     boardClosedLimit = Math.min(boardClosedLimit + defaultDoneLimit, maxDoneLimit)
     void refreshSnapshot(false)
+  }
+
+  async function showMoreLogbook(): Promise<void> {
+    const { intent, loading } = snapshots.state
+    if (loading || route.kind === 'route-error' || route.view !== 'logbook') return
+    if (intent?.view !== 'logbook') return
+    // The accepted snapshot's page, not the requested limit, which a failed
+    // replacement of an earlier request can leave ahead of it.
+    const accepted = intent.closedLimit ?? 'all'
+    if (accepted === 'all') return
+    // Set before refreshing so a refresh from any other source asks for the
+    // same page instead of aborting this one.
+    const nextLimit = accepted >= maxDoneLimit ? 'all' : accepted + logbookPageSize
+    logbookLimit = nextLimit
+    await refreshSnapshot(false)
+    // A refresh can replace this request, so wait for the newest one. A failed
+    // page falls back to the accepted one; a reset one leaves the limit to
+    // whichever load replaced it.
+    await snapshots.settled()
+    if (snapshots.state.error && logbookLimit === nextLimit) logbookLimit = accepted
   }
 
   function serializeFilters(value: AppRoute): string {
@@ -1601,6 +1669,7 @@
           ?.id ??
         loadedDaemons.find((daemon) => daemon.health !== 'upgrade_required')?.id
       if (retainedDaemonID !== undefined && nextDaemonID !== retainedDaemonID) {
+        logbookLimit = logbookPageSize
         snapshots.clear()
         referenceGeneration += 1
         referenceAbort?.abort()
@@ -1681,6 +1750,7 @@
     const restored = parseRoute(new URL(restoredPath, window.location.origin))
     if (restored.kind === 'route-error') return
 
+    logbookLimit = logbookPageSize
     daemonSwitching = true
     localSignInRefused = false
     daemonError = undefined
@@ -1976,6 +2046,7 @@
         daemons={daemonInfos}
         {repositoryLinkingAllowed}
         {activeDaemonID}
+        {directDaemonTarget}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
         stale={authority.stale}
@@ -2036,6 +2107,7 @@
         onCompleteBoardIssue={completeBoardIssue}
         onAskBoardIssue={askBoardIssue}
         onShowMoreBoardDone={showMoreBoardDone}
+        onShowMoreLogbook={() => void showMoreLogbook()}
         onCreateBoardIssue={createBoardIssue}
       />
     {/if}

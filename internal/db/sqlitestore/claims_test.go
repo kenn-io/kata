@@ -1876,6 +1876,7 @@ func TestApplyClaimStatusPersistsChangedFieldsWithOneConnection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			d, ctx, p, issue := setupTestIssue(t)
+			d = d.WithSinglePoolForTest(d.DB)
 			d.SetMaxOpenConns(1)
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()

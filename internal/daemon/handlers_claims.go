@@ -238,8 +238,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease",
 	}, func(ctx context.Context, in *api.ClaimStatusRequest) (*api.ClaimStatusResponse, error) {
-		var err error
-		ctx, err = authorizeClaimStatusRead(ctx, cfg, in.ProjectID, in.Authorization)
+		ctx, claimActor, err := authorizeClaimStatusRead(ctx, cfg, in.ProjectID, in.Authorization)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +247,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, err = authorizeClaimStatusRead(ctx, cfg, issue.ProjectID, in.Authorization)
+			ctx, claimActor, err = authorizeClaimStatusRead(ctx, cfg, issue.ProjectID, in.Authorization)
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +260,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		body, err := handleClaimStatus(ctx, cfg, issue.ProjectID, issue.UID)
+		body, err := handleClaimStatus(ctx, cfg, issue.ProjectID, issue.UID, claimActor)
 		if err != nil {
 			return nil, err
 		}
@@ -536,7 +535,7 @@ func handleClaimRelease(
 	return resp, nil
 }
 
-func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, ref string) (api.ClaimStatusBody, error) {
+func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, ref, actor string) (api.ClaimStatusBody, error) {
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, projectID)
 	if err != nil {
 		return api.ClaimStatusBody{}, err
@@ -553,7 +552,9 @@ func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, r
 			return api.ClaimStatusBody{}, claimAPIError(err)
 		}
 		cfg.Publish().EventsByProject(status.Events)
-		return claimStatusBody(status), nil
+		body := claimStatusBody(status)
+		body.TimedClaimActor = actor
+		return body, nil
 	}
 	remote, cred, err := claimForwardClient(ctx, cfg, binding)
 	if err != nil {
@@ -1591,23 +1592,23 @@ func showIssueClaimRelevant(ctx context.Context, store db.Storage, projectID int
 	return binding.Enabled && (binding.Role == db.FederationRoleHub || binding.Role == db.FederationRoleSpoke), nil
 }
 
-func refreshShowClaimStatus(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, error) {
+func refreshShowClaimStatus(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, string, error) {
 	// Leave time to persist a failed remote attempt, but never let optional
 	// cache writes wait indefinitely behind another local writer.
 	refreshCtx, cancel := context.WithTimeout(ctx, showClaimStatusRefreshTimeout+100*time.Millisecond)
 	defer cancel()
-	hubNow, err := refreshShowClaimStatusWithinBudget(refreshCtx, cfg, issue)
+	hubNow, actor, err := refreshShowClaimStatusWithinBudget(refreshCtx, cfg, issue)
 	if ctx.Err() != nil {
-		return nil, internalAPIError(ctx.Err())
+		return nil, "", internalAPIError(ctx.Err())
 	}
 	if errors.Is(err, federationcoord.ErrBusy) ||
 		(refreshCtx.Err() != nil && showClaimStatusContextError(err)) {
-		return nil, nil
+		return hubNow, actor, nil
 	}
 	if err != nil {
-		return nil, claimAPIError(err)
+		return nil, "", claimAPIError(err)
 	}
-	return hubNow, nil
+	return hubNow, actor, nil
 }
 
 // Joined errors can carry failed rollback or authorization finalization.
@@ -1622,20 +1623,20 @@ func showClaimStatusContextError(err error) bool {
 	return false
 }
 
-func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, error) {
+func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, string, error) {
 	finishTransport, err := federationcoord.TryBeginSync(ctx,
 		federationcoord.Key(cfg.DB.InstanceUID(), issue.ProjectID), cfg.DB, issue.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer finishTransport()
 
 	binding, err := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke {
 		if binding.Enabled && binding.Role == db.FederationRoleHub {
@@ -1643,21 +1644,21 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 			// writer lock. The sweeper and explicit status endpoint persist expiry.
 			status, err := cfg.DB.ClaimStatusReadOnly(ctx, issue.ProjectID, issue.UID, time.Now().UTC())
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			hubNow := status.HubNow
 			if hubNow.IsZero() {
-				return nil, nil
+				return nil, "", nil
 			}
-			return &hubNow, nil
+			return &hubNow, "", nil
 		}
-		return nil, nil
+		return nil, "", nil
 	}
 	now := time.Now().UTC()
 	if skip, err := skipRecentShowClaimStatusError(ctx, cfg.DB, issue, now); err != nil {
-		return nil, err
+		return nil, "", err
 	} else if skip {
-		return nil, nil
+		return nil, "", nil
 	}
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, showClaimStatusRefreshTimeout)
 	remote, cred, err := showClaimForwardClient(remoteCtx, cfg, binding)
@@ -1665,29 +1666,33 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 		budgetErr := remoteCtx.Err()
 		cancelRemote()
 		if budgetErr != nil && showClaimStatusContextError(err) {
-			return nil, markShowClaimStatusRefreshFailure(ctx, cfg.DB, issue, 0,
+			return nil, "", markShowClaimStatusRefreshFailure(ctx, cfg.DB, issue, 0,
 				fmt.Sprintf("status refresh transport: %s", budgetErr.Error()), now)
 		}
 		if isOfflineClaimRefreshError(err) {
-			return nil, nil
+			return nil, "", nil
 		}
-		return nil, err
+		return nil, "", err
 	}
 	resp, err := remote.ClaimStatus(remoteCtx, cred.HubProjectID, issue.UID)
 	cancelRemote()
 	if err != nil {
 		if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
-			return nil, markShowClaimStatusError(ctx, cfg.DB, issue, statusErr, now)
+			return nil, "", markShowClaimStatusError(ctx, cfg.DB, issue, statusErr, now)
 		}
-		return nil, markShowClaimStatusRefreshFailure(ctx, cfg.DB, issue, 0,
+		return nil, "", markShowClaimStatusRefreshFailure(ctx, cfg.DB, issue, 0,
 			fmt.Sprintf("status refresh transport: %s", err.Error()), now)
+	}
+	actor := ""
+	if binding.PushEnabled {
+		actor = resp.TimedClaimActor
 	}
 	resp, err = remapCachedClaimStatus(ctx, cfg.DB, binding.ProjectID, issue.UID, resp)
 	if err != nil {
-		return nil, err
+		return nil, actor, err
 	}
 	if err := cfg.DB.ApplyClaimStatus(ctx, binding.ProjectID, issue.UID, claimStatusFromAPI(resp)); err != nil {
-		return nil, err
+		return nil, actor, err
 	}
 	var hubNow *time.Time
 	if !resp.HubNow.IsZero() {
@@ -1697,11 +1702,11 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 		// The cache already holds the hub's status, so its clock must survive an
 		// expired budget; a leftover marker only delays the next optional refresh.
 		if ctx.Err() != nil && showClaimStatusContextError(err) {
-			return hubNow, nil
+			return hubNow, actor, nil
 		}
-		return nil, err
+		return nil, "", err
 	}
-	return hubNow, nil
+	return hubNow, actor, nil
 }
 
 func skipRecentShowClaimStatusError(ctx context.Context, store db.Storage, issue db.Issue, now time.Time) (bool, error) {

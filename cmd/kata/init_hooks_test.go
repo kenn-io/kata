@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func readSettings(t *testing.T, dir string) map[string]any {
@@ -33,6 +35,20 @@ func expectedHookHandler(mode string) map[string]any {
 		"type":    "command",
 		"command": "kata attention-hook " + mode,
 	}
+}
+
+func TestApplyClaudeHooksReportsForeignAttention(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	settings := `{"hooks":{"SessionStart":[{"matcher":"startup|resume|clear","hooks":[{"type":"command","command":"kata attention-hook start","_managedBy":"other:hook"}]}]}}`
+	require.NoError(t, os.WriteFile(path, []byte(settings), 0o600))
+	changed, err := applyClaudeHooks(dir)
+	require.ErrorContains(t, err, "other")
+	assert.False(t, changed)
+	got, err := os.ReadFile(path) //nolint:gosec // fixture under TempDir
+	require.NoError(t, err)
+	assert.Equal(t, settings, string(got))
 }
 
 func TestApplyClaudeHooks_MigratesExactLegacyHandlers(t *testing.T) {
@@ -139,4 +155,41 @@ func TestApplyClaudeHooksKeepsConfigFileMode(t *testing.T) {
 	assert.Contains(t, string(data), "kata attention-hook start")
 	assert.NotContains(t, string(data), "args")
 	assert.Contains(t, string(data), "notify-session")
+}
+
+func TestApplyCodexHooksReportsForeignAsError(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".codex", "hooks.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","_managedBy":"other:hook"}]}]}}`), 0o600))
+	changed, _, err := applyCodexHooks(t.Context(), dir)
+	require.ErrorContains(t, err, "other")
+	require.False(t, changed)
+}
+
+func TestInitMachineModesNameForeignHookOwner(t *testing.T) {
+	for _, tc := range []struct {
+		file, agent string
+		args        []string
+	}{
+		{".claude/settings.json", "claude", []string{"--with-hooks"}},
+		{".codex/hooks.json", "codex", []string{"--with-codex-hooks"}},
+		{".claude/settings.json", "claude", []string{"--with-agent-hooks", "claude"}},
+	} {
+		for _, mode := range []string{"--json", "--agent"} {
+			t.Run(tc.args[0]+mode, func(t *testing.T) {
+				isolateAgentHookHomes(t)
+				env := testenv.New(t)
+				dir := t.TempDir()
+				runGit(t, dir, "init", "--quiet")
+				runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+				path := filepath.Join(dir, tc.file)
+				writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native " + tc.agent + " start", "_managedBy": "fixture-manager:x"}}}}}})
+				stderr := captureProcessStderr(t, func() {
+					runCLI(t, env, dir, append([]string{"init", mode}, tc.args...)...)
+				})
+				assert.Equal(t, 1, strings.Count(stderr, "fixture-manager"), stderr)
+			})
+		}
+	}
 }

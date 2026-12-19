@@ -129,6 +129,7 @@ var alreadyImplemented = map[string]bool{
 	"RootKeyTransitions":       true, // federation_root_rotation.go
 	"PinRootAuthority":         true, // federation_provenance.go
 	"RootAuthority":            true, // federation_provenance.go
+	"RootAuthorityKey":         true, // federation_provenance.go
 	"RecordRootAttribution":    true, // federation_provenance.go
 	"ApplyUpstreamAttribution": true, // federation_provenance.go
 	"EntityAttribution":        true, // federation_provenance.go

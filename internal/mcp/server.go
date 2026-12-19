@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
@@ -277,6 +278,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.next", "Next issue", "Select the highest-priority ready issue.", read, handlers.next)
 	addTool(server, "kata.ready", "List ready issues", "List open issues with no open blocking predecessor in the selected project scope.", read, handlers.ready)
 	addTool(server, "kata.search", "Search issues", "Search titles, bodies, and comments before creating duplicate work. Lexical results contain every query word, so use one or two distinctive words.", searchRead, handlers.search)
+	addTool(server, "kata.brief", "Brief issue", "Read an issue with parent, blockers, related issues and handoff guidance.", read, handlers.brief)
 	addTool(server, "kata.show", "Show issue", "Read one issue with its body, metadata, relationships, and a bounded comment history.", read, handlers.show)
 }
 
@@ -500,6 +502,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		forbidTrueWith("unowned", "owner")
 	case "kata.cron_job_history":
 		setNumberBounds("limit", 1, maximumResultLimit)
+	case "kata.brief":
+		setStringBounds("ref", 1, 256)
+		setNumberBounds("comment_limit", 1, maximumResultLimit)
 	case "kata.show":
 		setEnum("kind", "reply", "confirm", "refute", "supersede")
 		setStringBounds("ref", 1, 256)
@@ -612,6 +617,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("for", 1, notification.RecipientMaxBytes)
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.notify":
+		if field := property("if_from"); field != nil {
+			field.Type, field.Types = "string", nil
+		}
 		setStringBounds("ref", 1, 256)
 		setStringBounds("to", 1, notification.RecipientMaxBytes)
 		setStringBounds("message", 0, notification.MessageMaxBytes)
@@ -1053,16 +1061,23 @@ type IssueSummary struct {
 	UpdatedAt           string    `json:"updated_at"`
 	ScheduledOn         *string   `json:"scheduled_on,omitempty"`
 	Timezone            *string   `json:"timezone,omitempty"`
-	ScheduledOnDate     *string   `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable or the daemon predates API 0.36.0"`
-	DeadlineOnDate      *string   `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable or the daemon predates API 0.36.0"`
+	ScheduledOnDate     *string   `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as YYYY-MM-DD; date-only values keep their date; others use their saved zone, else the issue zone, the recurrence zone (occurrences only), the daemon zone, or UTC; omitted when absent, unreadable, or the daemon predates API 0.36.0"`
+	DeadlineOnDate      *string   `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as YYYY-MM-DD; date-only values keep their date; others use their saved zone, else the issue zone, the daemon zone, or UTC; omitted when absent, unreadable, or the daemon predates API 0.36.0"`
 	updatedAt           time.Time
 	metadata            map[string]any
 	// oversized marks a compact row the daemon sent as identity only.
 	oversized bool
 }
 
-// IssueListOutput is a bounded collection without issue bodies or comments.
-type IssueListOutput struct {
+// IssueReadSummary adds closure information to issue discovery reads.
+type IssueReadSummary struct {
+	IssueSummary
+	ClosedReason *string          `json:"closed_reason,omitempty"`
+	Successor    *LinkPeerSummary `json:"successor,omitempty"`
+}
+
+// issueListOutput is the shared envelope for bounded issue collections.
+type issueListOutput[T any] struct {
 	Total *int64 `json:"total,omitempty"`
 
 	Complete   bool    `json:"complete"`
@@ -1070,15 +1085,21 @@ type IssueListOutput struct {
 
 	Project   *ProjectIdentity  `json:"project,omitempty"`
 	Projects  []ProjectIdentity `json:"projects,omitempty"`
-	Issues    []IssueSummary    `json:"issues"`
+	Issues    []T               `json:"issues"`
 	Truncated bool              `json:"truncated"`
 }
 
+// IssueListOutput is a bounded collection without issue bodies or comments.
+type IssueListOutput = issueListOutput[IssueReadSummary]
+
+// ReadyOutput is a bounded collection of ready issues.
+type ReadyOutput = issueListOutput[IssueSummary]
+
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	Issue     IssueSummary `json:"issue"`
-	Score     float64      `json:"score"`
-	MatchedIn []string     `json:"matched_in"`
+	Issue     IssueReadSummary `json:"issue"`
+	Score     float64          `json:"score"`
+	MatchedIn []string         `json:"matched_in"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.
@@ -1143,13 +1164,27 @@ type LinkSummary struct {
 
 // IssueDetail is the full bounded result for kata.show.
 type IssueDetail struct {
-	IssueSummary
+	IssueReadSummary
 	Labels   []string         `json:"labels"`
 	Body     string           `json:"body"`
 	Author   string           `json:"author"`
 	Metadata map[string]any   `json:"metadata"`
 	Links    []LinkSummary    `json:"links"`
 	Comments []CommentSummary `json:"comments"`
+}
+
+// BriefInput selects a task and the number of newest comments to include.
+type BriefInput struct {
+	Ref           string `json:"ref" jsonschema:"Issue reference, qualified in multi-project scope"`
+	CommentLimit  int    `json:"comment_limit,omitempty" jsonschema:"Newest comments, default 20"`
+	CommentOffset int    `json:"comment_offset,omitempty" jsonschema:"Number of newest comments to skip; nonnegative"`
+}
+
+// BriefOutput adds task context to the existing issue read.
+type BriefOutput struct {
+	ShowOutput
+	Context           brief.Context `json:"context"`
+	NextCommentOffset *int          `json:"next_comment_offset,omitempty" jsonschema:"Offset for the next older comment window"`
 }
 
 // ShowOutput wraps one issue with its project identity.

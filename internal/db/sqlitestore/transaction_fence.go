@@ -12,12 +12,15 @@ import (
 // transaction to storage code. Contexts without a host fence retain the
 // ordinary standalone behavior.
 func (d *Store) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if opts != nil && opts.ReadOnly {
+		if d.readPool != nil {
+			return d.readPool.BeginTx(ctx, opts)
+		}
+		return d.DB.BeginTx(ctx, opts)
+	}
 	tx, err := d.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
-	}
-	if opts != nil && opts.ReadOnly {
-		return tx, nil
 	}
 	err = db.ApplyTransactionFence(ctx, tx)
 	if err == nil {
