@@ -207,8 +207,9 @@ Issue and comment creation show one of three states:
 A spoke joined directly with `kata federation join` receives no root receipts,
 so its copies and the rows it pushes to the hub stay `legacy`. A replica
 connected with `kata federation bridge connect` (which needs an ordinary account
-token on the hub) receives root receipts. Work the root verified and new work
-created through the replica show `verified`; rows without a receipt stay `legacy`.
+token on the hub) receives root receipts. New work created through the replica
+shows `pending` until its root receipt arrives, then `verified`. Historical
+rows without creation proof remain `legacy`.
 
 These states describe attribution, not review or approval of the work. Source
 actor and teammate labels stay visible while proof is pending. For work
