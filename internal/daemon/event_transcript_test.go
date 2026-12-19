@@ -134,6 +134,9 @@ func TestEventTranscriptReplayAfterMove(t *testing.T) {
 	require.NotContains(t, string(raw), "original_event")
 	require.NotContains(t, string(raw), "private-session")
 
+	// Restore Kata access so the next replay tests the host's separate denial.
+	_, err = f.store.SetTeamMembership(ctx, f.team.UID, "member", true, "admin")
+	require.NoError(t, err)
 	server := daemon.NewServer(daemon.ServerConfig{DB: f.store, HostAccess: commentProjectHostAccess{deniedProjectUID: f.private.UID}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
