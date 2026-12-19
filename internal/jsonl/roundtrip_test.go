@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
@@ -581,7 +582,7 @@ func TestGitHubSyncRoundTrip(t *testing.T) {
 	dstDB := openImportTargetDB(t)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(buf.Bytes()), dstDB))
 
-	gotBinding, err := dstDB.IssueSyncBindingByProject(ctx, p.ID)
+	gotBinding, err := syncfixture.SingleIssueSyncBinding(ctx, dstDB, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, gotBinding.ID)
 	assert.Equal(t, "github", gotBinding.Provider)
@@ -593,7 +594,7 @@ func TestGitHubSyncRoundTrip(t *testing.T) {
 	assert.Equal(t, 900, gotBinding.IntervalSeconds)
 	assertTimePtrEqual(t, mustParseTime(t, "2026-06-01T10:00:00.000Z"), gotBinding.LastCursorAt)
 
-	gotStatus, err := dstDB.IssueSyncStatusByProject(ctx, p.ID)
+	gotStatus, err := syncfixture.SingleIssueSyncStatus(ctx, dstDB, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, gotStatus.BindingID)
 	assert.Nil(t, gotStatus.SyncStartedAt, "ordinary restore discards host-local claims")

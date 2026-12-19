@@ -29,7 +29,7 @@ func todoistSyncRemoteError(err error, message string) error {
 	}
 	return todoistSyncValidation(message)
 }
-func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeTodoistSyncConfig(cfg.TodoistSyncConfig)
 	if err != nil {
@@ -42,14 +42,7 @@ func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enab
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
 	var previous *todoistsync.Config
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderTodoist)
-	}
-	if err == nil {
-		if existing.Provider != issueSyncProviderTodoist {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderTodoist)
-		}
+	if existingErr == nil {
 		saved, err := todoistsync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, todoistSyncValidation("stored Todoist config is invalid")

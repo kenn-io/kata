@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # Todoist sync
@@ -11,6 +11,9 @@ daemon imports active tasks and completion history every five minutes. If you
 enable two-way status sync, explicit close and reopen actions in Kata also
 update standalone, non-recurring tasks in Todoist. All other fields remain
 incoming-only.
+
+A Kata project can have one Todoist binding alongside bindings for other
+providers.
 
 ## Publish a native issue
 

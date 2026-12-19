@@ -679,3 +679,16 @@ sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
 building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 63: issue sync binding identity
+
+Schema 63 replaces the project-only uniqueness constraint on issue sync
+bindings with a unique index on project, provider, and source key, so a project
+can hold bindings for more than one provider.
+
+Stop the daemon and back up the database. On PostgreSQL, run the forward
+migration as the schema owner before starting the matching binary. It locks
+the binding table while replacing the constraint. Existing grants suffice.
+SQLite rebuilds the binding table in one transaction on first start from
+schema 62. Older binaries cannot open schema 63. To roll back, restore the
+backup and use its matching binary.

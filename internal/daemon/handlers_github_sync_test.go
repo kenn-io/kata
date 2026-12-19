@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -63,7 +64,7 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 			claimErr = err
 			return
 		}
-		binding, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+		binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 		if err != nil {
 			claimErr = err
 			return
@@ -124,14 +125,14 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
 	require.NoError(t, err)
-	binding, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, 300, binding.IntervalSeconds)
 	mode, err := db.IssueStatusMode(binding.Config)
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
 	require.Zero(t, h.wakeCount())
-	status, err := h.store.IssueSyncStatusByProject(t.Context(), project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastSuccessAt)
 	require.Equal(t, 2, h.fetcher.issueCalls)
@@ -139,13 +140,13 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Zero(t, h.wakeCount())
 	require.Equal(t, 2, h.fetcher.issueCalls)
-	binding, err = h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	reenabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	reenabled, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	require.True(t, reenabled.Enabled)
 	require.Equal(t, 1, h.wakeCount())
@@ -164,15 +165,15 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	wakes := h.wakeCount()
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	unchanged, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	unchanged, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, twoWay, unchanged)
 	require.Equal(t, wakes, h.wakeCount())
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-	disabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	disabled, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, project.ID)
 	require.NoError(t, err)
 	require.False(t, disabled.Enabled)
 	twoWay, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
@@ -233,7 +234,7 @@ func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *t
 	}}, h.fetcher.repositoryCallLog)
 	assert.Equal(t, 1, h.wakeCount())
 
-	stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, out.Binding.SourceKey, stored.SourceKey)
 	assert.Equal(t, "github", stored.Provider)
@@ -378,7 +379,7 @@ func TestGitHubSyncHandlers_DisableDisablesWithoutDeleting(t *testing.T) {
 	assert.Equal(t, "disabled", out.Status.State)
 	assert.False(t, out.Status.Enabled)
 
-	stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, stored.ID)
 	assert.False(t, stored.Enabled)
@@ -388,7 +389,7 @@ func TestGitHubSyncHandlers_StatusReturnsDisabledAndMissingStates(t *testing.T) 
 	t.Run("disabled binding remains readable", func(t *testing.T) {
 		h := newGitHubSyncHandlerHarness(t)
 		binding := h.mustUpsertBinding(t, true)
-		_, err := h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+		_, err := syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 		require.NoError(t, err)
 
 		resp, body := getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
@@ -592,7 +593,7 @@ func TestGitHubSyncHandlers_MutationsRejectUnattributedTrustedProxy(t *testing.T
 		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{})
 		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
 
-		stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+		stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 		require.NoError(t, err)
 		assert.Equal(t, binding.ID, stored.ID)
 		assert.True(t, stored.Enabled, "rejected disable must not flip the binding")
@@ -750,7 +751,7 @@ func (h *gitHubSyncHandlerHarness) mustUpsertBinding(t *testing.T, enabled bool)
 	})
 	require.NoError(t, err)
 	if !enabled {
-		binding, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+		binding, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 		require.NoError(t, err)
 	}
 	return binding
@@ -897,7 +898,7 @@ func TestGitHubSyncSinceValidatesBeforeNetwork(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": "2026-01-01"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
 }
@@ -920,7 +921,7 @@ func TestGitHubSyncSincePreservesOmittedAndClearsExplicitValues(t *testing.T) {
 
 			resp, body = postJSON(t, h.server, endpoint, map[string]any{"config": tt.config, "interval": "10m"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-			binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+			binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 			require.NoError(t, err)
 			cfg, err := githubsync.DecodeConfig(binding.Config)
 			require.NoError(t, err)
@@ -964,7 +965,7 @@ func TestGitHubSyncProgressStatusFencesDurableClaim(t *testing.T) {
 	decodeJSON(t, body, &out)
 	assert.Equal(t, "running", out.Status.State)
 	assert.Nil(t, out.Status.Progress)
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	_, body = getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	decodeJSON(t, body, &out)
@@ -1001,7 +1002,7 @@ func TestGitHubSyncProgressVisibleWhileOnceIsFetching(t *testing.T) {
 	assert.Equal(t, "issues", out.Status.Progress.Phase)
 	close(h.fetcher.issuesRelease)
 	assert.Equal(t, http.StatusOK, <-done)
-	status, err := h.store.IssueSyncStatusByProject(t.Context(), h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	assert.Nil(t, tracker.Snapshot(binding.ID, time.Now()))
@@ -1033,4 +1034,23 @@ func TestGitHubSyncIntervalPresenceCompatibility(t *testing.T) {
 			require.Equal(t, tc.seconds, out.Binding.IntervalSeconds)
 		})
 	}
+}
+
+func TestGitHubImportAddsGitHubBesideAnotherProvider(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	other, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: "todoist", SourceKey: "todoist:example/project", RemoteID: "project",
+		DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60,
+	})
+	require.NoError(t, err)
+	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	github, err := h.store.IssueSyncBindingsByProjectProvider(t.Context(), project.ID, "github")
+	require.NoError(t, err)
+	require.Len(t, github, 1)
+	kept, err := h.store.IssueSyncBindingByID(t.Context(), other.ID)
+	require.NoError(t, err)
+	require.Equal(t, other, kept)
 }

@@ -17,6 +17,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
   using `kata list --status closed --meta work.pr_state=open`. See
   [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. Each provider's source stays fixed; ambiguous restored binding
+  configurations are refused.
+- Schema 63 rebuilds SQLite's issue sync bindings in place at startup. For
+  PostgreSQL, run `kata storage postgres migrate` before starting the new
+  binary. See [schema 63](development/postgres-migrations.md#schema-63-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.

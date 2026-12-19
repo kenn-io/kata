@@ -28,7 +28,7 @@ func planeSyncEnableRemoteError(err error, message string) error {
 	}
 	return planeSyncValidation(message)
 }
-func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizePlaneSyncConfig(cfg.PlaneSyncConfig)
 	if err != nil {
@@ -57,14 +57,7 @@ func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enable
 	resolved := planesync.Config{APIOrigin: daemonConfig.APIOrigin, WebOrigin: daemonConfig.WebOrigin, Workspace: stringsIn["workspace"], ProjectID: stringsIn["project_id"], Since: stringsIn["since"], TitlePrefix: &prefix, ClosedStateID: stringsIn["closed_state_id"], OpenStateID: stringsIn["open_state_id"]}
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderPlane)
-	}
-	if err == nil {
-		if existing.Provider != issueSyncProviderPlane {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderPlane)
-		}
+	if existingErr == nil {
 		previous, err := planesync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, planeSyncValidation("stored Plane config is invalid")

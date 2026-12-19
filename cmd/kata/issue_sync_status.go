@@ -61,9 +61,9 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if pending := status.PendingPublication; pending != nil {
 		if agent {
-			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase))
+			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s publication_provider=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase), agentValue(pending.Provider))
 		} else {
-			fmt.Fprintf(&out, "Pending publication: %s (%s), issue %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID))
+			fmt.Fprintf(&out, "Pending publication: %s (%s), issue %s, provider %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID), textsafe.Line(pending.Provider))
 		}
 	}
 	if binding != nil {

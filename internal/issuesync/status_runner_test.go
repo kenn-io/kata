@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -168,7 +169,7 @@ func TestStatusRunnerAmbiguityRetainsClaimAndDoesNotSendLaterWrites(t *testing.T
 	_, err := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.ErrorContains(t, err, "outcome unavailable")
 	require.Equal(t, 1, writes)
-	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, status.SyncStartedAt)
 	for _, m := range ms {
@@ -194,7 +195,7 @@ func TestStatusRunnerAdmissionRejectsSupersededIntentAndExpiredHorizon(t *testin
 				case "newer-event":
 					_, _, _, err = s.ReopenIssue(ctx, *m.Mapping.IssueID, "worker")
 				case "disable":
-					_, err = s.DisableIssueSyncBinding(ctx, b.ProjectID)
+					_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, s, b.ProjectID)
 				case "expired":
 					clock = at.Add(26 * time.Minute)
 				}
@@ -337,7 +338,7 @@ func TestStatusRunnerRetainsClaimWhenAmbiguityFollowsOrdinaryFailure(t *testing.
 	}}
 	_, err := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.ErrorContains(t, err, "outcome unknown")
-	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, status.SyncStartedAt)
 }

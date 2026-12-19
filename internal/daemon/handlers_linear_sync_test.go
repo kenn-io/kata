@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
 )
@@ -115,7 +116,7 @@ func TestLinearSyncLifecycle(t *testing.T) {
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 }
 func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
-	for _, kind := range []string{"federation", "foreign provider", "bad origin", "unknown config"} {
+	for _, kind := range []string{"federation", "bad origin", "unknown config"} {
 		t.Run(kind, func(t *testing.T) {
 			d := openTestDB(t)
 			ctx := t.Context()
@@ -131,9 +132,6 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 				_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
 				require.NoError(t, err)
 				want = 409
-			case "foreign provider":
-				_, err = d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
-				require.NoError(t, err)
 			case "bad origin":
 				cfg.LinearSyncConfig = config.LinearSyncConfig{AuthType: "unsupported"}
 			case "unknown config":
@@ -149,6 +147,35 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+func TestLinearEnableWithExistingNotionBinding(t *testing.T) {
+	d := openTestDB(t)
+	ctx := t.Context()
+	p, err := d.db.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	notion, err := d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
+	require.NoError(t, err)
+	f := newLifecycleLinearFetcher()
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
+	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var out issueSyncResponseBody
+	decodeJSON(t, raw, &out)
+	require.True(t, out.Binding.Enabled)
+	require.Equal(t, "linear", out.Binding.Provider)
+	require.Equal(t, "linear:"+linearWorkspaceID+"/"+linearProjectID, out.Binding.SourceKey)
+	require.NotEqual(t, notion.ID, out.Binding.ID)
+	require.Equal(t, out.Binding.ID, out.Status.BindingID)
+	require.Equal(t, int32(1), f.calls.Load())
+	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var status issueSyncResponseBody
+	decodeJSON(t, raw, &status)
+	require.Equal(t, out.Binding.ID, status.Status.BindingID)
+	still, err := d.db.IssueSyncBindingByID(ctx, notion.ID)
+	require.NoError(t, err)
+	require.Equal(t, notion, still)
+	require.True(t, still.Enabled)
 }
 func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
@@ -173,7 +200,7 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
-			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			_, err = syncfixture.SingleIssueSyncBinding(t.Context(), d.db, p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
@@ -243,7 +270,7 @@ func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
 	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	b, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	b, err := syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	_, ok, err := d.db.ClaimIssueSyncBinding(ctx, b.ID, "linear", at, at.Add(-time.Hour))
@@ -256,7 +283,7 @@ func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_status_sync")
-	b, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+	b, err = syncfixture.SingleIssueSyncBinding(ctx, d.db, p.ID)
 	require.NoError(t, err)
 	scan, err := db.DecodeIssueStatusScan(b.Config)
 	require.NoError(t, err)

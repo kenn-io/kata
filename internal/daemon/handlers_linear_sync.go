@@ -28,7 +28,7 @@ func linearSyncEnableRemoteError(err error, message string) error {
 	}
 	return linearSyncValidation(message)
 }
-func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeLinearSyncConfig(cfg.LinearSyncConfig)
 	if err != nil {
@@ -58,14 +58,7 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	resolved := linearsync.Config{WorkspaceID: stringsIn["workspace_id"], TeamID: stringsIn["team_id"], ProjectID: stringsIn["project_id"], Since: stringsIn["since"], TitlePrefix: &prefix, ClosedStateID: stringsIn["closed_state_id"], OpenStateID: stringsIn["open_state_id"]}
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderLinear)
-	}
-	if err == nil {
-		if existing.Provider != issueSyncProviderLinear {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderLinear)
-		}
+	if existingErr == nil {
 		previous, err := linearsync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, linearSyncValidation("stored Linear config is invalid")
