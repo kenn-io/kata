@@ -16,11 +16,13 @@ import (
 type snapshotTimingKey struct{}
 
 type snapshotTiming struct {
-	phases   map[string]time.Duration
-	encode   time.Duration
-	transfer time.Duration
-	bytes    int64
-	status   int
+	phases         map[string]time.Duration
+	encode         time.Duration
+	encodeMeasured bool
+	transfer       time.Duration
+	bytes          int64
+	status         int
+	hop            string
 }
 
 func snapshotTimingFrom(ctx context.Context) *snapshotTiming {
@@ -141,23 +143,21 @@ func withSnapshotTiming(cfg ServerConfig, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		timing := &snapshotTiming{phases: make(map[string]time.Duration)}
+		timing := &snapshotTiming{phases: make(map[string]time.Duration), hop: "direct"}
 		ctx := context.WithValue(r.Context(), snapshotTimingKey{}, timing)
 		ctx = db.WithUISnapshotTiming(ctx, timing.record)
 		wire := &snapshotWireWriter{ResponseWriter: w, timing: timing}
 		next.ServeHTTP(wire, r.WithContext(ctx))
-		hop := "direct"
-		if strings.HasPrefix(r.URL.Path, webDaemonProxyPrefix) {
-			hop = "proxy"
-		}
-		cfg.logger().InfoContext(ctx, "ui snapshot completed", "hop", hop, "status", timing.status,
-			"bytes", timing.bytes, "encode_ms", timing.encode.Milliseconds(), "transfer_ms", timing.transfer.Milliseconds())
+		cfg.logger().InfoContext(ctx, "ui snapshot completed", "hop", timing.hop, "status", timing.status,
+			"bytes", timing.bytes, "encode_measured", timing.encodeMeasured,
+			"encode_ms", timing.encode.Milliseconds(), "transfer_ms", timing.transfer.Milliseconds())
 	})
 }
 
 // snapshotMarshalJSON is shared by Huma's JSON formats.
 func snapshotMarshalJSON(w io.Writer, value any, marshal func(io.Writer, any) error) error {
 	if writer, ok := w.(*snapshotEncodingWriter); ok {
+		writer.timing.encodeMeasured = true
 		started := time.Now()
 		before := writer.writeTime
 		err := marshal(w, value)

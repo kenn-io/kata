@@ -322,8 +322,11 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stripWebDaemonBrowserCredentials(r.Header)
 	if d.local {
-		g.localMux.ServeHTTP(w, r)
+		withSnapshotEncoding(g.localMux).ServeHTTP(w, r)
 		return
+	}
+	if timing := snapshotTimingFrom(r.Context()); timing != nil {
+		timing.hop = "proxy"
 	}
 	proxy, err := g.proxy(d)
 	if err != nil {

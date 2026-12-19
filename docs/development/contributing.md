@@ -264,6 +264,8 @@ example, a 304 does not read a snapshot body). `upstream` includes time to
 upstream headers, while `body` includes the upstream body read and any automatic
 transport decompression. The direct daemon's completion log reports JSON
 serialization time as `encode_ms`; the gateway rewrite is measured separately.
+`encode_measured` distinguishes a measured sub-millisecond encode from a path
+that did not serialize a JSON body, such as a 304 or a remote gateway response.
 Both logs include status, downstream bytes written, and `transfer_ms`, the
 time blocked in downstream writes. This is not proof of delivery to the browser,
 and compression work is not included in `encode_ms`. Browser transfer bytes

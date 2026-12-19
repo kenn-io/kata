@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -322,6 +323,36 @@ func TestWebDaemonSnapshotTimingDoesNotForwardUntrustedFields(t *testing.T) {
 	require.Equal(t, http.StatusNotModified, unchanged.Code)
 	require.Contains(t, unchanged.Header().Get("Server-Timing"), "upstream;dur=")
 	require.NotContains(t, unchanged.Header().Get("Server-Timing"), "private-sentinel")
+}
+
+func TestWebDaemonSnapshotCompletionLogsActualHop(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.UISnapshotResponseBody{ContractVersion: api.UISnapshotContractVersion})
+	}))
+	t.Cleanup(upstream.Close)
+	for _, tc := range []struct {
+		name   string
+		target config.CatalogDaemonConfig
+		hop    string
+	}{
+		{"local", config.CatalogDaemonConfig{Name: "example-remote", Local: true}, "direct"},
+		{"remote", config.CatalogDaemonConfig{Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true}, "proxy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, tc.target, logger)
+			issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata")
+			require.NoError(t, err)
+			response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/ui/snapshot", nil, "")
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Contains(t, logs.String(), `"hop":"`+tc.hop+`"`)
+			if tc.name == "local" {
+				require.Contains(t, logs.String(), `"encode_measured":true`)
+			}
+		})
+	}
 }
 
 func TestWebDaemonGatewayPreservesIdentitySourceAttribution(t *testing.T) {
@@ -1013,7 +1044,7 @@ func TestWebDaemonLogValueSanitizesControlCharacters(t *testing.T) {
 }
 
 func newAuthorizedWebDaemonGateway(
-	t *testing.T, insecureReadonly, writable bool, target config.CatalogDaemonConfig,
+	t *testing.T, insecureReadonly, writable bool, target config.CatalogDaemonConfig, loggers ...*slog.Logger,
 ) (http.Handler, *WebSessionManager) {
 	t.Helper()
 	store := openAuthTestDB(t)
@@ -1022,9 +1053,13 @@ func newAuthorizedWebDaemonGateway(
 		Updates: "sse", DB: store,
 	})
 	require.NoError(t, err)
+	var logger *slog.Logger
+	if len(loggers) > 0 {
+		logger = loggers[0]
+	}
 	server := NewServer(ServerConfig{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
-		InsecureReadonly: insecureReadonly, WebDaemons: []config.CatalogDaemonConfig{target},
+		InsecureReadonly: insecureReadonly, WebDaemons: []config.CatalogDaemonConfig{target}, Logger: logger,
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(ListenerPolicy{
