@@ -19,10 +19,10 @@ func TestTranscriptRejectsNonUUIDBuiltInSessions(t *testing.T) {
 }
 
 func TestTranscriptLinks(t *testing.T) {
-	for _, tc := range []struct{ agent, id, path string }{
-		{"claude", "00000000-0000-4000-8000-000000000001", "sessions/00000000-0000-4000-8000-000000000001"},
-		{"codex", "00000000-0000-4000-8000-000000000001", "sessions/codex/00000000-0000-4000-8000-000000000001"},
-		{"pi", "00000000-0000-4000-8000-000000000001", "sessions/pi/00000000-0000-4000-8000-000000000001"},
+	for _, tc := range []struct{ agent, id, path, archiveID string }{
+		{"claude", "00000000-0000-4000-8000-000000000001", "sessions/00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000001"},
+		{"codex", "00000000-0000-4000-8000-000000000001", "sessions/codex/00000000-0000-4000-8000-000000000001", "codex:00000000-0000-4000-8000-000000000001"},
+		{"pi", "00000000-0000-4000-8000-000000000001", "sessions/pi/00000000-0000-4000-8000-000000000001", "pi:00000000-0000-4000-8000-000000000001"},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			ref := Transcript{Agent: tc.agent, SessionID: tc.id}
@@ -30,6 +30,8 @@ func TestTranscriptLinks(t *testing.T) {
 			got, err := ref.Link("https://agentsview.example/archive/")
 			require.NoError(t, err)
 			assert.Equal(t, "https://agentsview.example/archive/"+tc.path, got)
+			// AgentsView's router joins the two route segments with a colon.
+			assert.Equal(t, tc.archiveID, ref.ArchiveID())
 		})
 	}
 }

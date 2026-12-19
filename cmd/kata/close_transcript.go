@@ -13,19 +13,29 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) (*transcript.Transcript, *api.TranscriptSelection, bool) {
+// closeTranscriptPlan is what a close sends about its session, and where to
+// push the recorded session afterwards.
+type closeTranscriptPlan struct {
+	ref          *transcript.Transcript
+	selection    *api.TranscriptSelection
+	unconfigured bool
+	// push is the resolved project's entry when it opts in, else nil.
+	push *config.CloseTranscriptTarget
+}
+
+func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) closeTranscriptPlan {
 	cfg, err := config.ReadCloseTranscriptConfig()
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	if err != nil {
 		warn(fmt.Sprintf("configuration unavailable (%v); skipping attachment", err))
-		return nil, nil, false
+		return closeTranscriptPlan{}
 	}
 	if !cfg.AnyEnabled() {
-		return nil, nil, false
+		return closeTranscriptPlan{}
 	}
 	ref := closeTranscript(cmd, cfg)
 	if ref == nil {
-		return nil, nil, false
+		return closeTranscriptPlan{}
 	}
 	target := cfg.Target(issue.ProjectName)
 	var selection *api.TranscriptSelection
@@ -39,7 +49,7 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 			} else {
 				warn("project unavailable; a new close will omit the transcript")
 			}
-			return ref, &api.TranscriptSelection{Record: record}, false
+			return closeTranscriptPlan{ref: ref, selection: &api.TranscriptSelection{Record: record}}
 		}
 		_, configured := cfg.Project[hydrated.ProjectName]
 		unconfigured = !configured
@@ -54,7 +64,12 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 			ref.URL = link
 		}
 	}
-	return ref, selection, unconfigured
+	plan := closeTranscriptPlan{ref: ref, selection: selection, unconfigured: unconfigured}
+	// Push comes only from a project entry, so selection is set.
+	if target.Push && selection != nil && selection.Record {
+		plan.push = &target
+	}
+	return plan
 }
 
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {
