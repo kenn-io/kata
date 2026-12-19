@@ -46,6 +46,7 @@ type HealthResponse struct {
 		Uptime           string                  `json:"uptime"`
 		StartedAt        time.Time               `json:"started_at"`
 		Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
+		DocbankConfig    *DocbankConfigHealth    `json:"docbank_config,omitempty"`
 		Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 		FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 		IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
@@ -96,6 +97,13 @@ type UISessionResponse struct {
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
+}
+
+// DocbankConfigHealth is separate from DocbankHealth because older clients
+// treat a present docbank block without an OK credential as a key failure.
+type DocbankConfigHealth struct {
+	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
+	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.
@@ -857,6 +865,7 @@ type ShowIssueResponse struct {
 // this component as "ShowIssueResponseBody", so renaming the Go type renames
 // the published component and breaks every generated client.
 type ShowIssueResponseBody struct {
+	TimedClaimActor     string              `json:"timed_claim_actor,omitempty" doc:"Actor the hub assigns to a forwarded timed claim, when known."`
 	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitzero"`
 	CloseEventUID       string              `json:"close_event_uid,omitempty"`
 	Verification        *db.Verification    `json:"verification,omitempty"`
@@ -1621,7 +1630,7 @@ type ImportResponse struct {
 }
 
 // AuditClosesFiltersAPIVersion is the first daemon API that filters closes by issue and session.
-const AuditClosesFiltersAPIVersion = "0.137.0"
+const AuditClosesFiltersAPIVersion = "0.147.0"
 
 // AuditClosesRequest is GET /api/v1/audit/closes. The window defaults to
 // (zero, now). Filters compose via AND; all are optional. NoEvidence

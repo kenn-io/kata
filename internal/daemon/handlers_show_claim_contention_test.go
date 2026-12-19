@@ -38,10 +38,15 @@ func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 					return
 				}
 				// A successful refresh would clear the cached lease if applied.
-				_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: time.Now().UTC()})
+				_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: time.Now().UTC(), TimedClaimActor: "alice"})
 			}))
 			t.Cleanup(hub.Close)
-			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "pull,push,claim")
+			binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			binding.PushEnabled, binding.Actor = true, "charlie"
+			_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
+			require.NoError(t, err)
 
 			conn, err := spoke.DB.Conn(t.Context())
 			require.NoError(t, err)
@@ -59,6 +64,9 @@ func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 			require.NoError(t, err)
 
 			body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
+			if status == http.StatusOK {
+				assert.Equal(t, "alice", body.TimedClaimActor)
+			}
 			require.NotNil(t, body.Claim)
 			assert.Equal(t, holder, body.Claim.Holder)
 			require.Len(t, body.PendingClaims, 1)

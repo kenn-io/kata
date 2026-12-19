@@ -164,12 +164,14 @@ func TestNativeGuidesSayCommentsCarryFindings(t *testing.T) {
 		md, ok := SkillMarkdown(guide.name)
 		require.True(t, ok, guide.name)
 		if guide.name == "workflow" {
-			require.Contains(t, md, "except work.pr_url")
+			require.Contains(t, md, "except work.pr_url and work.pr_state")
 		}
 		require.NotRegexp(t, `\bprogress\b`, md, guide.name)
-		for _, text := range []string{"update work.attention and work.attention_msg", "kata_edit_comment", "not merged", "needs-review", "work.pr_url", "pr evidence"} {
+		for _, text := range []string{"work.attention_msg", "kata_edit_comment", "needs-review", "work.pr_url", "pr evidence"} {
 			require.Contains(t, md, text, guide.name)
 		}
+		require.Regexp(t, `update (work\.attention and work\.attention_msg|both attention fields)`, md, guide.name)
+		require.Regexp(t, `not merged|unmerged`, md, guide.name)
 		if guide.name == "quickstart" {
 			unfinished := regexp.MustCompile(`(?s)If unfinished,.*?\n\n`).FindString(md + "\n\n")
 			require.Regexp(t, `\bwork\.attention\b`, unfinished)

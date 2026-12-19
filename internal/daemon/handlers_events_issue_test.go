@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -900,4 +902,63 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 			assertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
 		})
 	}
+}
+
+func TestUISnapshotFormerTranscriptURL(t *testing.T) {
+	svc, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/base"}}, false)
+	require.NoError(t, err)
+	env := testenv.New(t, testenv.Option(func(cfg *daemon.ServerConfig) { cfg.AgentsView = svc }))
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
+	_, closed, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
+	require.NoError(t, err)
+	payload := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`
+	insertRemoteIssueHistoryEvent(t, env, project, issue, "00000000000000000000000001", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", "issue.closed", closed[0].HLCPhysicalMS+1, 0, payload, closed[0].CreatedAt)
+	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
+	var etag string
+	for range 2 {
+		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		require.Contains(t, string(body), "https://new.example/sessions/pi/session-1")
+		var snapshot api.UISnapshotResponseBody
+		require.NoError(t, json.Unmarshal(body, &snapshot))
+		require.NotNil(t, snapshot.Selected)
+		require.NotNil(t, snapshot.Selected.EffectiveCloseEvent)
+		var found bool
+		for _, event := range snapshot.Selected.History {
+			if event.UID == "00000000000000000000000001" {
+				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.Payload, event.Payload)
+				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.ContentHash, event.ContentHash)
+				require.Equal(t, payload, event.Payload)
+				require.Equal(t, "https://new.example/sessions/pi/session-1", event.TranscriptURL)
+				found = true
+			}
+		}
+		require.True(t, found)
+		etag = resp.Header.Get("ETag")
+	}
+	unchanged, _ := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
+	require.Equal(t, http.StatusNotModified, unchanged.StatusCode)
+	// A restarted daemon with changed link targets must reject the old validator.
+	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: changed})
+	t.Cleanup(func() { _ = server.Close() })
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+	resp, body := envDoRaw(t, &testenv.Env{URL: ts.URL, HTTP: ts.Client()}, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "https://next.example/sessions/pi/session-1")
+	require.NotEqual(t, etag, resp.Header.Get("ETag"))
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+	require.NoError(t, err)
+	var found bool
+	for _, event := range events {
+		if event.UID == "00000000000000000000000001" {
+			require.JSONEq(t, payload, event.Payload)
+			found = true
+		}
+	}
+	require.True(t, found)
 }

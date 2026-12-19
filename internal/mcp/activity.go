@@ -780,7 +780,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 			uid := *rows[index].ParentUID
 			allowed, seen := resolved[uid]
 			if !seen {
-				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs)
+				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs, nil)
 				if err != nil {
 					return nil, err
 				}
@@ -806,7 +806,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 // issueUIDInScope reports whether an issue UID currently resolves inside the
 // startup scope. A transient daemon failure fails closed with a redacted
 // error; a purged UID simply does not resolve.
-func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}) (bool, error) {
+func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}, onAllowed func(*generated.ShowIssueByUIDResponse)) (bool, error) {
 	response, err := h.options.Client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{
 		PathParams: &generated.ShowIssueByUIDPath{UID: uid},
 	})
@@ -820,6 +820,9 @@ func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedPr
 		return false, errors.New("resolve scoped issue reference: daemon request failed")
 	}
 	_, ok := allowedProjects[response.Issue.ProjectID]
+	if ok && onAllowed != nil {
+		onAllowed(response)
+	}
 	return ok, nil
 }
 

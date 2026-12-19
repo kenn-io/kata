@@ -13,19 +13,33 @@ import (
 const goodULID1 = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 const goodULID2 = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 
-func TestValidateAttention(t *testing.T) {
-	for _, raw := range []string{`"ok"`, `"needs-human"`, `"stuck"`, `null`} {
-		assert.NoError(t, Validate(IssueRegistry, "work.attention", jsontext.Value(raw)))
-	}
-	for _, raw := range []string{`"working"`, `"\"needs-human\""`, `""`, `true`} {
-		err := Validate(IssueRegistry, "work.attention", jsontext.Value(raw))
-		require.ErrorIs(t, err, ErrInvalidValue)
-		assert.Equal(t, "invalid value: work.attention must be one of ok, needs-human, stuck", err.Error())
-	}
-	for _, raw := range []string{`null`, ``} {
-		err := ValidateCreateValue(IssueRegistry, "work.attention", jsontext.Value(raw))
-		require.ErrorIs(t, err, ErrInvalidValue)
-		assert.Contains(t, err.Error(), "ok, needs-human, stuck")
+func TestValidateWorkEnums(t *testing.T) {
+	for _, tc := range []struct {
+		key            string
+		valid, invalid []string
+		message        string
+	}{
+		{"work.attention", []string{`"ok"`, `"needs-human"`, `"stuck"`}, []string{`"working"`, `"\"needs-human\""`, `"open"`}, "ok, needs-human, stuck"},
+		{"work.pr_state", []string{`"open"`, `"merged"`, `"closed"`}, []string{`"draft"`, `"queued"`, `"approved"`, `"OPEN"`, `" merged"`, `"ok"`}, "open, merged, closed"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, raw := range tc.valid {
+				assert.NoError(t, ValidateCreateValue(IssueRegistry, tc.key, jsontext.Value(raw)))
+				assert.NoError(t, Validate(IssueRegistry, tc.key, jsontext.Value(raw)))
+			}
+			assert.NoError(t, Validate(IssueRegistry, tc.key, jsontext.Value(`null`)))
+			want := "invalid value: " + tc.key + " must be one of " + tc.message
+			for _, raw := range append(tc.invalid, `""`, `true`, `42`, `{}`, `[]`) {
+				err := Validate(IssueRegistry, tc.key, jsontext.Value(raw))
+				require.ErrorIs(t, err, ErrInvalidValue, raw)
+				assert.EqualError(t, err, want, raw)
+			}
+			for _, raw := range []string{`null`, ``} {
+				err := ValidateCreateValue(IssueRegistry, tc.key, jsontext.Value(raw))
+				require.ErrorIs(t, err, ErrInvalidValue)
+				assert.EqualError(t, err, want)
+			}
+		})
 	}
 }
 

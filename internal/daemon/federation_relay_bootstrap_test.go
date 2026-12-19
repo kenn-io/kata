@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"crypto/ed25519"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -64,4 +65,46 @@ func TestRelayEnrollmentInitialRootSigningPin(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRelayMetadataReportsRestoredRootKeyConflictForRemotePeer(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		fixture := newProjectAccessFixture(t, store)
+		_, err := store.EnableProjectFederation(t.Context(), fixture.private.ID, "admin")
+		require.NoError(t, err)
+		_, currentKey, err := ed25519.GenerateKey(nil)
+		require.NoError(t, err)
+		start := func(key ed25519.PrivateKey) *daemon.Server {
+			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
+			t.Cleanup(func() { require.NoError(t, server.Close()) })
+			return server
+		}
+		current := start(currentKey)
+		owner := httptest.NewServer(current.Handler())
+		t.Cleanup(owner.Close)
+		request := projectAccessFixture{store: store, server: owner}
+		body := map[string]any{"project_id": fixture.private.ID, "spoke_instance_uid": "00000000000000000000000002", "token": "narrow-enrollment-test-token", "capabilities": "claim,pull,push", "relay": map[string]any{"protocol_version": 1, "serve_downstream": true}}
+		code, _, raw := request.request(t, http.MethodPost, "/api/v1/federation/enrollments", "member", body, nil)
+		require.Equal(t, http.StatusOK, code, string(raw))
+
+		metadata := func(server *daemon.Server) (int, []byte) {
+			// Exercise the normal TCP listener with a remote peer address, rather
+			// than letting httptest's loopback address grant owner authority.
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.RemoteAddr = "192.0.2.1:12345"
+				server.Handler().ServeHTTP(w, r)
+			}))
+			t.Cleanup(endpoint.Close)
+			remote := projectAccessFixture{store: store, server: endpoint}
+			status, _, response := remote.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/metadata", fixture.private.ID), "", nil, map[string]string{"Authorization": "Bearer narrow-enrollment-test-token"})
+			return status, response
+		}
+		code, raw = metadata(current)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		_, restoredKey, err := ed25519.GenerateKey(nil)
+		require.NoError(t, err)
+		code, raw = metadata(start(restoredKey))
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.Equal(t, "root_signing_key_conflict", bridgeErrorCode(t, raw))
+	})
 }
