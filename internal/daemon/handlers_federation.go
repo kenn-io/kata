@@ -373,7 +373,17 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, federationFeatureError(err)
 		}
-		body := api.ProjectFederationBody{NativeCronWrites: result.Binding.Role == db.FederationRoleHub && result.Binding.Enabled, ProjectID: result.Project.ID, ProjectUID: result.Project.UID, ProjectName: result.Project.Name, ReplayHorizonEventID: result.Binding.ReplayHorizonEventID, BaselineThroughEventID: result.BaselineThroughEventID}
+		hub := result.Binding.Role == db.FederationRoleHub && result.Binding.Enabled
+		body := api.ProjectFederationBody{
+			APISchemaVersion:       APISchemaVersion,
+			ClaimNextReady:         hub,
+			NativeCronWrites:       hub,
+			ProjectID:              result.Project.ID,
+			ProjectUID:             result.Project.UID,
+			ProjectName:            result.Project.Name,
+			ReplayHorizonEventID:   result.Binding.ReplayHorizonEventID,
+			BaselineThroughEventID: result.BaselineThroughEventID,
+		}
 		return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures}, nil
 	})
 
@@ -2007,6 +2017,8 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 		through = maxSnapshot
 	}
 	return api.ProjectFederationBody{
+		APISchemaVersion:       APISchemaVersion,
+		ClaimNextReady:         binding.Role == db.FederationRoleHub && binding.Enabled,
 		NativeCronWrites:       binding.Role == db.FederationRoleHub && binding.Enabled,
 		ProjectID:              project.ID,
 		ProjectUID:             project.UID,

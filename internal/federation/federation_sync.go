@@ -984,6 +984,9 @@ func pullDirectSpoke(
 			return err
 		}
 	}
+	if err := backfillNextClaim(ctx, store, binding, client); err != nil {
+		return recordPullError(err)
+	}
 	body.Events, err = backfillFederationMoveHistory(ctx, client, hubProjectID, body)
 	if err != nil {
 		return recordPullError(err)
@@ -1066,6 +1069,13 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
+			// Direct pulls keep the hub's receipts so the project can replay
+			// its keys after leaving federation. Receipts change no projection
+			// and must never reach subscribers or hooks.
+			if ev.Type == db.NextClaimResolved {
+				deliver[i] = false
+				continue
+			}
 			var invalidate bool
 			if duplicate[i] && shouldDeliverPage {
 				var err error
@@ -1093,14 +1103,17 @@ func pullDirectSpoke(
 				}
 				deliverUIDs[project] = append(deliverUIDs[project], ev.EventUID)
 			}
-			// Include move and foreign-project envelopes on unadvanced pages so
-			// scoped materialization rehomes and reconciles cross-project history
-			// without rebuilding unrelated issues.
-			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")) {
+			// An overlapping pull can commit the assignment before projecting it.
+			// Catch up before advancing the cursor, without publishing it twice.
+			overlappingClaim := duplicate[i] && ev.OriginInstanceUID != localInstanceUID &&
+				(ev.Type == "issue.assigned" || ev.Type == "issue.assignment_renewed")
+			// Moves and foreign-project envelopes also need scoped reconciliation.
+			repairPage := shouldDeliverPage && (overlappingClaim || ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")
+			if deliver[i] || invalidate || repairEcho[i] || repairPage {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}
-		if len(body.Events) > 0 {
+		if len(materializeUIDs) > 0 {
 			if err := federationFailpoint("during_spoke_pull_apply_before_materialize"); err != nil {
 				return err
 			}

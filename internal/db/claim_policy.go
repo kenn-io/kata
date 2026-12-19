@@ -94,11 +94,11 @@ func LeaseResultFor(claim IssueClaim, granted bool, events []Event) LeaseResult 
 
 // SameClaimGateHolder reports whether a mutation principal owns the cached
 // claim. Existing claim clients retain their holder-and-instance gate identity.
-// Authenticated mounted host principals also include their exact client kind
-// because it carries the subject through spoke federation. Caller-provided
+// Mounted host requests and enrollment claim-next selections also compare
+// the client kind, which carries the host subject or relay holder. Caller-provided
 // holder or client-kind strings never opt into that comparison.
 func SameClaimGateHolder(claim IssueClaim, principal ClaimPrincipal) bool {
-	if principal.AuthenticatedHost {
+	if principal.AuthenticatedHost || principal.RequireExactClientKind {
 		return SameClaimPrincipal(claim, principal)
 	}
 	return claim.Holder == principal.Holder && claim.HolderInstanceUID == principal.HolderInstanceUID

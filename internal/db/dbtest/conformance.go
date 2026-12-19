@@ -19,6 +19,8 @@ import (
 // scenario must fail with the configured error, and unexpectedly passing it
 // fails the suite until the stale entry is removed.
 type Backend struct {
+	ReadyGlobalQuery                    func(context.Context, db.ReadyIssuesFilter, time.Time) (string, []any)
+	ReadyQuery                          func(context.Context, int64, db.ReadyIssuesFilter, time.Time) (string, []any)
 	Name                                string
 	SearchIndexesEmoji                  bool
 	Open                                func(t *testing.T) db.Storage
@@ -844,6 +846,19 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready empty", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextEmpty},
+	{name: "claim next ready schedule", methods: []string{"ClaimNextReady", "ReadyIssues", "ReadyIssuesGlobal"}, runWithBackend: checkClaimNextSchedule},
+	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: checkClaimNextConcurrent},
+	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: checkClaimNextSelection},
+	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: checkClaimNextLeases},
+	{name: "claim next ready rollback", methods: []string{"ClaimNextReady"}, runWithBackend: checkClaimNextRollback},
+	{name: "claim next ready receipts", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceipts},
+	{name: "claim next ready delayed ownership", methods: []string{"ClaimNextReady", "NextClaimAssignment", "IngestFederationEvents"}, run: checkClaimNextDelayedOwnership},
+	{name: "claim next ready continuity", methods: []string{"ClaimNextReady", "NextClaimAssignment"}, run: checkClaimNextContinuity},
+	{name: "claim next ready fold", methods: []string{"ClaimNextReady", "NextClaimAssignment", "InsertRemoteEvent", "MaterializeFederatedProject"}, run: checkClaimNextFold},
+	{name: "claim next ready receipt version", methods: []string{"ClaimNextReady"}, run: checkClaimNextReceiptVersion},
+	{name: "claim next ready merged receipts", methods: []string{"ClaimNextReady", "MergeProjects"}, run: checkClaimNextMergedReceipts},
+	{name: "claim next ready authority", methods: []string{"ClaimNextReady"}, run: checkClaimNextAuthority},
 	{
 		name:    "concurrent owner claim",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject"},

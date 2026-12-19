@@ -604,3 +604,16 @@ func TestMatch_CronEventsRecognized(t *testing.T) {
 		})
 	}
 }
+
+func TestNextClaimReceiptIsNotHookEligible(t *testing.T) {
+	_, all, err := compileEventMatcher("*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all("project.next_claim_resolved") {
+		t.Fatal("wildcard hooks must not match private receipts")
+	}
+	if _, _, err := compileEventMatcher("project.next_claim_resolved"); err == nil {
+		t.Fatal("private receipts cannot be subscribed to")
+	}
+}

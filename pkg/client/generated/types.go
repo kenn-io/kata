@@ -698,6 +698,59 @@ func (c ClaimActionResponseBody) Validate() error {
 	return errors
 }
 
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         *string  `json:"actor,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" validate:"gte=60,lte=86400"`
+}
+
+func (c ClaimNextReadyIssueRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type ClaimNextReadyIssueResponseBody struct {
+	Changed bool    `json:"changed"`
+	Event   *Event  `json:"event,omitempty"`
+	Events  []Event `json:"events" validate:"required"`
+
+	// Held Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives.
+	Held  bool      `json:"held"`
+	Issue *IssueOut `json:"issue"`
+}
+
+func (c ClaimNextReadyIssueResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Event != nil {
+		if v, ok := any(c.Event).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Event", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(c.Events, "required"); err != nil {
+		errors = errors.Append("Events", err)
+	}
+	for i, item := range c.Events {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Events[%d]", i), err)
+			}
+		}
+	}
+	if c.Issue != nil {
+		if v, ok := any(c.Issue).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Issue", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ClaimPrincipalOut struct {
 	ClientKind        string `json:"client_kind" validate:"required"`
 	Holder            string `json:"holder" validate:"required"`
@@ -7080,7 +7133,12 @@ func (p ProjectEmbeddingProducer) Validate() error {
 }
 
 type ProjectFederationBody struct {
-	BaselineThroughEventID int64 `json:"baseline_through_event_id"`
+	// APISchemaVersion HTTP API version of the responding daemon. Older daemons omit it.
+	APISchemaVersion       *string `json:"api_schema_version,omitempty"`
+	BaselineThroughEventID int64   `json:"baseline_through_event_id"`
+
+	// ClaimNextReady Accepts forwarded ready claims. Forwarding requires API 0.148.0 or newer and claim, pull and push authority.
+	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
 	NativeCronWrites *bool           `json:"native_cron_writes,omitempty"`

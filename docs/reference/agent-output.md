@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Agent output format
@@ -272,12 +272,28 @@ prints a single compact record:
 OK next issue=abc4 priority=1 owner=agent-a title="Fix callback race"
 ```
 
-The fields appear in this order: `issue`, optional `priority`, optional
-`owner`, and `title`. Absent priority and owner values are omitted instead of
-rendered as sentinels. A cross-project selection uses a qualified value such as
-`issue=example-project#abc4`.
+A cross-project selection uses a qualified value such as
+`issue=example-project#abc4`. A preview omits the assignment expiry even when
+you filter by `--owner`. Only a [claim](cli.md#select-and-claim-in-one-step)
+with a timed assignment includes `assignment-expires-on`.
 
-An empty ready set is still a successful single record:
+```text
+OK next issue=abc4 priority=1 owner=agent-a assignment-expires-on=2026-12-16T12:30:00Z changed=true held=true title="Fix callback race"
+```
+
+Fields appear in the order shown. Kata omits absent `priority` and `owner`
+values. Claims include `changed` and `held`. A keyed replay reports
+`changed=false` and the current issue. Work only when `held=true`.
+If the issue is no longer held, the result precedes a conflict error
+naming the issue and its status. An unavailable issue returns only a
+conflict error. See [replay outcomes](http-api.md#select-and-claim-a-ready-issue).
+
+On a [writable spoke](../operations/federation.md#claim-the-next-ready-issue),
+the owner is the enrollment's actor. After `claim_pending`, retry on the
+same spoke with the same key and options.
+
+An empty claim prints `OK next found=false changed=false held=false` and
+exits successfully. An empty preview prints the following record.
 
 ```text
 OK next found=false

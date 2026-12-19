@@ -324,6 +324,7 @@ func (l *keyedLocker[K]) lock(ctx context.Context, key K) (func(), error) {
 }
 
 type forwardedClaimTracker struct {
+	nextHubs    map[int64]verifiedNextHub
 	mu          sync.Mutex
 	maxEntries  int
 	pending     map[claimAttemptKey]pendingClaimAttempt
@@ -338,6 +339,7 @@ type forwardedClaimTracker struct {
 
 func newForwardedClaimTracker() *forwardedClaimTracker {
 	return &forwardedClaimTracker{
+		nextHubs:    make(map[int64]verifiedNextHub),
 		maxEntries:  maxTrackedClaimEntries,
 		pending:     make(map[claimAttemptKey]pendingClaimAttempt),
 		completed:   make(map[string]time.Time),

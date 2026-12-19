@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # HTTP API schema
@@ -472,6 +472,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.148.0` | Writable spokes can forward ready claims to a hub that advertises `claim_next_ready`. The hub returns assignment details to the spoke. |
+| `0.147.0` | Adds `POST /api/v1/projects/{project_id}/ready/actions/claim` to select and assign one ready issue atomically. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
@@ -892,7 +894,56 @@ value returns 400.
 To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
-the full queue and selecting on the client.
+the full queue and selecting on the client. This fallback applies only to reads.
+
+## Select and claim a ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` (API `0.147.0`,
+`claimNextReadyIssue`) takes `actor`, optional `labels` and `exclude_labels`
+arrays, and required integer `ttl_seconds` (60 through 86400). Missing or
+invalid durations return `400 validation`. A hub or unfederated daemon selects the first eligible issue in
+priority order within the caller's scope and assigns it in one transaction.
+It skips live assignments and other holders' live federation leases.
+Invalid labels in either filter return `400 validation` before selection.
+A writable spoke [forwards the request](#forwarding-a-ready-claim) with
+a required `ttl_seconds` and `Idempotency-Key`. Pull-only spokes return
+`409 federated_read_only`.
+
+The project audit event `project.next_claim_resolved` records each keyed
+claim. An empty queue records nothing and leaves the key unused.
+It stays out of public event polls, streams, hook delivery and relay queues.
+Spokes keep receipts from direct pulls so the project can replay its keys
+after leaving federation. Use opaque keys without secrets.
+
+A new assignment returns `changed: true`, `held: true`, the `issue`, ordered
+`events`, and the final assignment `event`. An empty queue returns HTTP 200
+with `issue: null`, `changed: false`, `held: false` and `events: []`.
+`held` describes the original assignment in the transaction that produced
+this reply. Another caller can reassign the issue before the reply arrives,
+in which case a retry returns `held: false`.
+
+If the assignment commits but the daemon cannot prepare scoped events or load issue details, it
+returns `500 internal` with `error.data.issue_uid` and a `kata show` command.
+Check the assignment before requesting more work.
+
+Send a fresh `Idempotency-Key` per selection. The daemon returns
+`400 validation` for keys longer than 256 characters. Retry with the same project,
+key, effective actor, holder and holder instance, duration and normalized
+label sets. Keys belong to the original project. A claim reserves its key
+indefinitely. An empty result reserves nothing, so a retry with the same key
+selects again and can claim an issue that arrived since. Merging projects
+preserves the target project's keys. Replay never selects another issue or renews an assignment.
+A successful replay returns HTTP 200 with
+`changed: false`, `events: []` and no `event`.
+
+| Original outcome or current state | Replay |
+| --- | --- |
+| Empty queue | No replay. The retry selects again like a new request |
+| Issue open with the original timed assignment still live, including renewals | Current issue, `held: true` |
+| Issue closed or original assignment released, expired or replaced, even by the same actor | Current issue, `held: false` |
+| Issue moved away and back, or owner rewritten away and back | Current issue, `held: false` |
+| Issue purged, deleted, moved out of the project or outside the caller's scope | `409 idempotency_unavailable`. The key stays reserved. |
+| Different request under a key that claimed an issue | `409 idempotency_mismatch` after checking issue visibility |
 
 ## Temporary assignments
 
@@ -1406,6 +1457,30 @@ The block is absent when no mappings are configured, and it never exposes
 tokens, hashes, headers, URLs, project names, actors, or raw remote response
 bodies. Reconciliation is fail-open: `ok` stays `true` while mappings are
 pending or conflicted, so hub availability does not control spoke readiness.
+
+### Forwarding a ready claim
+
+Starting with API `0.148.0`, a hub advertises `claim_next_ready` and its
+`api_schema_version` in project federation metadata. The spoke checks both
+before sending a claim. Forwarding requires `claim`, `pull` and `push` on the
+spoke's enrollment. The spoke calls
+`POST /api/v1/projects/{project_id}/ready/actions/claim` with `ttl_seconds`
+and `Idempotency-Key`. The hub applies the [same retention rules](#select-and-claim-a-ready-issue)
+as a local claim. It checks the enrollment's actor, holder and instance UID
+and the caller's identity on the spoke. A different user on that spoke or
+a different spoke reusing a reserved key gets `409 idempotency_mismatch`,
+even with the same enrollment actor. Signed requests bind the key through
+the signed body.
+
+The hub sends the spoke the assignment state, the original assignment UID
+and a pull position for a selected issue. The spoke pulls through that event,
+checks the owner, expiry and assignment history, then returns the local issue
+with `events: []`. A spoke on API
+`0.147.0` or a hub without forwarding support yields
+`409 federated_claim_next_unsupported`. An outage
+before sending yields `503 federation_offline` with `sent: false`. On
+`504 claim_pending` with `sent: true`, retry from the same spoke with the
+same key, TTL and filters. See [federated selection](../operations/federation.md#claim-the-next-ready-issue).
 
 ## Comment Endpoints
 

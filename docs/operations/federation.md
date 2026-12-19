@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Federation
@@ -2548,6 +2548,64 @@ preparation can make local CLI writes time out until it commits.
 If a response is lost after the hub commits, retrying the same batch is safe.
 Permanent validation failures or hash conflicts record a quarantine on the
 spoke instead of retrying forever.
+
+## Claim the next ready issue
+
+A hub or unfederated daemon needs API `0.147.0` or newer to select and claim
+locally. A writable spoke
+forwards the request to its hub. Pass both `--ttl` and `--idempotency-key`
+on the spoke and give each selection a unique key. Pull-only spokes return
+`federated_read_only`.
+
+```bash
+kata next --claim --ttl 2h --idempotency-key run-42 --json
+```
+
+Direct spokes push pending changes for the whole project first. A spoke
+connected to the root through the relay protocol syncs before selection.
+The hub selects from the project visible to the enrollment and assigns
+the issue to its bound actor. Only visible blockers count. Unsent changes
+on other spokes cannot affect the decision. The spoke syncs again to
+return the issue from its own database.
+
+Forwarding requires API `0.148.0` or newer on the spoke and hub. A spoke on
+API `0.147.0` returns `federated_claim_next_unsupported`. The enrollment needs `claim`,
+`pull` and `push`. Spokes reject subtree credentials before forwarding.
+Multi-hop routes and older hubs return `federated_claim_next_unsupported`.
+There is no local fallback or offline queue. If you see that error and
+can claim by reference, run `kata next --unowned --agent`, then
+`kata claim <ref> --if-unowned --ttl <duration>` with the returned reference
+and the same duration you requested. If another worker wins, preview again.
+
+A connection failure before sending returns `federation_offline` with
+`sent: false`. If the reply or catch-up fails after sending, the hub may
+have assigned an issue. On `claim_pending` with `sent: true`, **retry the
+same command with the same key** from the same spoke as the same user.
+Keep the filters and duration unchanged. The hub checks the enrollment's
+actor, holder and instance UID and the caller's identity on the spoke.
+
+A successful claim reserves its key in the original project indefinitely.
+An empty result reserves nothing, so retrying that key can claim new work.
+Use a fresh key for each new poll.
+
+A retry returns the [current issue and lease state](../reference/http-api.md#select-and-claim-a-ready-issue)
+with `changed=false`. Work only when `held=true`. The original assignment
+or a renewal must still be live. A move, an owner change or a new assignment
+breaks continuity even if the issue returns to the same project and actor.
+If the original issue is unavailable, the key stays reserved.
+
+The spoke must pull the assignment or renewal before it can confirm the
+result, even after a replica reset. Direct pulls keep selection receipts
+in the audit log. A page of receipts alone advances the cursor without
+rebuilding project state, firing hooks or notifying MCP subscribers.
+
+After rejoining the same hub project with the same instance and actor,
+the original caller can replay a retained hub receipt. A different user on
+the same spoke or a replacement spoke with a new instance UID gets
+`409 idempotency_mismatch`, even with the same enrollment actor. Use a new key
+only to request another selection. After detaching, a direct spoke replays
+matching hub receipts it has already pulled. Relay routes do not copy these receipts. Without a
+retained receipt, retrying a hub key locally can claim another issue.
 
 ## Leases and write gates
 

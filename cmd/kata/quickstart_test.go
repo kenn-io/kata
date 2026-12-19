@@ -33,6 +33,8 @@ func TestQuickstart_ExternalAgentOnboardingFormats(t *testing.T) {
 				assert.Contains(t, instructions, "kata_comment and kata_create")
 			}
 			assert.Contains(t, instructions, "Keep the selected daemon pointed at the spoke")
+			assert.Contains(t, instructions, "kata next --claim --ttl 2h --idempotency-key <run-id> --agent")
+			assert.Contains(t, instructions, "A writable spoke forwards the claim to its hub")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/operations/federation/")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/guide/semantic-search/")
 

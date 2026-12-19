@@ -2431,24 +2431,10 @@ func (d *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 }
 
 func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
-	p.Actor = strings.TrimSpace(p.Actor)
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
-	now := p.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
-	nowText := now.Format(sqliteTimeFormat)
-	var newExpiry *time.Time
-	var newExpiryText any
-	if p.TTL > 0 {
-		expiresOn := now.Add(p.TTL).UTC()
-		newExpiry = &expiresOn
-		newExpiryText = expiresOn.Format(sqliteTimeFormat)
-	}
-
+	p.Now = db.ClaimNow(p.Now)
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.ClaimResult{}, err
@@ -2459,6 +2445,33 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 	issue, projectName, err := lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.ClaimResult{}, err
+	}
+
+	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
+}
+
+// claimOwnerTx writes ownership and its event batch from the stored row.
+// The caller commits only after the entire batch succeeds.
+func (d *Store) claimOwnerTx(
+	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
+	issue db.Issue, projectName string,
+) (db.ClaimResult, error) {
+	p.Actor = strings.TrimSpace(p.Actor)
+	now := p.Now
+	nowText := now.Format(sqliteTimeFormat)
+	var newExpiry *time.Time
+	var newExpiryText any
+	if p.TTL > 0 {
+		expiresOn := now.Add(p.TTL).UTC()
+		newExpiry = &expiresOn
+		newExpiryText = expiresOn.Format(sqliteTimeFormat)
 	}
 
 	var previousOwner *string
@@ -2520,9 +2533,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{Issue: issue, CurrentOwner: issue.Owner}, db.ErrAlreadyAssigned
 	}
 	if issue.Owner != nil && *issue.Owner == p.Actor && p.TTL == 0 && !handedOff {
-		if err := tx.Commit(); err != nil {
-			return db.ClaimResult{}, err
-		}
 		return db.ClaimResult{Issue: issue}, nil
 	}
 	if issue.Owner != nil && *issue.Owner != p.Actor && !p.Force && !handedOff {
@@ -2569,10 +2579,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{}, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return db.ClaimResult{}, err
-	}
-
 	result := db.ClaimResult{
 		Issue:         issue,
 		Events:        events,
@@ -2600,10 +2606,18 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 		      AND blocker.status = 'open' AND blocker.deleted_at IS NULL
 		      AND bp.deleted_at IS NULL
 		  )`)
-	appendAllowedIssueIDsSQLite(&q, &args, filter.AllowedIssueIDs)
-	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
+	return finishReadyIssuesQuery(ctx, &q, args, filter, at)
+}
 
+func finishReadyIssuesQuery(ctx context.Context, q *strings.Builder, args []any, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
+	appendAllowedIssueIDsSQLite(q, &args, filter.AllowedIssueIDs)
+	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
+	appendIssueScopeSQLite(q, &args, filter.IssueScope)
+
+	// Every schedule starts with YYYY-MM-DD. Compare only that prefix:
+	// a date's inline zone starts with '[' which sorts after 'T'. Go checks the instant.
+	q.WriteString(` AND COALESCE(substr(json_extract(i.metadata, '$.scheduled_on'), 1, 10), '') <= ?`)
+	args = append(args, metadata.ScheduleDueCutoff(at))
 	// Apply owner filters
 	if filter.Unowned {
 		q.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ?)`)
@@ -2642,12 +2656,16 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 // archived-project exclusion, so an active issue is not stranded behind hidden
 // archived work.
 func (d *Store) ReadyIssues(ctx context.Context, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
+	return readyIssues(ctx, d, projectID, limit, filter)
+}
+
+func readyIssues(ctx context.Context, q readQuerier, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 	at := filter.At
 	if at.IsZero() {
 		at = time.Now()
 	}
 	query, args := buildReadyIssuesQuery(ctx, projectID, filter, at)
-	rows, err := d.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ready issues: %w", err)
 	}
@@ -2698,37 +2716,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
 		      AND blocker.status = 'open' AND blocker.deleted_at IS NULL
 		      AND bp.deleted_at IS NULL
 		  )`)
-	appendAllowedIssueIDsSQLite(&q, &args, filter.AllowedIssueIDs)
-	q.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopeSQLite(&q, &args, filter.IssueScope)
-
-	// Apply owner filters (same semantics as ReadyIssues)
-	if filter.Unowned {
-		q.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ?)`)
-		args = append(args, at.UTC().Format(sqliteTimeFormat))
-	} else if filter.Owner != "" {
-		q.WriteString(` AND i.owner = ? AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ?)`)
-		args = append(args, filter.Owner, at.UTC().Format(sqliteTimeFormat))
-	}
-
-	// Apply label filters (must have ALL these labels)
-	for _, label := range filter.Labels {
-		q.WriteString(` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = ?)`)
-		args = append(args, strings.ToLower(label))
-	}
-
-	// Apply exclude label filters (must NOT have any of these labels)
-	for _, label := range filter.ExcludeLabels {
-		q.WriteString(` AND NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = ?)`)
-		args = append(args, strings.ToLower(label))
-	}
-
-	if filter.PriorityFirst {
-		q.WriteString(readyPriorityOrderBy)
-	} else {
-		q.WriteString(` ORDER BY i.updated_at DESC, i.id DESC`)
-	}
-	return q.String(), args
+	return finishReadyIssuesQuery(ctx, &q, args, filter, at)
 }
 
 // ReadyIssuesGlobal returns ready issues across every non-archived project,
@@ -2894,7 +2882,8 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType {
+	// Project receipts carry no shared change that needs an attribution delivery.
+	if in.Type != db.ProjectScopeResetEventType && in.Type != db.NextClaimResolved {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err

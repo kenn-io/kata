@@ -32,14 +32,21 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
         AND blocker.deleted_at IS NULL
         AND blocker_project.deleted_at IS NULL
    )`)
+	return finishReadyIssuesQuery(ctx, &query, args, filter, at)
+}
+
+func finishReadyIssuesQuery(ctx context.Context, query *strings.Builder, args []any, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
 	addArg := func(value any) string {
 		args = append(args, value)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	appendAllowedIssueIDsPostgresBuilder(&query, &args, filter.AllowedIssueIDs)
+	appendAllowedIssueIDsPostgresBuilder(query, &args, filter.AllowedIssueIDs)
 	query.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopePostgres(&query, &args, filter.IssueScope)
+	appendIssueScopePostgres(query, &args, filter.IssueScope)
 	query.WriteString(` AND COALESCE((i.metadata::jsonb ->> 'someday')::boolean, false) = false`)
+	// Every schedule starts with YYYY-MM-DD. Compare only that prefix:
+	// a date's inline zone starts with '[' which sorts after 'T'. Go checks the instant.
+	query.WriteString(` AND COALESCE(substr(i.metadata::jsonb ->> 'scheduled_on', 1, 10), '') COLLATE "C" <= ` + addArg(metadata.ScheduleDueCutoff(at)))
 	if filter.Unowned {
 		query.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ` + addArg(formatStoredTime(at)) + `)`)
 	} else if filter.Owner != "" {
@@ -74,12 +81,16 @@ func (s *Store) ReadyIssues(
 	limit int,
 	filter db.ReadyIssuesFilter,
 ) ([]db.Issue, error) {
+	return readyIssues(ctx, s, projectID, limit, filter)
+}
+
+func readyIssues(ctx context.Context, q exportQueryer, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 	at := filter.At
 	if at.IsZero() {
 		at = time.Now()
 	}
 	query, args := buildReadyIssuesQuery(ctx, projectID, filter, at)
-	return readReadyBatches(ctx, s, query, args, limit, func(rows *sql.Rows) (*db.Issue, error) {
+	return readReadyBatches(ctx, q, query, args, limit, func(rows *sql.Rows) (*db.Issue, error) {
 		issue, recurrenceTimezone, err := scanScheduledIssue(ctx, rows)
 		if err != nil {
 			return nil, err
@@ -123,35 +134,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
         AND blocker.deleted_at IS NULL
         AND blocker_project.deleted_at IS NULL
    )`)
-	addArg := func(value any) string {
-		args = append(args, value)
-		return fmt.Sprintf("$%d", len(args))
-	}
-	appendAllowedIssueIDsPostgresBuilder(&query, &args, filter.AllowedIssueIDs)
-	query.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &args))
-	appendIssueScopePostgres(&query, &args, filter.IssueScope)
-	query.WriteString(` AND COALESCE((i.metadata::jsonb ->> 'someday')::boolean, false) = false`)
-	if filter.Unowned {
-		query.WriteString(` AND (i.owner IS NULL OR i.assignment_expires_on <= ` + addArg(formatStoredTime(at)) + `)`)
-	} else if filter.Owner != "" {
-		query.WriteString(` AND i.owner = ` + addArg(filter.Owner) + ` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ` + addArg(formatStoredTime(at)) + `)`)
-	}
-	for _, label := range filter.Labels {
-		query.WriteString(` AND EXISTS (
-          SELECT 1 FROM issue_labels il
-           WHERE il.issue_id = i.id AND il.label = ` + addArg(strings.ToLower(label)) + `)`)
-	}
-	for _, label := range filter.ExcludeLabels {
-		query.WriteString(` AND NOT EXISTS (
-          SELECT 1 FROM issue_labels il
-           WHERE il.issue_id = i.id AND il.label = ` + addArg(strings.ToLower(label)) + `)`)
-	}
-	if filter.PriorityFirst {
-		query.WriteString(readyPriorityOrderBy)
-	} else {
-		query.WriteString(` ORDER BY i.updated_at DESC, i.id DESC`)
-	}
-	return query.String(), args
+	return finishReadyIssuesQuery(ctx, &query, args, filter, at)
 }
 
 // ReadyIssuesGlobal returns actionable ready issues from all active projects
@@ -271,13 +254,13 @@ func (s *Store) ListIssueContent(ctx context.Context, afterID int64, limit int) 
 
 // Schedules are evaluated in Go. Grow the SQL prefix when parked rows fill
 // a batch, while keeping ordinary limited reads bounded on the wire.
-func readReadyBatches[T any](ctx context.Context, s *Store, query string, args []any, limit int, scan func(*sql.Rows) (*T, error)) ([]T, error) {
+func readReadyBatches[T any](ctx context.Context, q exportQueryer, query string, args []any, limit int, scan func(*sql.Rows) (*T, error)) ([]T, error) {
 	for batch := limit; ; batch *= 2 {
 		bounded := query
 		if batch > 0 {
 			bounded += fmt.Sprintf(" LIMIT %d", batch)
 		}
-		rows, err := s.QueryContext(ctx, bounded, args...)
+		rows, err := q.QueryContext(ctx, bounded, args...)
 		if err != nil {
 			return nil, fmt.Errorf("ready issues: %w", mapSQLError(err, nil))
 		}

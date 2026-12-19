@@ -296,6 +296,9 @@ type ClaimPrincipal struct {
 	// authentication. It is deliberately not persisted or accepted from wire
 	// input; daemon binding and storage gates use it only during this request.
 	AuthenticatedHost bool
+	// RequireExactClientKind distinguishes downstream lease holders when
+	// selecting work for an enrollment. Only the server sets this gate.
+	RequireExactClientKind bool `json:"-"`
 }
 
 // AcquireClaimParams requests a hard or timed claim on a project-scoped issue

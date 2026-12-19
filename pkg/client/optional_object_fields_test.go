@@ -3,6 +3,8 @@ package client
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,4 +151,27 @@ func TestIssueSyncConfigSupportsOpaqueProviderValues(t *testing.T) {
 	require.NoError(t, json.Unmarshal(responseJSON, &binding))
 	require.Equal(t, "example-org", binding.Config["owner"])
 	require.Equal(t, float64(12345), binding.Config["repo_id"])
+}
+
+func TestClaimNextReadyIssuePreservesIssueOutAndRequiredNull(t *testing.T) {
+	var result generated.ClaimNextReadyIssueResponseBody
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":null,"events":[],"changed":false,"held":false}`), &result))
+	require.Nil(t, result.Issue)
+	require.NoError(t, result.Validate())
+	raw, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"issue":null,"events":[],"changed":false,"held":false}`, string(raw))
+
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"qualified_id":"example#abc4"}}`), &result))
+	require.IsType(t, &generated.IssueOut{}, result.Issue)
+	require.Equal(t, "example#abc4", result.Issue.QualifiedID)
+}
+
+func TestClaimNextPublicFields(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeFor[generated.ClaimNextReadyIssueRequestBody](), reflect.TypeFor[generated.ClaimNextReadyIssueResponseBody]()} {
+		for _, field := range reflect.VisibleFields(typ) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			require.NotContains(t, []string{"idempotency_key_digest", "forwarded_client_kind", "forwarded_actor_digest", "assignment"}, name)
+		}
+	}
 }

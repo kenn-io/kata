@@ -427,6 +427,10 @@ require startup flags and fall outside these default catalogs.
 | `kata_load_storage` | `kata_storage_export`, `kata_storage_import` when host storage is enabled |
 | `kata_load_docs` | `kata_search_docs`, `kata_read_doc` |
 
+`kata_next` is read-only, and atomic claiming is currently available only through
+[`kata next --claim --ttl 30m`](cli.md#select-and-claim-in-one-step) and
+[HTTP](http-api.md#select-and-claim-a-ready-issue).
+
 `kata_connectors`, `kata_connector_fields`, `kata_connector_field_map`,
 `kata_connector_field_unmap`, and `kata_bridge_bind` require the `--all`
 daemon-wide scope. The remaining bridge tools work on already-bound issues

@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon"
 )
 
 func TestFilteredReadyAllRejectsOldDaemonBeforeQuery(t *testing.T) {
@@ -320,5 +324,59 @@ func TestAPIVersionAtLeast(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.valid, valid)
 		})
+	}
+}
+
+func TestNextClaimDaemonCompatibility(t *testing.T) {
+	for _, version := range []string{"0.136.0", "0.137.0", "0.146.0", "0.147.0", "0.148.0"} {
+		t.Run(version, func(t *testing.T) {
+			var claims atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": version})
+				case "/api/v1/projects/resolve":
+					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project","uid":"01TESTPROJECTAAAAAAAAAAAAAA"}}`))
+				case "/api/v1/projects/1/ready/actions/claim":
+					claims.Add(1)
+					assert.Equal(t, http.MethodPost, r.Method)
+					assert.Equal(t, "job-2", r.Header.Get("Idempotency-Key"))
+					var body struct {
+						TTL int64 `json:"ttl_seconds"`
+					}
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					assert.Equal(t, int64(86400), body.TTL)
+					_, _ = w.Write([]byte(`{"changed":false,"held":true,"events":[],"issue":{"short_id":"abc4","title":"work","status":"open","owner":"alice","assignment_expires_on":"2035-01-02T12:00:00Z"}}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "next", "--project", "example-project", "--claim", "--ttl", "24h", "--idempotency-key", "job-2")
+			if version != "0.147.0" && version != "0.148.0" {
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				assert.Equal(t, "daemon_api_too_old", cliErr.Code)
+				assert.Zero(t, claims.Load())
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out, "○ abc4")
+			assert.Contains(t, out, "work (alice until 2035-01-02T12:00:00Z)")
+			assert.Equal(t, int32(1), claims.Load())
+		})
+	}
+}
+
+func TestNextClaimVersionOrder(t *testing.T) {
+	require.Equal(t, "0.147.0", api.NextClaimAPIVersion)
+	require.Equal(t, "0.148.0", api.NextClaimForwardAPIVersion)
+	for _, pair := range [][2]string{{daemon.APISchemaVersion, api.NextClaimForwardAPIVersion}, {api.NextClaimForwardAPIVersion, api.NextClaimAPIVersion}} {
+		ok, valid := apiVersionAtLeast(pair[0], pair[1])
+		require.True(t, valid && ok, "%s must support %s", pair[0], pair[1])
+	}
+	for _, version := range []string{api.NextClaimAPIVersion, api.NextClaimForwardAPIVersion} {
+		require.Equal(t, 1, strings.Count(newNextCmd().Long, version))
 	}
 }

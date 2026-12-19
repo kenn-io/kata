@@ -1148,22 +1148,51 @@ func (c *claimHubClient) ClaimIssue(
 	body api.ClaimRequestBody,
 	attemptID string,
 ) (api.ClaimResponseBody, error) {
-	if c.transportErr != nil {
-		return api.ClaimResponseBody{}, c.transportErr
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return api.ClaimResponseBody{}, err
-	}
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/claim",
 		c.baseURL, hubProjectID, url.PathEscape(ref))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return api.ClaimResponseBody{}, err
+	var result api.ClaimResponseBody
+	err := c.assignmentRequest(ctx, endpoint, body, attemptID, "", &result)
+	return result, err
+}
+
+func (c *claimHubClient) ClaimNextReadyIssue(ctx context.Context, projectID int64, body api.ClaimNextReadyIssueRequestBody, key string) (api.ClaimNextReadyIssueResponseBody, error) {
+	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/ready/actions/claim", c.baseURL, projectID)
+	var result api.ClaimNextReadyIssueResponseBody
+	err := c.assignmentRequest(ctx, endpoint, body, "", key, &result)
+	if err == nil && (result.Events == nil || result.Issue != nil || result.Event != nil || len(result.Events) != 0 || (result.Changed && result.Assignment == nil)) {
+		err = errors.New("invalid hub selection response")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	return result, err
+}
+
+func (c *claimHubClient) assignmentRequest(ctx context.Context, endpoint string, body any, attemptID, key string, result any) error {
+	if c.transportErr != nil {
+		return c.transportErr
+	}
+	method := http.MethodGet
+	var payload io.Reader
+	if body != nil {
+		method = http.MethodPost
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
+	if err != nil {
+		return err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req.Header.Set("X-Kata-Event-Features", db.SupportedEventFeatures)
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	if err := selection.EditRequest(ctx, req, c.baseURL); err != nil {
-		return api.ClaimResponseBody{}, err
+		return err
 	}
 	if attemptID != "" {
 		req.Header.Set(api.ClaimAttemptHeader, attemptID)
@@ -1173,27 +1202,23 @@ func (c *claimHubClient) ClaimIssue(
 		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(remainingMS, 10))
 	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
-		return api.ClaimResponseBody{}, err
+		return err
 	}
 	resp, err := c.client.Do(req) //nolint:gosec // the binding's canonical hub origin configures this client and pins its bearer token.
 	if err != nil {
-		return api.ClaimResponseBody{}, err
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return api.ClaimResponseBody{}, err
+		return err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return api.ClaimResponseBody{}, &claimHubStatusError{
+		return &claimHubStatusError{
 			Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(raw)),
 		}
 	}
-	var result api.ClaimResponseBody
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return api.ClaimResponseBody{}, err
-	}
-	return result, nil
+	return json.Unmarshal(raw, result)
 }
 
 // nonNilEvents upholds the claim response contract that events is a

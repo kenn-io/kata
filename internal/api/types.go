@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -1357,6 +1359,64 @@ type ClaimResponseBody struct {
 	ReplayEvents  []db.Event `json:"replay_events,omitempty"`
 	Changed       bool       `json:"changed"`
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
+}
+
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.147.0"
+
+// NextClaimForwardAPIVersion is the first API supporting spoke-to-hub ready claims.
+const NextClaimForwardAPIVersion = "0.148.0"
+
+// ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
+type ClaimNextReadyIssueRequest struct {
+	ProjectID      int64  `path:"project_id" required:"true"`
+	Authorization  string `header:"Authorization"`
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"256"`
+	Body           ClaimNextReadyIssueRequestBody
+}
+
+// ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
+type ClaimNextReadyIssueRequestBody struct {
+	IdempotencyKeyDigest string   `json:"idempotency_key_digest,omitempty" hidden:"true"`
+	ForwardedClientKind  string   `json:"forwarded_client_kind,omitempty" hidden:"true"`
+	ForwardedActorDigest string   `json:"forwarded_actor_digest,omitempty" hidden:"true"`
+	Actor                string   `json:"actor,omitempty"`
+	TTLSeconds           int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
+	Labels               []string `json:"labels,omitempty"`
+	ExcludeLabels        []string `json:"exclude_labels,omitempty"`
+}
+
+// ClaimNextReadyIssueResponse contains the selected issue or an empty result.
+type ClaimNextReadyIssueResponse struct {
+	Body ClaimNextReadyIssueResponseBody
+}
+
+// ClaimNextAssignment is the complete enrollment projection. EventUID is
+// the assignment position the replica must pull before answering locally.
+type ClaimNextAssignment struct {
+	IssueUID            string     `json:"issue_uid"`
+	ProjectUID          string     `json:"project_uid"`
+	Owner               *string    `json:"owner"`
+	AssignmentExpiresOn *time.Time `json:"assignment_expires_on"`
+	EventUID            string     `json:"event_uid"`
+	// A renewal advances the pull position but keeps the original assignment.
+	OriginalEventUID string `json:"original_event_uid,omitempty"`
+}
+
+// ClaimNextReadyIssueResponseBody reports only events committed by this call.
+type ClaimNextReadyIssueResponseBody struct {
+	Assignment *ClaimNextAssignment `json:"assignment,omitempty" hidden:"true"`
+	Held       bool                 `json:"held" doc:"Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives."`
+	Issue      *IssueOut            `json:"issue"`
+	Event      *db.Event            `json:"event,omitempty"`
+	Events     []db.Event           `json:"events"`
+	Changed    bool                 `json:"changed"`
+}
+
+// TransformSchema preserves the required null value for an empty queue.
+func (ClaimNextReadyIssueResponseBody) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	schema.Properties["issue"] = requiredNullableObjectSchema[IssueOut](registry)
+	return schema
 }
 
 // ReadyRequest is GET /api/v1/projects/{id}/ready.
