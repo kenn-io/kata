@@ -206,7 +206,7 @@ Kata issues, 8 MiB per JSON response, 1 MiB per task text field, 64 MiB per
 serialized import, and 2 MiB for the private fingerprint checkpoint. TickTick does
 not document a numeric rate quota, and Kata's pacing is conservative rather than
 a quota guarantee. Large projects or prolonged cooldowns can exceed a deadline.
-One slow source can delay later Kata projects.
+Due sources share four worker slots per provider.
 
 Preparation validates the full fetched data and stages the fingerprint
 checkpoint before guarded import chunks run. If a later chunk fails, retrying

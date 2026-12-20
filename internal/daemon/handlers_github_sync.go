@@ -21,6 +21,29 @@ import (
 const defaultGitHubSyncIntervalSeconds = 300
 const issueSyncProviderGitHub = "github"
 
+// resolveGitHubBrowserBinding verifies the host even for legacy unqualified keys.
+func resolveGitHubBrowserBinding(ctx context.Context, store db.Storage, projectID int64, key, host string) (db.IssueSyncBinding, error) {
+	binding, err := resolveIssueSyncBinding(ctx, store, projectID, issueSyncProviderGitHub, "")
+	original := err
+	if ambiguous, ok := errors.AsType[*api.APIError](err); ok && ambiguous.Code == "issue_sync_source_ambiguous" {
+		binding, err = store.IssueSyncBindingBySource(ctx, projectID, issueSyncProviderGitHub, key)
+		if errors.Is(err, db.ErrNotFound) {
+			return binding, original
+		}
+	}
+	if err != nil {
+		return binding, err
+	}
+	stored, decodeErr := githubsync.DecodeConfig(binding.Config)
+	if decodeErr != nil || stored.Host != host {
+		if original != nil {
+			return binding, original
+		}
+		return binding, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
+	}
+	return binding, nil
+}
+
 func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "importGitHubProject",
@@ -52,19 +75,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		params.ProjectID = out.Project.ID
-		existing, err := resolveIssueSyncBinding(ctx, cfg.DB, params.ProjectID, issueSyncProviderGitHub, "")
-		if ambiguous, ok := errors.AsType[*api.APIError](err); ok && ambiguous.Code == "issue_sync_source_ambiguous" {
-			match, lookupErr := cfg.DB.IssueSyncBindingBySource(ctx, params.ProjectID, issueSyncProviderGitHub, params.SourceKey)
-			if lookupErr != nil && !errors.Is(lookupErr, db.ErrNotFound) {
-				return nil, issueSyncStorageError(lookupErr, issueSyncProviderGitHub)
-			}
-			if lookupErr == nil {
-				stored, decodeErr := githubsync.DecodeConfig(match.Config)
-				if decodeErr == nil && stored.Host == ghConfig.Host {
-					existing, err = match, nil
-				}
-			}
-		}
+		existing, err := resolveGitHubBrowserBinding(ctx, cfg.DB, params.ProjectID, params.SourceKey, ghConfig.Host)
 		if err == nil {
 			if existing.SourceKey != params.SourceKey {
 				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)

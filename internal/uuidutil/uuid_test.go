@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/planesync"
 	"go.kenn.io/kata/internal/twentysync"
+	"go.kenn.io/kata/internal/uuidutil"
 )
 
 func TestProviderUUIDNormalization(t *testing.T) {
@@ -25,5 +26,19 @@ func TestProviderUUIDNormalization(t *testing.T) {
 				require.EqualError(t, err, provider.name+" identity must be a UUID")
 			}
 		})
+	}
+}
+
+func TestCanonicalStrictShapes(t *testing.T) {
+	const want = "abcdefab-cdef-4abc-8def-abcdefabcdef"
+	for _, value := range []string{"ABCDEFABCDEF4ABC8DEFABCDEFABCDEF", "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF"} {
+		got, ok := uuidutil.Canonical(value)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	}
+	for _, value := range []string{"{abcdefab-cdef-4abc-8def-abcdefabcdef}", "urn:uuid:" + want, "abcdefab-cdef-4abc8defabcdefabcd", "abcdefab_cdef-4abc-8def-abcdefabcdef"} {
+		got, ok := uuidutil.Canonical(value)
+		require.False(t, ok, value)
+		require.Empty(t, got)
 	}
 }

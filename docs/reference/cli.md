@@ -1944,8 +1944,8 @@ With two or more, a command without `--source-key` fails with
 source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
 support publication.
 
-Each provider schedules one Kata project at a time and runs up to four due
-sources in that project concurrently. A slow source can delay later projects.
+Each provider admits due sources in order across projects and runs up to four
+sources concurrently.
 Provider-specific timeouts still apply.
 
 Imported GitHub titles carry only the issue number, so same-numbered issues

@@ -117,15 +117,12 @@ func (s *fairScheduleStore) ListDueIssueSyncBindings(context.Context, string, ti
 
 func TestScheduledOlderProjectIsNotBypassed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		release := make(chan struct{})
 		var sibling, other atomic.Bool
+		reopen := make(chan struct{})
 		r := scheduledRunner(func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
 			switch b.ID {
 			case 1:
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
+				<-ctx.Done()
 			case 2:
 				sibling.Store(true)
 			case 3:
@@ -135,21 +132,34 @@ func TestScheduledOlderProjectIsNotBypassed(t *testing.T) {
 		})
 		r.config.Store = &fairScheduleStore{stalledScheduleStore: &stalledScheduleStore{}}
 		r.config.Interval = time.Minute
+		r.config.DrainAdmission = denyFifthAdmission(reopen)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- r.Run(ctx) }()
 		synctest.Wait()
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		bypassed := sibling.Load()
-		close(release)
+		bFirst, aWaiting := other.Load(), !sibling.Load()
+		close(reopen)
 		synctest.Wait()
-		progress := other.Load()
+		aProgress := sibling.Load()
 		cancel()
 		<-done
-		require.False(t, bypassed, "a later sibling must not bypass an older project")
-		require.True(t, progress, "the older project must run after the active project finishes")
+		require.True(t, bFirst, "older B1 must be admitted while A1 is stalled")
+		require.True(t, aWaiting, "A2 must not be admitted before B1")
+		require.True(t, aProgress, "A2 must progress while A1 remains stalled")
 	})
+}
+
+// Scan, A1, scan, B1, then deny A2 until explicitly reopened.
+func denyFifthAdmission(reopen <-chan struct{}) activity.WaitableAdmission {
+	var admissions atomic.Int32
+	return func() (*activity.Lease, bool, <-chan struct{}) {
+		if admissions.Add(1) == 5 {
+			return nil, false, reopen
+		}
+		return activity.NewLease(func() {}, nil), true, nil
+	}
 }
 
 func TestScheduledCanceledContextDoesNotAdmitWork(t *testing.T) {

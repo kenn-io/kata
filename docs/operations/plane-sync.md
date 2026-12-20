@@ -225,8 +225,8 @@ timeout. All bindings share a rate limit of at most one request per second per
 daemon, with up to four attempts for HTTP 429 and server errors, exponential
 delays, and `Retry-After` cooldowns capped at 20 minutes. Enable validation has
 a two-minute deadline. Very large projects or prolonged rate limiting can exceed
-a deadline and retry without advancing the cursor. A slow source can delay
-later Kata projects.
+a deadline and retry without advancing the cursor. Due sources share four
+worker slots per provider.
 
 Preparation reads and validates the complete eligible collection before
 importing anything. Hard bounds guard each run: 10,000 items or states, 1,000
