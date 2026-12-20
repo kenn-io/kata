@@ -2,37 +2,51 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/inboxsnapshot"
 	"go.kenn.io/kata/internal/notification"
 )
 
-// readInboxSnapshot exhausts the same authorized candidate pages as the HTTP
-// route, retaining full visible values internally even for oversized rows.
-func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) ([]inboxSnapshotRow, error) {
-	result := []inboxSnapshotRow{}
+type inboxSnapshot struct {
+	public  string
+	private [sha256.Size]byte
+}
+
+// readInboxSnapshot hashes only authorized output and retains no request bodies.
+func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) (inboxSnapshot, error) {
+	var public inboxsnapshot.Accumulator
+	private := sha256.New()
 	cursor := ""
 	seen := map[string]bool{}
 	for {
-		page, rows, err := readInboxPage(ctx, cfg, &api.ListInboxRequest{For: recipient, ProjectID: projectID, Limit: 100, Cursor: cursor})
+		page, err := readInboxPage(ctx, cfg, &api.ListInboxRequest{For: recipient, ProjectID: projectID, Limit: 100, Cursor: cursor}, private)
 		if err != nil {
-			return nil, err
+			return inboxSnapshot{}, err
 		}
-		result = append(result, rows...)
+		for _, row := range page.Body.Requests {
+			public.AddRequest(snapshotRequest(row))
+		}
+		for _, id := range page.Body.Oversized {
+			public.AddOversized(id)
+		}
 		next := page.Body.NextCursor
 		if page.Body.Complete && !page.Body.Truncated && next == "" {
+			var result inboxSnapshot
+			result.public = public.Sum()
+			copy(result.private[:], private.Sum(nil))
 			return result, nil
 		}
 		if page.Body.Complete || !page.Body.Truncated || next == "" || seen[next] {
-			return nil, fmt.Errorf("inconsistent inbox pagination")
+			return inboxSnapshot{}, fmt.Errorf("inconsistent inbox pagination")
 		}
 		seen[next] = true
 		cursor = next
@@ -53,16 +67,16 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 	// concurrent with a read is always followed by another comparison.
 	sub := cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
 	defer func() { sub.Unsub() }()
-	read := func() ([]inboxSnapshotRow, context.Context, error) {
+	read := func() (inboxSnapshot, context.Context, error) {
 		ctx, err := revalidateEventStreamAuthority(base, cfg.DB)
 		if err != nil {
-			return nil, nil, err
+			return inboxSnapshot{}, nil, err
 		}
 		ctx = db.WithIssueScopeTargets(db.WithExposedIssues(ctx))
 		if hostAccessGoverns(ctx) {
 			ctx, err = authorizeAdditionalHostOperation(ctx, "listInbox")
 			if err != nil {
-				return nil, nil, err
+				return inboxSnapshot{}, nil, err
 			}
 		}
 		rows, err := readInboxSnapshot(ctx, cfg, recipient, projectID)
@@ -97,7 +111,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 	hctx.SetHeader("Content-Type", "text/event-stream")
 	hctx.SetHeader("Cache-Control", "private, no-cache")
 	hctx.SetHeader("Connection", "keep-alive")
-	if !writeSSEFrame(w, flusher, []byte(": connected\n\n")) {
+	if !writeSSEFrame(w, flusher, []byte(fmt.Sprintf("event: inbox.ready\ndata: {\"snapshot\":\"%s\"}\n\n", previous.public))) {
 		return
 	}
 	ticker := time.NewTicker(heartbeatInterval)
@@ -143,14 +157,14 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 			if err != nil {
 				return
 			}
-			readCtx = nextCtx
-			if slices.Equal(previous, current) {
+			readCtx = nextCtx //nolint:fatcontext // Freshly revalidated context replaces the previous snapshot authority.
+			if previous == current {
 				continue
 			}
 			if err := validate(readCtx); err != nil {
 				return
 			}
-			if !writeSSEFrame(w, flusher, []byte("event: inbox.changed\ndata: {}\n\n")) {
+			if !writeSSEFrame(w, flusher, []byte(fmt.Sprintf("event: inbox.changed\ndata: {\"snapshot\":\"%s\"}\n\n", current.public))) {
 				return
 			}
 			previous = current

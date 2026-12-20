@@ -29,13 +29,30 @@ falling back to the UID when it cannot be resolved. Reads obey project and
 issue scope, including reference checks before reporting oversized candidates.
 
 To watch one inbox, connect to `/api/v1/events/stream?for=coordinator/reviewer`
-with `Accept: text/event-stream`. After the `: connected` readiness comment,
-read every inbox page. Each `inbox.changed` frame has empty data (`{}`); reread
-all pages when it arrives. Supply the same optional `project_id` to both reads.
-This live-only stream does not accept `after_id` or `Last-Event-ID`; reconnect
-and reread after a disconnect. It signals current state rather than every
-intermediate change. The inbox route and filtered stream require API `0.147.0`
-or newer.
+with `Accept: text/event-stream`. The first frame is `inbox.ready`; subsequent
+`inbox.changed` frames have the same JSON shape, `{"snapshot":"v1:<hex>"}`.
+Neither carries an event ID. For each frame, serially read every page using the
+same optional `project_id` and credentials, and compare the completed walk's
+checksum with the frame. On mismatch discard the walk and reconnect for a fresh
+ready frame. Process repeated checksums too: an oversized request may change
+without changing its marker. Follow empty pages and retry a response-size failure
+at the same cursor with a smaller limit. Incomplete walks and invalid frames are
+failures. Reconnect with backoff on transient errors and surface unsupported
+versions and permanent errors. See the [Go client example](go-client.md#read-and-watch-an-inbox).
+This live-only stream rejects `after_id` and `Last-Event-ID`. It converges on
+current state after writes settle, but does not deliver every intermediate state.
+The inbox route and filtered stream require API `0.147.0` or newer.
+
+The v1 checksum is SHA-256 of two concatenated raw SHA-256 digests: the ordered
+requests and ordered oversized identifiers, respectively. Each request contributes
+these UTF-8 strings in order: `issue_uid`, `project_uid`, `ref`, `qualified_ref`,
+`web_url`, `title`, `from`, `from_address`, `teammate`, `message`, `re`, `kind`.
+Each string is prefixed with its unsigned 64-bit big-endian byte length, followed
+by one byte for `broadcast` (0 or 1). An oversized identifier contributes its
+length-prefixed UTF-8 string. Missing optional fields use empty strings or false.
+Empty sequences use the SHA-256 digest of empty input. Encode the final digest as
+lowercase hexadecimal after `v1:`. Preserve duplicates and order within each
+sequence; page boundaries and interleaving between the sequences do not matter.
 
 ## Cron run usage
 

@@ -58,7 +58,7 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 			out.WriteString(line)
 		}
 	}
-	require.Contains(t, frame(), "connected")
+	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
 	binding, err := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[0].ID)
 	require.NoError(t, err)
 	store := &beforePullApplyStore{Storage: spoke.env.DB, before: func() {
@@ -78,11 +78,11 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 		require.NoError(t, postErr)
 		require.Equal(t, http.StatusOK, answer.StatusCode)
 		require.NoError(t, answer.Body.Close())
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", frame())
+		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
 	}}
 	ctx = db.WithFederationProjectionWake(ctx, spoke.env.Broadcaster.InvalidateInbox)
 	require.NoError(t, SyncFederationOnceWithPulledEvents(ctx, store, binding, spoke.credentials[projects[0].UID], clientpkg.Opts{}, nil, spoke.credentials))
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", frame())
+	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
 }
 
 func TestInboxProjectionWakeSurvivesCursorFailureAndRecovery(t *testing.T) {
@@ -133,7 +133,7 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.StatusCode)
 		t.Cleanup(func() { _ = response.Body.Close() })
 		reader := bufio.NewReader(response.Body)
-		require.Contains(t, readInboxWakeFrame(t, reader), "connected")
+		require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, reader))
 		return reader
 	}
 	source := open(spoke.projects[0].ID)
@@ -148,8 +148,8 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		binding, bindingErr := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[to].ID)
 		require.NoError(t, bindingErr)
 		require.NoError(t, SyncFederationOnceWithPulledEvents(wakeCtx, spoke.env.DB, binding, spoke.credentials[projects[to].UID], clientpkg.Opts{}, nil, spoke.credentials))
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", readInboxWakeFrame(t, source))
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", readInboxWakeFrame(t, destination))
+		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, source))
+		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, destination))
 		for index, project := range spoke.projects {
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/inbox?for=reader&project_id=%d", spoke.env.URL, project.ID), nil)
 			require.NoError(t, requestErr)

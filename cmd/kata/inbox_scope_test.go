@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestInboxBroadcastRetainsPointer(t *testing.T) {
@@ -51,6 +53,13 @@ func TestInboxRefreshesLaterHandleCollision(t *testing.T) {
 	require.NoError(t, err)
 	t.Log(out)
 	require.Contains(t, out, "c:"+strings.ToLower(reply.UID[len(reply.UID)-7:]), "inbox handles must remain unambiguous when later comments collide")
+	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
+	require.NoError(t, err)
+	page, err := client.ListInbox(t.Context(), &generated.ListInboxRequestOptions{Query: &generated.ListInboxQuery{For: "reader", ProjectID: &pid}})
+	require.NoError(t, err)
+	require.Len(t, page.Requests, 1)
+	require.Contains(t, page.Requests[0].Message, "c:"+strings.ToLower(reply.UID[len(reply.UID)-7:]))
+
 }
 
 func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {

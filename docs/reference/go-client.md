@@ -234,38 +234,44 @@ To set request timeouts, pass `client.WithTransportOptions`.
 
 ## Read and watch an inbox
 
-Use `EventsWithConnect` with `EventsOptions.For` and read the inbox after its
-readiness callback, each `inbox.changed` event, and every reconnect. The stream
-is live only and has no cursor. Follow `NextCursor` even when a page has no
-requests; retain `Oversized` identifiers. An application should reduce its page
-limit and retry the same cursor when a response exceeds its configured size
-limit, and treat any other page error as a failed read rather than an empty page.
-The examples below use `api` for a configured client and `ctx` for its context.
+Use `Events` with `EventsOptions.For` and the same project and credentials for
+`ListInbox`. Process `inbox.ready` and every `inbox.changed` frame serially,
+including repeated checksums. Walk every page and compare its checksum with the
+frame before publishing. On mismatch discard the result and reconnect: a newer
+frame may already be queued. Invalid frames, disconnects and incomplete walks
+are failures; use cancellation and backoff for retries, and surface unsupported
+versions and permanent errors. No periodic reads are needed.
 
 ```go
-ready := make(chan struct{})
-changes := make(chan struct{}, 1)
-errs := make(chan error, 1)
-go func() {
-    for event, err := range api.EventsWithConnect(ctx, client.EventsOptions{For: "coordinator/reviewer"}, func() { close(ready) }) {
-        if err != nil { errs <- err; return }
-        if event.Type == "inbox.changed" { select { case changes <- struct{}{}: default: } }
+// Reconnect with backoff when this loop returns a transient error or mismatch.
+for event, err := range api.Events(ctx, client.EventsOptions{For: "coordinator/reviewer"}) {
+    if err != nil { return err }
+    if event.Oversized || event.ID != 0 || (event.Type != "inbox.ready" && event.Type != "inbox.changed") {
+        return errors.New("invalid inbox frame")
     }
-}()
-select { case <-ready: case err := <-errs: return err; case <-ctx.Done(): return ctx.Err() }
-// Call readInbox below now, and again after each signal from changes.
+    var frame struct { Snapshot string `json:"snapshot"` }
+    if err := json.Unmarshal(event.Data, &frame); err != nil { return err }
+    if !strings.HasPrefix(frame.Snapshot, "v1:") { return errors.New("unsupported snapshot version") }
+    if len(frame.Snapshot) != 67 || frame.Snapshot != strings.ToLower(frame.Snapshot) { return errors.New("invalid checksum") }
+    if _, err := hex.DecodeString(frame.Snapshot[3:]); err != nil { return err }
+    requests, oversized, checksum, err := readInbox(ctx, api)
+    if err != nil { return err }
+    if checksum != frame.Snapshot { break } // close this stream and reconnect
+    publish(requests, oversized)
+}
 ```
 
-The page reader can retry a smaller page without changing its cursor. Import
-`generated` from `go.kenn.io/kata/pkg/client/generated` and `errors` from the
-standard library:
+The page reader can retry a smaller page without changing its cursor. Import `generated` from `go.kenn.io/kata/pkg/client/generated`, and `errors`,
+`encoding/json`, `encoding/hex`, and `strings` from the standard library:
 
 ```go
-func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxRequest, []string, error) {
+func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxRequest, []string, string, error) {
     limit := int64(100)
     query := &generated.ListInboxQuery{For: "coordinator/reviewer", Limit: &limit}
     var requests []generated.InboxRequest
     var oversized []string
+    var checksum client.InboxSnapshotChecksum
+    seen := map[string]bool{}
     for {
         page, err := api.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
         if err != nil {
@@ -274,17 +280,19 @@ func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxReques
                 limit = max(1, limit/2)
                 continue
             }
-            return nil, nil, err
+            return nil, nil, "", err
         }
+        checksum.AddPage(page)
         requests = append(requests, page.Requests...)
         oversized = append(oversized, page.Oversized...)
         if page.Complete && !page.Truncated && (page.NextCursor == nil || *page.NextCursor == "") {
-            return requests, oversized, nil
+            return requests, oversized, checksum.Sum(), nil
         }
         if page.Complete || !page.Truncated || page.NextCursor == nil || *page.NextCursor == "" ||
-            (query.Cursor != nil && *query.Cursor == *page.NextCursor) {
-            return nil, nil, errors.New("inconsistent inbox pagination")
+            seen[*page.NextCursor] {
+            return nil, nil, "", errors.New("inconsistent inbox pagination")
         }
+        seen[*page.NextCursor] = true
         query.Cursor = page.NextCursor
     }
 }

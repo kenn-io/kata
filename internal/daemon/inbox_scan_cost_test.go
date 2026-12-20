@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -24,8 +25,9 @@ import (
 
 type inboxScanCounter struct {
 	db.Storage
-	mu    sync.Mutex
-	scans map[string]int
+	mu     sync.Mutex
+	scans  map[string]int
+	graphs int
 }
 
 func (s *inboxScanCounter) ListAllIssues(ctx context.Context, p db.ListAllIssuesParams) ([]db.Issue, error) {
@@ -38,14 +40,21 @@ func (s *inboxScanCounter) ListAllIssues(ctx context.Context, p db.ListAllIssues
 	s.mu.Unlock()
 	return s.Storage.ListAllIssues(ctx, p)
 }
+func (s *inboxScanCounter) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery) (db.CommentGraphData, error) {
+	s.mu.Lock()
+	s.graphs++
+	s.mu.Unlock()
+	return s.Storage.ReadCommentGraph(ctx, query)
+}
+func (s *inboxScanCounter) graphCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.graphs
+}
 func (s *inboxScanCounter) counts() map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := make(map[string]int, len(s.scans))
-	for k, v := range s.scans {
-		result[k] = v
-	}
-	return result
+	return maps.Clone(s.scans)
 }
 
 func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
@@ -74,6 +83,31 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			require.NoError(t, err)
 			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: first.ID, Title: "request", Author: "sender"})
 			require.NoError(t, err)
+			// Populate several recipients with typed replies and an oversized row,
+			// so the baseline records the actual projection work per watcher.
+			for _, project := range []db.Project{first, second} {
+				for i := range 12 {
+					title := fmt.Sprintf("request %d", i)
+					if i == 0 {
+						title = strings.Repeat("x", 70<<10)
+					}
+					row, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "sender"})
+					require.NoError(t, err)
+					comment, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: row.ID, Author: "sender", Body: "reply"})
+					require.NoError(t, err)
+					recipient := "third"
+					if i%2 == 0 {
+						if project.ID == first.ID {
+							recipient = "reader"
+						} else {
+							recipient = "second"
+						}
+					}
+					value := fmt.Sprintf(`{"from":"sender","message":"inspect","re":%q,"kind":"reply"}`, comment.UID)
+					_, err = store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: row.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey(recipient): jsontext.Value(value)}})
+					require.NoError(t, err)
+				}
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			t.Cleanup(cancel)
 			connect := func(recipient string, project int64) *bufio.Reader {
@@ -90,25 +124,30 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 				t.Cleanup(func() { _ = resp.Body.Close() })
 				require.Equal(t, http.StatusOK, resp.StatusCode)
 				reader := bufio.NewReader(resp.Body)
-				require.Contains(t, scanCostFrame(t, reader), "connected")
+				require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
 				return reader
 			}
+			baselineStart := time.Now()
 			reader := connect("reader", first.ID)
 			_ = connect("second", second.ID)
 			_ = connect("third", 0)
+			t.Logf("three baselines: %s, comment graph reads=%d", time.Since(baselineStart), counter.graphCount())
+			require.Positive(t, counter.graphCount(), "typed replies must exercise comment projection")
 			before := counter.counts()
+			beforeGraphs := counter.graphCount()
 			payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":{"from":"sender","message":"other"}}}}`, notification.MetadataKey("other"))
 			unrelated := daemon.NewEventMsg(first.ID, db.Event{ProjectID: first.ID, Type: "issue.metadata_updated", Payload: payload})
 			for range 12 {
 				broadcast.Broadcast(unrelated)
-				time.Sleep(5 * time.Millisecond) // Space events to measure sequential work, not just burst coalescing.
+				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: pacing distinguishes sequential traffic from a burst
 			}
 			sequential := counter.counts()
 			for range 100 {
 				broadcast.Broadcast(unrelated)
 			}
-			time.Sleep(50 * time.Millisecond) // Allow the deliberately separate burst to drain.
+			<-time.After(50 * time.Millisecond) //nolint:kennlint // deadlinetest: give the deliberately separate burst time to drain
 			burst := counter.counts()
+			require.Equal(t, beforeGraphs, counter.graphCount(), "unrelated activity must not reread comment graphs")
 			key := func(project int64, recipient string) string {
 				return fmt.Sprintf("%d/%s", project, notification.MetadataKey(recipient))
 			}
@@ -121,7 +160,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, out.Changed)
 			broadcast.Broadcast(daemon.NewEventMsg(first.ID, out.Event))
-			require.Equal(t, "event: inbox.changed\ndata: {}\n", scanCostFrame(t, reader))
+			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
 		})
 	}
 }
@@ -180,7 +219,7 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	reader := bufio.NewReader(response.Body)
-	require.Contains(t, scanCostFrame(t, reader), "connected")
+	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
 	waitRead := func(expected int) {
 		t.Helper()
 		select {
@@ -204,10 +243,10 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	}
 	patch("first")
 	blocking.gates[0] <- struct{}{}
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", scanCostFrame(t, reader))
+	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
 	waitRead(3)
 	second := patch("second")
 	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, second))
 	blocking.gates[1] <- struct{}{}
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", scanCostFrame(t, reader))
+	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
 }
