@@ -31,6 +31,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+
+- When a request names an unregistered Git alias, the `project_not_initialized`
+  error now carries the project its hint names in `error.data.project`.
+  Since 0.27.0 that name can differ from the remote's last segment
+  (`work-co-api` when another remote holds `api`), so clients that named the
+  project from the alias could join another repository's project. See
+  [HTTP API errors](reference/http-api.md#errors).
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's
   filters, so a client can nest a filtered list such as `label=epic` under its
