@@ -1021,7 +1021,15 @@ func checkIssueSyncAddSource(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.NotEqual(t, first.ID, second.ID)
 	_, err = store.UpsertIssueSyncBinding(ctx, web)
-	require.ErrorIs(t, err, db.ErrIssueSyncBindingChanged, "adding an existing source fails its absent precondition")
+	require.ErrorIs(t, err, db.ErrIssueSyncSourceExists, "adding an existing source is rejected")
+	web.ExpectedBinding = nil
+	_, err = store.UpsertIssueSyncBinding(ctx, web)
+	require.ErrorIs(t, err, db.ErrIssueSyncSourceExists, "the store enforces add semantics even without a precondition")
+	selectedByKey, err := store.IssueSyncBindingBySource(ctx, project.ID, "github", web.SourceKey)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, selectedByKey.ID)
+	_, err = store.IssueSyncBindingBySource(ctx, project.ID, "github", "github:R_missing")
+	require.ErrorIs(t, err, db.ErrNotFound)
 	bindings, err := store.IssueSyncBindingsByProjectProvider(ctx, project.ID, "github")
 	require.NoError(t, err)
 	require.Len(t, bindings, 2)
@@ -1113,5 +1121,23 @@ func checkIssueSyncAddSource(t *testing.T, store db.Storage) error {
 	bindings, err = store.IssueSyncBindingsByProjectProvider(ctx, race.ID, "github")
 	require.NoError(t, err)
 	require.Len(t, bindings, 1)
+
+	duplicateRace, err := store.CreateProject(ctx, "add-same-source-race")
+	require.NoError(t, err)
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: duplicateRace.ID, Provider: "github", SourceKey: "github:R_same", RemoteID: "R_same", DisplayName: "example/same", Config: jsontext.Value(`{}`), IntervalSeconds: 300, AddSource: true, ExpectedBinding: &db.IssueSyncBindingPrecondition{}})
+		})
+	}
+	wg.Wait()
+	succeeded = 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+		} else {
+			require.ErrorIs(t, err, db.ErrIssueSyncSourceExists)
+		}
+	}
+	require.Equal(t, 1, succeeded, "concurrent add-source calls create the identity once")
 	return nil
 }

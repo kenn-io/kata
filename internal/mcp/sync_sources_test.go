@@ -114,3 +114,49 @@ func TestSyncSourceSelectionAndVersionGate(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncAddSourceVersionGate(t *testing.T) {
+	for _, version := range []string{"0.146.0", "0.147.0"} {
+		t.Run(version, func(t *testing.T) {
+			var requests int
+			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/v1/health":
+					writeJSON(w, map[string]any{"api_schema_version": version})
+				case r.URL.Path == "/api/v1/projects":
+					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+				case strings.Contains(r.URL.Path, "/issue-sync/"):
+					requests++
+					require.Equal(t, "true", r.URL.Query().Get("add_source"))
+					writeJSON(w, map[string]any{"binding": map[string]any{}, "status": map[string]any{}})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			h := toolHandlers{options: Options{Client: client, Scope: NewAllScope()}}
+			_, _, err := h.syncUpdate(t.Context(), nil, SyncUpdateInput{Project: "example-project", Action: "enable", AddSource: true})
+			if version == "0.146.0" {
+				require.ErrorContains(t, err, "0.147.0")
+				require.Zero(t, requests)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, 1, requests)
+			}
+		})
+	}
+	var requests int
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.NotFound(w, r)
+	})
+	h := toolHandlers{options: Options{Client: client, Scope: NewAllScope()}}
+	key := "github:R_web"
+	for _, input := range []SyncUpdateInput{
+		{Action: "disable", AddSource: true},
+		{Action: "enable", AddSource: true, SourceKey: &key},
+	} {
+		_, _, err := h.syncUpdate(t.Context(), nil, input)
+		require.ErrorContains(t, err, "add_source requires enable")
+	}
+	require.Zero(t, requests)
+}

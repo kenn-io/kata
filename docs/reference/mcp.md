@@ -961,6 +961,8 @@ still disable an operator-configured binding and run `kata_sync_once` against
 it. `kata_sync_status`, `kata_sync_update`, and `kata_sync_once` accept an
 optional nonblank `source_key` to select a binding; it requires daemon API
 `0.147.0` or newer. Without a selector, multiple sources return an ambiguity error.
+An `enable` action may instead set `add_source: true` to create another
+source; it requires API `0.147.0` and cannot be combined with `source_key`.
 
 Federation leave exposes `preflight`, `prepare`, `abort`, and `commit` phases
 so an operator can keep the normal revoke-before-local-teardown order, and the

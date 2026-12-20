@@ -1,0 +1,41 @@
+package daemon
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+)
+
+type measuredSourceStore struct {
+	db.Storage
+	selected     db.IssueSyncBinding
+	siblings     []db.IssueSyncBinding
+	exact, lists int
+}
+
+func (s *measuredSourceStore) IssueSyncBindingBySource(_ context.Context, projectID int64, provider, source string) (db.IssueSyncBinding, error) {
+	s.exact++
+	if s.selected.ProjectID == projectID && s.selected.Provider == provider && s.selected.SourceKey == source {
+		return s.selected, nil
+	}
+	return db.IssueSyncBinding{}, db.ErrNotFound
+}
+
+func (s *measuredSourceStore) IssueSyncBindingsByProjectProvider(context.Context, int64, string) ([]db.IssueSyncBinding, error) {
+	s.lists++
+	return s.siblings, nil
+}
+
+func TestSelectedSourceDoesNotReadSyntheticSiblings(t *testing.T) {
+	s := &measuredSourceStore{selected: db.IssueSyncBinding{ID: 7, ProjectID: 1, Provider: "gitlab", SourceKey: "gitlab:example:7"}}
+	for i := 0; i < 100; i++ {
+		s.siblings = append(s.siblings, db.IssueSyncBinding{Config: make([]byte, 65536)})
+	}
+	got, err := resolveIssueSyncBinding(t.Context(), s, 1, "gitlab", "gitlab:example:7")
+	require.NoError(t, err)
+	require.Equal(t, int64(7), got.ID)
+	require.Equal(t, 1, s.exact)
+	require.Zero(t, s.lists, "selected lookup must not fetch the 100 sibling configurations")
+}

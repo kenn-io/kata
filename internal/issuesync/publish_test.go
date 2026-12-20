@@ -14,12 +14,14 @@ import (
 type publishFake struct {
 	preflight             func(context.Context, db.Issue)
 	creates, reads, opens int
+	openedBinding         db.IssueSyncBinding
 	lastRead              db.IssuePublicationRemote
 	create                func(context.Context, func(context.Context) error) (db.IssuePublicationRemote, error)
 	read                  func(context.Context, string) (db.IssuePublicationRemote, error)
 }
 
-func (f *publishFake) OpenPublish(context.Context, db.IssueSyncBinding) (PublishSession, error) {
+func (f *publishFake) OpenPublish(_ context.Context, binding db.IssueSyncBinding) (PublishSession, error) {
+	f.openedBinding = binding
 	f.opens++
 	return f, nil
 }
@@ -349,4 +351,26 @@ func TestPublishMappedRecoveryArguments(t *testing.T) {
 		_, err := p.Publish(t.Context(), r)
 		require.ErrorContains(t, err, "publication_attempt_mismatch")
 	})
+}
+
+func TestPublishSelectedSource(t *testing.T) {
+	s := testStore(t)
+	first := testBinding(t, s, "example-project", "notion")
+	second, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: first.ProjectID, Provider: "notion", SourceKey: "notion:second", RemoteID: "second", DisplayName: "second", Config: []byte(`{}`), IntervalSeconds: 300, AddSource: true})
+	require.NoError(t, err)
+	issue, _, err := s.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: first.ProjectID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	f := &publishFake{create: func(ctx context.Context, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
+		require.NoError(t, admit(ctx))
+		return publishRemote(), nil
+	}}
+	result, err := NewPublisher(PublisherConfig{Store: s, Adapter: f}).Publish(t.Context(), PublishRequest{ProjectID: first.ProjectID, IssueID: issue.ID, Provider: "notion", SourceKey: second.SourceKey, Actor: "worker"})
+	require.NoError(t, err)
+	require.Equal(t, second.ID, f.openedBinding.ID)
+	require.Equal(t, second.SourceKey, result.SourceKey)
+	mapping, err := s.ImportMappingBySource(t.Context(), first.ProjectID, second.SourceKey, "issue", result.ExternalID)
+	require.NoError(t, err)
+	require.Equal(t, issue.ID, *mapping.IssueID)
+	_, err = s.ImportMappingBySource(t.Context(), first.ProjectID, first.SourceKey, "issue", result.ExternalID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }

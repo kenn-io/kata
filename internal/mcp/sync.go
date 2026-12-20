@@ -41,6 +41,7 @@ type SyncUpdateInput struct {
 	Project         string         `json:"project,omitempty"`
 	Provider        string         `json:"provider,omitempty"`
 	SourceKey       *string        `json:"source_key,omitempty"`
+	AddSource       bool           `json:"add_source,omitempty"`
 	Action          string         `json:"action"`
 	Config          map[string]any `json:"config,omitempty"`
 	Interval        string         `json:"interval,omitempty"`
@@ -88,6 +89,9 @@ func (h toolHandlers) syncStatus(ctx context.Context, _ *sdkmcp.CallToolRequest,
 }
 
 func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest, input SyncUpdateInput) (*sdkmcp.CallToolResult, SyncStatusOutput, error) {
+	if input.AddSource && (input.Action != "enable" || input.SourceKey != nil) {
+		return nil, SyncStatusOutput{}, errors.New("add_source requires enable and cannot be combined with source_key")
+	}
 	// Enabling selects which external repository globally configured credentials read.
 	if input.Action == "enable" && h.options.Scope.Mode() != ScopeAll {
 		return nil, SyncStatusOutput{}, errors.New("enabling issue synchronization requires the --all daemon-wide scope; scoped MCP can only disable or run the operator-configured binding")
@@ -99,11 +103,19 @@ func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest,
 	if err := h.checkSyncSource(ctx, input.SourceKey); err != nil {
 		return nil, SyncStatusOutput{}, err
 	}
+	if input.AddSource {
+		if err := h.requireDaemonAPI(ctx, "0.147.0", "add_source"); err != nil {
+			return nil, SyncStatusOutput{}, err
+		}
+	}
 	var enableQuery *generated.EnableIssueSyncQuery
 	var disableQuery *generated.DisableIssueSyncQuery
 	if input.SourceKey != nil {
 		enableQuery = &generated.EnableIssueSyncQuery{SourceKey: input.SourceKey}
 		disableQuery = &generated.DisableIssueSyncQuery{SourceKey: input.SourceKey}
+	}
+	if input.AddSource {
+		enableQuery = &generated.EnableIssueSyncQuery{AddSource: &input.AddSource}
 	}
 	var response *generated.IssueSyncBody
 	switch input.Action {

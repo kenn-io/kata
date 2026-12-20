@@ -3,6 +3,7 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"net/url"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -164,8 +165,11 @@ type IssueSyncProgressOut struct {
 // validateSourceKeyQuery rejects explicit empty and repeated selectors before
 // Huma's query binding can treat them as omitted or discard values.
 func validateSourceKeyQuery(ctx huma.Context) []error {
-	u := ctx.URL()
-	values, present := u.Query()["source_key"]
+	query, err := url.ParseQuery(ctx.URL().RawQuery)
+	if err != nil {
+		return []error{NewError(400, "validation", "invalid query string", "", nil)}
+	}
+	values, present := query["source_key"]
 	if present && (len(values) != 1 || values[0] == "") {
 		return []error{NewError(400, "validation", "source_key must be specified once and must not be empty", "", nil)}
 	}
