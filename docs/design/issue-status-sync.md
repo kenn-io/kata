@@ -242,9 +242,10 @@ before outbound writes. New completed options automatically count as closed;
 regrouping an existing option changes its classification. Group membership,
 rather than option names, colors, or top-level group order, defines completion.
 
-One-way bindings keep content-driven status: content imports apply the
-provider status, no status sweep runs, and a local close or reopen stays until
-the provider item changes. In two-way mode, content imports leave status alone
+One-way bindings keep content-driven status: a content import can observe a
+provider transition, while an unchanged source classification preserves a
+local close or reopen. Existing one-way links require content imports to record
+observations. In two-way mode, content imports leave status alone
 and a bounded rotating sweep of existing issue mappings applies it. Persist a mapping-ID
 cursor in existing binding config, advance it after each attempted observation,
 and wrap at the end. Capture a lap high-water mapping ID so continuous new
@@ -299,7 +300,7 @@ A native explicit close/reopen records the existing attributed event and its
 pending UID in the same transaction, only for an issue mapping configured for
 two-way sync. This includes paused bindings. The issue changes immediately;
 an outage does not roll it back. A newer explicit mutation replaces the
-pending UID. No-op mutations, JSONL replay, same-state observations, and
+pending UID. No-op mutations, JSONL replay, repeated source observations, and
 acknowledgements create no outbound intent. Do not infer provenance from actor
 names. Missed wakes recover through polling and restart scans.
 
@@ -307,13 +308,16 @@ An issue can carry mappings under any number of bindings, so the same issue
 can be linked to a GitHub issue and a Todoist task at once. A status change
 arriving from one binding, through a two-way observation or a one-way content
 import, records its `issue.updated` event as pending on the issue's other
-two-way mappings, paused ones included, in the same transaction. That includes
-a one-way source taking back a status it already sent after a two-way link
-changed it, so the trackers agree instead of trading the status on every
-sweep. Mappings from the source it came from get none, so there is no echo,
+two-way mappings, paused ones included, in the same transaction. A repeated
+source value does not take back a different native status. A known source
+transition reaches siblings even if Kata already has that status. With no
+previous classification, the first read can deliver only an actual local
+status change; it cannot reconstruct earlier transitions. Mappings from the
+source it came from get none, so there is no echo,
 and replay refuses such an event pending on its own source. The event's
-payload carries `status_sync_version: 1`, its `source`, and the `status` it
-set; all three are required for a status write. A later local close or reopen
+payload carries `status_sync_version: 1`, its `source`, and exactly one of
+`status` (when the issue changed) or `status_sync_target` (delivery only).
+Both forms identify an open or closed target. A later local close or reopen
 replaces it as usual. After a downgrade, a binary that predates this delivery
 treats each mapping holding a pending `issue.updated` as invalid state rather
 than guessing.
@@ -391,7 +395,7 @@ opt-in creates no pending pointers for historical local differences.
 
 ## Approved persisted state
 
-Schema 30 has exactly four nullable status-sync columns on `import_mappings`:
+Schema 64 has five nullable status-sync columns on `import_mappings`:
 
 | Column | SQLite type | PostgreSQL type | Meaning |
 | --- | --- | --- | --- |
@@ -399,8 +403,9 @@ Schema 30 has exactly four nullable status-sync columns on `import_mappings`:
 | `observed_status_at` | `DATETIME` | `TEXT` | Provider timestamp for that observation; its presence distinguishes an observed null status from no observation |
 | `pending_event_uid` | `TEXT` | `TEXT` | Existing close/reopen event, or status change from another binding, awaiting acknowledgement |
 | `remote_locator` | `TEXT` | `TEXT` | Additional verified API identifier when needed, such as a GitHub repository issue number in decimal text |
+| `observed_effective_status` | `TEXT` | `TEXT` | Last accepted effective `open` or `closed` source classification; null means unknown |
 
-All four columns default to null. An absent observation has both observation
+All five columns default to null. An absent raw observation has both observation
 columns null. An observed null Notion status has `observed_status` null and
 `observed_status_at` set. Keep this checkpoint separate from
 `source_updated_at`, which content imports already update. Validate timestamp,
@@ -408,13 +413,13 @@ event, locator, and observation consistency at the storage boundary.
 
 `pending_event_uid` refers to an existing explicit close/reopen event, whose
 type provides the desired open/closed state, or to a status change from another
-binding, whose payload carries `status_sync_version: 1`, its source, and the
-`status` it provides. Pending inbound updates with an absent or unsupported
+binding, whose payload carries `status_sync_version: 1`, its source, and one
+of `status` or `status_sync_target`. Pending inbound updates with an absent or unsupported
 version, malformed payload, or matching origin are rejected during live reads
 and trusted replay. Ordinary updates without pending authority remain valid. Its
 existing HLC fields provide order.
 Existing mapping fields supply source/project/issue identity and deletion
-lifecycle. Generic mapping updates preserve all four private columns when
+lifecycle. Generic mapping updates preserve all five private columns when
 identity is unchanged, and clear or reject them when retargeting. Public imports
 cannot supply private status state or pending write authority. Add no new
 tables, indexes, triggers, functions, or foreign-key objects.
@@ -426,19 +431,19 @@ exact-UID acknowledgement remain transactional and claim-fenced on both
 backends. Acknowledgement saves both observation columns and clears only the
 serviced `pending_event_uid` in the same transaction.
 
-PostgreSQL adds the four columns with one version-29-to-30 forward migration;
+PostgreSQL adds the original four columns with the version-29-to-30 forward migration;
 existing mappings receive null in all four. Fresh canonical schemas use version
-30. SQLite reaches the same shape through its existing version-aware JSONL
-cutover. Follow the
+30. Schema 64 adds the nullable effective classification without backfilling
+older mappings. SQLite upgrades it in place. Follow the
 [PostgreSQL migration rules](../development/postgres-migrations.md).
 
-Export the four columns as optional fields with those names on existing
+Export the five columns as optional fields with those names on existing
 `import_mapping` JSONL records; add no record kind. Validate malformed state
 before any restore changes, even when the restore would clear it.
 
-Ordinary restore clears all four private columns and scan cursors and leaves
+Ordinary restore clears all five private columns and scan cursors and leaves
 bindings disabled, requiring fresh observation after explicit re-enable.
-Trusted database cutover preserves the four columns and existing claim/config,
+Trusted database cutover preserves the five columns and existing claim/config,
 because it moves the same authoritative daemon. Deleted mappings remove state
 through their existing lifecycle; archived projects retain paused state and
 cannot authorize provider writes. Unavailable/moved/archived/trashed upstream

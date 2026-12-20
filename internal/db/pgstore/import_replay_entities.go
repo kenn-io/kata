@@ -313,16 +313,16 @@ func pgReplayImportMapping(
 	if err != nil {
 		return replayLinkInserted, pgReplayError(db.ImportKindImportMapping, err)
 	}
-	var raw, at, pending, locator *string
+	var raw, at, pending, locator, effective *string
 	if preserveStatus {
-		raw, at, pending, locator = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator
+		raw, at, pending, locator, effective = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator, normalized.ObservedEffectiveStatus
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(
-id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator
-) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,observed_effective_status
+) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		mapping.ID, mapping.Source, mapping.ExternalID, mapping.ObjectType, mapping.ProjectID,
 		mapping.IssueID, mapping.CommentID, mapping.LinkID, mapping.Label, mapping.SourceUpdatedAt,
-		mapping.ImportedAt, raw, at, pending, locator)
+		mapping.ImportedAt, raw, at, pending, locator, effective)
 	return replayLinkInserted, pgReplayError(db.ImportKindImportMapping, err)
 }
 

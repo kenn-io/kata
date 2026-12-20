@@ -909,15 +909,15 @@ func importMapping(ctx context.Context, tx *sql.Tx, m *db.ImportMappingExport, s
 	if err != nil {
 		return linkSkipNone, wrapImportErr(db.ImportKindImportMapping, err)
 	}
-	var raw, at, pending, locator *string
+	var raw, at, pending, locator, effective *string
 	if preserveStatus {
-		raw, at, pending, locator = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator
+		raw, at, pending, locator, effective = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator, normalized.ObservedEffectiveStatus
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator,observed_effective_status)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Source, m.ExternalID, m.ObjectType, m.ProjectID, m.IssueID, m.CommentID,
-		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator)
+		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator, effective)
 	return linkSkipNone, wrapImportErr(db.ImportKindImportMapping, err)
 }
 

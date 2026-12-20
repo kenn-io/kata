@@ -30,11 +30,11 @@ func loadIssueStatusMappingTx(ctx context.Context, tx *sql.Tx, binding db.IssueS
 	if err != nil {
 		return db.IssueStatusMapping{}, err
 	}
-	var raw, observedAt, pending, locator *string
-	if err := tx.QueryRowContext(ctx, `SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`, id).Scan(&raw, &observedAt, &pending, &locator); err != nil {
+	var raw, observedAt, pending, locator, effective *string
+	if err := tx.QueryRowContext(ctx, `SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator, observed_effective_status FROM import_mappings WHERE id=$1`, id).Scan(&raw, &observedAt, &pending, &locator, &effective); err != nil {
 		return db.IssueStatusMapping{}, err
 	}
-	state, err := db.DecodeIssueStatusColumns(raw, observedAt, pending, locator)
+	state, err := db.DecodeIssueStatusColumns(raw, observedAt, pending, locator, effective)
 	if err != nil {
 		return db.IssueStatusMapping{}, err
 	}
@@ -158,6 +158,16 @@ func (d *Store) ListIssueStatusMappings(ctx context.Context, query db.IssueStatu
 // issue's two-way mappings, except those from exceptSource, the source an
 // inbound change arrived from. A local close or reopen passes "". Paused
 // two-way bindings retain intent; default/one-way bindings do not.
+func hasIssueStatusSiblingTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64, exceptSource string) (bool, error) {
+	var exists bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings m
+ WHERE m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue' AND m.source<>$3
+ AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source
+ AND `+db.IssueStatusProviderPredicate+` AND json_extract(b.config_json,'$.status_sync')='two-way')
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=m.project_id AND f.role='spoke' AND f.enabled=1))`, issueID, projectID, exceptSource).Scan(&exists)
+	return exists, err
+}
+
 func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event, exceptSource string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1
 WHERE issue_id=$2 AND project_id=$3 AND object_type='issue' AND source<>$4

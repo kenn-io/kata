@@ -1017,7 +1017,7 @@ func RehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves Federated
 		for _, query := range []string{
 			`UPDATE issue_claims SET project_id=$1 WHERE issue_id=$2`,
 			`UPDATE pending_claim_requests SET project_id=$1 WHERE issue_id=$2`,
-			`UPDATE import_mappings SET project_id=$1,observed_status=NULL,observed_status_at=NULL,pending_event_uid=NULL,remote_locator=NULL WHERE issue_id=$2`,
+			`UPDATE import_mappings SET project_id=$1,observed_status=NULL,observed_status_at=NULL,observed_effective_status=NULL,pending_event_uid=NULL,remote_locator=NULL WHERE issue_id=$2`,
 			`UPDATE external_root_bindings SET project_id=$1 WHERE issue_id=$2`,
 		} {
 			if _, err := tx.ExecContext(ctx, query, target, id); err != nil {

@@ -1,11 +1,55 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
 )
+
+// RecordImportEffectiveStatus records a claimed source classification without
+// disturbing pending outbound authority. An unchanged checkpoint needs no write.
+func RecordImportEffectiveStatus(ctx context.Context, tx *sql.Tx, mappingID int64, status string) (*string, bool, error) {
+	if status != "open" && status != "closed" {
+		return nil, false, invalidIssueStatusState()
+	}
+	var previous, pending *string
+	if err := tx.QueryRowContext(ctx, `SELECT observed_effective_status,pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&previous, &pending); err != nil {
+		return nil, false, err
+	}
+	if previous != nil && *previous != "open" && *previous != "closed" {
+		return nil, false, invalidIssueStatusState()
+	}
+	if pending != nil {
+		return previous, false, nil
+	}
+	if previous == nil || *previous != status {
+		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status=$1 WHERE id=$2`, status, mappingID); err != nil {
+			return nil, false, err
+		}
+	}
+	return previous, true, nil
+}
+
+// WithImportStatusTarget adds delivery authority to an existing scalar event.
+// A real local flip already has a status field and needs no separate target.
+func WithImportStatusTarget(payload, target string) (string, error) {
+	if target == "" {
+		return payload, nil
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
+		return "", err
+	}
+	if _, ok := fields["status"]; !ok {
+		fields["status_sync_version"] = 1
+		fields["status_sync_target"] = target
+	}
+	result, err := json.Marshal(fields)
+	return string(result), err
+}
 
 // ValidateImportBatch validates backend-neutral import shape and timestamp rules.
 func ValidateImportBatch(params ImportBatchParams) error {
@@ -107,6 +151,23 @@ func IsNewImportStatusObservation(current *IssueStatusObservation, incoming Issu
 		return false, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
 	return true, nil
+}
+
+// PlanImportStatusRead separates acceptance of a verified read from a raw
+// change. A fresh identical read may advance the watermark or seed a legacy
+// effective checkpoint, but an old or unverified repeat cannot do either.
+func PlanImportStatusRead(current *IssueStatusObservation, incoming IssueStatusObservation, fresh bool) (accepted, changed, write bool, err error) {
+	changed, err = IsNewImportStatusObservation(current, incoming)
+	if err != nil {
+		return false, false, false, err
+	}
+	if changed {
+		return true, true, true, nil
+	}
+	if !fresh || current == nil || incoming.Version.Before(current.Version) {
+		return false, false, false, nil
+	}
+	return true, false, incoming.Version.After(current.Version), nil
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status

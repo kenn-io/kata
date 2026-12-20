@@ -606,6 +606,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  observed_effective_status TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),

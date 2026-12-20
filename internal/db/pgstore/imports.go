@@ -272,24 +272,31 @@ func acknowledgeImportStatusObservationTx(
 	tx *sql.Tx,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
-) (bool, error) {
-	var raw, observedAt *string
-	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT) FROM import_mappings WHERE id=$1 FOR UPDATE`, mappingID).Scan(&raw, &observedAt); err != nil {
-		return false, mapSQLError(err, nil)
+	fresh bool,
+) (bool, bool, error) {
+	var raw, observedAt, pending *string
+	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid FROM import_mappings WHERE id=$1 FOR UPDATE`, mappingID).Scan(&raw, &observedAt, &pending); err != nil {
+		return false, false, mapSQLError(err, nil)
 	}
-	state, err := db.DecodeIssueStatusColumns(raw, observedAt, nil, nil)
+	state, err := db.DecodeIssueStatusColumns(raw, observedAt, pending, nil, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	newer, err := db.IsNewImportStatusObservation(state.Observed, incoming)
-	if err != nil || !newer {
-		return false, err
+	if fresh && pending != nil {
+		return false, false, nil
+	}
+	accepted, newer, write, err := db.PlanImportStatusRead(state.Observed, incoming, fresh)
+	if err != nil {
+		return false, false, err
+	}
+	if !write {
+		return newer, accepted, nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2 WHERE id=$3`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID)
 	if err != nil {
-		return false, mapSQLError(err, nil)
+		return false, false, mapSQLError(err, nil)
 	}
-	return true, nil
+	return newer, accepted, nil
 }
 
 func (s *Store) importIssue(
@@ -317,8 +324,14 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
+		_, isPresentationItem := params.ReconcileLabelsForUnchanged[item.ExternalID]
+		if !params.ManageStatusSeparately && (params.ReconcileLabelsForUnchanged == nil || isPresentationItem) {
+			if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status=$1 WHERE id=$2`, item.Status, createdMapping.ID); err != nil {
+				return nil, nil, err
+			}
+		}
 		if observation, ok := params.ImportStatusObservations[item.ExternalID]; ok {
-			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation); err != nil {
+			if _, _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation, params.IssueSyncGuard != nil); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -327,12 +340,37 @@ func (s *Store) importIssue(
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
+	sourceStatus := item.Status
+	// A live, claimed content observation can classify the source independently
+	// of the issue's local workflow. Synthetic link-only rows have no authority.
+	_, statusItem := params.ReconcileLabelsForUnchanged[item.ExternalID]
+	_, explicitStatus := params.ImportStatusObservations[item.ExternalID]
+	statusEligible := params.IssueSyncGuard != nil && !params.ManageStatusSeparately && !explicitStatus &&
+		(params.ReconcileLabelsForUnchanged == nil || statusItem) && mapping.SourceUpdatedAt != nil &&
+		(item.UpdatedAt.After(*mapping.SourceUpdatedAt) || (params.ReconcileStatusForUnchanged && db.SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt)))
+	var previousEffective *string
+	if statusEligible {
+		previousEffective, statusEligible, err = db.RecordImportEffectiveStatus(ctx, tx, mapping.ID, item.Status)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	newStatusObservation := false
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation)
+		var accepted bool
+		newStatusObservation, accepted, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation, params.IssueSyncGuard != nil)
 		if err != nil {
 			return nil, nil, err
+		}
+		if accepted && params.IssueSyncGuard != nil && (params.ReconcileLabelsForUnchanged == nil || statusItem) {
+			previousEffective, statusEligible, err = db.RecordImportEffectiveStatus(ctx, tx, mapping.ID, item.Status)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !statusEligible || (previousEffective != nil && *previousEffective == item.Status) {
+				newStatusObservation = false
+			}
 		}
 	}
 	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx,
@@ -343,6 +381,17 @@ func (s *Store) importIssue(
 	if params.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	sourceTransition := statusEligible && previousEffective != nil && *previousEffective != sourceStatus
+	var sourceTarget string
+	if sourceTransition {
+		sourceTarget = sourceStatus
+	}
+	if sourceTransition && sourceStatus == existing.Status {
+		item.ClosedReason, item.ClosedAt = existing.ClosedReason, existing.ClosedAt
+	}
+	if statusEligible && previousEffective != nil && *previousEffective == sourceStatus && sourceStatus != existing.Status {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
@@ -369,7 +418,7 @@ func (s *Store) importIssue(
 		return err
 	}
 	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -383,7 +432,7 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, item, existing, project)
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, item, existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -393,7 +442,7 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if db.ImportOwnsNewerSourceVersionOwner(params, mapping, existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedOwnerOnlyItem(existing, item), existing, project)
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedOwnerOnlyItem(existing, item), existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -406,14 +455,14 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
-		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project)
+		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -423,7 +472,7 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
-		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
+		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -434,6 +483,26 @@ func (s *Store) importIssue(
 	}
 	if err := updateMapping(existing.ID); err != nil {
 		return nil, nil, err
+	}
+	if sourceTransition {
+		eligible, err := hasIssueStatusSiblingTx(ctx, tx, existing.ID, params.ProjectID, params.Source)
+		if err != nil {
+			return nil, nil, err
+		}
+		if eligible {
+			body, err := json.Marshal(map[string]any{"source": params.Source, "external_id": item.ExternalID, "updated_at": existing.UpdatedAt.UTC().Format(db.EventTimestampFormat), "status_sync_version": 1, "status_sync_target": sourceStatus})
+			if err != nil {
+				return nil, nil, err
+			}
+			event, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &existing.ID, IssueUID: &existing.UID, Type: "issue.updated", Actor: params.Actor, Payload: string(body)})
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := enqueueIssueStatusIntentTx(ctx, tx, event, params.Source); err != nil {
+				return nil, nil, err
+			}
+			return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, &event, nil
+		}
 	}
 	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil
 }
@@ -501,6 +570,7 @@ func (s *Store) updateImportedIssue(
 	item db.ImportItem,
 	existing db.Issue,
 	project db.Project,
+	sourceTarget string,
 ) (db.Issue, db.Event, error) {
 	if err := rejectExternalRootContentMutationTx(ctx, tx, existing.ID, item.Title != existing.Title || item.Body != existing.Body); err != nil {
 		return db.Issue{}, db.Event{}, err
@@ -538,6 +608,10 @@ updated_at=$7,closed_at=$8,priority=$9`+bump+` WHERE id=$10`,
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	event, err := s.insertEventTx(ctx, tx, eventInsert{
 		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 		IssueID: &existing.ID, IssueUID: &existing.UID, Type: "issue.updated",
@@ -548,7 +622,7 @@ updated_at=$7,closed_at=$8,priority=$9`+bump+` WHERE id=$10`,
 	}
 	// A status change arriving from this source queues a write on the issue's
 	// other two-way mappings.
-	if item.Status != existing.Status {
+	if item.Status != existing.Status || sourceTarget != "" {
 		// The accepted source status supersedes an older write to that source.
 		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE issue_id=$1 AND project_id=$2 AND source=$3 AND object_type='issue'`, existing.ID, params.ProjectID, params.Source); err != nil {
 			return db.Issue{}, db.Event{}, err
@@ -568,6 +642,7 @@ func (s *Store) updateImportedPresentationTitle(
 	item db.ImportItem,
 	existing db.Issue,
 	project db.Project,
+	sourceTarget string,
 ) (db.Issue, db.Event, error) {
 	if err := rejectExternalRootContentMutationTx(ctx, tx, existing.ID, item.Title != existing.Title); err != nil {
 		return db.Issue{}, db.Event{}, err
@@ -580,6 +655,10 @@ func (s *Store) updateImportedPresentationTitle(
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	event, err := s.insertEventTx(ctx, tx, eventInsert{
 		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 		IssueID: &existing.ID, IssueUID: &existing.UID, Type: "issue.updated",
@@ -587,6 +666,11 @@ func (s *Store) updateImportedPresentationTitle(
 	})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
+	}
+	if sourceTarget != "" {
+		if err := enqueueIssueStatusIntentTx(ctx, tx, event, params.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
 	}
 	updated, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1`, existing.ID))
 	return updated, event, err
@@ -599,12 +683,17 @@ func (s *Store) healImportedCreatedAt(
 	item db.ImportItem,
 	existing db.Issue,
 	project db.Project,
+	sourceTarget string,
 ) (db.Issue, db.Event, error) {
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE issues SET created_at=$1 WHERE id=$2`, formatStoredTime(item.CreatedAt), existing.ID); err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("heal imported created_at: %w", mapSQLError(err, nil))
 	}
 	payload, err := db.ImportedCreatedAtHealedPayload(params.Source, item.ExternalID, existing, item)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
@@ -615,6 +704,11 @@ func (s *Store) healImportedCreatedAt(
 	})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
+	}
+	if sourceTarget != "" {
+		if err := enqueueIssueStatusIntentTx(ctx, tx, event, params.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
 	}
 	healed, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1`, existing.ID))
 	return healed, event, err

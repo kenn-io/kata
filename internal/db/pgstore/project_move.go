@@ -156,7 +156,7 @@ WHERE id = $5`, target.ID, newShortID, newRevision, updatedAt, current.ID); err 
 
 		// Status state belongs to the source binding; its pending event stays behind.
 		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings
-SET project_id = $1, observed_status = NULL, observed_status_at = NULL,
+SET project_id = $1, observed_status = NULL, observed_status_at = NULL, observed_effective_status = NULL,
     pending_event_uid = NULL, remote_locator = NULL
 WHERE issue_id = $2 AND project_id = $3`,
 			target.ID, current.ID, source.ID); err != nil {

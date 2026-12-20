@@ -692,3 +692,14 @@ the binding table while replacing the constraint. Existing grants suffice.
 SQLite rebuilds the binding table in one transaction on first start from
 schema 62. Older binaries cannot open schema 63. To roll back, restore the
 backup and use its matching binary.
+
+## Schema 64: source status classification
+
+Schema 64 adds a nullable effective open/closed status checkpoint to import
+mappings. Existing mappings start with an unknown classification; the upgrade
+does not infer their earlier source transitions.
+
+Stop the daemon and back up the database. On PostgreSQL, run the forward
+migration as the schema owner before starting the matching binary. SQLite
+upgrades in place. Existing grants suffice. Older binaries cannot open schema
+64; rollback requires the pre-upgrade backup and its matching binary.

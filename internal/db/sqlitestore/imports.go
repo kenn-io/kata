@@ -307,23 +307,30 @@ func acknowledgeImportStatusObservationTx(
 	tx *sql.Tx,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
-) (bool, error) {
-	var raw, observedAt *string
-	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT) FROM import_mappings WHERE id=?`, mappingID).Scan(&raw, &observedAt); err != nil {
-		return false, fmt.Errorf("load import status observation: %w", err)
+	fresh bool,
+) (bool, bool, error) {
+	var raw, observedAt, pending *string
+	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid FROM import_mappings WHERE id=?`, mappingID).Scan(&raw, &observedAt, &pending); err != nil {
+		return false, false, fmt.Errorf("load import status observation: %w", err)
 	}
-	state, err := db.DecodeIssueStatusColumns(raw, observedAt, nil, nil)
+	state, err := db.DecodeIssueStatusColumns(raw, observedAt, pending, nil, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	newer, err := db.IsNewImportStatusObservation(state.Observed, incoming)
-	if err != nil || !newer {
-		return false, err
+	if fresh && pending != nil {
+		return false, false, nil
+	}
+	accepted, newer, write, err := db.PlanImportStatusRead(state.Observed, incoming, fresh)
+	if err != nil {
+		return false, false, err
+	}
+	if !write {
+		return newer, accepted, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=?,observed_status_at=? WHERE id=?`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID); err != nil {
-		return false, fmt.Errorf("save import status observation: %w", err)
+		return false, false, fmt.Errorf("save import status observation: %w", err)
 	}
-	return true, nil
+	return newer, accepted, nil
 }
 
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
@@ -340,8 +347,14 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
+		_, isPresentationItem := p.ReconcileLabelsForUnchanged[item.ExternalID]
+		if !p.ManageStatusSeparately && (p.ReconcileLabelsForUnchanged == nil || isPresentationItem) {
+			if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status=$1 WHERE id=$2`, item.Status, createdMapping.ID); err != nil {
+				return nil, nil, err
+			}
+		}
 		if observation, ok := p.ImportStatusObservations[item.ExternalID]; ok {
-			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation); err != nil {
+			if _, _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation, p.IssueSyncGuard != nil); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -357,16 +370,52 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if p.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
+	sourceStatus := item.Status
+	// A live, claimed content observation can classify the source independently
+	// of the issue's local workflow. Synthetic link-only rows have no authority.
+	_, statusItem := p.ReconcileLabelsForUnchanged[item.ExternalID]
+	_, explicitStatus := p.ImportStatusObservations[item.ExternalID]
+	statusEligible := p.IssueSyncGuard != nil && !p.ManageStatusSeparately && !explicitStatus &&
+		(p.ReconcileLabelsForUnchanged == nil || statusItem) && mapping.SourceUpdatedAt != nil &&
+		(item.UpdatedAt.After(*mapping.SourceUpdatedAt) || (p.ReconcileStatusForUnchanged && db.SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt)))
+	var previousEffective *string
+	if statusEligible {
+		previousEffective, statusEligible, err = db.RecordImportEffectiveStatus(ctx, tx, mapping.ID, item.Status)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	newStatusObservation := false
 	observation, hasStatusObservation := p.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation)
+		var accepted bool
+		newStatusObservation, accepted, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation, p.IssueSyncGuard != nil)
 		if err != nil {
 			return nil, nil, err
+		}
+		if accepted && p.IssueSyncGuard != nil && (p.ReconcileLabelsForUnchanged == nil || statusItem) {
+			previousEffective, statusEligible, err = db.RecordImportEffectiveStatus(ctx, tx, mapping.ID, item.Status)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !statusEligible || (previousEffective != nil && *previousEffective == item.Status) {
+				newStatusObservation = false
+			}
 		}
 		if db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
+	}
+	sourceTransition := statusEligible && previousEffective != nil && *previousEffective != sourceStatus
+	var sourceTarget string
+	if sourceTransition {
+		sourceTarget = sourceStatus
+	}
+	if sourceTransition && sourceStatus == existing.Status {
+		item.ClosedReason, item.ClosedAt = existing.ClosedReason, existing.ClosedAt
+	}
+	if statusEligible && previousEffective != nil && *previousEffective == sourceStatus && sourceStatus != existing.Status {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
@@ -389,7 +438,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return err
 	}
 	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -403,7 +452,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
 	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, item, existing, projectName)
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, item, existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -414,7 +463,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
 	if db.ImportOwnsNewerSourceVersionOwner(p, mapping, existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName)
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -425,7 +474,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -436,7 +485,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	// sync (and may have left created_at after closed_at). Heal created_at only,
 	// without overwriting other fields from this stale source item.
 	if item.CreatedAt.Before(existing.CreatedAt) {
-		healed, evt, err := d.healImportedCreatedAt(ctx, tx, p, item, existing, projectName)
+		healed, evt, err := d.healImportedCreatedAt(ctx, tx, p, item, existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -447,7 +496,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
 	if db.ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
-		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName)
+		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -460,6 +509,26 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	err = updateMapping(existing.ID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if sourceTransition {
+		eligible, err := hasIssueStatusSiblingTx(ctx, tx, existing.ID, p.ProjectID, p.Source)
+		if err != nil {
+			return nil, nil, err
+		}
+		if eligible {
+			body, err := json.Marshal(map[string]any{"source": p.Source, "external_id": item.ExternalID, "updated_at": existing.UpdatedAt.UTC().Format(db.EventTimestampFormat), "status_sync_version": 1, "status_sync_target": sourceStatus})
+			if err != nil {
+				return nil, nil, err
+			}
+			event, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectUID: projectUID, ProjectName: projectName, IssueID: &existing.ID, IssueUID: &existing.UID, Type: "issue.updated", Actor: p.Actor, Payload: string(body)})
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := enqueueIssueStatusIntentTx(ctx, tx, event, p.Source); err != nil {
+				return nil, nil, err
+			}
+			return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, &event, nil
+		}
 	}
 	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil
 }
@@ -524,7 +593,7 @@ func (d *Store) insertImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	return issue, evt, nil
 }
 
-func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName string) (db.Issue, db.Event, error) {
+func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName, sourceTarget string) (db.Issue, db.Event, error) {
 	if err := rejectExternalRootContentMutationTx(ctx, tx, existing.ID, item.Title != existing.Title || item.Body != existing.Body); err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
@@ -562,13 +631,17 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	evt, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectName: projectName, IssueID: &existing.ID, Type: "issue.updated", Actor: p.Actor, Payload: payload})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
 	// A status change arriving from this source queues a write on the issue's
 	// other two-way mappings.
-	if item.Status != existing.Status {
+	if item.Status != existing.Status || sourceTarget != "" {
 		// The accepted source status supersedes an older write to that source.
 		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE issue_id=$1 AND project_id=$2 AND source=$3 AND object_type='issue'`, existing.ID, p.ProjectID, p.Source); err != nil {
 			return db.Issue{}, db.Event{}, err
@@ -584,7 +657,7 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	return updated, evt, nil
 }
 
-func (d *Store) updateImportedPresentationTitle(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName string) (db.Issue, db.Event, error) {
+func (d *Store) updateImportedPresentationTitle(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName, sourceTarget string) (db.Issue, db.Event, error) {
 	if err := rejectExternalRootContentMutationTx(ctx, tx, existing.ID, item.Title != existing.Title); err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
@@ -596,9 +669,18 @@ func (d *Store) updateImportedPresentationTitle(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	evt, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectName: projectName, IssueID: &existing.ID, Type: "issue.updated", Actor: p.Actor, Payload: payload})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
+	}
+	if sourceTarget != "" {
+		if err := enqueueIssueStatusIntentTx(ctx, tx, evt, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
 	}
 	updated, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, existing.ID))
 	if err != nil {
@@ -611,7 +693,7 @@ func (d *Store) updateImportedPresentationTitle(ctx context.Context, tx *sql.Tx,
 // corrected source timestamp, without touching any other field. It emits an
 // issue.updated event carrying only created_at so event-folded and federated
 // projections heal the same way the local row does.
-func (d *Store) healImportedCreatedAt(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName string) (db.Issue, db.Event, error) {
+func (d *Store) healImportedCreatedAt(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, existing db.Issue, projectName, sourceTarget string) (db.Issue, db.Event, error) {
 	_, err := tx.ExecContext(ctx, `UPDATE issues SET created_at = ? WHERE id = ?`, item.CreatedAt, existing.ID)
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("heal imported created_at: %w", err)
@@ -620,9 +702,18 @@ func (d *Store) healImportedCreatedAt(ctx context.Context, tx *sql.Tx, p db.Impo
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
+	payload, err = db.WithImportStatusTarget(payload, sourceTarget)
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	evt, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectName: projectName, IssueID: &existing.ID, Type: "issue.updated", Actor: p.Actor, Payload: payload})
 	if err != nil {
 		return db.Issue{}, db.Event{}, err
+	}
+	if sourceTarget != "" {
+		if err := enqueueIssueStatusIntentTx(ctx, tx, evt, p.Source); err != nil {
+			return db.Issue{}, db.Event{}, err
+		}
 	}
 	healed, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, existing.ID))
 	if err != nil {

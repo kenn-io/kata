@@ -1,6 +1,9 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"testing"
 	"time"
@@ -8,6 +11,105 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
+
+// checkImportStatusFreshness rejects an older completion after a fresh read of
+// the same open raw value, while retaining independently queued delivery.
+func checkImportStatusFreshness(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-status-freshness")
+	require.NoError(t, err)
+	base := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+	bind := func(provider, mode string) db.IssueSyncBinding {
+		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: provider, SourceKey: provider + ":example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"` + mode + `"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		return binding
+	}
+	origin := bind("ticktick", "one-way")
+	sibling := bind("github", "two-way")
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, origin.ID, origin.Provider, base.Add(time.Hour), base)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	guard := db.IssueSyncImportGuard{BindingID: origin.ID, Provider: origin.Provider, StartedAt: base.Add(time.Hour)}
+	open, closed := "0", "2"
+	item := db.ImportItem{ExternalID: "task", Title: "Example", Author: "ticktick-sync", Status: "open", CreatedAt: base, UpdatedAt: base}
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: origin.SourceKey, Actor: "ticktick-sync", IssueSyncGuard: &guard, Items: []db.ImportItem{item}, ImportStatusObservations: map[string]db.IssueStatusObservation{"task": {Raw: &open, Version: base}}}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, origin.SourceKey, "issue", "task")
+	require.NoError(t, err)
+	linked, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: sibling.SourceKey, ObjectType: "issue", ExternalID: "issue", IssueID: mapping.IssueID})
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssueWithEvents(ctx, *mapping.IssueID, "done", "worker", "", nil)
+	require.NoError(t, err)
+	_, reopened, changed, err := store.ReopenIssue(ctx, *mapping.IssueID, "worker")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NotNil(t, reopened)
+	sqlStore := store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	// A legacy mapping has raw status but no effective checkpoint.
+	_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status=NULL WHERE id=$1`, mapping.ID)
+	require.NoError(t, err)
+	batch.ImportStatusObservations["task"] = db.IssueStatusObservation{Raw: &open, Version: base.Add(3 * time.Minute)}
+	_, events, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	var stamp string
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT CAST(observed_status_at AS TEXT) FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&stamp))
+	observed, err := time.Parse(time.RFC3339Nano, stamp)
+	require.NoError(t, err)
+	require.True(t, observed.Equal(base.Add(3*time.Minute)))
+	var effective *string
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT observed_effective_status FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&effective))
+	require.Equal(t, new("open"), effective)
+	batch.ImportStatusObservations["task"] = db.IssueStatusObservation{Raw: &closed, Version: base.Add(2 * time.Minute)}
+	batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = "closed", new("done"), new(base.Add(2*time.Minute))
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+	var pending *string
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linked.ID).Scan(&pending))
+	require.Equal(t, &reopened.UID, pending)
+
+	// Equal-time conflicting reads are invalid; a genuinely newer completion
+	// advances both the raw watermark and effective classification.
+	batch.ImportStatusObservations["task"] = db.IssueStatusObservation{Raw: &closed, Version: base.Add(3 * time.Minute)}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.ErrorIs(t, err, db.ErrImportValidation)
+	batch.ImportStatusObservations["task"] = db.IssueStatusObservation{Raw: &closed, Version: base.Add(4 * time.Minute)}
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	state, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, mapping.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", state.State.ObservedEffectiveStatus)
+	require.Equal(t, base.Add(4*time.Minute), state.State.Observed.Version)
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linked.ID).Scan(&pending))
+	require.Equal(t, &events[0].UID, pending)
+
+	// A completion timestamp can change the raw value without changing the
+	// source's effective classification or overriding a later native reopen.
+	_, reopened, changed, err = store.ReopenIssue(ctx, *mapping.IssueID, "worker")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NotNil(t, reopened)
+	completedLater := "2:later"
+	batch.ImportStatusObservations["task"] = db.IssueStatusObservation{Raw: &completedLater, Version: base.Add(5 * time.Minute)}
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	issue, err = store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linked.ID).Scan(&pending))
+	require.Equal(t, &reopened.UID, pending)
+	return nil
+}
 
 // checkImportStatusCloseClearsAssignmentExpiry models the status-only update
 // produced when TickTick changes from two-way to one-way status sync. Closing

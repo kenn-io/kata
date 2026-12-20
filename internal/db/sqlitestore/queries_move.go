@@ -201,7 +201,7 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE import_mappings
 		   SET project_id = ?,
-		       observed_status = NULL, observed_status_at = NULL,
+		       observed_status = NULL, observed_status_at = NULL, observed_effective_status = NULL,
 		       pending_event_uid = NULL, remote_locator = NULL
 		 WHERE issue_id = ? AND project_id = ?`,
 		in.ToProjectID, in.IssueID, in.FromProjectID,

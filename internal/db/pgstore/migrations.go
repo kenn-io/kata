@@ -116,6 +116,9 @@ var closeIdempotencyIndexMigrationSQL string
 //go:embed migrations/000063_issue_sync_binding_identity.up.sql
 var issueSyncBindingIdentityMigrationSQL string
 
+//go:embed migrations/000064_observed_effective_status.up.sql
+var observedEffectiveStatusMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -190,6 +193,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 60, ToVersion: 61, Name: "000061_cron_access_tables.up.sql", SQL: cronAccessTablesMigrationSQL},
 	{FromVersion: 61, ToVersion: 62, Name: "000062_close_idempotency_index.up.sql", SQL: closeIdempotencyIndexMigrationSQL},
 	{FromVersion: 62, ToVersion: 63, Name: "000063_issue_sync_binding_identity.up.sql", SQL: issueSyncBindingIdentityMigrationSQL},
+	{FromVersion: 63, ToVersion: 64, Name: "000064_observed_effective_status.up.sql", SQL: observedEffectiveStatusMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

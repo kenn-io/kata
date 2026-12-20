@@ -411,7 +411,11 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 		if remote.ObservationOnly && remote.Status != issue.Status && pendingEvent == nil && (issue.Status != "closed" || remote.Status != "open") {
 			observedAt, rawStatus = nil, nil
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,remote_locator=NULLIF($3,''),pending_event_uid=$4 WHERE id=$5`, rawStatus, observedAt, remote.Locator, pendingEvent, mapping.ID); err != nil {
+		var effectiveStatus any
+		if observedAt != nil {
+			effectiveStatus = remote.Status
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,remote_locator=NULLIF($3,''),pending_event_uid=$4,observed_effective_status=$6 WHERE id=$5`, rawStatus, observedAt, remote.Locator, pendingEvent, mapping.ID, effectiveStatus); err != nil {
 			return err
 		}
 		if remote.ObservationOnly && !found {

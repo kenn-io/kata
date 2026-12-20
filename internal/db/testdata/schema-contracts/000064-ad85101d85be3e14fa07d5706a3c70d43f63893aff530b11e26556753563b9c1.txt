@@ -1,0 +1,1 @@
+Record each import mapping's effective source status.

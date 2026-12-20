@@ -179,9 +179,8 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-// checkIssueStatusFanOutSettles covers a one-way source taking back a status it
-// already sent after a two-way link changed it: the take-back is delivered to
-// the link, so the trackers agree and later sweeps change nothing.
+// checkIssueStatusFanOutSettles preserves a linked close across repeated
+// one-way imports, including an import with newer content.
 func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
@@ -193,6 +192,9 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	}
 	owner := bind("linear", "one-way")
 	link := bind("github", "two-way")
+	paused := bind("todoist", "two-way")
+	_, err = store.DisableIssueSyncBindingByID(ctx, paused.ID)
+	require.NoError(t, err)
 	version := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	claim := func(binding db.IssueSyncBinding) db.IssueSyncImportGuard {
 		_, claimed, err := store.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, version.Add(time.Hour), version)
@@ -215,12 +217,14 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	linkMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: link.SourceKey, ExternalID: "github-item", ObjectType: "issue", IssueID: &issue.ID})
 	require.NoError(t, err)
+	pausedMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: paused.SourceKey, ExternalID: "todoist-item", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
 	sqlStore := store.(interface {
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	})
-	pending := func() string {
+	pending := func(mappingID int64) string {
 		var uid *string
-		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linkMapping.ID).Scan(&uid))
+		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&uid))
 		if uid == nil {
 			return ""
 		}
@@ -235,30 +239,76 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 		return events
 	}
 
-	// The user closes the linked GitHub issue, and Linear then sends the same
-	// version again, still open: Kata takes the open status back and queues it
-	// for GitHub.
-	require.Len(t, observeLink("closed", ""), 1)
-	takeBack := importOwner()
-	require.Len(t, takeBack, 1)
-	require.Equal(t, takeBack[0].UID, pending(), "the take-back reaches the two-way link")
-	desired, ok := db.IssueStatusEventDesiredForSource(takeBack[0].Type, []byte(takeBack[0].Payload), link.SourceKey)
-	require.True(t, ok)
-	require.Equal(t, "open", desired)
+	// A repeated source value cannot undo a close or replace its pending intent.
+	closed := observeLink("closed", "")
+	require.Len(t, closed, 1)
+	require.Equal(t, closed[0].UID, pending(pausedMapping.ID))
+	require.Empty(t, importOwner())
+	require.Empty(t, pending(linkMapping.ID), "the originating link receives no echo")
+	require.Equal(t, closed[0].UID, pending(pausedMapping.ID))
+	item.Title = "Updated title"
+	item.UpdatedAt = version.Add(30 * time.Minute)
+	require.Len(t, importOwner(), 1)
+	require.Equal(t, closed[0].UID, pending(pausedMapping.ID))
+	current, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
+	require.Equal(t, item.Title, current.Title)
 	ownerState, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, ownerGuard, ownerMapping.ID)
 	require.NoError(t, err)
 	require.Empty(t, ownerState.State.PendingEventUID, "the one-way origin receives no echo")
 
-	// GitHub's worker writes open and acknowledges it; from then on neither
-	// tracker's sweep changes anything.
-	require.Empty(t, observeLink("open", takeBack[0].UID))
-	require.Empty(t, pending())
+	// The paused sibling catches up and acknowledges exactly the close intent.
+	paused = bind("todoist", "two-way")
+	pausedGuard := claim(paused)
+	raw := "closed"
+	_, events, err := store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: pausedGuard, MappingID: pausedMapping.ID, ExternalID: pausedMapping.ExternalID, IssueUID: issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: version.Add(time.Hour)}, Status: "closed", ServicedEventUID: closed[0].UID})
+	require.NoError(t, err)
+	require.Empty(t, events)
+	require.Empty(t, pending(pausedMapping.ID))
 	for range 3 {
 		require.Empty(t, importOwner())
-		require.Empty(t, observeLink("open", ""))
+		require.Empty(t, observeLink("closed", ""))
 	}
 	settled, err := store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
-	require.Equal(t, "open", settled.Status)
+	require.Equal(t, "closed", settled.Status)
+
+	// A newly classified source transition still reaches siblings when Kata
+	// already has that status, without changing the native workflow fields.
+	item.Status, item.ClosedReason, item.ClosedAt = "closed", new("done"), &item.UpdatedAt
+	transition := importOwner()
+	require.Len(t, transition, 1)
+	desired, ok := db.IssueStatusEventDesiredForSource(transition[0].Type, []byte(transition[0].Payload), link.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "closed", desired)
+	require.Equal(t, transition[0].UID, pending(linkMapping.ID))
+	require.Equal(t, transition[0].UID, pending(pausedMapping.ID))
+	unchanged, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, settled, unchanged)
+	require.Empty(t, importOwner())
+	require.Equal(t, transition[0].UID, pending(linkMapping.ID))
+
+	// A source transition and a content update share one event when Kata
+	// already matches the source's new status.
+	_, _, changed, err := store.ReopenIssue(ctx, issue.ID, "worker")
+	require.NoError(t, err)
+	require.True(t, changed)
+	reopenedIssue, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	item.Status, item.ClosedReason, item.ClosedAt = "open", nil, nil
+	item.Title = "Another title"
+	item.UpdatedAt = reopenedIssue.UpdatedAt.Add(time.Minute)
+	contentTransition := importOwner()
+	require.Len(t, contentTransition, 1)
+	desired, ok = db.IssueStatusEventDesiredForSource(contentTransition[0].Type, []byte(contentTransition[0].Payload), link.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "open", desired)
+	retitled, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, item.Title, retitled.Title)
+	require.Equal(t, contentTransition[0].UID, pending(linkMapping.ID))
+	require.Equal(t, contentTransition[0].UID, pending(pausedMapping.ID))
 	return nil
 }

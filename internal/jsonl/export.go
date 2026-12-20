@@ -1186,6 +1186,10 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 	if sourceSchemaVersion >= 30 {
 		statusColumns = "observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator"
 	}
+	statusColumns += ",NULL"
+	if sourceSchemaVersion >= 64 {
+		statusColumns = "observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator,observed_effective_status"
+	}
 
 	query := `SELECT id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label,
 	                 CAST(source_updated_at AS TEXT), CAST(imported_at AS TEXT), ` + statusColumns + `
@@ -1219,7 +1223,7 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 		var rec db.ImportMappingExport
 		err := rows.Scan(&rec.ID, &rec.Source, &rec.ExternalID, &rec.ObjectType, &rec.ProjectID,
 			&rec.IssueID, &rec.CommentID, &rec.LinkID, &rec.Label, &rec.SourceUpdatedAt, &rec.ImportedAt,
-			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator)
+			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator, &rec.ObservedEffectiveStatus)
 		if err != nil {
 			return rec, err
 		}
