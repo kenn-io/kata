@@ -407,7 +407,9 @@ func TestNotionEnableImmutableMapping(t *testing.T) {
 	}
 	h.fetcher.source.ID = notionDatabaseID
 	h.fetcher.database.DataSources = []notionsync.Option{{ID: notionDatabaseID, Name: "Other source"}}
-	h.enable(t, map[string]any{"config": map[string]any{"data_source_id": notionDatabaseID}}, 400)
+	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), map[string]any{"config": map[string]any{"data_source_id": notionDatabaseID}})
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "--add-source")
 	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.Equal(t, notionSourceID, binding.RemoteID)

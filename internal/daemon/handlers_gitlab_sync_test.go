@@ -169,6 +169,7 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 
 	_, raw := enable(map[string]any{"config": map[string]any{"project_path": "example-group/other-project"}}, 400)
 	require.Contains(t, raw, "source identity is immutable")
+	require.Contains(t, raw, "--add-source")
 
 	resp, rawOnce := postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(rawOnce))

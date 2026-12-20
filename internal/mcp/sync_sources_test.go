@@ -6,8 +6,32 @@ import (
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSyncAddSourceThroughTransport(t *testing.T) {
+	var requests int
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.147.0"})
+		case r.URL.Path == "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+		case strings.Contains(r.URL.Path, "/issue-sync/"):
+			requests++
+			require.Equal(t, "true", r.URL.Query().Get("add_source"))
+			writeJSON(w, map[string]any{"binding": map[string]any{}, "status": map[string]any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_sync_update", Arguments: map[string]any{"project": "example-project", "provider": "github", "action": "enable", "add_source": true}})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%s", mustJSON(t, result))
+	require.Equal(t, 1, requests)
+}
 
 func TestSyncSourceRejectsBlankSelectors(t *testing.T) {
 	for _, selector := range []string{`""`, `"   "`} {

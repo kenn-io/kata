@@ -23,6 +23,37 @@ type testAdapter struct {
 	prepare func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error)
 }
 
+type stalledScheduleStore struct{ db.Storage }
+
+func (*stalledScheduleStore) ListDueIssueSyncBindings(context.Context, string, time.Time, time.Time, int) ([]db.IssueSyncBinding, error) {
+	return []db.IssueSyncBinding{{ID: 1, ProjectID: 1, Provider: "synthetic", SourceKey: "synthetic:first"}, {ID: 2, ProjectID: 1, Provider: "synthetic", SourceKey: "synthetic:second"}}, nil
+}
+func (*stalledScheduleStore) ClaimIssueSyncBinding(_ context.Context, id int64, provider string, _, _ time.Time) (db.IssueSyncBinding, bool, error) {
+	return db.IssueSyncBinding{ID: id, ProjectID: 1, Provider: provider}, true, nil
+}
+func (*stalledScheduleStore) RecordIssueSyncError(context.Context, db.IssueSyncErrorParams) (db.IssueSyncStatus, error) {
+	return db.IssueSyncStatus{}, nil
+}
+
+func TestScheduledStalledSourceHasBoundedDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 21*time.Minute)
+		defer cancel()
+		second := false
+		a := &testAdapter{prepare: func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+			if b.ID == 1 {
+				<-ctx.Done()
+				return Prepared{}, ctx.Err()
+			}
+			second = true
+			return Prepared{}, errors.New("synthetic failure")
+		}}
+		r := NewRunner(RunnerConfig{Store: &stalledScheduleStore{}, Adapter: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		_, _, _ = r.runDue(ctx)
+		require.True(t, second, "a stalled scheduled source must not indefinitely delay the next source")
+	})
+}
+
 func (*testAdapter) Provider() string     { return "synthetic" }
 func (*testAdapter) InitialPhase() string { return "source" }
 func (a *testAdapter) Prepare(ctx context.Context, b db.IssueSyncBinding, at time.Time) (Prepared, error) {

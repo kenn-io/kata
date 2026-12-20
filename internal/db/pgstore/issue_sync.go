@@ -61,6 +61,11 @@ func (s *Store) UpsertIssueSyncBinding(
 		if params.AddSource && err == nil {
 			return db.ErrIssueSyncSourceExists
 		}
+		if errors.Is(err, db.ErrNotFound) {
+			if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, params); overlapErr != nil {
+				return overlapErr
+			}
+		}
 		if expected := params.ExpectedBinding; expected != nil {
 			// A precondition naming another source of this provider still
 			// guards it, so a stale read is reported before the source clash.

@@ -143,7 +143,7 @@ func todoistSyncConfig(origin string, r todoistSyncRequest, previous *todoistsyn
 	}
 	c.HistorySince = cutoff.Format(time.RFC3339)
 	if previous != nil && (c.APIOrigin != previous.APIOrigin || c.ProjectID != previous.ProjectID || c.HistorySince != previous.HistorySince) {
-		return c, todoistSyncValidation("Todoist source identity and history floor are immutable")
+		return c, todoistSyncValidation("Todoist source identity and history floor are immutable; to bind a different source, omit --source-key and use --add-source with all required source settings")
 	}
 	if err := todoistsync.ValidateID(c.ProjectID); err != nil {
 		return c, todoistSyncValidation(err.Error())

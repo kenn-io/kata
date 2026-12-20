@@ -1001,6 +1001,11 @@ var storageScenarios = []scenario{
 		run:     checkIssueSyncAddSource,
 	},
 	{
+		name:    "issue_sync_linear_overlapping_scopes",
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding"},
+		run:     checkIssueSyncLinearOverlappingScopes,
+	},
+	{
 		name:    "issue_status_content_warning",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding"},
 		run:     checkIssueStatusContentWarning,

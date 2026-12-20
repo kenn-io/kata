@@ -102,7 +102,7 @@ func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enable
 		return empty, planeSyncValidation(err.Error())
 	}
 	if expected.ID != 0 && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, planeSyncValidation("Plane source identity is immutable")
+		return empty, planeSyncValidation("Plane source identity is immutable; to bind a different source, omit --source-key and use --add-source with all required source settings")
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderPlane); err != nil {
 		return empty, err

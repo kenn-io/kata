@@ -1001,6 +1001,45 @@ func checkIssueSyncExpectedBinding(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkIssueSyncLinearOverlappingScopes(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	for _, order := range [][]string{{"workspace/team", "workspace/team/project"}, {"workspace/team/project", "workspace/team"}} {
+		project, err := store.CreateProject(ctx, "linear-overlap-"+strings.ReplaceAll(order[0], "/", "-"))
+		require.NoError(t, err)
+		params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:" + order[0], RemoteID: order[0], DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300}
+		_, err = store.UpsertIssueSyncBinding(ctx, params)
+		require.NoError(t, err)
+		params.SourceKey, params.RemoteID, params.AddSource = "linear:"+order[1], order[1], true
+		_, err = store.UpsertIssueSyncBinding(ctx, params)
+		require.Error(t, err, "overlapping team and project scopes must be rejected")
+	}
+	project, err := store.CreateProject(ctx, "linear-distinct-projects")
+	require.NoError(t, err)
+	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:workspace/team/one", RemoteID: "workspace/team/one", DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300}
+	_, err = store.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	params.SourceKey, params.RemoteID, params.AddSource = "linear:workspace/team/two", "workspace/team/two", true
+	_, err = store.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	raceProject, err := store.CreateProject(ctx, "linear-overlap-race")
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, remote := range []string{"workspace/team", "workspace/team/project"} {
+		wg.Go(func() {
+			_, errs[i] = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: raceProject.ID, Provider: "linear", SourceKey: "linear:" + remote, RemoteID: remote, DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300, AddSource: true})
+		})
+	}
+	wg.Wait()
+	require.True(t, (errs[0] == nil) != (errs[1] == nil), "concurrent overlapping scopes must not both be accepted: %v", errs)
+	for _, err := range errs {
+		if err != nil {
+			require.ErrorIs(t, err, db.ErrImportValidation)
+		}
+	}
+	return nil
+}
+
 // A second source of one provider is added only on request, and each source
 // keeps its own configuration, cursor, status and precondition.
 func checkIssueSyncAddSource(t *testing.T, store db.Storage) error {
