@@ -58,6 +58,9 @@ func (s *Store) UpsertIssueSyncBinding(
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
+		if params.AddSource && err == nil {
+			return db.ErrIssueSyncSourceExists
+		}
 		if expected := params.ExpectedBinding; expected != nil {
 			// A precondition naming another source of this provider still
 			// guards it, so a stale read is reported before the source clash.
@@ -183,6 +186,11 @@ func rejectExternalRootIssueSyncSourceTx(
 	return db.ErrExternalRootIssueSyncConflict
 }
 
+// IssueSyncBindingBySource returns exactly the selected source.
+func (s *Store) IssueSyncBindingBySource(ctx context.Context, projectID int64, provider, sourceKey string) (db.IssueSyncBinding, error) {
+	return scanIssueSyncBinding(s.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2 AND b.source_key=$3`, projectID, provider, sourceKey))
+}
+
 // IssueSyncBindingsByProjectProvider returns all sources for a provider in ID order.
 func (s *Store) IssueSyncBindingsByProjectProvider(ctx context.Context, projectID int64, provider string) ([]db.IssueSyncBinding, error) {
 	rows, err := s.QueryContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2 ORDER BY b.id`, projectID, provider)
@@ -267,19 +275,8 @@ func (s *Store) ListDueIssueSyncBindings(
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", mapSQLError(err, nil))
 	}
-	defer func() { _ = rows.Close() }()
-	bindings := make([]db.IssueSyncBinding, 0)
-	for rows.Next() {
-		binding, err := scanIssueSyncBinding(rows)
-		if err != nil {
-			return nil, err
-		}
-		bindings = append(bindings, binding)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate due issue sync bindings: %w", mapSQLError(err, nil))
-	}
-	return bindings, nil
+	bindings, err := scanIssueSyncBindings(rows)
+	return bindings, mapSQLError(err, nil)
 }
 
 // ClaimIssueSyncBinding claims one enabled binding unless its current claim is

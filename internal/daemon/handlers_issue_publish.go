@@ -64,9 +64,6 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAdapter {
-	if cfg.IssuePublishAdapter != nil {
-		return cfg.IssuePublishAdapter
-	}
 	switch provider {
 	case "github":
 		return githubsync.NewPublishAdapter(githubSyncFetcher(cfg))

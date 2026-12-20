@@ -50,6 +50,9 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return db.IssueSyncBinding{}, err
 		}
+		if p.AddSource && err == nil {
+			return db.IssueSyncBinding{}, db.ErrIssueSyncSourceExists
+		}
 		if expected := p.ExpectedBinding; expected != nil {
 			// A precondition naming another source of this provider still
 			// guards it, so a stale read is reported before the source clash.
@@ -174,9 +177,6 @@ func rejectExternalRootIssueSyncSourceTx(
 	projectID int64,
 	sourceKey string,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, projectID); err != nil {
-		return fmt.Errorf("lock issue sync project: %w", err)
-	}
 	var bindingID int64
 	err := tx.QueryRowContext(ctx, `SELECT b.id
 		FROM import_mappings m
@@ -190,6 +190,11 @@ func rejectExternalRootIssueSyncSourceTx(
 		return fmt.Errorf("check issue sync external root ownership: %w", err)
 	}
 	return db.ErrExternalRootIssueSyncConflict
+}
+
+// IssueSyncBindingBySource returns exactly the selected source.
+func (d *Store) IssueSyncBindingBySource(ctx context.Context, projectID int64, provider, sourceKey string) (db.IssueSyncBinding, error) {
+	return scanIssueSyncBinding(d.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=? AND b.provider=? AND b.source_key=?`, projectID, provider, sourceKey))
 }
 
 // IssueSyncBindingsByProjectProvider returns all sources for a provider in ID order.
@@ -286,18 +291,7 @@ func (d *Store) ListDueIssueSyncBindings(ctx context.Context, provider string, n
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		binding, err := scanIssueSyncBinding(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, binding)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate due issue sync bindings: %w", err)
-	}
-	return out, nil
+	return scanIssueSyncBindings(rows)
 }
 
 // ClaimIssueSyncBinding marks a provider binding in-flight unless a non-stale

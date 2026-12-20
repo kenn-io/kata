@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-18
 ---
 
 # Agent workflows
@@ -196,6 +196,8 @@ contract plus available attention directions; add `--contract-only` to omit
 attention. `--local` is shorthand for `--scope project`. Automatic local setup
 can use configured user agents as evidence and selects only project-capable
 targets. Conflicting scope or component flags fail before writing anything.
+
+For Kit-backed agents, a hook tagged by another manager is left in place. Install leaves the requested bundle unchanged and reports the owner; uninstall still removes Kata's own hooks. Use `kata agent-hook install <agent> --replace` to take over selected components, or pass `--replace` to uninstall to remove them. With `--contract=false`, foreign contract hooks remain in place even when `--replace` is set. Status shows `managed_by`; setup and doctor show `foreign` and the takeover command. Untagged copies of Kata commands remain Kata-owned.
 
 If a script only needs the contract, pass `--contract-only` or
 `--attention=false` (`--attention` remains accepted). If another plugin or tool
@@ -949,8 +951,21 @@ daemons.
 
 ## Use Kata through MCP
 
-Agents with an MCP client can start Kata as a stdio server bound to the current
-workspace's project:
+To register `kata mcp serve` alongside the hooks for installed Claude Code and
+Codex clients, run these commands from a Kata workspace. The second command
+checks the hooks and server without installing anything.
+
+```sh
+kata agent setup --mcp
+kata agent setup --mcp --check
+```
+
+To select one client, add its name, as in `kata agent setup --mcp claude` or
+`kata agent setup --mcp codex`. See the [agent setup reference](../reference/cli.md#agent-setup)
+for workspace and configuration details.
+
+Other MCP clients can launch the same stdio server for the current workspace's
+project with this command.
 
 ```sh
 kata mcp serve

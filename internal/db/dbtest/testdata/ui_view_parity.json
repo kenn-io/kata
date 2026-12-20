@@ -1,0 +1,55 @@
+{
+  "rows": [
+    {
+      "title": "valid",
+      "metadata": {
+        "teammate": "reviewer-7",
+        "scheduled_on": "2026-08-01T06:59:00Z"
+      },
+      "scheduled_on_date": "2026-07-31"
+    },
+    {
+      "title": "invalid",
+      "metadata": {
+        "teammate": "reviewer/7",
+        "deadline_on": "2026-08-01T07:01:00Z"
+      },
+      "deadline_on_date": "2026-08-01"
+    },
+    { "title": "empty", "metadata": { "teammate": "" } },
+    { "title": "trailing newline", "metadata": { "teammate": "reviewer\n" } },
+    { "title": "number", "metadata": { "teammate": 7 } },
+    {
+      "title": "closed",
+      "metadata": {
+        "teammate": "agent_2",
+        "scheduled_on": "2026-08-01T07:01:00Z"
+      },
+      "scheduled_on_date": "2026-08-01",
+      "closed": true
+    }
+  ],
+  "cases": [
+    {
+      "view": "delegated",
+      "date": "2026-07-31",
+      "open": ["valid"],
+      "all": ["valid", "closed"],
+      "closed": ["closed"]
+    },
+    {
+      "view": "today",
+      "date": "2026-07-31",
+      "open": ["valid"],
+      "all": ["valid"],
+      "closed": []
+    },
+    {
+      "view": "today",
+      "date": "2026-08-01",
+      "open": ["valid", "invalid"],
+      "all": ["valid", "invalid", "closed"],
+      "closed": ["closed"]
+    }
+  ]
+}

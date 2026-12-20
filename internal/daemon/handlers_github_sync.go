@@ -399,16 +399,6 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 			fmt.Sprintf("these settings resolve to source %s, not the selected %s", params.SourceKey, in.SourceKey), "", nil)
 	}
 	if in.AddSource {
-		bindings, err := cfg.DB.IssueSyncBindingsByProjectProvider(ctx, in.ProjectID, provider)
-		if err != nil {
-			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(err, provider)
-		}
-		for _, binding := range bindings {
-			if binding.SourceKey == params.SourceKey {
-				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation",
-					fmt.Sprintf("source %s already exists; omit add_source and select it with source_key to enable or update it (CLI: --source-key %s)", params.SourceKey, params.SourceKey), "", nil)
-			}
-		}
 		params.AddSource = true
 	}
 	return params, nil
@@ -607,6 +597,15 @@ func githubSyncEventSink(cfg ServerConfig) func(context.Context, int64, []db.Eve
 // source key must match exactly; without one the project's sole source is
 // used, and several sources are ambiguous. Disabled sources count.
 func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64, provider, sourceKey string) (db.IssueSyncBinding, error) {
+	if sourceKey != "" {
+		binding, err := store.IssueSyncBindingBySource(ctx, projectID, provider, sourceKey)
+		if err == nil {
+			return binding, nil
+		}
+		if !errors.Is(err, db.ErrNotFound) {
+			return db.IssueSyncBinding{}, err
+		}
+	}
 	bindings, err := store.IssueSyncBindingsByProjectProvider(ctx, projectID, provider)
 	if err != nil {
 		return db.IssueSyncBinding{}, err
@@ -661,6 +660,9 @@ func issueSyncProviderName(provider string) string {
 }
 
 func issueSyncStorageError(err error, provider string) error {
+	if errors.Is(err, db.ErrIssueSyncSourceExists) {
+		return api.NewError(http.StatusBadRequest, "validation", "source already exists; omit add_source and select it with source_key (CLI: --source-key)", "", nil)
+	}
 	if pending, ok := errors.AsType[*db.IssuePublicationPendingError](err); ok {
 		return issuePublicationPendingError(pending)
 	}

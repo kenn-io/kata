@@ -19,7 +19,7 @@ var _ db.UIStore = (*Store)(nil)
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
 func (d *Store) UIEventCursor(ctx context.Context) (int64, error) {
-	return maxUIEventID(ctx, d.DB)
+	return maxUIEventID(ctx, d)
 }
 
 // ReadUISnapshot captures browser projection rows and their cursor in one

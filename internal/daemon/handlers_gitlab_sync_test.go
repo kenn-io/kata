@@ -2,6 +2,8 @@ package daemon_test
 
 import (
 	"context"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,42 @@ type lifecycleGitLabFetcher struct {
 	projects map[string]gitlabsync.Project
 	opened   []gitlabsync.Binding
 	issues   []gitlabsync.Issue
+}
+
+func TestGitLabSyncSourceSelection(t *testing.T) {
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	f := &lifecycleGitLabFetcher{projects: map[string]gitlabsync.Project{
+		"example-group/first":  {ID: 1, PathWithNamespace: "example-group/first"},
+		"example-group/second": {ID: 2, PathWithNamespace: "example-group/second"},
+	}}
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f})
+	endpoint := issueSyncEndpoint(p.ID, "gitlab", "enable")
+	resp, raw := postJSON(t, server, endpoint, map[string]any{"config": map[string]any{"project_path": "example-group/first"}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	resp, raw = postJSON(t, server, endpoint+"?add_source=true", map[string]any{"config": map[string]any{"project_path": "example-group/second"}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	key := url.QueryEscape("gitlab:gitlab.com:2")
+	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once")+"?source_key="+key, map[string]any{})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "disable")+"?source_key="+key, map[string]any{})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var disabled issueSyncResponseBody
+	decodeJSON(t, raw, &disabled)
+	require.Equal(t, "gitlab:gitlab.com:2", disabled.Binding.SourceKey)
+	require.False(t, disabled.Binding.Enabled)
+	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status")+"?source_key="+url.QueryEscape("gitlab:gitlab.com:1"))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var first issueSyncResponseBody
+	decodeJSON(t, raw, &first)
+	require.True(t, first.Binding.Enabled)
+	resp, raw = postJSON(t, server, endpoint+"?source_key="+key, map[string]any{"config": map[string]any{}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var enabled issueSyncResponseBody
+	decodeJSON(t, raw, &enabled)
+	require.Equal(t, "gitlab:gitlab.com:2", enabled.Binding.SourceKey)
+	require.True(t, enabled.Binding.Enabled)
 }
 
 type lifecycleGitLabSession struct {

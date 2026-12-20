@@ -1,0 +1,30 @@
+ kata カタ jobs [runs] workflows                 Project: example-project · dev
+ runs / 01ARZ3NDEKTSV4RRFFQ69G5FAY
+
+▶ Status:     succeeded
+  Started:    05-01 10:00
+  Ended:      05-01 11:00
+  Recorded:   2026-05-01T11:00:00Z
+  Actor:      worker
+  Executor:   executor-a
+  Issue:      #a1b2
+
+  Usage
+  Tokens:     30 input, 10 output
+
+  Message
+  Report ready
+
+  Latest comment on #a1b2
+  No comments on this issue
+
+  Issue transcript
+  ↵ Open in AgentsView
+  https://agentsview.example/sessions/0f3c1d2e-1111-4222-8333-444455556666
+  Recorded when #a1b2 closed; not proof of what this run did.
+
+  Recorded with
+  Job: Daily summary · current definition changed since this run
+  Workflow: Summary flow
+
+ j/k move▕ ↵/l follow▕ h/esc back▕ r refresh▕ 1-4 tabs▕ ? help▕ q quit

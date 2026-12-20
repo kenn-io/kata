@@ -191,7 +191,7 @@ func TestIssueSyncSources_InvalidSelectorHasNoSideEffects(t *testing.T) {
 	before, err := h.store.IssueSyncBindingByID(t.Context(), enabled.Binding.ID)
 	require.NoError(t, err)
 	wakes := h.wakeCount()
-	for _, query := range []string{"source_key=", "source_key=github%3AR_api&source_key=github%3AR_api", "source_key=&source_key=github%3AR_api"} {
+	for _, query := range []string{"source_key=", "source_key=%ZZ", "source_key=github%3AR_api&source_key=github%3AR_api", "source_key=&source_key=github%3AR_api"} {
 		for _, action := range []string{"enable", "disable", "status", "once", "publish"} {
 			t.Run(action+"/"+query, func(t *testing.T) {
 				endpoint := githubSyncEndpoint(h.project.ID, action) + "?" + query

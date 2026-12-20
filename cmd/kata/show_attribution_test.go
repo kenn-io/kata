@@ -20,9 +20,9 @@ func TestShowCreationAttribution(t *testing.T) {
 				require.NoError(t, json.Unmarshal(wire, &response))
 				var output bytes.Buffer
 				if mode == "human" {
-					require.NoError(t, printShowHuman(&output, response, "example-project", nil))
+					require.NoError(t, printShowHuman(&output, response, "example-project", nil, showView{}))
 				} else {
-					require.NoError(t, printShowAgent(&output, response, "example-project", "show"))
+					require.NoError(t, printShowAgent(&output, response, "example-project", "show", showView{}))
 				}
 				require.Contains(t, output.String(), "attribution="+state)
 				require.Contains(t, output.String(), "source-agent / example-worker")
@@ -62,14 +62,14 @@ func TestShowFederatedAuthorDisplay(t *testing.T) {
 			require.NoError(t, json.Unmarshal(wire, &response))
 			var output bytes.Buffer
 			if mode == "human" {
-				require.NoError(t, printShowHuman(&output, response, "example-project", nil))
+				require.NoError(t, printShowHuman(&output, response, "example-project", nil, showView{}))
 				require.Contains(t, output.String(), "by Ana\n")
 				require.Contains(t, output.String(), "comment-one Bo: ")
 				require.NotContains(t, output.String(), "member:")
 				require.Contains(t, output.String(), "source=Ana")
 				require.Contains(t, output.String(), "Cy")
 			} else {
-				require.NoError(t, printShowAgent(&output, response, "example-project", "show"))
+				require.NoError(t, printShowAgent(&output, response, "example-project", "show", showView{}))
 				require.Contains(t, output.String(), "author=Bo ")
 				require.Contains(t, output.String(), "author=Cy ")
 				require.Contains(t, output.String(), "source=Ana\"")

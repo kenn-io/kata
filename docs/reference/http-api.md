@@ -287,7 +287,7 @@ older daemon could ignore a filter and return unfiltered rows. Status-filtered
 `ready --all` require API `0.8.0`, filtered `list --all` requires API
 `0.9.0`, and reason-filtered `cron run list` and MCP `kata_cron_runs` require
 API `0.102.0`, and `kata sync <provider>` with `--source-key` or
-`--add-source` requires API `0.142.0`. If the daemon is too old, the CLI stops
+`--add-source` requires API `0.147.0`. If the daemon is too old, the CLI stops
 before running the
 filtered query and tells the operator to upgrade. `kata mcp serve` runs the
 same check once at startup and requires API `0.11.0`, because its relationship
@@ -474,7 +474,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.142.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
+| `0.147.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
+| `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
@@ -613,12 +614,14 @@ reject them on strict request objects.
 
 An unauthenticated `GET /api/v1/health` returns liveness and version fields.
 `db_path`, `embeddings`, `docbank`, `federation_config`, and `root_signing` are
-optional diagnostics that the daemon includes when configured, only for
-daemon-owner credentials and genuine owner-local transport. Public remote
-probes and scoped credentials do not receive them. An explicit scoped bearer
-stays scoped even over loopback, and an invalid bearer returns an
-authentication error. Your client must handle the public response without those
-fields. `idle_shutdown` keeps its availability rules from above.
+optional diagnostics that the daemon includes when configured. From API
+0.146.0, `docbank_config` is always included, even when Docbank is unconfigured.
+These diagnostics are only available to daemon-owner credentials and genuine
+owner-local transport. Public remote probes and scoped credentials do not
+receive them. An explicit scoped bearer stays scoped even over loopback, and an
+invalid bearer returns an authentication error. Your client must handle the
+public response without those fields. `idle_shutdown` keeps its availability
+rules from above.
 
 `root_signing` appears only when the daemon cannot sign root receipts for a hub
 project it roots:
@@ -629,6 +632,12 @@ project it roots:
 | `key_loaded` | Whether the daemon holds a usable signing key. |
 | `key_problem` | Why no key is loaded, such as `key file is missing`. |
 | `projects` | Hub projects whose pin the loaded key cannot satisfy. Signed writes to them return `409 root_signing_key_unavailable`. |
+
+From API 0.146.0, `docbank_config` reports the daemon's configuration without
+starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
+`local` (runtime discovery) or `remote` (a configured URL). Both configured
+modes report `configured: true` even when Docbank is unreachable. An absent
+block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the
@@ -1546,7 +1555,7 @@ new-binding defaults and fails with `400 validation` if the resolved source is
 already bound. An `enable` without `add_source` whose settings resolve to a
 different source also fails with `400 validation`, as does an `enable` whose
 `source_key` differs from the source its settings resolve to, or one that
-combines `add_source` with `source_key`. These parameters require API `0.142.0`;
+combines `add_source` with `source_key`. These parameters require API `0.147.0`;
 older daemons ignore them. See
 [Several sources of one provider](cli.md#several-sources-of-one-provider).
 

@@ -259,7 +259,7 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 		for waiter != nil && len(ready) == 0 && len(entries) > 0 && time.Now().Before(holdUntil) {
 			woken, err := waiter.wait(requestCtx, holdUntil)
 			if err != nil {
-				return nil, fmt.Errorf("held federation watch ended: %w", err)
+				return nil, internalAPIError(fmt.Errorf("held federation watch ended: %w", err))
 			}
 			if len(woken) == 0 {
 				break

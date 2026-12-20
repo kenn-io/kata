@@ -643,9 +643,8 @@ type gitHubSyncHandlerHarness struct {
 }
 
 type gitHubSyncHarnessOpts struct {
-	publishAdapter issuesync.PublishAdapter
-	progress       *githubsync.ProgressTracker
-	fakeRunner     bool
+	progress   *githubsync.ProgressTracker
+	fakeRunner bool
 	// trustedActorHeader, when set, runs the server in trusted-proxy mode on
 	// an allowlisted loopback listener so tests can exercise the
 	// write-attribution guard by omitting the actor header.
@@ -683,7 +682,6 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		FullName: "example-owner/example-repo",
 	}
 	cfg := daemon.ServerConfig{
-		IssuePublishAdapter:      opts.publishAdapter,
 		GitHubSyncProgress:       opts.progress,
 		DB:                       d.db,
 		StartedAt:                d.now,
