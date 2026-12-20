@@ -201,7 +201,7 @@ func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, p
 	if transition && sourceStatus == existing.Status {
 		item.ClosedReason, item.ClosedAt = existing.ClosedReason, existing.ClosedAt
 	}
-	if eligible && previous != nil && *previous == sourceStatus && sourceStatus != existing.Status {
+	if eligible && previous != nil && *previous == sourceStatus {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	if transition {
@@ -262,8 +262,8 @@ func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
 
 // ImportAppliesStatusOnly separates provider status freshness from the local
 // content clock without granting same-version reclassification new authority.
-func ImportAppliesStatusOnly(newObservation, sourceTransition bool, mapping ImportMapping, existing Issue, item ImportItem) bool {
-	newerTransition := sourceTransition && mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
+func ImportAppliesStatusOnly(newObservation, eligible bool, mapping ImportMapping, existing Issue, item ImportItem) bool {
+	newerTransition := eligible && item.Status != existing.Status && mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
 	return (newObservation || newerTransition) && !item.UpdatedAt.After(existing.UpdatedAt) && ImportedWorkflowStatusDiffers(existing, item)
 }
 
@@ -294,7 +294,7 @@ func ImportedPresentationTitlePayload(source, externalID string, existing Issue,
 		"updated_at": item.UpdatedAt.UTC().Format(EventTimestampFormat),
 		"title":      item.Title, "old_title": existing.Title,
 	}
-	return marshalImportPayload(payload, target, "import title payload")
+	return MarshalImportPayload(payload, target, "import title payload")
 }
 
 // ImportedCreatedAtHealedPayload builds a replayable creation-time repair.
@@ -304,7 +304,7 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 		"created_at": item.CreatedAt.UTC().Format(EventTimestampFormat),
 		"updated_at": existing.UpdatedAt.UTC().Format(EventTimestampFormat),
 	}
-	return marshalImportPayload(payload, target, "created_at heal payload")
+	return MarshalImportPayload(payload, target, "created_at heal payload")
 }
 
 // ImportedIssueUpdatedPayload builds the scalar diff folded by import update events.
@@ -341,12 +341,13 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		payload["created_at"] = item.CreatedAt.UTC().Format(EventTimestampFormat)
 	}
-	return marshalImportPayload(payload, target, "import event payload")
+	return MarshalImportPayload(payload, target, "import event payload")
 }
 
-func marshalImportPayload(payload map[string]any, target, description string) (string, error) {
+// MarshalImportPayload encodes an import event and its optional delivery target.
+func MarshalImportPayload(payload map[string]any, target, description string) (string, error) {
 	if _, hasStatus := payload["status"]; target != "" && !hasStatus {
-		payload["status_sync_version"], payload["status_sync_target"] = 1, target
+		SetInboundStatusTarget(payload, target)
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

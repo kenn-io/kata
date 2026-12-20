@@ -95,11 +95,7 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			if err != nil {
 				return db.IssueSyncBinding{}, err
 			}
-			nextMode, err := db.IssueStatusMode(config)
-			if err != nil {
-				return db.IssueSyncBinding{}, err
-			}
-			if err := db.ReconcileIssueStatusMode(ctx, tx, publications, existing, oldMode, nextMode); err != nil {
+			if err := reconcileBindingStatusMode(ctx, tx, existing, oldMode, config); err != nil {
 				return db.IssueSyncBinding{}, err
 			}
 			matches, err := db.IssueSyncContentConfigMatches(existing.Config, config)
@@ -162,11 +158,22 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if err != nil {
 			return db.IssueSyncBinding{}, err
 		}
+		if err := reconcileBindingStatusMode(ctx, tx, binding, "one-way", binding.Config); err != nil {
+			return db.IssueSyncBinding{}, err
+		}
 		if err := tx.Commit(); err != nil {
 			return db.IssueSyncBinding{}, fmt.Errorf("commit issue sync upsert: %w", err)
 		}
 		return binding, nil
 	})
+}
+
+func reconcileBindingStatusMode(ctx context.Context, tx *sql.Tx, binding db.IssueSyncBinding, oldMode string, config jsontext.Value) error {
+	nextMode, err := db.IssueStatusMode(config)
+	if err != nil {
+		return err
+	}
+	return db.ReconcileIssueStatusMode(ctx, tx, publications, binding, oldMode, nextMode)
 }
 
 func rejectExternalRootIssueSyncSourceTx(

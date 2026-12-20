@@ -411,7 +411,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		_, err := upsertImportMapping(ctx, tx, params)
 		return err
 	}
-	if db.ImportAppliesStatusOnly(newStatusObservation, sourceTransition, mapping, existing, item) {
+	if db.ImportAppliesStatusOnly(newStatusObservation, statusEligible, mapping, existing, item) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusAndOwnerItem(p, mapping, existing, item), existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
@@ -490,7 +490,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			return nil, nil, err
 		}
 		if eligible {
-			body, err := json.Marshal(map[string]any{"source": p.Source, "external_id": item.ExternalID, "updated_at": existing.UpdatedAt.UTC().Format(db.EventTimestampFormat), "status_sync_version": 1, "status_sync_target": sourceStatus})
+			body, err := db.MarshalImportPayload(map[string]any{"source": p.Source, "external_id": item.ExternalID, "updated_at": existing.UpdatedAt.UTC().Format(db.EventTimestampFormat)}, sourceStatus, "import event payload")
 			if err != nil {
 				return nil, nil, err
 			}

@@ -35,14 +35,3 @@ func TestIssuePublicationPendingErrorOmitsRepeatedAttemptID(t *testing.T) {
 		t.Fatalf("recovery message must omit the empty source and retain the attempt: %q", message)
 	}
 }
-
-func TestIssuePublicationPendingErrorWithoutSourceKey(t *testing.T) {
-	err := &IssuePublicationPendingError{Provider: "notion", IssueUID: "issue-example", AttemptUID: "attempt-example"}
-	message := err.Error()
-	if strings.Contains(message, "--source-key") {
-		t.Fatalf("unexpected empty source selector: %s", message)
-	}
-	if !strings.Contains(message, "--attempt attempt-example") {
-		t.Fatalf("recovery message must retain the attempt selector: %q", message)
-	}
-}

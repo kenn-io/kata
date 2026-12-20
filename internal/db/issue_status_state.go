@@ -82,11 +82,7 @@ func ReconcileIssueStatusMode(ctx context.Context, tx Transaction, publications 
 
 // PlanBoundIssueStatusObservation applies opt-in authority only to a guarded
 // two-way binding; one-way observations retain transition-only behavior.
-func PlanBoundIssueStatusObservation(current IssueStatusMapping, p IssueStatusObservationParams, localStatus string, config jsontext.Value) (bool, bool, bool, error) {
-	mode, err := IssueStatusMode(config)
-	if err != nil {
-		return false, false, false, err
-	}
+func PlanBoundIssueStatusObservation(current IssueStatusMapping, p IssueStatusObservationParams, localStatus, mode string) (bool, bool, bool, error) {
 	current.State.InitialTwoWayRead = current.State.InitialTwoWayRead && mode == "two-way"
 	return PlanIssueStatusObservation(current, p, localStatus)
 }
@@ -98,6 +94,11 @@ func SetInboundStatus(payload map[string]any, status string, deliver bool) {
 	if deliver {
 		payload["status_sync_version"] = 1
 	}
+}
+
+// SetInboundStatusTarget marks a delivery without changing the issue status.
+func SetInboundStatusTarget(payload map[string]any, target string) {
+	payload["status_sync_version"], payload["status_sync_target"] = 1, target
 }
 
 // DecodeIssueStatusColumns validates nullable persisted values. An observation

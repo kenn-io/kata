@@ -11,6 +11,32 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func checkDirectTwoWayReconciles(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	p, err := store.CreateProject(ctx, "example-direct-two-way")
+	require.NoError(t, err)
+	at := time.Date(2020, 9, 1, 10, 0, 0, 0, time.UTC)
+	item := db.ImportItem{ExternalID: "item", Title: "Task", Author: "github-sync", Status: "open", CreatedAt: at, UpdatedAt: at}
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "github:example", Actor: "github-sync", Items: []db.ImportItem{item}})
+	require.NoError(t, err)
+	m, err := store.ImportMappingBySource(ctx, p.ID, "github:example", "issue", "item")
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, *m.IssueID, "wontfix", "worker", "", nil)
+	require.NoError(t, err)
+	b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at.Add(time.Hour), at)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	issue, err := store.IssueByID(ctx, *m.IssueID)
+	require.NoError(t, err)
+	raw := "open"
+	changed, _, err := store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at.Add(time.Hour)}, MappingID: m.ID, ExternalID: m.ExternalID, IssueUID: issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: at.Add(time.Minute)}, Status: "open"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	return nil
+}
+
 func checkStatusOptInReconcilesInward(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-status-opt-in")
