@@ -28,6 +28,27 @@ type projectMutation struct {
 	repair   func(string) error
 }
 
+func projectAliasForHeaders(body map[string]any) (string, string, error) {
+	alias, _ := body["alias"].(map[string]any)
+	identity, _ := alias["identity"].(string)
+	kind, _ := alias["kind"].(string)
+	if strings.Trim(identity, " \t") != identity || strings.Trim(kind, " \t") != kind {
+		return "", "", externalCLIValidation("project alias cannot be sent with leading or trailing spaces or tabs")
+	}
+	return identity, kind, nil
+}
+
+func projectMutationHeaders(body map[string]any) (map[string]string, error) {
+	identity, kind, err := projectAliasForHeaders(body)
+	if err != nil || (identity == "" && kind == "") {
+		return nil, err
+	}
+	return map[string]string{
+		"X-Kata-Project-Alias":      identity,
+		"X-Kata-Project-Alias-Kind": kind,
+	}, nil
+}
+
 func prepareProjectMutation(cmd *cobra.Command, a daemonAPI, start string, resolveNow bool) (*projectMutation, error) {
 	p := &projectMutation{api: a, cmd: cmd, start: start}
 	if !resolveNow {
@@ -39,15 +60,8 @@ func prepareProjectMutation(cmd *cobra.Command, a daemonAPI, start string, resol
 			p.name, _ = body["name"].(string)
 			p.selector = "name:" + p.name
 			p.repair = repair
-			if alias, ok := body["alias"].(map[string]any); ok {
-				identity, _ := alias["identity"].(string)
-				kind, _ := alias["kind"].(string)
-				p.headers = map[string]string{
-					"X-Kata-Project-Alias":      identity,
-					"X-Kata-Project-Alias-Kind": kind,
-				}
-			}
-			return p, nil
+			p.headers, err = projectMutationHeaders(body)
+			return p, err
 		}
 	}
 	resolved, err := offerInit(cmd, a, start, true, func() (projectRef, error) {

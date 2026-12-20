@@ -110,6 +110,14 @@ func workspaceStartForRemote() string {
 	return abs
 }
 
+func discoverSelectedDaemon(ctx context.Context, req client.DiscoverRequest) (client.ResolvedDaemon, bool, error) {
+	if v, _ := ctx.Value(client.BaseURLKey{}).(string); v != "" {
+		resolved, err := client.EnsureResolvedInWorkspace(ctx, "")
+		return resolved, err == nil, err
+	}
+	return client.DiscoverSelected(ctx, req)
+}
+
 // discoverDaemonResolved selects the daemon health should inspect without
 // auto-starting a local runtime. Resolution order matches ensureDaemon so
 // health doesn't disagree with ordinary CLI requests about the selected
@@ -129,10 +137,7 @@ func workspaceStartForRemote() string {
 // Returns a kindDaemonUnavail cliError when no daemon is found or a named
 // remote probe fails.
 func discoverDaemonResolved(ctx context.Context) (client.ResolvedDaemon, error) {
-	if v, ok := ctx.Value(client.BaseURLKey{}).(string); ok && v != "" {
-		return client.EnsureResolvedInWorkspace(ctx, "")
-	}
-	resolved, found, err := client.DiscoverSelected(ctx, client.DiscoverRequest{
+	resolved, found, err := discoverSelectedDaemon(ctx, client.DiscoverRequest{
 		WorkspaceStart: workspaceStartForRemote(),
 		Name:           flags.Daemon,
 		ProbeRemote:    flags.Daemon != "",

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
@@ -472,12 +473,12 @@ func projectsShowCmd() *cobra.Command {
 		Short: "show project details or inspect the workspace binding without changing it",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return showWorkspaceProject(cmd)
+			}
 			a, err := dialDaemon(cmd.Context())
 			if err != nil {
 				return err
-			}
-			if len(args) == 0 {
-				return showWorkspaceProject(cmd, a)
 			}
 			project, err := resolveProjectSelectorOrID(a, args[0])
 			var cliErr *cliError
@@ -536,7 +537,24 @@ func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error
 	return resolveProjectSelector(a, selector)
 }
 
-func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
+func workspaceProjectClient(ctx context.Context, start string) (*kataclient.Client, error) {
+	resolved, found, err := discoverSelectedDaemon(ctx, client.DiscoverRequest{
+		WorkspaceStart: start, Name: flags.Daemon, ReadOnly: true,
+	})
+	if err != nil {
+		return nil, cliDaemonTargetError(err)
+	}
+	if !found {
+		return nil, noDaemonRunningError()
+	}
+	hc, err := httpClientForResolved(ctx, resolved)
+	if err != nil {
+		return nil, err
+	}
+	return kataclient.NewWithHTTPClient(resolved.BaseURL, hc)
+}
+
+func showWorkspaceProject(cmd *cobra.Command) error {
 	if strings.TrimSpace(flags.Project) != "" {
 		return externalCLIValidation("pass a project as an argument to projects show or omit --project for workspace lookup")
 	}
@@ -544,8 +562,12 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	if err != nil {
 		return err
 	}
+	apiClient, err := workspaceProjectClient(cmd.Context(), start)
+	if err != nil {
+		return err
+	}
 	// Even on a local daemon, never send start_path or run the rename repair.
-	ctx := context.WithValue(a.ctx, pathFreeProjectContextKey{}, true)
+	ctx := context.WithValue(cmd.Context(), pathFreeProjectContextKey{}, true)
 	body, _, err := buildResolveRequest(ctx, start, true)
 	if err != nil {
 		var cliErr *cliError
@@ -554,19 +576,20 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 		}
 		return err
 	}
-	alias, _ := body["alias"].(map[string]any)
-	identity, _ := alias["identity"].(string)
-	kind, _ := alias["kind"].(string)
-	name, _ := body["name"].(string)
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	return readWorkspaceProject(cmd, apiClient, body)
+}
+
+func readWorkspaceProject(cmd *cobra.Command, apiClient *kataclient.Client, body map[string]any) error {
+	identity, kind, err := projectAliasForHeaders(body)
 	if err != nil {
 		return err
 	}
+	name, _ := body["name"].(string)
 	var headers *generated.ReadWorkspaceProjectHeaders
 	if identity != "" || kind != "" {
 		headers = &generated.ReadWorkspaceProjectHeaders{XKataProjectAlias: &identity, XKataProjectAliasKind: &kind}
 	}
-	response, callErr := apiClient.ReadWorkspaceProjectWithResponse(a.ctx, &generated.ReadWorkspaceProjectRequestOptions{
+	response, callErr := apiClient.ReadWorkspaceProjectWithResponse(cmd.Context(), &generated.ReadWorkspaceProjectRequestOptions{
 		Header: headers,
 		Query:  &generated.ReadWorkspaceProjectQuery{Name: &name},
 	})

@@ -178,6 +178,27 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 	})
 }
 
+func TestFederationBridgeStatusMissingCredential(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		credentials := newReplicaCredentialStore()
+		params := relayReplicaParams(t, store)
+		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		require.NoError(t, err)
+		require.NoError(t, credentials.DeleteFederationCredential(t.Context(), result.Project.UID))
+		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials})
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		endpoint := httptest.NewServer(server.Handler())
+		t.Cleanup(endpoint.Close)
+		request := projectAccessFixture{store: store, server: endpoint}
+		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var status map[string]any
+		require.NoError(t, json.Unmarshal(raw, &status))
+		assert.Equal(t, "offline", status["state"])
+		assert.Equal(t, "missing", status["credential_status"])
+	})
+}
+
 func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		t.Setenv("KATA_HOME", t.TempDir())

@@ -928,7 +928,6 @@ func resolveByAliasInputWithOptions(ctx context.Context, store db.Storage, in *a
 	// Alias unknown. Fall back to name lookup if supplied so a fresh
 	// client (new host or fresh checkout) can still resolve when the
 	// project was registered without this alias.
-	name = strings.TrimSpace(name)
 	if name == "" {
 		if mode == workspaceLookup {
 			return nil, api.NewError(http.StatusNotFound, "project_not_initialized", "workspace project not found", "", nil)

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -245,4 +246,51 @@ func TestProjectsShowWorkspaceFailsClosedOnAliasDiscoveryError(t *testing.T) {
 	out, err = runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
 	require.Error(t, err)
 	assert.NotContains(t, out, nameProject.UID)
+}
+
+func TestProjectsShowWorkspaceRejectsWhitespaceAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows normalizes trailing spaces in directory names")
+	}
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	parent := t.TempDir()
+	first := filepath.Join(parent, "repo")
+	second := filepath.Join(parent, "repo ")
+	for _, dir := range []string{first, second} {
+		require.NoError(t, os.Mkdir(dir, 0700))
+		testfix.RunGit(t, dir, "init", "--quiet")
+	}
+	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+first, "local")
+	require.NoError(t, err)
+	out := requireCmdOutput(t, env, "projects", "show", "--workspace", first, "--json")
+	assert.Contains(t, out, project.UID)
+	out, err = runCmdOutput(t, env, "projects", "show", "--workspace", second, "--json")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.NotContains(t, out, project.UID)
+}
+
+func TestProjectsShowWorkspaceDoesNotRecordTelemetryTarget(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	testfix.WriteKataToml(t, dir, project.Name)
+	t.Setenv("KATA_SERVER", env.URL)
+	out := requireCmdOutput(t, nil, "projects", "show", "--workspace", dir, "--json")
+	assert.Contains(t, out, project.UID)
+	assert.Nil(t, cliUseTarget.Load())
+}
+
+func TestProjectsShowWorkspaceStoppedDaemonReadOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_DAEMON", "")
+	_, err := runCmdOutput(t, nil, "projects", "show", "--workspace", filepath.Join(home, "missing"), "--json")
+	_ = requireCLIError(t, err, ExitDaemonUnavail)
+	_, err = os.Stat(filepath.Join(home, "kata"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
