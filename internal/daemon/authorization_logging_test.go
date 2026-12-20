@@ -7,22 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 func TestAuthorizationBufferFailuresAreLogged(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	project, err := store.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	scopedCtx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	store, _, scopedCtx := authorizationLoggingFixture(t)
 	failure := errors.New("synthetic buffer failure")
 	for _, scoped := range []bool{false, true} {
 		t.Run(map[bool]string{false: "project", true: "scoped"}[scoped], func(t *testing.T) {
@@ -99,13 +91,7 @@ func (s *releaseFaultStore) IssueInScope(ctx context.Context, scope db.APITokenS
 	return s.Storage.IssueInScope(ctx, scope, ids...)
 }
 func TestScopedReleaseFailuresAreLogged(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	project, err := store.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	store, root, ctx := authorizationLoggingFixture(t)
 	for _, mode := range []string{"project", "issue"} {
 		t.Run(mode, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -123,4 +109,13 @@ func TestScopedReleaseFailuresAreLogged(t *testing.T) {
 			require.Contains(t, logs.String(), "/api/v1/issues")
 		})
 	}
+}
+
+func authorizationLoggingFixture(t *testing.T) (db.Storage, db.Issue, context.Context) {
+	t.Helper()
+	store := openAuthTestDB(t)
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	return store, root, withScopedAuthorizationTestPrincipal(t, store, project, root)
 }

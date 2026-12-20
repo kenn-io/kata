@@ -3,14 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/projectscope"
 )
@@ -69,16 +67,13 @@ func (s *requestScopeLookupStore) ProjectByID(context.Context, int64) (db.Projec
 func TestRequestProjectScopeLookupErrors(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/issues", nil)
 	req.Header.Set(projectscope.Header, `["id:7"]`)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	t.Run("missing project", func(t *testing.T) {
-		_, err := requestProjectScope(logger, req, &requestScopeLookupStore{err: db.ErrNotFound})
-		var apiErr *api.APIError
-		require.ErrorAs(t, err, &apiErr)
-		require.Equal(t, http.StatusNotFound, apiErr.Status)
-	})
-	t.Run("storage failure", func(t *testing.T) {
-		failure := errors.New("database unavailable")
-		_, err := requestProjectScope(logger, req, &requestScopeLookupStore{err: failure})
-		require.Equal(t, http.StatusInternalServerError, err.Status)
-	})
+	logger := slog.New(slog.DiscardHandler)
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{{db.ErrNotFound, http.StatusNotFound}, {errors.New("database unavailable"), http.StatusInternalServerError}} {
+		_, apiErr := requestProjectScope(logger, req, &requestScopeLookupStore{err: tc.err})
+		require.NotNil(t, apiErr)
+		require.Equal(t, tc.status, apiErr.Status)
+	}
 }

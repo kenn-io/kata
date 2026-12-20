@@ -42,7 +42,7 @@ func requestProjectScope(logger *slog.Logger, r *http.Request, store db.Storage)
 				}
 				if err != nil {
 					if api.IsClientCanceled(ctx, err) {
-						return nil, api.NewError(api.StatusClientClosedRequest, api.CodeClientClosed, "client closed request", "", nil)
+						return nil, api.NewClientClosedError()
 					}
 					logAuthorizationError(logger, r, "project scope", err)
 					return nil, api.NewError(http.StatusInternalServerError, "internal", "internal error", "", nil)

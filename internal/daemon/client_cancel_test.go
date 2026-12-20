@@ -229,6 +229,7 @@ type cancelScenario struct {
 	cancelOp2   string
 	wantStatus  int
 	wantCode    string
+	wantMessage string
 	forbidBody  string
 	listener    daemon.ListenerKind
 	wantLog     string
@@ -304,6 +305,11 @@ func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
 				assertErrorEnvelope(t, rec, tc.wantStatus, tc.wantCode)
 			} else {
 				assert.GreaterOrEqual(t, rec.Code, tc.wantStatus, "body: %s", rec.Body.String())
+			}
+			if tc.wantMessage != "" {
+				var env api.ErrorEnvelope
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+				assert.Equal(t, tc.wantMessage, env.Error.Message)
 			}
 			if tc.forbidBody != "" {
 				assert.NotContains(t, rec.Body.String(), tc.forbidBody)
@@ -443,7 +449,14 @@ func TestIngestAuthorizationFailureLogging(t *testing.T) {
 				req := f.fedReq(ctx, http.MethodPost, path+"?secret=hidden", "{}")
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
-				require.Equal(t, tc.status, rec.Code, "body: %s", rec.Body.String())
+				code, message := "internal", "internal error"
+				if tc.status == api.StatusClientClosedRequest {
+					code, message = api.CodeClientClosed, "client closed request"
+				}
+				assertErrorEnvelope(t, rec, tc.status, code)
+				var env api.ErrorEnvelope
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+				require.Equal(t, message, env.Error.Message)
 				require.NotContains(t, rec.Body.String(), tc.err.Error())
 				if tc.logged {
 					require.Contains(t, logs.String(), strings.Split(tc.err.Error(), "\n")[0])
@@ -464,21 +477,21 @@ func TestAuthorizationFailureLoggingFixture(t *testing.T) {
 	for _, listener := range []daemon.ListenerKind{daemon.ListenerSocket, daemon.ListenerFederation} {
 		t.Run(string(listener), func(t *testing.T) {
 			cases := []cancelScenario{
-				{name: "cursor", op: "MaxEventID", path: "/api/v1/events/stream", err: failure, listener: listener, wantStatus: 500, wantLog: "read event cursor", forbidBody: failure.Error()},
-				{name: "revision", op: "ProjectAccessRevision#1", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantLog: "read project access revision", forbidBody: failure.Error()},
-				{name: "anonymous", op: "AnonymousAccessibleProjectUIDs", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantLog: "admit projects", forbidBody: failure.Error()},
-				{name: "url watch", op: "AnonymousProjectAccess", err: failure, listener: listener, wantStatus: 500, wantLog: "admit projects", forbidBody: failure.Error()},
-				{name: "project lookup", op: "ProjectByID", scope: `["id:` + strconv.FormatInt(f.project.ID, 10) + `"]`, err: wrapped, listener: listener, wantStatus: 500, wantLog: "synthetic disk failure", forbidBody: "private detail"},
-				{name: "project release", op: "ProjectAccessRevision#2", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate project response"},
+				{name: "cursor", op: "MaxEventID", path: "/api/v1/events/stream", err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "read event cursor", forbidBody: failure.Error()},
+				{name: "revision", op: "ProjectAccessRevision#1", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "read project access revision", forbidBody: failure.Error()},
+				{name: "anonymous", op: "AnonymousAccessibleProjectUIDs", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "admit projects", forbidBody: failure.Error()},
+				{name: "url watch", op: "AnonymousProjectAccess", err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "admit projects", forbidBody: failure.Error()},
+				{name: "project lookup", op: "ProjectByID", scope: `["id:` + strconv.FormatInt(f.project.ID, 10) + `"]`, err: wrapped, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "synthetic disk failure", forbidBody: "private detail"},
+				{name: "project release", op: "ProjectAccessRevision#2", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: "internal error", wantLog: "revalidate project response"},
 			}
 			if listener == daemon.ListenerSocket {
 				cases = append(cases, []cancelScenario{
-					{name: "scoped token", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate scoped principal"},
-					{name: "scoped token release", op: "APITokenByID#2", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate scoped response"},
-					{name: "live canceled", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, listener: listener, wantStatus: 500, wantLog: "context canceled"},
-					{name: "deadline", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.DeadlineExceeded, listener: listener, wantStatus: 500, wantLog: "context deadline exceeded"},
-					{name: "joined", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: errors.Join(failure, context.Canceled), cancelFirst: true, listener: listener, wantStatus: 500, wantLog: "synthetic disk failure"},
-					{name: "disconnect", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, cancelFirst: true, listener: listener, wantStatus: 499, quiet: true},
+					{name: "scoped token", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantLog: "revalidate scoped principal"},
+					{name: "scoped token release", op: "APITokenByID#2", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantCode: "internal", wantMessage: failure.Error(), wantLog: "revalidate scoped response"},
+					{name: "live canceled", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, listener: listener, wantStatus: 500, wantCode: "internal", wantLog: "context canceled"},
+					{name: "deadline", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.DeadlineExceeded, listener: listener, wantStatus: 500, wantCode: "internal", wantLog: "context deadline exceeded"},
+					{name: "joined", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: errors.Join(failure, context.Canceled), cancelFirst: true, listener: listener, wantStatus: 500, wantCode: "internal", wantLog: "synthetic disk failure"},
+					{name: "disconnect", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, cancelFirst: true, listener: listener, wantStatus: 499, wantCode: api.CodeClientClosed, quiet: true},
 				}...)
 			}
 			f.run(t, cases)
