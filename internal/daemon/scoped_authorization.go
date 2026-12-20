@@ -25,7 +25,7 @@ func revalidateIssueScopedPrincipal(ctx context.Context, store db.Storage) error
 	}
 	current, err := store.APITokenByID(ctx, principal.TokenID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return scopedInternalAPIError(err)
+		return internalAPIError(err)
 	}
 	admitted := db.APIToken{ID: principal.TokenID, Actor: principal.Actor, Scope: principal.Scope, ExpiresAt: principal.ExpiresAt}
 	if err != nil || !db.ActiveAPITokenGrantMatches(current, admitted, now) {
@@ -48,31 +48,23 @@ func revalidateIssueScopedDomain(
 		return unauthorized()
 	}
 	if err != nil {
-		return scopedInternalAPIError(err)
+		return internalAPIError(err)
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		return unauthorized()
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return scopedInternalAPIError(err)
+		return internalAPIError(err)
 	}
 	root, err := store.IssueByUID(ctx, scope.RootIssueUID, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && root.ProjectID != project.ID) {
 		return unauthorized()
 	}
 	if err != nil {
-		return scopedInternalAPIError(err)
+		return internalAPIError(err)
 	}
 	return nil
-}
-
-func scopedInternalAPIError(err error) error {
-	apiErr := internalAPIError(err)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return errors.Join(apiErr, err)
-	}
-	return apiErr
 }
 
 func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next http.Handler) http.Handler {
@@ -82,14 +74,11 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 			return
 		}
 		if err := revalidateIssueScopedPrincipal(r.Context(), store); err != nil {
-			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
-				if apiErr.Status >= 500 {
-					logAuthorizationError(logger, r, "revalidate scoped principal", err)
-				}
-				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
-			} else {
-				writeAuthorizationInternalError(logger, w, r, "revalidate scoped principal", err)
+			if api.IsClientCanceled(r.Context(), err) {
+				api.WriteClientClosed(w)
+				return
 			}
+			writeScopedAuthorizationError(logger, w, r, "revalidate scoped principal", err)
 			return
 		}
 		principal, ok := PrincipalFromContext(r.Context())
@@ -127,19 +116,31 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 			writeAuthorizationInternalError(logger, w, r, "prepare scoped response", err)
 			return
 		}
+		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(r.Context()) {
+			api.WriteClientClosed(w)
+			return
+		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
-			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
-				if apiErr.Status >= 500 {
-					logAuthorizationError(logger, r, "revalidate scoped response", err)
-				}
-				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
-			} else {
-				writeAuthorizationInternalError(logger, w, r, "revalidate scoped response", err)
+			if api.IsClientCanceled(r.Context(), err) && response.status < http.StatusInternalServerError {
+				api.WriteClientClosed(w)
+				return
 			}
+			writeScopedAuthorizationError(logger, w, r, "revalidate scoped response", err)
 			return
 		}
 		response.writeTo(w)
 	})
+}
+
+func writeScopedAuthorizationError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, operation string, err error) {
+	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+		if apiErr.Status >= 500 {
+			logAuthorizationError(logger, r, operation, err)
+		}
+		api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+		return
+	}
+	writeAuthorizationInternalError(logger, w, r, operation, err)
 }
 
 var issueScopedAllActions = []string{

@@ -238,6 +238,9 @@ func evaluateFederationRequestForCapabilities(
 			return federationAuthorization{}, api.NewError(http.StatusTooManyRequests,
 				"admission_limited", "federation request admission is full", "", nil)
 		}
+		if api.IsClientCanceled(ctx, accessErr) {
+			return federationAuthorization{}, api.NewClientClosedError()
+		}
 		if accessErr != nil {
 			return federationAuthorization{}, api.NewError(http.StatusServiceUnavailable,
 				"access_unavailable", "federation credential authorization is unavailable", "", nil)
@@ -261,6 +264,9 @@ func evaluateFederationRequestForCapabilities(
 				if errors.Is(err, db.ErrNotFound) {
 					return projectAccessDenied()
 				}
+				if api.IsClientCanceled(checkCtx, err) {
+					return err
+				}
 				return errors.Join(errHostFederationAccessUnavailable, err)
 			}
 			peer, err := cfg.DB.ProjectByUIDTx(db.WithAuthorizedProjects(checkCtx, nil), tx, peerUID)
@@ -268,6 +274,9 @@ func evaluateFederationRequestForCapabilities(
 				return projectAccessDenied()
 			}
 			if err != nil {
+				if api.IsClientCanceled(checkCtx, err) {
+					return err
+				}
 				return errors.Join(errHostFederationAccessUnavailable, err)
 			}
 			fenced, err := authorizeFederationPeerHost(checkCtx, cfg, tx, HostFederationAccessRequest{Enrollment: enrollment, EnrollmentProjectUID: project.UID, Project: peer, Capability: capability, Operation: operation})
@@ -317,6 +326,8 @@ func sanitizeNativeFederationTransactionFence(fence db.TransactionFence) db.Tran
 			return nil
 		case errors.Is(err, db.ErrNotFound):
 			return ErrHostAccessDenied
+		case api.IsClientCanceled(ctx, err):
+			return err
 		default:
 			// Keep the underlying error so a transient database failure
 			// (serialization failure, deadlock, lock timeout) stays
@@ -353,6 +364,8 @@ func sanitizeFederationTransactionFence(fence db.TransactionFence) db.Transactio
 			return nil
 		case errors.Is(err, ErrHostAccessDenied):
 			return errors.Join(ErrHostAccessDenied, err)
+		case api.IsClientCanceled(ctx, err):
+			return err
 		default:
 			return errors.Join(errHostFederationAccessUnavailable, err)
 		}
@@ -408,7 +421,7 @@ func authorizeFederationReference(ctx context.Context, cfg ServerConfig, princip
 		return err
 	}
 	err := cfg.AuthorizeFederationReference(ctx, transaction, principal.request, peer)
-	if err != nil && !errors.Is(err, ErrHostAccessDenied) {
+	if err != nil && !errors.Is(err, ErrHostAccessDenied) && !api.IsClientCanceled(ctx, err) {
 		return errors.Join(errHostFederationAccessUnavailable, err)
 	}
 	return err
@@ -422,6 +435,8 @@ func runSupplementalFence(ctx context.Context, transaction db.Transaction, decis
 		return false, ErrHostAccessDenied
 	case errors.Is(err, ErrHostFederationAdmissionLimited):
 		return false, ErrHostFederationAdmissionLimited
+	case api.IsClientCanceled(ctx, err):
+		return false, err
 	case err != nil:
 		return false, errors.Join(errHostFederationAccessUnavailable, err)
 	case decision.TransactionFence == nil:

@@ -21,6 +21,7 @@ export interface UIHistoryEvent {
   related_issue_id?: number
   related_issue_short_id?: string
   related_issue_uid?: string
+  transcript_url?: string
   type: string
   uid: string
   [key: string]: unknown

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-18
 ---
 
 # CLI reference
@@ -10,6 +10,14 @@ This page covers Kata's CLI commands and flags. To see the exact flags in your
 installed binary, run `kata <command> --help`. Running `kata --help` also shows
 the agent workflow, ref syntax, output modes, environment variables, and exit
 codes.
+
+## Preview changes
+
+On unreleased main, use `--dry-run` with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
+uses `--dry`, which still works on main. If you repeat a flag or use both
+spellings, all values must agree. For example, `--dry --dry-run=false` exits
+with code 2 before the command runs.
 
 ## Find a command
 
@@ -86,6 +94,11 @@ Kata writes errors to stderr in your selected output mode.
 | 6 | Confirmation required. |
 | 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
+| 130 | The caller canceled `kata wait`, including via SIGINT (Ctrl-C) or SIGTERM. |
+
+If you cancel `kata wait`, `--agent` reports `ERR wait canceled` and `--json`
+sets both `error.kind` and `error.code` to `canceled`. A wait that reaches
+its own `--timeout` still exits with code 8 and lists the pending refs.
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
 panics keep diagnostic traces.
@@ -117,7 +130,7 @@ When a command that changes data runs in a folder Kata hasn't linked yet, and
 you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
 on stderr. Answer `y` and Kata runs `kata init` for that folder, with the same
 `--workspace` limits and `--as` actor, then finishes the command. Kata doesn't
-ask for reading commands, previews such as `--dry`, `--json`, `--agent`,
+ask for reading commands, previews such as `--dry-run`, `--json`, `--agent`,
 `--quiet`, piped input, `--project`, or an ID qualified with another project.
 The new link stays even if the command then fails.
 
@@ -292,6 +305,19 @@ the default selection, absent hooks are named individually (for example, a
 missing contract hook recommends `kata agent-hook install <agent> --contract-only`).
 The command exits with code 1 when a selected agent needs attention.
 
+Add `--mcp` to register `kata mcp serve` as the user-level `kata` server for
+Claude Code and Codex. Use `--mcp --check` to include the server in the
+readiness report. If another manager owns a conflicting `kata` entry, setup
+reports `foreign` and leaves the entry in place. Explicitly naming another
+agent with `--mcp` is an error. Automatic selection still checks other hook
+agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
+available. The user-level server uses the session's Kata workspace and fails to
+start outside a workspace. For another scope, configure a separate custom MCP
+client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
+the current directory. When using `--mcp` with `--workspace`, run setup from
+the same discovered workspace. Avoid editing the same configuration with other managers while
+setup is writing it.
+
 ## Agent hook
 
 These commands require Kata 0.19.0 or later.
@@ -326,24 +352,25 @@ These commands are coding-agent hooks. Daemon event hooks configured in
 ### Hookless instructions
 
 `kata agent-hook instructions install muse --home <path> --actor <actor>
-[--dry]` generates consumer Muse's instruction block, skill, and scheduled poll
-specification. Both `--home` and `--actor` are required, and `--actor` may name
-an exact `actor/teammate` inbox address. If you pass `--dry --json`, the response
-includes the exact proposed file contents without creating any files or
+[--dry-run]` generates consumer Muse's instruction block, skill, and scheduled
+poll specification. Both `--home` and `--actor` are required, and `--actor` may
+name an exact `actor/teammate` inbox address. If you pass `--dry-run --json`,
+the response includes the exact proposed file contents without creating files or
 directories. The install response lists each artifact path and whether it would
 change.
 
-`instructions uninstall muse --home <path> [--dry]` removes only managed blocks,
-and `instructions status muse --home <path>` reads files without contacting a
-daemon. All three commands accept `--skills-dir <dir>`, a skills directory
-relative to `--home` that defaults to `workspace/custom-skills`. Unless it names
-`workspace/skills`, they also handle a managed copy left there by Kata 0.24.0
-and earlier: `status` reports it, `install` moves it, and `uninstall` removes its
-managed blocks. Custom text moves with a file when its destination is absent;
-if it already exists, install stops before writing and names both files for
-reconciliation. If the old file cannot be removed, install keeps the new copy
-and reports the old path. Status and uninstall skip unsafe selected paths while
-handling other managed files. All three commands support human, `--agent`, and `--json` output.
+`instructions uninstall muse --home <path> [--dry-run]` removes only managed
+blocks, and `instructions status muse --home <path>` reads files without
+contacting a daemon. All three commands accept `--skills-dir <dir>`, a skills
+directory relative to `--home` that defaults to `workspace/custom-skills`.
+Unless it names `workspace/skills`, they also handle a managed copy left there
+by Kata 0.24.0 and earlier: `status` reports it, `install` moves it, and
+`uninstall` removes its managed blocks. Custom text moves with a file when its
+destination is absent; if it already exists, install stops before writing and
+names both files for reconciliation. If the old file cannot be removed,
+install keeps the new copy and reports the old path. Status and uninstall skip
+unsafe selected paths while handling other managed files. All three commands
+support human, `--agent`, and `--json` output.
 `native_attention` is always false, and the presence of these files does not
 prove runtime loading. Native `install --all` selection does not include these
 instructions.
@@ -425,7 +452,9 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
-Pass `--dry` to preview install or uninstall without
+For Claude, Codex, Gemini, Copilot, Cursor, Qwen, and Hermes, hooks tagged by another manager are preserved. If any selected hook is foreign, install leaves the entire requested bundle unchanged and names its manager. Uninstall removes Kata's own hooks and leaves foreign hooks in place. Pass `--replace` to install or uninstall to take over foreign hooks in the selected components. `--contract=false` leaves foreign contract hooks in place, including with `--replace`. `agent-hook status` lists them with `managed_by` and does not count them as configured. Untagged copies of Kata commands remain Kata-owned. A recognized trailing manager comment also identifies a foreign hook.
+
+Pass `--dry-run` to preview install or uninstall without
 writing files or prompting. JSON reports each planned path and action without
 printing config contents. Install previews still run the bounded `opencode
 --version` probe when OpenCode is selected. A preview cannot guarantee later
@@ -801,6 +830,12 @@ issue; if you change those fields, it returns `idempotency_mismatch`. The
 look-alike check compares title and body text. Neither conflict means that
 generated issue ULIDs collided.
 
+Kata validates metadata before checking the idempotency key. After an upgrade,
+retrying a request with a value that is now invalid, such as
+`work.pr_state=approved`, fails validation even within seven days. Check for the
+original issue before trying again. Changing or removing the value changes
+the request and can cause `idempotency_mismatch`.
+
 List and inspect:
 
 ```sh
@@ -814,11 +849,31 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--comments all|index|none]
+kata show <issue-ref> --comment COMMENT|last
+kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
+
+Use `kata brief abc4 --agent` to hand an issue to someone without the
+conversation history. It adds the parent specification, blocker status and
+owners, related titles, a [reading list](metadata.md#reading-lists), and
+close and handoff guidance to the issue. It follows links one level and
+marks failed lookups as `unavailable`. It never changes the issue.
+
+With `--json`, the usual `show` fields stay at the top level. The extra
+`context` object identifies open findings by comment UID. These are root
+comments in the result without a visible confirm, refute, or supersede reply.
+A plain reply leaves a finding open. These are reading hints, distinct from
+the verification verdict. They cover only the comments returned by `show`;
+check `comments_truncated` for an incomplete window.
+The daemon redacts the reply link when its target is invisible to the caller,
+so the visible reply can appear as an open finding. `kata brief` requires
+daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
+does not have this requirement.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the
@@ -833,6 +888,17 @@ You cannot combine `--render` with `--json` or `--agent`. Redirected output and
 pipelines, including `kata show <issue-ref> --render | less -R`, intentionally
 stay plain text. This version has no force-render option for non-terminal
 output.
+
+`--comments index` lists the comments one row each (handle, author, time, size
+and the start of the text) instead of printing them, and `--comments none`
+leaves them out. `--comment` prints only the named comment, or the newest with
+`last`, without the description; it cannot be combined with `--thread`,
+`--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
+`--json` rejects them because it always returns every comment. In agent output,
+long issues also get a comment index and, under omp, wrapped lines; the same
+holds for `kata next --full --agent` and `kata brief --agent` (which has no
+`--comments` or `--comment` flag); see
+[Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
 of `.issues[].labels` from `kata list --json`. On `show`, the key is always
@@ -890,7 +956,7 @@ evidence keeps the newest 50 replies per kind, marks incomplete results with
 `backlinks_truncated` in JSON and agent output, and notes in human output that
 more replies may be available.
 
-`kata status` reports the issue status and revision, daemon identity, effective
+`kata status` reports the issue status and revision, daemon identity, local
 actor, issue owner, and federation lease. Its `hold` value is `active`,
 `expired`, `pending`, `assigned`, `unassigned`, or `closed`. A value of
 `assigned` means the open issue has an owner without a live or pending lease,
@@ -901,6 +967,8 @@ leases; the lease-status API returns authoritative lease state. For expiry
 behavior, see [Federation](../operations/federation.md#leases-and-write-gates).
 JSON output is a flat projection of these same fields; use `kata show` for the
 complete issue.
+
+On a push-enabled spoke, `kata status` reports `timed_claim_actor` when the hub provides the actor it assigns to `kata claim --ttl`. Hubs with an API version before `0.135.0` don't provide this field. An absent field means status is not reporting one. The claim response gives the final owner.
 
 The revision advances when ownership or open/closed status changes. A dispatcher
 can read `status --json` and pass that revision to `meta set --if-match` to
@@ -1085,7 +1153,7 @@ peers.
 Move between projects:
 
 ```sh
-kata move <issue-ref> <project> [--single] [--dry] [--comment TEXT]
+kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
 ```
 
 `kata move` moves the issue and all active descendants in one transaction,
@@ -1106,7 +1174,7 @@ the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
 
-Pass `--dry` to ask the daemon to validate the same move restrictions without
+Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
 short ID only during the real move. Like a real move, a preview rejects
@@ -1120,14 +1188,14 @@ Because a preview is a move request, it requires the same write authority as a
 real move; read-only tokens and `--insecure-readonly` clients cannot preview.
 
 Subtree moves require daemon API 0.35.0 or newer. Against older daemons,
-`--single` preserves the legacy move request, and `--single --dry` requires
+`--single` preserves the legacy move request, and `--single --dry-run` requires
 daemon API 0.23.0 or newer. The CLI checks compatibility before sending new
 request fields.
 
 ### Move many issues
 
 Two or more refs, or `--refs-from`, move each issue alone, without its
-descendants; a single ref still moves the subtree. Batches reject `--dry`.
+descendants; a single ref still moves the subtree. Batches reject `--dry-run`.
 
 ```sh
 kata move source#abc4 source#def5 target-project --comment "routed"
@@ -1242,6 +1310,13 @@ views show when a comment was edited and when its target changed after the reply
 was posted. Use `kata comment edit` for pre-federation content redaction; it
 does not rewrite historical events that have already been shared.
 
+You can redact a confirmation or refutation. If the edited body has fewer
+than 40 Unicode characters after whitespace normalization, it no longer
+supports `--confirmed` or `--refuted`. A shortened rebuttal no longer resolves
+a dispute. A redacted objection still blocks `--confirmed` until someone
+resolves or supersedes it. Restoring at least 40 normalized characters
+lets an otherwise eligible reply count again.
+
 Human views display attributed comments as `author / teammate`, while JSON and
 agent output keep the two fields separate. Comments without a teammate keep the
 existing author-only shape.
@@ -1259,7 +1334,7 @@ kata close <ref> --done --message <text> \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
   [--if-match <revision>] \
-  [--dry]
+  [--dry-run]
 ```
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
@@ -1271,19 +1346,18 @@ Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
 attachment as done evidence and freeze its descriptor in history. Repeat
 `--docbank` with a Docbank node ID or absolute path to link current file
 versions and cite them in one close. Both forms require daemon API 0.39.0.
-`--docbank` is done-only and rejects `--dry`, `--if-match`, and
+`--docbank` is done-only and rejects `--dry-run`, `--if-match`, and
 `--idempotency-key`; link the files first for those workflows. Partial link
 failures leave the issue open and list the IDs already linked. For historical
 versions, offline closes, and stable retries, see
 [document close evidence](../guide/attachments.md#cite-a-document-when-closing-work).
 
-`--dry` validates the close without changing the issue, reports the close
+`--dry-run` validates the close without changing the issue, reports the close
 event it would record, and skips posting `--comment`, though an empty
-`--comment` is still rejected. Releases before 0.19.0 spelled this flag
-`--dry-run`.
+`--comment` is still rejected.
 
 `-m` is short for `--message`, and `--body` is accepted as an alias, matching
-`kata comment`. Without `--dry`, `--comment` posts a separate follow-up comment.
+`kata comment`. Without `--dry-run`, `--comment` posts a separate follow-up comment.
 
 Pass `--idempotency-key` to make a close safe to retry after a lost response.
 For seven days, an exact retry returns the original `issue.closed` event through
@@ -1537,7 +1611,10 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention` even when Kata no longer accepts that value. New occurrences of an older template omit an unsupported `work.attention`; the template keeps it. If the issue already belongs to a
+and labels, and never its owner or metadata. The issue keeps its `work.attention`
+and `work.pr_state` even when Kata no longer accepts those values. New occurrences
+omit unsupported values for these keys, but the template keeps them.
+If the issue already belongs to a
 recurrence, the same command changes its rule, start, and zone, printing the new
 rule, start, and zone and noting that the issue's own date and zone did not
 change, so its `timezone` can differ from the recurrence's. If the recurrence
@@ -1775,6 +1852,11 @@ kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
 completes the wait. A timeout covers the whole command, including project/ref
 resolution and polling, and exits with a dedicated nonzero code.
 
+Kata validates refs and resolves projects before checking issue state, even
+with `--any`. When you wait on several issues, the first state check names
+any missing refs in the error. With `--any`, that check succeeds if another
+issue already meets the condition.
+
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
@@ -1786,7 +1868,7 @@ the equivalent seconds-qualified spelling in the error.
 ## Ready work
 
 ```sh
-kata ready [--limit N] [--unowned] [--owner NAME]
+kata ready [--limit N] [--unowned] [--owner NAME] [--sort priority]
 kata ready [--label LABEL] [--no-label LABEL]
 kata ready --all
 kata next [--unowned] [--owner NAME]
@@ -1807,6 +1889,12 @@ non-archived project and composes with the scoped filters (`--unowned`,
 `--owner`, `--label`, `--no-label`), so a cross-project queue view such as
 "every unowned ready issue labeled `handoff-to:example-host`" is a single query.
 You cannot combine `--all` with `--project` or `--workspace`.
+
+`kata ready` defaults to most recently updated first. With `--sort priority`,
+the daemon puts P0 first and unset priorities last before applying `--limit`,
+for both a selected project and `--all`. Equal priorities keep the default
+order (last updated first, then descending issue ID). This option requires
+daemon API 0.41.0 or newer; older daemons report that the sort is unsupported.
 
 `kata next` picks one issue from the same ready candidates deterministically:
 any explicitly prioritized candidate beats every unprioritized candidate, and
@@ -2248,6 +2336,9 @@ pass individual values to `--actor`. Quote values containing spaces in a shell.
 kata projects list
 kata projects create <name>
 kata projects show <project>
+kata projects meta set <project> <key> <value> [--json-value] [--if-match REV]
+kata projects meta get <project> <key>
+kata projects meta unset <project> <key> [--if-match REV]
 kata projects rename <project> <name>
 kata projects merge <source> <target> [--rename-target NAME]
 kata projects remove <project> [--force]
@@ -2684,8 +2775,9 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | --- | --- |
 | `j` / `k` | Move through records or every line of a detail. |
 | Enter / `l` | Open a record or follow a detail link. |
-| `h` / Esc | Return from a detail. Esc clears a list filter; h or Esc on an unfiltered list returns to Kata. |
-| `/` | Filter a list; Enter applies the filter and Esc clears it. |
+| `h` / Esc | Return from a detail. Esc clears the text and Jobs status filters. With no active filter, Esc returns to Kata. On a list, `h` always returns to Kata. |
+| `/` | Filter a list by text. Enter applies the filter and Esc clears the text while leaving the Jobs status filter in place. |
+| `s` | On the Jobs list, cycle the [latest run status](cron.md#latest-run-per-job) filter. It combines with `/` and requires daemon API `0.117.0` or newer. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
 | `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |
@@ -3042,10 +3134,17 @@ kata import --merge --input PATH --target PATH_OR_POSTGRES_DSN
 kata import --source-format beads
 ```
 
-`kata export` reads host-local storage directly. Rather than silently exporting
-an unrelated local database, it refuses `--daemon` and configured remote server
-targets. Run `kata export` on the daemon host with the intended storage
-configuration.
+Run `kata export` on the daemon host. It reads storage directly and refuses
+`--daemon`, workspace profile selections, and remote daemon targets.
+
+If `active_daemon` selects a local profile, specify the database with
+`KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
+`KATA_HOME` configuration. With an active local profile, PostgreSQL exports
+also require `KATA_POSTGRES_SCHEMA`, even for the default schema (`kata`).
+
+```sh
+KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl
+```
 
 Without `--merge`, the kata-format `import` creates a fresh SQLite database at
 a target path or a fresh Postgres `kata` schema at a Postgres DSN. An

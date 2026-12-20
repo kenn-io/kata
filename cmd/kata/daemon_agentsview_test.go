@@ -57,6 +57,19 @@ func TestReloadAgentsViewKeepsChangedTargetAndRefreshesCredential(t *testing.T) 
 	require.Equal(t, "Bearer second", <-headers)
 }
 
+func TestReloadAgentsViewFormerURLsRequiresRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	initial, err := (config.AgentsViewConfig{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example"}}).Resolve(t.Context(), false)
+	require.NoError(t, err)
+	service, err := agentsview.NewService(initial, false)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[agentsview]\nbrowser_url = 'https://new.example'\nformer_urls = ['https://other.example']\n"), 0600))
+	reloaded, err := reloadAgentsView(t.Context(), service, false)
+	require.NoError(t, err)
+	require.False(t, reloaded)
+}
+
 func TestAgentsViewDaemonStartupAndReloadLogs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs an isolated daemon")

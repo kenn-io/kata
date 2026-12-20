@@ -1761,3 +1761,52 @@ func (s *failRelayRewind) RewindRelayDeliveries(ctx context.Context, binding str
 	}
 	return s.Storage.RewindRelayDeliveries(ctx, binding, epoch, through)
 }
+
+func TestRelayCheckpointRestoresParentLinks(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures)
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-parent-project", true)
+			syncRelayMatrixNode(t, relay)
+			parentProject := root.project
+			rootCtx := db.WithRootAttribution(ctx, root.signer, root.account)
+
+			childProject, err := root.store.CreateProject(ctx, "child-project")
+			require.NoError(t, err)
+			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: childProject.ID, Role: db.FederationRoleHub, HubProjectID: childProject.ID, HubProjectUID: childProject.UID, Enabled: true})
+			require.NoError(t, err)
+			childRoot := &relayMatrixNode{http: root.http, userToken: root.userToken, project: childProject}
+			childRelay := &relayMatrixNode{store: relay.store, account: relay.account, credentials: relay.credentials}
+			enrollRelayMatrixReplica(t, childRoot, childRelay, "relay-child-project", true)
+
+			parent, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: parentProject.ID, Title: "Parent", Author: root.account})
+			require.NoError(t, err)
+			child, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: childProject.ID, Title: "Child in another project", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, childRelay)
+
+			_, err = root.store.EditIssueAtomic(rootCtx, db.EditIssueAtomicParams{IssueID: child.ID, Actor: root.account, SetParent: &parent.ID})
+			require.NoError(t, err)
+			sameProjectChild, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: parentProject.ID, Title: "Child in the same project", Author: root.account, Links: []db.InitialLink{{Type: "parent", ToNumber: parent.ID}}})
+			require.NoError(t, err)
+
+			// Install only the parent's checkpoint. The other project hasn't
+			// received the event that set its child's parent.
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			require.NoError(t, relay.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+
+			for _, uid := range []string{child.UID, sameProjectChild.UID} {
+				localChild, err := relay.store.IssueByUID(ctx, uid, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				link, err := relay.store.ParentOf(ctx, localChild.ID)
+				require.NoError(t, err, "checkpoint must restore the link for child %s", uid)
+				require.Equal(t, parent.UID, link.ToIssueUID)
+			}
+		})
+	}
+}

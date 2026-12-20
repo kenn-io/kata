@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry` validates without writing an event or
+it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -228,6 +228,8 @@ object as the parsed event stream.
 | `KATA_WEB_LISTEN` | Overrides `[web].listen`, the separate browser listener used with a Unix-socket API. |
 | `KATA_WEB_PUBLIC_ORIGIN` | Overrides `[web].public_origin`, the exact root browser origin. Non-loopback plain HTTP requires private-network trust. |
 | `KATA_MCP_ENABLED` | Overrides `[mcp].enabled`. Takes a boolean; an invalid value stops startup. |
+| `KATA_AGENT_LINE_WIDTH` | Overrides `[agent_output].line_width` for `kata show --agent`. See [Agent output layout](#agent-output-layout). |
+| `KATA_AGENT_INDEX_THRESHOLD` | Overrides `[agent_output].index_threshold` for `kata show --agent`. See [Agent output layout](#agent-output-layout). |
 | `KATA_MCP_ACTOR` | Overrides `[mcp].actor`, the actor for daemon MCP mutations. |
 | `KATA_MCP_ALL_PROJECTS` | Overrides `[mcp].all_projects`. Takes a boolean; an invalid value stops startup. |
 | `KATA_MCP_PROJECTS` | Overrides `[mcp].projects` with comma-separated project names. Names are trimmed and resolve at startup. Missing or archived listed projects disable `/mcp` (503, reason logged); REST and the web UI keep serving. Create or restore the project, then restart. |
@@ -587,6 +589,38 @@ hook back. Each table name must be a canonical harness name (such as `claude` or
 The daemon ignores `[agent_hooks]`, `kata doctor` validates it alongside other
 client sections in `<KATA_HOME>/config.toml`, and TOML syntax errors still fail
 common config parsing.
+
+## Agent output layout
+
+`kata show --agent` and `kata next --full --agent` print the whole issue in one
+output. Two client settings shape it for the agent harness that reads it:
+
+```toml
+[agent_output]
+line_width = 720
+index_threshold = 16384
+```
+
+- `line_width` is the most bytes on one line of a description or comment.
+  Longer lines are wrapped as described in
+  [Agent output format](agent-output.md#wrapped-text). `0` leaves lines whole;
+  other values start at `80`.
+- `index_threshold` adds a comment index after the description when the output
+  would be larger than this many bytes. `0` never adds it; other values start at
+  `4096`. The default is `16384`.
+
+When `line_width` is not set, Kata wraps at 720 bytes when the `OMPCODE=1`
+marker shows it runs under omp, which cuts every output line at 768 bytes. Other
+harnesses checked (pi, Claude Code, Codex, Gemini CLI, opencode) keep long lines
+whole, so Kata leaves lines whole there and when no harness is detected.
+
+`KATA_AGENT_LINE_WIDTH` and `KATA_AGENT_INDEX_THRESHOLD` override the file.
+Mistakes print a `warning:` line on stderr and the command still succeeds: a
+value out of range, or an environment value that is not a whole number, is
+skipped so the next source applies, and an `[agent_output]` section that cannot
+be read (a misspelled key, a value that is not a number) is skipped as a whole.
+`kata doctor` reports mistakes in the file. The daemon ignores `[agent_output]`, and
+the settings do not change `--json`, human output, or API responses.
 
 ## TUI preferences
 
@@ -1333,6 +1367,7 @@ Kata refuses usage from other API versions until their contracts are supported.
 [agentsview]
 url = "https://agentsview.example/archive"
 browser_url = "https://agentsview.example" # optional; defaults to url
+former_urls = ["https://old.example/archive"] # optional
 token_file = "/etc/kata/agentsview-token"   # optional
 token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
@@ -1342,19 +1377,26 @@ AgentsView for those sessions. A different valid agent reports an agent mismatch
 check the recorded agent. An invalid producer identity reports usage as
 unavailable.
 
-An empty `url` turns usage off, even when other keys are set; Kata does not
+An empty `url` turns usage off, even when other keys are set. Kata does not
 resolve the token in that case. The URL may contain a base path, but no
 credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
 private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
+Set `former_urls` to previous AgentsView base URLs to rebuild matching close
+history links against `browser_url` from the recorded agent and session ID.
+Other recorded URLs remain unchanged, and stored events are never modified.
+List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
+You must set `browser_url` in that case.
+
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential for the same API and browser URLs. Changing
-either URL or turning the source on or off requires a daemon restart; reload
-keeps the running source. Startup logs the source state and origin host, never
-the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
+credential for the same API and browser URLs. Changing either URL, the former
+URLs, or turning the source on or off requires a daemon restart. Reload keeps the running source. Startup logs the source state and
+origin host, never the token. [Doctor](../operations/doctor.md) probes the
+selected daemon's source.
 
 ## Semantic search
 
@@ -1462,7 +1504,7 @@ creates a separate generation. `dims` always validates response width, while
 `request_dimensions` also sends that width as the request's `dimensions` field.
 Kata never slices vectors to fit.
 
-### Nemotron 3.5 Embed 8B on SQLite
+### Nemotron 3.5 Embed 8B
 
 To use the `Q4_K_M` artifact on an external Kennembed server, replace the
 example URL with the server's `/v1` base and restart the daemon.
@@ -1493,6 +1535,8 @@ dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
 unless you override them. If the server advertises a different width for
 this model, Kata logs the mismatch and keeps keyword search active without
 switching to a built-in model.
+Named servers running other models known to Kit get their model's prefixes,
+but not these batch and timeout defaults.
 
 Named servers receive the role and width at `/embed`. The example above
 uses `/embeddings` without `dimensions`. Switching APIs triggers a
@@ -1500,9 +1544,9 @@ uses `/embeddings` without `dimensions`. Switching APIs triggers a
 includes the API, model ID, width and text recipe. Change `fingerprint_salt`
 if the weights change under the same model ID.
 
-Kata's PostgreSQL vector guard rejects this generation because the `halfvec`
-index limit is 4,000 dimensions. Kata never truncates vectors. Attachment
-content and vectors stay in Docbank.
+On PostgreSQL, [prepare pgvector](../operations/postgres.md#create-the-roles)
+and configure the endpoint explicitly as shown above. Kata uses all 4,096
+dimensions for exact cosine search. Attachment content and vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 

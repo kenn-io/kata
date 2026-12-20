@@ -274,10 +274,10 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 		}
 		fixedUIDs, scopeErr := requestProjectScope(r.Context(), store, r.Header)
 		if scopeErr != nil {
-			if apiErr, ok := errors.AsType[*api.APIError](scopeErr); ok {
+			if apiErr, ok := scopeErr.(*api.APIError); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				writeAuthorizationInternalError(logger, w, r, "project scope", scopeErr)
+				writeProjectAuthorizationError(logger, w, r, "project scope", scopeErr)
 			}
 			return
 		}
@@ -302,13 +302,13 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 			// either admitted now or recognized later as new to the stream.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
-				writeAuthorizationInternalError(logger, w, r, "read event cursor", err)
+				writeProjectAuthorizationError(logger, w, r, "read event cursor", err)
 				return
 			}
 		}
 		revision, err := store.ProjectAccessRevision(r.Context())
 		if err != nil {
-			writeAuthorizationInternalError(logger, w, r, "read project access revision", err)
+			writeProjectAuthorizationError(logger, w, r, "read project access revision", err)
 			return
 		}
 		decision.PolicyRevision = revision
@@ -328,7 +328,7 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 			decision.ProjectUIDs, err = accessibleProjectUIDs(r.Context(), store, principal.Actor)
 		}
 		if err != nil {
-			writeAuthorizationInternalError(logger, w, r, "admit projects", err)
+			writeProjectAuthorizationError(logger, w, r, "admit projects", err)
 			return
 		}
 		decision.ProjectUIDs = narrowProjectUIDs(decision.ProjectUIDs, fixedUIDs)
@@ -387,6 +387,13 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 			writeAuthorizationInternalError(logger, w, r, "prepare project response", err)
 			return
 		}
+		// A pure client-canceled error response carries no protected data; emit
+		// the cancellation envelope without running a doomed revision query on
+		// the already-canceled context.
+		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(ctx) {
+			api.WriteClientClosed(w)
+			return
+		}
 		// One rule for every response: the caller must still hold each project
 		// admitted for the request, and each issue a store reader returned to
 		// it must still sit in one of those projects. A write that committed
@@ -398,11 +405,23 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
+			if api.IsClientCanceled(ctx, err) && response.status < http.StatusInternalServerError {
+				api.WriteClientClosed(w)
+				return
+			}
 			writeAuthorizationInternalError(logger, w, r, "revalidate project response", err)
 			return
 		}
 		response.writeTo(w)
 	})
+}
+
+func writeProjectAuthorizationError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, operation string, err error) {
+	if api.IsClientCanceled(r.Context(), err) {
+		api.WriteClientClosed(w)
+		return
+	}
+	writeAuthorizationInternalError(logger, w, r, operation, err)
 }
 
 func (d *ProjectAccessDecision) revalidateRelease(ctx context.Context) error {
@@ -478,6 +497,10 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 		if valid {
 			project, err := store.ProjectByID(ctx.Context(), id)
 			if err != nil {
+				if api.IsClientCanceled(ctx.Context(), err) {
+					writeHostAccessError(ctx, api.StatusClientClosedRequest, api.CodeClientClosed, "client closed request")
+					return
+				}
 				writeHostAccessError(ctx, 404, "not_found", "resource not found")
 				return
 			}

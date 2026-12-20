@@ -62,7 +62,7 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 			if projectFails {
 				cfg.DB = showRefreshProjectFailure{Storage: store, delay: delay}
 			}
-			_, got = refreshShowClaimStatus(t.Context(), cfg, issue)
+			_, _, got = refreshShowClaimStatus(t.Context(), cfg, issue)
 		})
 		if projectFails {
 			require.ErrorContains(rt, got, "fixture project read failed")
@@ -115,7 +115,7 @@ func TestShowClaimRefreshBudgetErrorProperty(t *testing.T) {
 				}
 				return db.FederationBinding{}, failure
 			}}
-			_, got = refreshShowClaimStatus(ctx, ServerConfig{DB: store}, db.Issue{ProjectID: 1})
+			_, _, got = refreshShowClaimStatus(ctx, ServerConfig{DB: store}, db.Issue{ProjectID: 1})
 		})
 		if kind == 0 && !callerCanceled {
 			require.NoError(rt, got)

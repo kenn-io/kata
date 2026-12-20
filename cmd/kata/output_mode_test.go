@@ -9,6 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDryRunParseErrorPreservesOutputMode(t *testing.T) {
+	for _, flag := range []string{"--dry", "--dry-run"} {
+		for _, mode := range []string{"--json", "--agent"} {
+			t.Run(flag+"/"+mode, func(t *testing.T) {
+				resetRunEEntered(t)
+				resetFlags(t)
+				_, stderr, err := executeRootCapture(t, t.Context(), "close", flag, mode, "--bogus")
+				require.Error(t, err)
+				if mode == "--json" {
+					got := parseErrorEnvelope(t, []byte(stderr))
+					assert.Equal(t, "usage", got.Error.Kind)
+					assert.Contains(t, got.Error.Message, "unknown flag: --bogus")
+				} else {
+					assert.Truef(t, strings.HasPrefix(stderr, "ERR close usage:"), "got %q", stderr)
+					assert.Contains(t, stderr, "unknown flag: --bogus")
+				}
+			})
+		}
+	}
+}
+
 // TestOutputModePrecedenceTable pins the user-visible --format/--json/--agent
 // contract: how repeated and mixed selections resolve, when they conflict,
 // which commands allow contract output, and how the import command's legacy
@@ -255,13 +276,13 @@ func TestAgentValue_Quoting(t *testing.T) {
 }
 
 func TestAgentFencedText_ExtendsFenceForBackticks(t *testing.T) {
-	got := agentFencedText("``` inside")
+	got := agentFencedText("``` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))
 }
 
 func TestAgentFencedText_ChoosesFenceAfterSanitizing(t *testing.T) {
-	got := agentFencedText("``\x00` inside")
+	got := agentFencedText("``\x00` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.Contains(t, got, "``` inside")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))

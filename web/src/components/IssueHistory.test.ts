@@ -59,6 +59,26 @@ describe('IssueHistory', () => {
     expect(link.getAttribute('rel')).toContain('noreferrer')
   })
 
+  it('uses the display link while retaining the recorded session locator', async () => {
+    const closed = {
+      ...event('close-display', '2026-08-01T12:00:00Z'),
+      type: 'issue.closed',
+      transcript_url: 'https://new.example/sessions/pi/session-1',
+      payload: {
+        transcript: {
+          agent: 'pi',
+          session_id: 'session-1',
+          url: 'https://old.example/sessions/pi/session-1',
+        },
+      },
+    }
+    await renderHistory({ props: { events: [closed] } })
+    expect(screen.getByRole('link', { name: 'Session: pi session-1' }).getAttribute('href')).toBe(
+      closed.transcript_url,
+    )
+    expect(closed.payload.transcript.url).toBe('https://old.example/sessions/pi/session-1')
+  })
+
   it.each([
     undefined,
     'javascript:alert(1)',

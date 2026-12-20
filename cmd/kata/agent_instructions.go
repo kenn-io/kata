@@ -120,7 +120,7 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 		cmd.Flags().StringVar(&actor, "actor", "", "required exact actor or actor/teammate inbox address")
 	}
 	if verb != "status" {
-		cmd.Flags().BoolVar(&dryRun, "dry", false, "print proposed contents without writing files or creating directories")
+		registerDryRunFlags(cmd, &dryRun, "print proposed contents without writing files or creating directories")
 	}
 	return cmd
 }

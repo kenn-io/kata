@@ -8,34 +8,36 @@ import (
 
 // Contract is the marker-free agent workflow contract: the short core every
 // coding agent sees. Coordination detail lives in the quickstart fragments.
-const Contract = `Use kata for requested changes, not questions, explanations, or reviews that
-change nothing.
+const Contract = `Use kata for changes, not questions, explanations, or no-change reviews.
 
 Before a change, search for an issue:
 
     kata search "<one or two distinctive words>" --agent
 
-Search matches every word. Reuse an open issue, or create one:
+Search matches every word. Reuse an open issue or create one:
 
     kata create "<title>" --body "<what and why>" --idempotency-key <key> --agent
 
-Labels p0 through p4 and labels starting with priority: are rejected; use --priority.
+Use --priority, not p0-p4 or priority: labels.
 
-If create reports a look-alike, reuse it unless the work differs (--force-new).
-Link related work with --related <ref>, or its parent with --parent <ref>.
+Reuse look-alikes unless the work differs (--force-new).
+Link related work with --related <ref> or its parent with --parent <ref>.
 
 ` + ClaimRules + `When asked only to record something, create the issue and stop.
 
 ` + CommentRules + `
-Close verified work with a message of 40+ characters and evidence.
-For work without a PR:
-
-    kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
-
-Never run kata delete or kata purge unless the user asks for that exact action.
+` + CloseRules + `
+Run kata delete or kata purge only when the user asks for that exact action.
 
 For subagents, inboxes, attention signals, scheduling, and relationship rules,
 run kata quickstart.
+`
+
+// CloseRules describes the evidence needed to close verified work.
+const CloseRules = `Close verified work with a message of 40+ characters and evidence.
+For work without a PR:
+
+    kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 `
 
 // ClaimRules says how to claim and renew. A timed claim lets Kata flag the
@@ -50,9 +52,8 @@ Renew before expiry by claiming again with --ttl, without --if-unowned.
 // CommentRules says what a comment is for and how to pass its text. Its
 // heredoc uses <<- so the tab-indented body and terminator stay copyable at
 // the indentation of the surrounding command blocks.
-const CommentRules = `Comment only with findings a later reader needs. Pass the text through a
-quoted heredoc so the shell leaves backticks and $ alone; replies such as
---reply c:<id> take --body-stdin too:
+const CommentRules = `Comment only with findings a later reader needs. Use a quoted heredoc;
+replies such as --reply c:<id> take --body-stdin too:
 
     kata comment <ref> --body-stdin --agent <<-'EOF'
 	<finding>
@@ -64,7 +65,13 @@ live status in work.attention_msg and an open PR's URL in work.pr_url:
     kata meta set <ref> work.attention_msg "<what remains>"
     kata meta set <ref> work.pr_url <url>
 
-A PR that is open and not merged is unfinished. If you stop before the work is
+Before replacing the URL, clear work.pr_state. The tool with forge access
+records open (including draft and queued PRs), merged, or closed.
+
+` + HandoffRules
+
+// HandoffRules keeps incomplete work visible to the next agent.
+const HandoffRules = `A PR that is open and not merged is unfinished. If you stop before the work is
 done, leave the issue open, update work.attention and work.attention_msg, and
 run kata label add <ref> needs-review.
 
@@ -370,6 +377,14 @@ const fragCoordination = `   Coordinate tracked work through work.* metadata whe
    kata meta set <ref> work.attention_msg "<why>"
    kata meta set <ref> work.branch <branch>        # once, for branch work
    kata meta set <ref> work.pr_url <url>           # the open PR
+   kata meta set <ref> work.pr_state open         # including draft and queued PRs
+   kata meta set <ref> work.pr_state merged       # after verifying the merge
+
+   The designated tool with forge access records the PR state. Change work.pr_url
+   and work.pr_state in one patch or clear the state before replacing the URL.
+   On closed issues, ignore work.* except
+   work.pr_url and work.pr_state. Only the designated tool with forge access
+   should refresh the state after close. Kata never infers issue closure.
 
    Before stopping on watched work, close it or update both
    work.attention and work.attention_msg for the hand-off.
