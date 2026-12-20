@@ -277,3 +277,15 @@ func TestPublishGitHubAcceptsHostQualifiedAndLegacyKeys(t *testing.T) {
 	_, err = NewPublishAdapter(f).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "github", SourceKey: "github:other.example:R_example", RemoteID: "R_example", Config: raw})
 	require.Error(t, err)
 }
+
+func TestPublishGitHubQualifiedSource(t *testing.T) {
+	f := NewHTTPFetcher(HTTPFetcherConfig{CredentialResolver: newStaticHTTPFetcherTestResolver("test-token")})
+	raw, err := EncodeConfig(statusConfig())
+	require.NoError(t, err)
+	b := db.IssueSyncBinding{Provider: "github", SourceKey: "github:github.com:R_example", RemoteID: "R_example", Config: raw}
+	_, err = NewPublishAdapter(f).OpenPublish(t.Context(), b)
+	require.NoError(t, err)
+	b.SourceKey = "github:enterprise.example:R_example"
+	_, err = NewPublishAdapter(f).OpenPublish(t.Context(), b)
+	require.Error(t, err)
+}

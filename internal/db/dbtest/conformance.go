@@ -115,6 +115,7 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishKnownRemoteMappingFence", runWithBackend: checkIssuePublishKnownRemoteMappingFence},
 
 	{name: "IssuePublishLifecycleFence", runWithBackend: checkIssuePublishLifecycleFence},
+	{name: "IssuePublishProviderAmbiguity", run: checkIssuePublishProviderAmbiguity},
 	{name: "IssuePublishCrossProviderPending", run: checkIssuePublishCrossProviderPending},
 	{name: "IssuePublishLifecycleRace", runWithBackend: checkIssuePublishLifecycleRace},
 	{name: "IssuePublishLifecycleAllowsRecovery", runWithBackend: checkIssuePublishLifecycleAllowsRecovery},
@@ -1014,6 +1015,11 @@ var storageScenarios = []scenario{
 		name:    "issue_sync_add_source",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "IssueSyncBindingBySource", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
 		run:     checkIssueSyncAddSource,
+	},
+	{
+		name:    "issue_sync_linear_interval",
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "DisableIssueSyncBindingByID"},
+		run:     checkIssueSyncLinearInterval,
 	},
 	{
 		name:    "issue_sync_linear_overlapping_scopes",

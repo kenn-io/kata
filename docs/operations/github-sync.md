@@ -24,7 +24,13 @@ New GitHub Enterprise source keys include the host and repository node ID;
 existing Enterprise bindings retain their original keys. When updating a
 selected source, an omitted host keeps its saved host. If a legacy Enterprise
 binding already occupies the unqualified key for a github.com repository with
-the same node ID, Kata cannot add that github.com source to the same project.
+the same node ID, Kata gives the new source the key `github:github.com:<node-id>`.
+
+Before downgrading, check for host-qualified keys (`github:<host>:<node-id>`).
+An older daemon that accepts the database or export but expects only
+`github:<node-id>` rejects publication for those bindings before creating a
+remote issue. Use a daemon supporting API `0.147.0` or later to publish from
+them. Keep existing keys intact so imported issues retain their mappings.
 
 ## Publish a native issue
 

@@ -47,3 +47,13 @@ func TestMissingSelectedSourceDoesNotSelectLaterListEntry(t *testing.T) {
 	require.Equal(t, 1, s.exact)
 	require.Equal(t, 1, s.lists)
 }
+
+func TestGitHubBrowserExactLookup(t *testing.T) {
+	b := db.IssueSyncBinding{ID: 7, ProjectID: 1, Provider: "github", SourceKey: "github:R_example", RemoteID: "R_example", Config: []byte(`{"host":"github.com","owner":"example","repo":"api"}`)}
+	s := &measuredSourceStore{selected: b, siblings: []db.IssueSyncBinding{b, {ID: 8}}}
+	got, err := resolveGitHubBrowserBinding(t.Context(), s, 1, b.RemoteID, "github.com")
+	require.NoError(t, err)
+	require.Equal(t, b.ID, got.ID)
+	require.Equal(t, 1, s.exact)
+	require.Zero(t, s.lists)
+}

@@ -474,7 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.147.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. An issue-sync binding conflict now returns `400 validation` rather than `409 issue_sync_project_bound` on the upsert path. |
+| `0.147.0` | Issue-sync `enable`, `disable`, `status`, `publish`, and `once` accept `source_key`. The `enable` route accepts `add_source`. Several sources of one provider return `409 issue_sync_source_ambiguous` without `source_key`. Older daemons ignore both parameters. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
@@ -1552,10 +1552,11 @@ no binding.
 `enable` updates the selected or only binding. To bind another source of the
 same provider, pass `add_source=true`; the daemon validates the request with
 new-binding defaults and fails with `400 validation` if the resolved source is
-already bound. An `enable` without `add_source` whose settings resolve to a
-different source also fails with `400 validation`, as does an `enable` whose
-`source_key` differs from the source its settings resolve to, or one that
-combines `add_source` with `source_key`. These parameters require API `0.147.0`;
+already bound. With one GitHub binding, an `enable` for a different repository
+without either parameter returns `409 issue_sync_project_bound` with an
+`--add-source` hint. A `source_key` that conflicts with the settings or
+appears alongside `add_source=true` returns `400 validation`.
+These parameters require API `0.147.0`;
 older daemons ignore them. See
 [Several sources of one provider](cli.md#several-sources-of-one-provider).
 

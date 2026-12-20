@@ -19,12 +19,17 @@ func SourceKey(host, nodeID string) string {
 	if host == "github.com" {
 		return "github:" + nodeID
 	}
-	return "github:" + host + ":" + nodeID
+	return QualifiedSourceKey(host, nodeID)
+}
+
+// QualifiedSourceKey separates equal repository node IDs on different hosts.
+func QualifiedSourceKey(host, nodeID string) string {
+	return "github:" + strings.ToLower(strings.TrimSpace(host)) + ":" + nodeID
 }
 
 // MatchesSourceKey accepts existing legacy bindings as well as host-qualified keys.
 func MatchesSourceKey(host, nodeID, key string) bool {
-	return key == "github:"+nodeID || key == SourceKey(host, nodeID)
+	return key == "github:"+nodeID || key == QualifiedSourceKey(host, nodeID)
 }
 
 // User is the subset of a GitHub user object needed for imports.

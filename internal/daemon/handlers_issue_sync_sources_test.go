@@ -31,7 +31,7 @@ func enableTwoGitHubSources(t *testing.T, h *gitHubSyncHandlerHarness) (issueSyn
 	h.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-org/web"}
 	webConfig := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "web"}}
 	resp, body = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), webConfig)
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_project_bound")
 	assert.Contains(t, envelope.Error.Message, "--add-source")
 
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), webConfig)
@@ -286,9 +286,10 @@ func TestIssueSyncSources_GitHubEnterpriseHostDefaultsAndLegacyCollision(t *test
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, "enterprise.example", h.fetcher.repositoryCallLog[len(h.fetcher.repositoryCallLog)-1].host)
 	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), config)
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	require.Contains(t, envelope.Error.Message, "legacy")
-	require.NotContains(t, envelope.Error.Message, "already exists")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var added issueSyncResponseBody
+	decodeJSON(t, body, &added)
+	require.Equal(t, "github:github.com:R_legacy", added.Binding.SourceKey)
 	stored, err := h.store.IssueSyncBindingBySource(t.Context(), h.project.ID, "github", "github:R_legacy")
 	require.NoError(t, err)
 	decoded, err := githubsync.DecodeConfig(stored.Config)

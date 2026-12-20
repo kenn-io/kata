@@ -49,7 +49,7 @@ func (scopes linearScopes) add(projectID int64, remote string) error {
 // RejectOverlappingLinearScopes prevents team and project imports from
 // creating independent mappings for the same remote issue. The caller must
 // hold the project binding lock for the duration of its transaction.
-func RejectOverlappingLinearScopes(ctx context.Context, tx *sql.Tx, p UpsertIssueSyncBindingParams) error {
+func RejectOverlappingLinearScopes(ctx context.Context, tx *sql.Tx, p UpsertIssueSyncBindingParams, existing IssueSyncBinding) error {
 	if p.Provider != "linear" {
 		return nil
 	}
@@ -57,6 +57,15 @@ func RejectOverlappingLinearScopes(ctx context.Context, tx *sql.Tx, p UpsertIssu
 	if err := scopes.add(p.ProjectID, p.RemoteID); err != nil {
 		return err
 	}
+	// An enabled binding already reserves this scope. Recheck siblings
+	// on insertion and re-enable, including disabled siblings.
+	if existing.Enabled && existing.RemoteID == p.RemoteID {
+		return nil
+	}
+	return scopes.checkSiblings(ctx, tx, p)
+}
+
+func (scopes linearScopes) checkSiblings(ctx context.Context, tx *sql.Tx, p UpsertIssueSyncBindingParams) error {
 	rows, err := tx.QueryContext(ctx, `SELECT remote_id FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, p.ProjectID, p.Provider)
 	if err != nil {
 		return err
