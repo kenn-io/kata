@@ -355,47 +355,65 @@ func TestRunnerOnceOnlyClassifiesStatusPassBlocksAsWarnings(t *testing.T) {
 
 // Binding-local deadline failures must not terminate the parent worker or skip other due bindings.
 func TestRunnerBindingDeadlineKeepsSchedulerAlive(t *testing.T) {
-	s := &completedSuccessStore{Storage: testStore(t), completed: make(chan db.IssueSyncStatus, 4)}
-	bad := testBinding(t, s, "spoke-project", "synthetic")
-	good := testBinding(t, s, "hub-project", "synthetic")
-	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	var ticks atomic.Int64
-	goodCalls := make(chan struct{}, 4)
-	a := &testAdapter{prepare: func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
-		if b.ID == bad.ID {
-			<-ctx.Done()
-			return Prepared{}, ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		s := &completedSuccessStore{Storage: testStore(t), completed: make(chan db.IssueSyncStatus, 4), failed: make(chan db.IssueSyncStatus, 4)}
+		bad := testBinding(t, s, "spoke-project", "synthetic")
+		good := testBinding(t, s, "hub-project", "synthetic")
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var ticks atomic.Int64
+		goodCalls := make(chan struct{}, 4)
+		var badCount, goodCount atomic.Int32
+		badCalls := make(chan struct{}, 4)
+		a := &testAdapter{prepare: func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+			if b.ID == bad.ID {
+				badCount.Add(1)
+				badCalls <- struct{}{}
+				<-ctx.Done()
+				return Prepared{}, ctx.Err()
+			}
+			goodCount.Add(1)
+			goodCalls <- struct{}{}
+			return testPrepared(b, at), nil
+		}}
+		wake := make(chan struct{}, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at.Add(time.Duration(ticks.Load()) * time.Minute) }, RunTimeout: time.Second, Interval: time.Hour, Wake: wake, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		done := make(chan error, 1)
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); done <- r.Run(ctx) }()
+		defer func() { cancel(); <-stopped }()
+		receive(t, goodCalls)
+		receive(t, badCalls)
+		committed := receive(t, s.completed)
+		require.Equal(t, good.ProjectID, committed.ProjectID)
+		require.Equal(t, good.ID, committed.BindingID)
+		require.NotNil(t, committed.LastSuccessAt)
+		failedStatus := receive(t, s.failed)
+		require.Equal(t, bad.ID, failedStatus.BindingID)
+		require.Equal(t, bad.ProjectID, failedStatus.ProjectID)
+		require.Contains(t, failedStatus.LastError, "deadline exceeded")
+		failed, err := s.IssueSyncBindingByID(t.Context(), bad.ID)
+		require.NoError(t, err)
+		require.Nil(t, failed.LastCursorAt)
+		status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, bad.ProjectID)
+		require.NoError(t, err)
+		require.Contains(t, status.LastError, "deadline exceeded")
+		select {
+		case err := <-done:
+			t.Fatalf("scheduler exited while parent live: %v", err)
+		default:
 		}
-		goodCalls <- struct{}{}
-		return testPrepared(b, at), nil
-	}}
-	wake := make(chan struct{}, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at.Add(time.Duration(ticks.Load()) * time.Minute) }, RunTimeout: time.Second, Interval: time.Hour, Wake: wake, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	done := make(chan error, 1)
-	go func() { done <- r.Run(ctx) }()
-	receive(t, goodCalls)
-	committed := receive(t, s.completed)
-	require.Equal(t, good.ProjectID, committed.ProjectID)
-	require.Equal(t, good.ID, committed.BindingID)
-	require.NotNil(t, committed.LastSuccessAt)
-	failed, err := s.IssueSyncBindingByID(t.Context(), bad.ID)
-	require.NoError(t, err)
-	require.Nil(t, failed.LastCursorAt)
-	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, bad.ProjectID)
-	require.NoError(t, err)
-	require.Contains(t, status.LastError, "deadline exceeded")
-	select {
-	case err := <-done:
-		t.Fatalf("scheduler exited while parent live: %v", err)
-	default:
-	}
-	ticks.Store(10)
-	wake <- struct{}{}
-	receive(t, goodCalls)
-	cancel()
-	require.ErrorIs(t, receive(t, done), context.Canceled)
+		synctest.Wait()
+		ticks.Store(10)
+		wake <- struct{}{}
+		receive(t, goodCalls)
+		receive(t, badCalls)
+		cancel()
+		require.ErrorIs(t, receive(t, done), context.Canceled)
+		require.Equal(t, int32(2), goodCount.Load())
+		require.Equal(t, int32(2), badCount.Load())
+	})
 }
 
 func TestRunnerClaimFences(t *testing.T) {
@@ -633,12 +651,21 @@ func (s *delayedSuccessStore) RecordIssueSyncSuccess(ctx context.Context, p db.I
 type completedSuccessStore struct {
 	db.Storage
 	completed chan db.IssueSyncStatus
+	failed    chan db.IssueSyncStatus
 }
 
 func (s *completedSuccessStore) RecordIssueSyncSuccess(ctx context.Context, params db.IssueSyncSuccessParams) (db.IssueSyncStatus, error) {
 	status, err := s.Storage.RecordIssueSyncSuccess(ctx, params)
 	if err == nil {
 		s.completed <- status
+	}
+	return status, err
+}
+
+func (s *completedSuccessStore) RecordIssueSyncError(ctx context.Context, params db.IssueSyncErrorParams) (db.IssueSyncStatus, error) {
+	status, err := s.Storage.RecordIssueSyncError(ctx, params)
+	if err == nil {
+		s.failed <- status
 	}
 	return status, err
 }
