@@ -65,7 +65,7 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		}
 		failing := syncFailing(status.LastSuccessfulSyncAt, status.LastErrorAt)
 		if !found {
-			metadata = config.FederationCredentialMetadata{}
+			metadata = config.FederationCredentialMetadata{Status: "missing"}
 		}
 		state := bridgeConnectionState(bridgeStateFacts{
 			Revoked:         binding.RelayConfig.UpstreamRevoked,
