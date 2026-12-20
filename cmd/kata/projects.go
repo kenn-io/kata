@@ -610,7 +610,7 @@ func readWorkspaceProject(cmd *cobra.Command, apiClient *kataclient.Client, body
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role.Validate() != nil {
+	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role.Validate() != nil || response.JSON200.Project.Federation.ConnectionState.Validate() != nil {
 		return &cliError{Message: "daemon returned incomplete workspace project details", Kind: kindInternal, ExitCode: ExitInternal}
 	}
 	_, emitted, err := emitPassthrough(cmd, response.Body)

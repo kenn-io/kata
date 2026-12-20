@@ -1,20 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestProjectsShowWorkspaceReadOnly(t *testing.T) {
@@ -293,4 +298,56 @@ func TestProjectsShowWorkspaceStoppedDaemonReadOnly(t *testing.T) {
 	_ = requireCLIError(t, err, ExitDaemonUnavail)
 	_, err = os.Stat(filepath.Join(home, "kata"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestWorkspaceRejectsAmbiguousRemotes(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(map[bool]string{false: "config", true: "git"}[fallback], func(t *testing.T) {
+			resetFlags(t)
+			dir := testfix.InitGitRepo(t)
+			testfix.RunGit(t, dir, "remote", "add", "fork", "https://example.org/group/fork.git")
+			testfix.RunGit(t, dir, "remote", "add", "upstream", "https://example.org/group/upstream.git")
+			if fallback {
+				testfix.RunGit(t, dir, "config", "url.https://example.org/.insteadOf", "example:")
+			}
+			body, _, err := buildResolveRequest(t.Context(), dir)
+			require.NoError(t, err)
+			require.NotNil(t, body["alias"])
+			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			require.ErrorContains(t, err, "multiple")
+			testfix.RunGit(t, dir, "remote", "add", "origin", "https://example.org/group/origin.git")
+			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			require.NoError(t, err)
+			testfix.RunGit(t, dir, "remote", "remove", "origin")
+			testfix.RunGit(t, dir, "remote", "remove", "fork")
+			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			require.NoError(t, err)
+			testfix.RunGit(t, dir, "remote", "remove", "upstream")
+			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestWorkspaceRejectsUnknownConnectionState(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example","uid":"project-uid","federation":{"role":"leaf","connection_state":"future_state","root_authority_uid":"root-uid"}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	api, err := kataclient.NewWithHTTPClient(srv.URL, srv.Client())
+	require.NoError(t, err)
+	for _, mode := range []string{"human", "json", "agent"} {
+		t.Run(mode, func(t *testing.T) {
+			resetFlags(t)
+			flags.Mode = map[string]outputMode{"human": outputHuman, "json": outputJSON, "agent": outputAgent}[mode]
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			cmd.SetContext(t.Context())
+			err := readWorkspaceProject(cmd, api, map[string]any{})
+			require.Error(t, err)
+			assert.Empty(t, out.String())
+		})
+	}
 }

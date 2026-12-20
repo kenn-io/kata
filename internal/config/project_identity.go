@@ -248,8 +248,15 @@ func walkUp(start, entry string, allowDir bool, stop string) (string, error) {
 // 3. WorkspaceRoot only → local://<abs(WorkspaceRoot)>
 // 4. Neither → error
 func ComputeAliasIdentity(ctx context.Context, d DiscoveredPaths) (AliasInfo, error) {
+	return ComputeAliasIdentityWithPolicy(ctx, d, false)
+}
+
+// ComputeAliasIdentityWithPolicy derives an alias as ComputeAliasIdentity does.
+// When requireAlias is true, it rejects multiple Git remotes without origin
+// instead of selecting the first remote.
+func ComputeAliasIdentityWithPolicy(ctx context.Context, d DiscoveredPaths, requireAlias bool) (AliasInfo, error) {
 	if d.GitRoot != "" {
-		remote, err := readGitRemote(ctx, d.GitRoot)
+		remote, err := readGitRemoteWithPolicy(ctx, d.GitRoot, requireAlias)
 		if err != nil {
 			return AliasInfo{}, err
 		}

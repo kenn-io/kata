@@ -571,7 +571,7 @@ func buildResolveRequestWithAliasRequirement(ctx context.Context, startPath stri
 	// conflicting bindings, so it must surface the error instead.
 	var alias *config.AliasInfo
 	if disc.GitRoot != "" || disc.WorkspaceRoot != "" {
-		info, derr := config.ComputeAliasIdentity(ctx, disc)
+		info, derr := config.ComputeAliasIdentityWithPolicy(ctx, disc, requireAlias)
 		switch {
 		case derr == nil:
 			alias = &info
