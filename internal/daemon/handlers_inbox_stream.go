@@ -12,8 +12,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
+	clientinternal "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/inboxsnapshot"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -26,7 +26,7 @@ type inboxSnapshot struct {
 
 // readInboxSnapshot hashes only authorized output and retains no request bodies.
 func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) (inboxSnapshot, error) {
-	var public inboxsnapshot.Accumulator
+	var public clientinternal.InboxSnapshotAccumulator
 	private := newInboxProjection()
 	cursor := ""
 	seen := map[string]bool{}

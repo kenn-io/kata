@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/inboxsnapshot"
+	clientinternal "go.kenn.io/kata/internal/client"
 )
 
 // inboxProjection retains only reply suffixes needed to reject unrelated
@@ -36,7 +36,7 @@ func (p *inboxProjection) observe(projectID int64, row api.InboxRequest, oversiz
 		p.suffixes[projectID][suffix] = true
 	}
 	if oversized {
-		inboxsnapshot.WriteRequest(p.Hash, snapshotRequest(row))
+		clientinternal.WriteInboxSnapshotRequest(p.Hash, snapshotRequest(row))
 	}
 }
 

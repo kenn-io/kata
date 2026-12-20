@@ -6,8 +6,8 @@ import (
 	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/api"
+	clientinternal "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/inboxsnapshot"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -18,8 +18,8 @@ func listInboxHandler(cfg ServerConfig) func(context.Context, *api.ListInboxRequ
 	}
 }
 
-func snapshotRequest(r api.InboxRequest) inboxsnapshot.Request {
-	return inboxsnapshot.Request{IssueUID: r.IssueUID, ProjectUID: r.ProjectUID, Ref: r.Ref, QualifiedRef: r.QualifiedRef, WebURL: r.WebURL, Title: r.Title, From: r.From, FromAddress: r.FromAddress, Teammate: r.Teammate, Message: r.Message, Re: r.Re, Kind: r.Kind, Broadcast: r.Broadcast}
+func snapshotRequest(r api.InboxRequest) clientinternal.InboxSnapshotRequest {
+	return clientinternal.InboxSnapshotRequest{IssueUID: r.IssueUID, ProjectUID: r.ProjectUID, Ref: r.Ref, QualifiedRef: r.QualifiedRef, WebURL: r.WebURL, Title: r.Title, From: r.From, FromAddress: r.FromAddress, Teammate: r.Teammate, Message: r.Message, Re: r.Re, Kind: r.Kind, Broadcast: r.Broadcast}
 }
 
 func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxRequest, private *inboxProjection) (*api.ListInboxResponse, error) {
