@@ -139,26 +139,25 @@ func (s *Store) ListIssueStatusMappings(ctx context.Context, query db.IssueStatu
 // two-way bindings retain intent; default/one-way bindings do not.
 func hasIssueStatusSiblingTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64, exceptSource string) (bool, error) {
 	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings m
- WHERE m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue' AND m.source<>$3
- AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source
- AND `+db.IssueStatusProviderPredicate+` AND b.config_json::jsonb->>'status_sync'='two-way')
- AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=m.project_id AND f.role='spoke' AND f.enabled=1))`, issueID, projectID, exceptSource).Scan(&exists)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings m WHERE `+db.IssueStatusEligibleMappingsPredicate(`b.config_json::jsonb->>'status_sync'`)+`)`, issueID, projectID, exceptSource).Scan(&exists)
 	return exists, err
 }
 
 func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event, exceptSource string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1
-WHERE issue_id=$2 AND project_id=$3 AND object_type='issue' AND source<>$4
- AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=import_mappings.project_id AND b.source_key=import_mappings.source
-  AND `+db.IssueStatusProviderPredicate+` AND b.config_json::jsonb->>'status_sync'='two-way')
- AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID, exceptSource)
+	_, err := tx.ExecContext(ctx, `UPDATE import_mappings AS m SET pending_event_uid=$4 WHERE `+db.IssueStatusEligibleMappingsPredicate(`b.config_json::jsonb->>'status_sync'`), event.IssueID, event.ProjectID, exceptSource, event.UID)
 	// publicationOwnershipTx rejects issues with mappings, so an inbound change
 	// cannot belong to a pending publication. Revisit if that rule changes.
 	if err != nil || exceptSource != "" {
 		return err
 	}
 	return publications.RecordStatusIntent(ctx, tx, event)
+}
+
+func enqueueIssueStatusIntentWhenTx(ctx context.Context, tx *sql.Tx, event db.Event, source string, deliver bool) error {
+	if !deliver {
+		return nil
+	}
+	return enqueueIssueStatusIntentTx(ctx, tx, event, source)
 }
 
 // Only newly accepted, effective status intent can enqueue a provider write.

@@ -14,6 +14,15 @@ import (
 // Queries using it must alias issue_sync_bindings as b.
 const IssueStatusProviderPredicate = "b.provider IN ('notion','github','plane','linear','twenty','todoist','ticktick','gitlab')"
 
+// IssueStatusEligibleMappingsPredicate selects delivery targets using mapping
+// alias m and binding alias b. modeExpression is a backend-owned SQL expression.
+func IssueStatusEligibleMappingsPredicate(modeExpression string) string {
+	return `m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue' AND m.source<>$3
+ AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source
+ AND ` + IssueStatusProviderPredicate + ` AND ` + modeExpression + `='two-way')
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=m.project_id AND f.role='spoke' AND f.enabled=1)`
+}
+
 // IssueStatusState is private to an import identity. Desired status and order
 // are obtained from the referenced event, never copied into this checkpoint.
 type IssueStatusState struct {
@@ -21,6 +30,7 @@ type IssueStatusState struct {
 	// ObservedEffectiveStatus is the last accepted source classification; an
 	// empty value means that the source has not established a baseline.
 	ObservedEffectiveStatus string
+	InitialTwoWayRead       bool
 	PendingEventUID         string
 	RemoteLocator           string
 }
@@ -36,15 +46,67 @@ func invalidIssueStatusState() error {
 	return fmt.Errorf("%w: invalid private issue status checkpoint", ErrImportValidation)
 }
 
+// decodeEffectiveStatus validates the private checkpoint and decodes opt-in state.
+func decodeEffectiveStatus(value *string) (string, bool, error) {
+	if value == nil {
+		return "", false, nil
+	}
+	switch *value {
+	case "open", "closed":
+		return *value, false, nil
+	case "opt-in-open":
+		return "open", true, nil
+	case "opt-in-closed":
+		return "closed", true, nil
+	default:
+		return "", false, invalidIssueStatusState()
+	}
+}
+
+// ReconcileIssueStatusMode preserves the prior classification while arming an
+// initial two-way read, and cancels delivery when reverting to one-way.
+func ReconcileIssueStatusMode(ctx context.Context, tx Transaction, publications IssuePublicationSQL, binding IssueSyncBinding, oldMode, nextMode string) error {
+	if oldMode == "one-way" && nextMode == "two-way" {
+		_, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status='opt-in-' || observed_effective_status WHERE project_id=$1 AND source=$2 AND observed_effective_status IN ('open','closed')`, binding.ProjectID, binding.SourceKey)
+		return err
+	}
+	if oldMode == "two-way" && nextMode == "one-way" {
+		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL, observed_effective_status=CASE observed_effective_status WHEN 'opt-in-open' THEN 'open' WHEN 'opt-in-closed' THEN 'closed' ELSE observed_effective_status END WHERE project_id=$1 AND source=$2`, binding.ProjectID, binding.SourceKey); err != nil {
+			return err
+		}
+		return publications.ClearStatusIntent(ctx, tx, binding)
+	}
+	return nil
+}
+
+// PlanBoundIssueStatusObservation applies opt-in authority only to a guarded
+// two-way binding; one-way observations retain transition-only behavior.
+func PlanBoundIssueStatusObservation(current IssueStatusMapping, p IssueStatusObservationParams, localStatus string, config jsontext.Value) (bool, bool, bool, error) {
+	mode, err := IssueStatusMode(config)
+	if err != nil {
+		return false, false, false, err
+	}
+	current.State.InitialTwoWayRead = current.State.InitialTwoWayRead && mode == "two-way"
+	return PlanIssueStatusObservation(current, p, localStatus)
+}
+
+// SetInboundStatus records a scalar update and adds delivery authority only
+// when the observed source transitioned.
+func SetInboundStatus(payload map[string]any, status string, deliver bool) {
+	payload["status"] = status
+	if deliver {
+		MarkInboundIssueStatus(payload, status)
+	}
+}
+
 // DecodeIssueStatusColumns validates nullable persisted values. An observation
 // exists only when its provider timestamp is present, including a null raw status.
 func DecodeIssueStatusColumns(raw, observedAt, pending, locator, effective *string) (IssueStatusState, error) {
 	var state IssueStatusState
-	if effective != nil {
-		if *effective != "open" && *effective != "closed" {
-			return state, invalidIssueStatusState()
-		}
-		state.ObservedEffectiveStatus = *effective
+	var err error
+	state.ObservedEffectiveStatus, state.InitialTwoWayRead, err = decodeEffectiveStatus(effective)
+	if err != nil {
+		return state, err
 	}
 	if observedAt == nil {
 		if raw != nil {
@@ -215,7 +277,7 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 		return true, false, false, nil
 	}
 	previous := current.State.ObservedEffectiveStatus
-	apply = localStatus != p.Status && (previous == "" || previous != p.Status)
+	apply = localStatus != p.Status && (previous == "" || previous != p.Status || current.State.InitialTwoWayRead)
 	deliver = previous != "" && previous != p.Status || previous == "" && apply
 	return true, apply, deliver, nil
 }

@@ -396,9 +396,16 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-// A live same-version reclassification can propagate even across a newer
-// native edit, without taking ownership of that edit's workflow fields.
-func checkClaimedDerivedStatusTransition(t *testing.T, store db.Storage) error {
+type claimedDerivedStatusFixture struct {
+	batch           db.ImportBatchParams
+	mapping, linked db.ImportMapping
+	sibling         db.IssueSyncBinding
+	closed          db.Issue
+	at              time.Time
+}
+
+func newClaimedDerivedStatusFixture(t *testing.T, store db.Storage) claimedDerivedStatusFixture {
+	t.Helper()
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-derived-transition")
 	require.NoError(t, err)
@@ -423,6 +430,16 @@ func checkClaimedDerivedStatusTransition(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	linked, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: sibling.SourceKey, ExternalID: "issue", ObjectType: "issue", IssueID: mapping.IssueID})
 	require.NoError(t, err)
+	return claimedDerivedStatusFixture{batch: batch, mapping: mapping, linked: linked, sibling: sibling, closed: closed, at: at}
+}
+
+// A live same-version reclassification can propagate even across a newer
+// native edit, without taking ownership of that edit's workflow fields.
+func checkClaimedDerivedStatusTransition(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	fixture := newClaimedDerivedStatusFixture(t, store)
+	batch, mapping, linked := fixture.batch, fixture.mapping, fixture.linked
+	closed, sibling, at := fixture.closed, fixture.sibling, fixture.at
 	batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = "closed", new("done"), &at
 	_, events, err := store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -443,13 +460,100 @@ func checkClaimedDerivedStatusTransition(t *testing.T, store db.Storage) error {
 	state, err = store.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, closed, state, "a newer native close survives the source transition")
-	var pending *string
-	require.NoError(t, store.(interface {
-		QueryRowContext(context.Context, string, ...any) *sql.Row
-	}).QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linked.ID).Scan(&pending))
-	require.Equal(t, &events[0].UID, pending)
+	require.Equal(t, events[0].UID, issueStatusPendingUID(t, store, linked.ID))
 	_, events, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	require.Empty(t, events)
+	return nil
+}
+
+func checkClaimedDerivedStatusBoundary(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	fixture := newClaimedDerivedStatusFixture(t, store)
+	batch, mapping, at := fixture.batch, fixture.mapping, fixture.at
+	guard := *batch.IssueSyncGuard
+	// A cached, synthetic, or stale-claim item cannot establish a new
+	// classification or acquire delivery authority at the same source version.
+	candidate := batch
+	candidate.Items = append([]db.ImportItem(nil), batch.Items...)
+	candidate.Items[0].Status, candidate.Items[0].ClosedReason, candidate.Items[0].ClosedAt = "closed", new("done"), &at
+	candidate.IssueSyncGuard = nil
+	_, events, err := store.ImportBatch(ctx, candidate)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	candidate.IssueSyncGuard = &guard
+	candidate.ReconcileLabelsForUnchanged = map[string][]string{}
+	_, events, err = store.ImportBatch(ctx, candidate)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	staleGuard := guard
+	staleGuard.StartedAt = staleGuard.StartedAt.Add(time.Second)
+	candidate.IssueSyncGuard = &staleGuard
+	_, _, err = store.ImportBatch(ctx, candidate)
+	require.Error(t, err)
+	var effective *string
+	require.NoError(t, store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(ctx, `SELECT observed_effective_status FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&effective))
+	require.Equal(t, new("open"), effective)
+
+	return nil
+}
+
+// checkClaimedTransitionAfterTitleEdit separates source status from a newer local title.
+func checkClaimedTransitionAfterTitleEdit(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	for _, withSibling := range []bool{false, true} {
+		name := "example-title-only"
+		if withSibling {
+			name = "example-title-sibling"
+		}
+		t.Run(name, func(t *testing.T) {
+			project, err := store.CreateProject(ctx, name)
+			require.NoError(t, err)
+			base := time.Date(2020, 9, 1, 10, 0, 0, 0, time.UTC)
+			origin, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+			require.NoError(t, err)
+			_, claimed, err := store.ClaimIssueSyncBinding(ctx, origin.ID, origin.Provider, base.Add(time.Hour), base)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			guard := db.IssueSyncImportGuard{BindingID: origin.ID, Provider: origin.Provider, StartedAt: base.Add(time.Hour)}
+			item := db.ImportItem{ExternalID: "item", Title: "Source task", Author: "linear-sync", Status: "open", CreatedAt: base, UpdatedAt: base}
+			batch := db.ImportBatchParams{ProjectID: project.ID, Source: origin.SourceKey, Actor: "linear-sync", IssueSyncGuard: &guard, SourceOwnsOwner: true, Items: []db.ImportItem{item}}
+			_, _, err = store.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			mapping, err := store.ImportMappingBySource(ctx, project.ID, origin.SourceKey, "issue", item.ExternalID)
+			require.NoError(t, err)
+			var linked db.ImportMapping
+			if withSibling {
+				sibling, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+				require.NoError(t, err)
+				linked, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: sibling.SourceKey, ExternalID: "issue", ObjectType: "issue", IssueID: mapping.IssueID})
+				require.NoError(t, err)
+			}
+			_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: *mapping.IssueID, Title: new("Local title"), Actor: "editor"})
+			require.NoError(t, err)
+			local, err := store.IssueByID(ctx, *mapping.IssueID)
+			require.NoError(t, err)
+			closedAt := base.Add(time.Minute)
+			batch.Items[0].Owner = new("source-owner")
+			batch.Items[0].UpdatedAt, batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = closedAt, "closed", new("done"), &closedAt
+			_, events, err := store.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			issue, err := store.IssueByID(ctx, *mapping.IssueID)
+			require.NoError(t, err)
+			require.Equal(t, "Local title", issue.Title)
+			require.Equal(t, "closed", issue.Status, "a source transition applies after an unrelated local title edit; sibling=%v", withSibling)
+			require.Len(t, events, 1)
+			require.Equal(t, new("source-owner"), issue.Owner)
+			require.Equal(t, local.UpdatedAt, issue.UpdatedAt)
+			if withSibling {
+				require.Equal(t, events[0].UID, issueStatusPendingUID(t, store, linked.ID))
+			}
+			_, events, err = store.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			require.Empty(t, events)
+		})
+	}
 	return nil
 }

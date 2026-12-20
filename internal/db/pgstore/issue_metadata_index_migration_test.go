@@ -27,7 +27,8 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 63 it restores project-only
+// stampSchemaVersion marks schema as at version. Below 64 it drops the effective
+// status checkpoint. Below 63 it restores project-only
 // issue sync uniqueness. Below 62 it drops the schema
 // 62 close idempotency index, below 61 the cron access tables, below 60 the
 // schema 60 cron summary indexes, and below 59 it returns cron_runs to its shape

@@ -8,8 +8,23 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 )
+
+func claimedLinearMapping(t *testing.T, store *sqlitestore.Store, projectID, issueID int64) db.IssueSyncImportGuard {
+	t.Helper()
+	ctx := t.Context()
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: projectID, Provider: "linear", SourceKey: "linear:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: projectID, Source: binding.SourceKey, ExternalID: "item", ObjectType: "issue", IssueID: &issueID})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, now, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	return db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: now}
+}
 
 func TestPendingInboundStatusTrustedCutover(t *testing.T) {
 	ctx := t.Context()
@@ -22,10 +37,9 @@ func TestPendingInboundStatusTrustedCutover(t *testing.T) {
 	require.NoError(t, err)
 	mapping, err := src.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: binding.SourceKey, ExternalID: "item", ObjectType: "issue", IssueID: &issue.ID})
 	require.NoError(t, err)
-	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: "linear:example", ExternalID: "item", ObjectType: "issue", IssueID: &issue.ID})
-	require.NoError(t, err)
+	guard := claimedLinearMapping(t, src, p.ID, issue.ID)
 	at := issue.UpdatedAt.Add(time.Minute)
-	_, events, err := src.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "linear:example", Actor: "linear-sync", Items: []db.ImportItem{{ExternalID: "item", Title: issue.Title, Author: "linear-sync", CreatedAt: issue.CreatedAt, UpdatedAt: at, Status: "closed", ClosedAt: &at}}})
+	_, events, err := src.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "linear:example", Actor: "linear-sync", IssueSyncGuard: &guard, Items: []db.ImportItem{{ExternalID: "item", Title: issue.Title, Author: "linear-sync", CreatedAt: issue.CreatedAt, UpdatedAt: at, Status: "closed", ClosedAt: &at}}})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	var out bytes.Buffer

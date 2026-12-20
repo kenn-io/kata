@@ -9,18 +9,32 @@ import (
 	"time"
 )
 
+func normalizeEffectiveStatus(value *string) (*string, error) {
+	effective, _, err := decodeEffectiveStatus(value)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	return &effective, nil
+}
+
+func readEffectiveStatus(ctx context.Context, tx *sql.Tx, mappingID int64) (*string, *string, error) {
+	var previous, pending *string
+	if err := tx.QueryRowContext(ctx, `SELECT observed_effective_status,pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&previous, &pending); err != nil {
+		return nil, nil, err
+	}
+	previous, err := normalizeEffectiveStatus(previous)
+	return previous, pending, err
+}
+
 // RecordImportEffectiveStatus records a claimed source classification without
 // disturbing pending outbound authority. An unchanged checkpoint needs no write.
 func RecordImportEffectiveStatus(ctx context.Context, tx *sql.Tx, mappingID int64, status string) (*string, bool, error) {
 	if status != "open" && status != "closed" {
 		return nil, false, invalidIssueStatusState()
 	}
-	var previous, pending *string
-	if err := tx.QueryRowContext(ctx, `SELECT observed_effective_status,pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&previous, &pending); err != nil {
+	previous, pending, err := readEffectiveStatus(ctx, tx, mappingID)
+	if err != nil {
 		return nil, false, err
-	}
-	if previous != nil && *previous != "open" && *previous != "closed" {
-		return nil, false, invalidIssueStatusState()
 	}
 	if pending != nil {
 		return previous, false, nil
@@ -225,6 +239,25 @@ func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
 	item = ImportedStatusOnlyItem(existing, item)
 	item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	item.Owner = owner
+	return item
+}
+
+// ImportAppliesStatusOnly separates provider status freshness from the local
+// content clock without granting same-version reclassification new authority.
+func ImportAppliesStatusOnly(newObservation, sourceTransition bool, mapping ImportMapping, existing Issue, item ImportItem) bool {
+	newerTransition := sourceTransition && mapping.SourceUpdatedAt != nil && item.UpdatedAt.After(*mapping.SourceUpdatedAt)
+	return (newObservation || newerTransition) && !item.UpdatedAt.After(existing.UpdatedAt) && ImportedWorkflowStatusDiffers(existing, item)
+}
+
+// ImportedStatusAndOwnerItem preserves a newer local edit while applying a
+// source status and, when independently authoritative, its changed owner.
+func ImportedStatusAndOwnerItem(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem) ImportItem {
+	owner := item.Owner
+	applyOwner := ImportOwnsNewerSourceVersionOwner(params, mapping, existing, item)
+	item = ImportedStatusOnlyItem(existing, item)
+	if applyOwner {
+		item.Owner = owner
+	}
 	return item
 }
 

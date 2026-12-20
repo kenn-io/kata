@@ -11,6 +11,18 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func issueStatusPendingUID(t *testing.T, store db.Storage, mappingID int64) string {
+	t.Helper()
+	var uid *string
+	require.NoError(t, store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(t.Context(), `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&uid))
+	if uid == nil {
+		return ""
+	}
+	return *uid
+}
+
 // checkIssueStatusFanOut covers one issue mapped under several bindings: a
 // status change arriving from one binding queues a write on the issue's other
 // two-way mappings and never on its origin.
@@ -19,9 +31,6 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	fixture, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	issue := fixture.Issue
-	sqlStore := store.(interface {
-		QueryRowContext(context.Context, string, ...any) *sql.Row
-	})
 	type target struct {
 		binding db.IssueSyncBinding
 		mapping db.ImportMapping
@@ -44,14 +53,7 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	paused := bind("plane", "example-source", "two-way")
 	_, err = store.DisableIssueSyncBindingByID(ctx, paused.binding.ID)
 	require.NoError(t, err)
-	pending := func(tg target) string {
-		var uid *string
-		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, tg.mapping.ID).Scan(&uid))
-		if uid == nil {
-			return ""
-		}
-		return *uid
-	}
+	pending := func(tg target) string { return issueStatusPendingUID(t, store, tg.mapping.ID) }
 	base := issue.CreatedAt.Add(time.Minute).UTC()
 	claim := func(tg target, at time.Time) db.IssueSyncImportGuard {
 		_, claimed, err := store.ClaimIssueSyncBinding(ctx, tg.binding.ID, tg.binding.Provider, at, at.Add(-time.Hour))
@@ -156,8 +158,8 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	require.Empty(t, pending(oneWay))
 	require.Equal(t, imported[0].UID, pending(paused))
 
-	// An unguarded import can accept a newer status even with an older local
-	// write pending on its own mapping. The accepted status supersedes it.
+	// An unguarded import retains existing delivery intent, even when its
+	// newer content includes a different status.
 	_, _, changed, err = store.ReopenIssue(ctx, issue.ID, "worker")
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -175,9 +177,9 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	_, imported, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: fixture.Project.ID, Source: importer.binding.SourceKey, Actor: "todoist-sync", Items: []db.ImportItem{item}})
 	require.NoError(t, err)
 	require.Len(t, imported, 1)
-	require.Empty(t, pending(importer), "accepted inbound status clears stale origin intent")
-	require.Equal(t, imported[0].UID, pending(sibling))
-	require.Equal(t, imported[0].UID, pending(paused))
+	require.Equal(t, prior, pending(importer), "unguarded imports cannot clear origin intent")
+	require.Equal(t, prior, pending(sibling))
+	require.Equal(t, prior, pending(paused))
 	require.Empty(t, pending(oneWay))
 	// A project attached as a spoke must not enqueue inbound tracker changes.
 	spokeProject, err := store.CreateProject(ctx, "example-spoke")
@@ -240,17 +242,7 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	pausedMapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: paused.SourceKey, ExternalID: "todoist-item", ObjectType: "issue", IssueID: &issue.ID})
 	require.NoError(t, err)
-	sqlStore := store.(interface {
-		QueryRowContext(context.Context, string, ...any) *sql.Row
-	})
-	pending := func(mappingID int64) string {
-		var uid *string
-		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mappingID).Scan(&uid))
-		if uid == nil {
-			return ""
-		}
-		return *uid
-	}
+	pending := func(mappingID int64) string { return issueStatusPendingUID(t, store, mappingID) }
 	read := 0
 	observeLink := func(status, serviced string) []db.Event {
 		read++

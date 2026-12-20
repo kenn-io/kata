@@ -437,8 +437,8 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		_, err := upsertImportMapping(ctx, tx, params)
 		return err
 	}
-	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName, sourceTarget)
+	if db.ImportAppliesStatusOnly(newStatusObservation, sourceTransition, mapping, existing, item) {
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusAndOwnerItem(p, mapping, existing, item), existing, projectName, sourceTarget)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -641,7 +641,7 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	}
 	// A status change arriving from this source queues a write on the issue's
 	// other two-way mappings.
-	if item.Status != existing.Status || sourceTarget != "" {
+	if p.IssueSyncGuard != nil && (item.Status != existing.Status || sourceTarget != "") {
 		// The accepted source status supersedes an older write to that source.
 		if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE issue_id=$1 AND project_id=$2 AND source=$3 AND object_type='issue'`, existing.ID, p.ProjectID, p.Source); err != nil {
 			return db.Issue{}, db.Event{}, err

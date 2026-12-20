@@ -101,13 +101,8 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			if err != nil {
 				return db.IssueSyncBinding{}, err
 			}
-			if oldMode == "two-way" && nextMode == "one-way" {
-				if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE project_id=$1 AND source=$2`, existing.ProjectID, existing.SourceKey); err != nil {
-					return db.IssueSyncBinding{}, err
-				}
-				if err := publications.ClearStatusIntent(ctx, tx, existing); err != nil {
-					return db.IssueSyncBinding{}, err
-				}
+			if err := db.ReconcileIssueStatusMode(ctx, tx, publications, existing, oldMode, nextMode); err != nil {
+				return db.IssueSyncBinding{}, err
 			}
 			matches, err := db.IssueSyncContentConfigMatches(existing.Config, config)
 			if err != nil {

@@ -68,7 +68,7 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 			return false, nil, db.ErrIssueSyncNotEnabled
 		}
 	}
-	accept, apply, deliver, err := db.PlanIssueStatusObservation(current, p, issue.Status)
+	accept, apply, deliver, err := db.PlanBoundIssueStatusObservation(current, p, issue.Status, binding.Config)
 	if err != nil || !accept {
 		return false, nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 			return false, nil, err
 		}
 		payload["closed_reason"], payload["closed_at"] = reason, closedAt
-		db.MarkInboundIssueStatus(payload, p.Status)
+		db.SetInboundStatus(payload, p.Status, deliver)
 		if p.Status == "closed" {
 			payload["assignment_expires_on"] = nil
 		}
@@ -132,7 +132,7 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 	if err != nil {
 		return false, nil, err
 	}
-	if err := enqueueIssueStatusIntentTx(ctx, tx, event, binding.SourceKey); err != nil {
+	if err := enqueueIssueStatusIntentWhenTx(ctx, tx, event, binding.SourceKey, deliver); err != nil {
 		return false, nil, err
 	}
 	return apply, []db.Event{event}, nil

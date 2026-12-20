@@ -200,7 +200,10 @@ existing lifecycle's unconditional claim clearing.
 Initial opt-in sends no bulk writes for pre-existing local differences.
 Establish upstream observations and reconcile them inward; only explicit
 status mutations, and status changes arriving from another binding, accepted
-while configured for two-way create outbound intent.
+while configured for two-way create outbound intent. The first accepted read
+for each newly opted-in mapping can reconcile a divergent local status without
+delivering a repeated source value to siblings. Its previous classification
+remains available to identify and deliver a real transition.
 Concurrent enable and issue mutation are ordered by their storage transactions.
 
 ## Status behavior
@@ -309,7 +312,8 @@ can be linked to a GitHub issue and a Todoist task at once. A status change
 arriving from one binding, through a two-way observation or a one-way content
 import, records its `issue.updated` event as pending on the issue's other
 two-way mappings, paused ones included, in the same transaction. A repeated
-source value does not take back a different native status. A known source
+source value does not take back a different native status after initial opt-in
+reconciliation. A known source
 transition reaches siblings even if Kata already has that status. With no
 previous classification, the first read can deliver only an actual local
 status change; it cannot reconstruct earlier transitions. Mappings from the
@@ -403,7 +407,7 @@ Schema 64 has five nullable status-sync columns on `import_mappings`:
 | `observed_status_at` | `DATETIME` | `TEXT` | Provider timestamp for that observation; its presence distinguishes an observed null status from no observation |
 | `pending_event_uid` | `TEXT` | `TEXT` | Existing close/reopen event, or status change from another binding, awaiting acknowledgement |
 | `remote_locator` | `TEXT` | `TEXT` | Additional verified API identifier when needed, such as a GitHub repository issue number in decimal text |
-| `observed_effective_status` | `TEXT` | `TEXT` | Last accepted effective `open` or `closed` source classification; null means unknown |
+| `observed_effective_status` | `TEXT` | `TEXT` | Last accepted effective `open` or `closed` source classification; null means unknown. `opt-in-open` and `opt-in-closed` retain that classification while the initial two-way read is pending |
 
 All five columns default to null. An absent raw observation has both observation
 columns null. An observed null Notion status has `observed_status` null and
