@@ -12,17 +12,16 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/lazyre"
+	"go.kenn.io/kata/internal/uuidutil"
 )
 
-var uuidPattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 var locatorSuffixPattern = lazyre.New(`(?:^|-)([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 
 func canonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
-		return "", fmt.Errorf("notion identity must be a UUID")
+	if id, ok := uuidutil.Canonical(value); ok {
+		return id, nil
 	}
-	compact := strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	return compact[:8] + "-" + compact[8:12] + "-" + compact[12:16] + "-" + compact[16:20] + "-" + compact[20:], nil
+	return "", fmt.Errorf("notion identity must be a UUID")
 }
 
 // ParseDatabaseLocator parses convenience URLs locally, without fetching them.

@@ -148,8 +148,8 @@ func (r *Runner) runOnce(
 	return result, nil
 }
 
-// Run processes projects serially with concurrent sibling sources, then repeats when
-// configured. With Interval <= 0 it performs one admitted due scan and returns;
+// Run schedules due sources periodically, or processes projects serially in one pass.
+// With Interval <= 0 it performs one admitted due scan and returns;
 // reversible admission denial waits for reopening before that one scan.
 func (r *Runner) Run(ctx context.Context) error {
 	if err := r.validate(); err != nil {
@@ -177,8 +177,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// runPeriodic keeps sibling work in flight across scans while retaining serial
-// project admission and joining every worker before returning.
+// runPeriodic keeps bounded work in flight across scans and joins workers on exit.
 func (r *Runner) runPeriodic(ctx context.Context) error {
 	ticker := time.NewTicker(r.config.Interval)
 	defer ticker.Stop()
@@ -186,7 +185,6 @@ func (r *Runner) runPeriodic(ctx context.Context) error {
 	defer workers.Wait()
 	finished := make(chan int64, runnerSourceLimit)
 	running := make(map[int64]bool)
-	var project int64
 	var queue []db.IssueSyncBinding
 	var retry <-chan struct{}
 	blocked := false
@@ -219,9 +217,6 @@ func (r *Runner) runPeriodic(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if len(running) > 0 && queue[0].ProjectID != project {
-				break
-			}
 			b := queue[0]
 			queue = queue[1:]
 			var lease *activity.Lease
@@ -239,7 +234,6 @@ func (r *Runner) runPeriodic(ctx context.Context) error {
 				}
 				return err
 			}
-			project = b.ProjectID
 			running[b.ID] = true
 			workers.Go(func() {
 				_ = r.runScheduled(ctx, b.ID, lease) // Errors are logged by runScheduled.

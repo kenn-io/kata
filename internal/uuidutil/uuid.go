@@ -1,19 +1,24 @@
 // Package uuidutil normalizes plain UUIDs used as provider identities.
 package uuidutil
 
-import (
-	"strings"
-
-	"go.kenn.io/kata/internal/lazyre"
-)
-
-var pattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+import "uuid"
 
 // Canonical accepts compact or hyphenated UUIDs and returns their canonical form.
 func Canonical(value string) (string, bool) {
-	if !pattern.MatchString(value) {
+	id, err := uuid.Parse(uuidInput(value))
+	if err != nil {
 		return "", false
 	}
-	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:], true
+	return id.String(), true
+}
+
+func uuidInput(value string) string {
+	switch len(value) {
+	case 32:
+		return value[:8] + "-" + value[8:12] + "-" + value[12:16] + "-" + value[16:20] + "-" + value[20:]
+	case 36:
+		return value
+	default:
+		return ""
+	}
 }

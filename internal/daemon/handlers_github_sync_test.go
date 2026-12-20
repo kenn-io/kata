@@ -58,7 +58,7 @@ func TestGitHubImportAmbiguityExplainsBrowserLimitation(t *testing.T) {
 	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
 	require.NoError(t, err)
 	for i, key := range []string{"github:R_one", "github:R_two"} {
-		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: key, RemoteID: key, DisplayName: key, Config: mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345), IntervalSeconds: 300, AddSource: i > 0})
+		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: key, RemoteID: strings.TrimPrefix(key, "github:"), DisplayName: key, Config: mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345), IntervalSeconds: 300, AddSource: i > 0})
 		require.NoError(t, err)
 	}
 	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
@@ -88,6 +88,21 @@ func TestGitHubImportAmbiguityExplainsBrowserLimitation(t *testing.T) {
 	resp, body = postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
 	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_source_ambiguous")
 	require.Equal(t, []int64{first.ID}, h.runnerBindingIDs())
+}
+
+func TestGitHubImportRejectsSoleLegacyOtherHost(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	h.fetcher.repo.NodeID = "R_one"
+	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: "github", SourceKey: "github:R_one", RemoteID: "R_one",
+		DisplayName: "example", Config: mustDaemonGitHubSyncConfig(t, "enterprise.example", "example-owner", "example-repo", 12345), IntervalSeconds: 300,
+	})
+	require.NoError(t, err)
+	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
+	require.Empty(t, h.runnerBindingIDs())
 }
 
 func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
