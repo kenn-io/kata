@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -14,43 +16,109 @@ func listInboxHandler(cfg ServerConfig) func(context.Context, *api.ListInboxRequ
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		key := notification.MetadataKey(recipient)
-		listed, err := listAllIssuesHandler(cfg)(ctx, &api.ListAllIssuesRequest{ProjectID: in.ProjectID, Status: "open", Meta: []string{key}, Limit: in.Limit, Cursor: in.Cursor, Compact: true, Sort: "oldest"})
+		var projectIDs []int64
+		if in.ProjectID > 0 {
+			projectIDs = []int64{in.ProjectID}
+		}
+		ctx, err = authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
 		if err != nil {
 			return nil, err
 		}
-		raw, err := json.Marshal(listed.Body.Issues)
-		if err != nil {
-			return nil, internalAPIError(err)
+		if in.ProjectID > 0 {
+			if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+				return nil, err
+			}
 		}
-		raw, err = projectNotificationJSON(ctx, cfg.DB, raw)
+		key := notification.MetadataKey(recipient)
+		filters := []db.MetaFilter{{Key: key}}
+		params := db.ListAllIssuesParams{ProjectID: in.ProjectID, Status: "open", CreatedFirst: true, OldestFirst: true, AllowedProjectIDs: projectIDs, Meta: filters, IssueScope: issueScopeFromContext(ctx)}
+		issues, page, err := listGlobalCandidates(ctx, cfg, &params, in.Cursor, in.Limit)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, err
 		}
-		var issues []api.ListGlobalIssueOut
-		if err := json.Unmarshal(raw, &issues); err != nil {
-			return nil, internalAPIError(err)
+		// Check all selected slots together before compacting: an oversized stub
+		// must not reveal the existence of a request with a hidden reference.
+		slots := make([]map[string]jsontext.Value, len(issues))
+		for i, issue := range issues {
+			var metadata map[string]jsontext.Value
+			if json.Unmarshal([]byte(issue.Metadata), &metadata) == nil {
+				slots[i] = map[string]jsontext.Value{key: metadata[key]}
+			}
+		}
+		if notificationReadRestricted(ctx) {
+			type scopedSlot struct {
+				Metadata map[string]jsontext.Value `json:"metadata"`
+			}
+			wrapped := make([]scopedSlot, len(slots))
+			for i := range slots {
+				wrapped[i].Metadata = slots[i]
+			}
+			raw, err := json.Marshal(wrapped)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			raw, err = projectNotificationJSON(ctx, cfg.DB, raw)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			if err := json.Unmarshal(raw, &wrapped); err != nil {
+				return nil, internalAPIError(err)
+			}
+			for i := range slots {
+				slots[i] = wrapped[i].Metadata
+			}
 		}
 		out := &api.ListInboxResponse{}
-		out.Body.Recipient = recipient
-		out.Body.PageMetadata = listed.Body.PageMetadata
+		out.Body.Recipient, out.Body.PageMetadata = recipient, page
 		out.Body.Requests = make([]api.InboxRequest, 0, len(issues))
-		for _, issue := range issues {
-			if issue.Oversized {
-				out.Body.Oversized = append(out.Body.Oversized, issue.QualifiedID)
+		names := projectNames{store: cfg.DB, byID: map[int64]string{}}
+		for i, issue := range issues {
+			raw, exists := slots[i][key]
+			if !exists || len(raw) == 0 {
 				continue
 			}
-			var metadata map[string]any
-			if json.Unmarshal([]byte(issue.Metadata), &metadata) != nil {
+			var decoded any
+			if json.Unmarshal(raw, &decoded) != nil {
 				continue
 			}
-			value, valid := notification.ParseValue(metadata[key])
+			value, valid := notification.ParseValue(decoded)
 			if !valid {
 				continue
 			}
-			address := notification.Address(value.From, value.Teammate)
-			value = notification.DisplayValue(value)
-			out.Body.Requests = append(out.Body.Requests, api.InboxRequest{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Ref: issue.ShortID, QualifiedRef: issue.QualifiedID, WebURL: issue.WebURL, Title: issue.Title, From: value.From, FromAddress: address, Teammate: value.Teammate, Message: value.Message, Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast})
+			db.RecordIssueScopeTarget(ctx, issue.ID)
+			name, err := names.name(ctx, issue.ProjectID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			row := api.IssueOut{Issue: issue, QualifiedID: qualifiedID(name, issue.ShortID), WebURL: issueWebURL(cfg, issue.UID)}
+			metadata, err := json.Marshal(map[string]jsontext.Value{key: raw})
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			row.Metadata = db.JSONBlob(metadata)
+			rows := []api.IssueOut{row}
+			if err := compactIssueOuts(rows, filters); err != nil {
+				return nil, internalAPIError(err)
+			}
+			if rows[0].Oversized {
+				out.Body.Oversized = append(out.Body.Oversized, row.QualifiedID)
+				continue
+			}
+			handle := ""
+			if value.Kind != "" && value.Re != "" {
+				records, err := readCommentRecords(ctx, cfg.DB, db.CommentGraphQuery{ProjectID: issue.ProjectID, SelectedIssueID: issue.ID})
+				if err != nil {
+					return nil, err
+				}
+				for _, record := range records {
+					if record.UID == value.Re && record.IssueID == issue.ID {
+						handle = record.Handle
+						break
+					}
+				}
+			}
+			fields, _ := notification.ProjectInbox(decoded, handle)
+			out.Body.Requests = append(out.Body.Requests, api.InboxRequest{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Ref: issue.ShortID, QualifiedRef: row.QualifiedID, WebURL: row.WebURL, Title: issue.Title, From: fields.From, FromAddress: fields.FromAddress, Teammate: fields.Teammate, Message: fields.Message, Re: fields.Re, Kind: fields.Kind, Broadcast: fields.Broadcast})
 		}
 		return out, nil
 	}

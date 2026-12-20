@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -10,6 +11,28 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/pagination"
 )
+
+// listGlobalCandidates applies the same cursor and page boundary for issue and
+// inbox reads. Rendering happens after this step, so filtered rows do not
+// change cursor progress.
+func listGlobalCandidates(ctx context.Context, cfg ServerConfig, params *db.ListAllIssuesParams, cursor string, limit int) ([]db.Issue, api.PageMetadata, error) {
+	probe, err := pageProbeLimit(limit)
+	if err != nil {
+		return nil, api.PageMetadata{}, err
+	}
+	params.Limit = probe
+	hash := listPageHash(cfg, "global-list", *params)
+	params.After, err = pagination.Decode(cursor, hash)
+	if err != nil {
+		return nil, api.PageMetadata{}, api.NewError(400, "validation", err.Error(), "", nil)
+	}
+	issues, err := cfg.DB.ListAllIssues(ctx, *params)
+	if err != nil {
+		return nil, api.PageMetadata{}, internalAPIError(err)
+	}
+	issues, page := pageBoundary(issues, limit, hash, true)
+	return issues, page, nil
+}
 
 func normalizePageStrings(values []string, lower bool) []string {
 	out := slices.Clone(values)

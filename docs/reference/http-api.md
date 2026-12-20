@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-20
 ---
 
 # HTTP API schema
@@ -24,8 +24,9 @@ even when a page contains no requests: inaccessible or malformed requests may
 be filtered out. `oversized` identifies candidate issues too large for the
 compact response and contains identifiers only. Requests include sender address,
 displayed message, optional `re` and `kind`, and broadcast status. `re` is the
-stable comment UID; the CLI may resolve it to a current handle. Reads obey
-project and issue scope.
+stable comment UID. Reply messages use the current readable comment handle,
+falling back to the UID when it cannot be resolved. Reads obey project and
+issue scope, including reference checks before reporting oversized candidates.
 
 Follow the existing unfiltered `/api/v1/events/stream` and reread the inbox on
 any frame, after a reset, and after reconnecting. Frames are wake signals for

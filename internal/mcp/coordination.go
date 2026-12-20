@@ -173,12 +173,29 @@ func (h toolHandlers) inbox(ctx context.Context, request *sdkmcp.CallToolRequest
 		if !valid {
 			continue
 		}
-		address := notification.Address(value.From, value.Teammate)
-		value = notification.DisplayValue(value)
+		handle := ""
+		if value.Kind != "" && value.Re != "" {
+			project, ref, targetErr := h.options.Scope.IssueTarget(ctx, h.options.Client, issue.QualifiedRef, false)
+			if targetErr == nil {
+				shown, showErr := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
+					PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
+					Query:      &generated.ShowIssueQuery{Thread: &value.Re},
+				})
+				if showErr == nil {
+					for _, comment := range shown.Comments {
+						if comment.UID == value.Re && comment.Handle != nil {
+							handle = *comment.Handle
+							break
+						}
+					}
+				}
+			}
+		}
+		fields, _ := notification.ProjectInbox(issue.metadata[key], handle)
 		output.Requests = append(output.Requests, InboxRequest{
 			IssueUID: issue.UID, ProjectUID: issue.projectUID, Ref: issue.Ref, QualifiedRef: issue.QualifiedRef, WebURL: issue.WebURL, Title: issue.Title,
-			From: value.From, FromAddress: address, Teammate: value.Teammate, Message: value.Message,
-			Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast,
+			From: fields.From, FromAddress: fields.FromAddress, Teammate: fields.Teammate, Message: fields.Message,
+			Re: fields.Re, Kind: fields.Kind, Broadcast: fields.Broadcast,
 		})
 	}
 	return successResult(), output, nil

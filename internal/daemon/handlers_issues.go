@@ -1766,16 +1766,11 @@ func listAllIssuesHandler(cfg ServerConfig) func(context.Context, *api.ListAllIs
 		if err != nil {
 			return nil, err
 		}
-		probeLimit, err := pageProbeLimit(in.Limit)
-		if err != nil {
-			return nil, err
-		}
 		params := db.ListAllIssuesParams{
 			ProjectID:         in.ProjectID,
 			Status:            in.Status,
 			Priority:          priority,
 			MaxPriority:       maxPriority,
-			Limit:             probeLimit,
 			PriorityUnset:     unset,
 			CreatedFirst:      true,
 			AllowedProjectIDs: projectIDs,
@@ -1787,17 +1782,10 @@ func listAllIssuesHandler(cfg ServerConfig) func(context.Context, *api.ListAllIs
 			Meta:              metaFilters,
 			IssueScope:        issueScopeFromContext(ctx),
 		}
-		hash := listPageHash(cfg, "global-list", params)
-		params.After, err = pagination.Decode(in.Cursor, hash)
+		issues, page, err := listGlobalCandidates(ctx, cfg, &params, in.Cursor, in.Limit)
 		if err != nil {
-			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			return nil, err
 		}
-		issues, err := cfg.DB.ListAllIssues(ctx, params)
-		if err != nil {
-			return nil, internalAPIError(err)
-		}
-
-		issues, page := pageBoundary(issues, in.Limit, hash, true)
 		if in.IncludeTotal {
 			count, countErr := cfg.DB.CountAllIssues(ctx, params)
 			if countErr != nil {

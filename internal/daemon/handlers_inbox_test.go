@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,30 @@ func TestInboxScopedHiddenReference(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), hidden.UID)
 	require.Contains(t, string(body), `"requests":[]`)
+}
+
+func TestInboxScopedHiddenOversizedReference(t *testing.T) {
+	env, _, issue, hidden, visible := scopedReplyFixture(t, true)
+	raw, err := json.Marshal(map[string]string{"from": "sender", "message": "inspect", "re": hidden.UID})
+	require.NoError(t, err)
+	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET title=? WHERE id=?`, strings.Repeat("x", 70<<10), issue.ID)
+	require.NoError(t, err)
+	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	require.Contains(t, string(body), `"requests":[]`)
+	require.NotContains(t, string(body), issue.UID)
+	require.NotContains(t, string(body), issue.ShortID)
+	require.NotContains(t, string(body), `"oversized"`)
+	raw, err = json.Marshal(map[string]string{"from": "sender", "message": "inspect", "re": visible.UID})
+	require.NoError(t, err)
+	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
+	require.NoError(t, err)
+	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	require.Contains(t, string(body), `"oversized"`)
+	require.Contains(t, string(body), issue.ShortID)
 }
 
 func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {

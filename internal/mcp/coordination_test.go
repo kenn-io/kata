@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,7 +165,7 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		{"from": "example-agent", "teammate": "planner", "message": "Second look", "broadcast": true},
 		{"from": "", "message": "Malformed request"},
 	}
-	var linkedUID string
+	var linkedUID, linkedHandle string
 	for i, value := range requests {
 		created := callAdministrationTool(t, session, "kata_create", map[string]any{
 			"title": "Attention issue " + string(rune('a'+i)), "idempotency_key": "attention-" + string(rune('a'+i)),
@@ -173,6 +174,7 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		if i == 0 {
 			comment := callAdministrationTool(t, session, "kata_comment", map[string]any{"ref": ref, "body": "Finding", "idempotency_key": "attention-finding"})
 			linkedUID = comment["comment"].(map[string]any)["uid"].(string)
+			linkedHandle = "c:" + strings.ToLower(linkedUID[len(linkedUID)-6:])
 			value["re"] = linkedUID
 		}
 		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{key: value}})
@@ -198,11 +200,12 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		require.NotEmpty(t, request["qualified_ref"])
 	}
 	require.Equal(t, "planner", messages["Second look"]["teammate"])
-	require.Equal(t, linkedUID, messages["Please review"]["re"])
-	require.Equal(t, "reply", messages["Please review"]["kind"])
+	replyMessage := "latest: reply " + linkedHandle + " by Ana: Please review"
+	require.Contains(t, messages, replyMessage)
+	require.Equal(t, linkedUID, messages[replyMessage]["re"])
+	require.Equal(t, "reply", messages[replyMessage]["kind"])
 	require.Equal(t, true, messages["Second look"]["broadcast"])
-	require.NotContains(t, messages["Please review"], "teammate")
-	require.Contains(t, messages, "Please review")
+	require.NotContains(t, messages[replyMessage], "teammate")
 
 	limited := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "reviewer-agent", "limit": 1})
 	require.Equal(t, true, limited["truncated"])
