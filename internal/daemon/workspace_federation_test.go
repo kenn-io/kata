@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type unavailableWorkspaceCredentials struct{ reads int }
@@ -77,13 +77,7 @@ func TestWorkspaceRecordedRelayAuthority(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "member", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1})
 	require.NoError(t, err)
-	const root = "00000000000000000000000001"
-	const upstream = "00000000000000000000000002"
-	public, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	require.NoError(t, store.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-	_, err = store.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000003", UpstreamInstanceUID: upstream, AuthorityUID: root, HubPath: []string{root, upstream, store.InstanceUID()}, LocalActor: "member", ResetEpoch: 1})
-	require.NoError(t, err)
+	root, upstream := testfix.RecordRelayAuthority(t, store, project)
 	require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), project.ID, time.Now()))
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})

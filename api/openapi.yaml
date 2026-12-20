@@ -2631,6 +2631,23 @@ components:
       required:
         - revoked
       type: object
+    DocbankConfigHealth:
+      additionalProperties: true
+      properties:
+        configured:
+          description: Whether a Docbank integration is configured for this daemon.
+          type: boolean
+        state:
+          description: Docbank configuration mode, independent of reachability.
+          enum:
+            - unconfigured
+            - local
+            - remote
+          type: string
+      required:
+        - configured
+        - state
+      type: object
     DocbankDescriptor:
       additionalProperties: true
       properties:
@@ -4354,6 +4371,8 @@ components:
           type: string
         docbank:
           $ref: "#/components/schemas/DocbankHealth"
+        docbank_config:
+          $ref: "#/components/schemas/DocbankConfigHealth"
         embeddings:
           $ref: "#/components/schemas/EmbeddingsHealth"
         federation_config:

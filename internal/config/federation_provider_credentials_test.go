@@ -141,3 +141,34 @@ func TestProviderReservationRejectsChangedExpectedOperation(t *testing.T) {
 		})
 	}
 }
+
+// wrappedManagedStore exercises the same lookup through a non-home store.
+type wrappedManagedStore struct {
+	config.FederationManagedCredentialStore
+}
+
+func TestWorkspaceCredentialMatchesManagedLookup(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	store := config.DefaultFederationCredentialStore()
+	saved := providerReservation()
+	require.NoError(t, store.ReserveManagedFederationCredential(ctx, saved))
+	check := func(uid, name string) {
+		t.Helper()
+		local, localKey, localFound, localErr := config.WorkspaceFederationCredential(ctx, store, uid, name, false)
+		other, otherKey, otherFound, otherErr := config.WorkspaceFederationCredential(ctx, wrappedManagedStore{store}, uid, name, false)
+		assert.Equal(t, localFound, otherFound)
+		assert.Equal(t, localKey, otherKey)
+		assert.Equal(t, local, other)
+		assert.Equal(t, localErr != nil, otherErr != nil)
+	}
+	check(saved.ProjectUID, "renamed-project")
+	check("01ARZ3NDEKTSV4RRFFQ69G5FAX", "spoke-project")
+	saved.Credential.Provider = nil
+	require.NoError(t, store.StoreFederationCredential(ctx, saved.ProjectUID, saved.Credential))
+	check("01ARZ3NDEKTSV4RRFFQ69G5FAX", "spoke-project")
+	duplicate := saved
+	duplicate.ProjectUID = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+	require.NoError(t, store.StoreFederationCredential(ctx, duplicate.ProjectUID, duplicate.Credential))
+	check("01ARZ3NDEKTSV4RRFFQ69G5FAX", "spoke-project")
+}

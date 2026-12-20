@@ -196,13 +196,17 @@ func (homeFederationCredentialStore) ListManagedFederationCredentials(_ context.
 	if err != nil {
 		return nil, err
 	}
+	return managedCredentialReservations(credentials), nil
+}
+
+func managedCredentialReservations(credentials *FederationCredentials) []FederationManagedCredentialReservation {
 	var result []FederationManagedCredentialReservation
 	for uid, credential := range credentials.Projects {
 		if credential.ManagedByConfig {
 			result = append(result, FederationManagedCredentialReservation{ProjectUID: uid, Credential: credential})
 		}
 	}
-	return result, nil
+	return result
 }
 
 // FindProjectManagedCredential follows a provider's stable project identity
@@ -212,11 +216,15 @@ func FindProjectManagedCredential(ctx context.Context, store FederationManagedCr
 	if err != nil {
 		return FederationManagedCredentialReservation{}, false, err
 	}
+	return findProjectManagedCredential(reservations, projectUID, projectName)
+}
+
+func findProjectManagedCredential(reservations []FederationManagedCredentialReservation, projectUID, projectName string) (FederationManagedCredentialReservation, bool, error) {
 	match, found, err := findProviderProjectCredential(reservations, projectUID)
 	if err != nil || found {
 		return match, found, err
 	}
-	match, found, err = store.FindManagedFederationCredential(ctx, projectName)
+	match, found, err = findManagedReservation(reservations, projectName)
 	if err != nil || !found || match.Credential.Provider != nil {
 		return FederationManagedCredentialReservation{}, false, err
 	}
@@ -270,24 +278,9 @@ func (homeFederationCredentialStore) workspaceCredential(uid, name string, bound
 		return FederationCredential{}, "", false, err
 	}
 	if !bound {
-		var reservations []FederationManagedCredentialReservation
-		for key, credential := range creds.Projects {
-			if credential.ManagedByConfig {
-				reservations = append(reservations, FederationManagedCredentialReservation{ProjectUID: key, Credential: credential})
-			}
-		}
-		match, found, err := findProviderProjectCredential(reservations, uid)
+		match, found, err := findProjectManagedCredential(managedCredentialReservations(creds), uid, name)
 		if err != nil {
 			return FederationCredential{}, "", false, err
-		}
-		if !found {
-			match, found, err = findManagedCredential(creds, name)
-			if err != nil {
-				return FederationCredential{}, "", false, err
-			}
-			if found && match.Credential.Provider != nil {
-				found = false
-			}
 		}
 		if found {
 			return match.Credential, match.ProjectUID, true, nil
@@ -565,15 +558,18 @@ func FindManagedFederationCredential(
 }
 
 func findManagedCredential(creds *FederationCredentials, projectName string) (FederationManagedCredentialReservation, bool, error) {
+	return findManagedReservation(managedCredentialReservations(creds), projectName)
+}
+
+func findManagedReservation(reservations []FederationManagedCredentialReservation, projectName string) (FederationManagedCredentialReservation, bool, error) {
 	projectName = strings.TrimSpace(projectName)
 	if projectName == "" {
 		return FederationManagedCredentialReservation{}, false, nil
 	}
 	var match FederationManagedCredentialReservation
 	found := false
-	for projectUID, credential := range creds.Projects {
-		if !credential.ManagedByConfig ||
-			strings.TrimSpace(credential.SpokeProjectName) != projectName {
+	for _, reservation := range reservations {
+		if strings.TrimSpace(reservation.Credential.SpokeProjectName) != projectName {
 			continue
 		}
 		if found {
@@ -582,11 +578,7 @@ func findManagedCredential(creds *FederationCredentials, projectName string) (Fe
 				ErrFederationCredentialConflict, projectName,
 			)
 		}
-		match = FederationManagedCredentialReservation{
-			ProjectUID: projectUID,
-			Credential: credential,
-		}
-		found = true
+		match, found = reservation, true
 	}
 	return match, found, nil
 }

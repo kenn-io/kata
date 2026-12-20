@@ -57,7 +57,7 @@ from the selected daemon.
 | Check ID | What it checks | Suggested next step |
 | --- | --- | --- |
 | `agent.claude`, `agent.codex`, `agent.<harness>` | User-scope hook configuration and readiness for Claude Code, Codex, and any other harness with installed Kata hooks (respecting `[agent_hooks.<agent>].contract = false`); project hooks from `kata init --agent-hooks` do not clear it. Unconfigured Claude Code or Codex installs report `info` instead of `warn` when another agent's hooks are installed. | Run the suggested install/setup command (`kata agent setup`, `kata agent-hook install <agent>`, or `kata agent-hook install <agent> --contract-only` when only the contract hook is absent); for untrusted Codex hooks, open Codex and run `/hooks`. |
-| `config.daemon` | Local daemon/client config (`[display]`, `[create]`, `[agent_hooks]`) and environment overrides | Check spelling, types, URLs and supported fields in `<KATA_HOME>/config.toml`. |
+| `config.daemon` | Local daemon/client config (`[display]`, `[create]`, `[agent_hooks]`, `[agent_output]`) and environment overrides | Check spelling, types, URLs and supported fields in `<KATA_HOME>/config.toml`. |
 | `config.workspace` | Workspace path, project binding and local override syntax; ignored keys | Correct `.kata.toml`/`.kata.local.toml`, or supply `--project`. |
 | `config.hooks` | Local `hooks.toml` validation, including events that can fire | Correct events, commands, timeouts and tunable fields. |
 | `config.federation_signing` | No two available, unexpired federation signing keys share a secret | Give each key its own secret and rotate the shared secret. |
@@ -70,7 +70,7 @@ from the selected daemon.
 | `daemon.hook_runs` | Failures among scanned runs ended in the last seven days | Inspect `kata daemon logs --hooks` and the hook output on its host. |
 | `daemon.agentsview` | Selected daemon’s on-demand AgentsView usage probe | Check the daemon’s source URL and token; usage supports AgentsView v0.47.0 and v0.48.0. |
 | `daemon.embeddings` | Existing reconciler error and backlog aggregate | Check model/provider credentials and daemon logs. |
-| `daemon.docbank` | The daemon can resolve its `[docbank]` API key, and Docbank answers one read-only request and accepts that key. `local = true` has no key source to check, and a daemon older than API 0.54.0 resolves the key without contacting Docbank. A daemon that has the probe route but cannot answer it also warns | Fix the key source the check names on the daemon host, the `[docbank]` url, or the key Docbank issued; see the [key file rules](../reference/configuration.md#credentials-and-batching). |
+| `daemon.docbank` | The daemon can resolve its `[docbank]` API key, and Docbank answers one read-only request and accepts that key. With API 0.146.0 or newer, Doctor distinguishes local runtime discovery from an unconfigured daemon. Neither needs a key check. Daemons older than API 0.54.0 resolve the key without contacting Docbank. A daemon that has the probe route but cannot answer it also warns | Fix the key source the check names on the daemon host, the `[docbank]` url, or the key Docbank issued; see the [key file rules](../reference/configuration.md#credentials-and-batching). |
 | `daemon.federation` | Declarative mapping convergence | Resolve pending/conflicting mappings and credential origin problems. |
 
 When federation signing or ingress validation fails, `config.daemon` includes

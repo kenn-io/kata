@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -109,6 +112,68 @@ func TestMoveCLI_OldReference(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
 	runCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
 	oldRef := source.Name + "#" + issue.ShortID
+	sourceDir, targetDir := t.TempDir(), t.TempDir()
+	for _, workspace := range []struct{ dir, project string }{{sourceDir, source.Name}, {targetDir, target.Name}} {
+		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \""+workspace.project+"\"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, "reading.md"), []byte("fixture"), 0o600))
+	}
+	runCLI(t, env, dir, "meta", "set", "--json-value", oldRef, "context.paths", `["reading.md"]`)
+	peer := createIssue(t, env, target.ID, "related target")
+	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", peer)
+	for _, tc := range []struct {
+		name string
+		args []string
+		link string
+	}{
+		{"human", nil, "related: " + peer + "\n"},
+		{"agent", []string{"--agent"}, "type=related issue=" + peer + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := runCLI(t, env, sourceDir, append([]string{"brief", oldRef}, tc.args...)...)
+			assert.Contains(t, out, tc.link)
+			assert.Contains(t, out, "kind=related ref="+peer+" ")
+		})
+	}
+	for _, tc := range []struct {
+		dir, path string
+		exists    *bool
+	}{
+		{sourceDir, "reading.md", nil},
+		{targetDir, filepath.Join(targetDir, "reading.md"), new(true)},
+	} {
+		var result struct {
+			Context struct {
+				Paths []struct {
+					Path   string
+					Exists *bool
+				}
+				Issues []struct{ Ref string }
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, tc.dir, "brief", oldRef, "--json")), &result))
+		require.Len(t, result.Context.Paths, 1)
+		assert.Equal(t, tc.path, result.Context.Paths[0].Path)
+		assert.Equal(t, tc.exists, result.Context.Paths[0].Exists)
+		require.Len(t, result.Context.Issues, 1)
+		assert.Equal(t, peer, result.Context.Issues[0].Ref)
+	}
+	sourcePeer := createIssue(t, env, source.ID, "related source")
+	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", source.Name+"#"+sourcePeer)
+	for _, command := range []string{"show", "brief"} {
+		for _, tc := range []struct {
+			name, prefix string
+			args         []string
+		}{
+			{"human", "related: ", nil},
+			{"agent", "type=related issue=", []string{"--agent"}},
+		} {
+			t.Run(command+"/"+tc.name+"/peer projects", func(t *testing.T) {
+				out := runCLI(t, env, sourceDir, append([]string{command, oldRef}, tc.args...)...) + "\n"
+				assert.Contains(t, out, tc.prefix+peer+"\n")
+				assert.Contains(t, out, tc.prefix+source.Name+"#"+sourcePeer+"\n")
+			})
+		}
+	}
 	assert.Contains(t, runCLI(t, env, dir, "--project", source.Name, "show", issue.UID), "misfiled issue")
 	assert.Contains(t, runCLI(t, env, dir, "show", oldRef), "misfiled issue")
 	runCLI(t, env, dir, "edit", oldRef, "--title", "continued work")

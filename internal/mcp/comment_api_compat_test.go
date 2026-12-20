@@ -11,7 +11,7 @@ import (
 
 func TestMCPCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 	for _, version := range []string{"0.26.0", "0.27.0"} {
-		for _, feature := range []string{"reply", "thread"} {
+		for _, feature := range []string{"reply", "thread", "brief"} {
 			t.Run(version+"/"+feature, func(t *testing.T) {
 				var featureCalls atomic.Int32
 				client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -32,8 +32,10 @@ func TestMCPCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
 				if feature == "reply" {
 					_, _, err = h.comment(t.Context(), nil, CommentInput{Ref: "example-project#aaaa", Body: "Answer", ReplyTo: "c:aaaaaa", Kind: "reply", IdempotencyKey: "reply-key"})
-				} else {
+				} else if feature == "thread" {
 					_, _, err = h.show(t.Context(), nil, ShowInput{Ref: "example-project#aaaa", Thread: "c:aaaaaa"})
+				} else {
+					_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
 				}
 				require.ErrorContains(t, err, "upgrade the daemon")
 				assert.Zero(t, featureCalls.Load(), "reject unsupported comment requests before sending them")

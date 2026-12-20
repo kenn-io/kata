@@ -109,6 +109,25 @@ func nativeAgentHookLockPath(path string) (string, error) {
 	return filepath.Join(root, fmt.Sprintf("%x.lock", sha256.Sum256([]byte(resolved)))), nil
 }
 
+func lockNativeAgentFile(path string) (*flock.Flock, error) {
+	lockPath, err := nativeAgentHookLockPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		return nil, err
+	}
+	lock := flock.New(lockPath)
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, err
+	}
+	if !locked {
+		return nil, fmt.Errorf("agent config file %q is being updated; rerun the command", path)
+	}
+	return lock, nil
+}
+
 func readNativeAgentHookFile(path string) ([]byte, bool, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -226,20 +245,9 @@ func publishNativeAgentHookPlanWithFileOps(plan nativeAgentHookPlan, stage func(
 		} else if e != nil {
 			return false, e
 		}
-		lockPath, e := nativeAgentHookLockPath(path)
+		lock, e := lockNativeAgentFile(path)
 		if e != nil {
 			return false, e
-		}
-		if e := os.MkdirAll(filepath.Dir(lockPath), 0700); e != nil {
-			return false, e
-		}
-		lock := flock.New(lockPath)
-		locked, e := lock.TryLock()
-		if e != nil {
-			return false, e
-		}
-		if !locked {
-			return false, fmt.Errorf("native hook file %q is being updated; rerun the command", path)
 		}
 		locks = append(locks, lock)
 	}

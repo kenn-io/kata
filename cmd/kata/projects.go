@@ -548,6 +548,10 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	ctx := context.WithValue(a.ctx, pathFreeProjectContextKey{}, true)
 	body, _, err := buildResolveRequest(ctx, start)
 	if err != nil {
+		var cliErr *cliError
+		if errors.As(err, &cliErr) && cliErr.Code == "project_not_initialized" {
+			cliErr.Hint = `run "kata init --project <name>" in the workspace root`
+		}
 		return err
 	}
 	alias, _ := body["alias"].(map[string]any)
@@ -568,9 +572,6 @@ func showWorkspaceProject(cmd *cobra.Command, a daemonAPI) error {
 	})
 	if response == nil {
 		return externalCLITransportError(response, callErr)
-	}
-	if err := externalCLITransportError(response, callErr); err != nil {
-		return err
 	}
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err

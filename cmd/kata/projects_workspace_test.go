@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -64,8 +63,17 @@ func TestProjectsShowWorkspaceReadOnly(t *testing.T) {
 
 func TestProjectsShowWorkspaceUnbound(t *testing.T) {
 	env := testenv.New(t)
-	_, err := runCmdOutput(t, env, "projects", "show", "--workspace", t.TempDir(), "--json")
-	assert.Equal(t, "project_not_initialized", requireCLIError(t, err, ExitNotFound).Code)
+	dir := t.TempDir()
+	_, err := runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
+	cliErr := requireCLIError(t, err, ExitNotFound)
+	assert.Equal(t, "project_not_initialized", cliErr.Code)
+	assert.Contains(t, cliErr.Hint, "kata init --project <name>")
+	assert.NotContains(t, cliErr.Hint, "or pass --project")
+	_, err = runCmdOutput(t, env, "init", "--workspace", dir, "--project", "example-project", "--json")
+	require.NoError(t, err)
+	var result struct{ Project struct{ Name string } }
+	require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")), &result))
+	assert.Equal(t, "example-project", result.Project.Name)
 }
 
 func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
@@ -117,16 +125,7 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &native))
 	assert.Equal(t, "leaf", native.Project.Federation.Role)
 	assert.Empty(t, native.Project.Federation.Authority)
-	const root = "00000000000000000000000001"
-	const upstream = "00000000000000000000000002"
-	public, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	require.NoError(t, env.DB.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: p.UID, AuthorityUID: root, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-	_, err = env.DB.SetRelayBindingConfig(ctx, p.ID, db.RelayBindingConfig{
-		ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000003",
-		UpstreamInstanceUID: upstream, AuthorityUID: root, HubPath: []string{root, upstream, env.DB.InstanceUID()}, LocalActor: "member", ResetEpoch: 1,
-	})
-	require.NoError(t, err)
+	root, _ := testfix.RecordRelayAuthority(t, env.DB, p)
 	out = requireCmdOutput(t, env, args...)
 	var response struct {
 		Project struct {

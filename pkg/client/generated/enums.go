@@ -281,6 +281,25 @@ func (c CronUsageSourceSource) Validate() error {
 	}
 }
 
+// DocbankConfigHealthState Docbank configuration mode, independent of reachability.
+type DocbankConfigHealthState string
+
+const (
+	Local        DocbankConfigHealthState = "local"
+	Remote       DocbankConfigHealthState = "remote"
+	Unconfigured DocbankConfigHealthState = "unconfigured"
+)
+
+// Validate checks if the DocbankConfigHealthState value is valid
+func (d DocbankConfigHealthState) Validate() error {
+	switch d {
+	case Local, Remote, Unconfigured:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DocbankConfigHealthState value, got: %v", d))
+	}
+}
+
 type DoctorAgentsViewState string
 
 const (
@@ -706,16 +725,16 @@ func (o ObserveCronRunBodyStatus) Validate() error {
 type ProjectFederationCatalogOutStatus string
 
 const (
-	Known                                    ProjectFederationCatalogOutStatus = "known"
-	ProjectFederationCatalogOutStatusUnknown ProjectFederationCatalogOutStatus = "unknown"
-	Unconfigured                             ProjectFederationCatalogOutStatus = "unconfigured"
-	Withheld                                 ProjectFederationCatalogOutStatus = "withheld"
+	Known                                         ProjectFederationCatalogOutStatus = "known"
+	ProjectFederationCatalogOutStatusUnconfigured ProjectFederationCatalogOutStatus = "unconfigured"
+	ProjectFederationCatalogOutStatusUnknown      ProjectFederationCatalogOutStatus = "unknown"
+	Withheld                                      ProjectFederationCatalogOutStatus = "withheld"
 )
 
 // Validate checks if the ProjectFederationCatalogOutStatus value is valid
 func (p ProjectFederationCatalogOutStatus) Validate() error {
 	switch p {
-	case Known, ProjectFederationCatalogOutStatusUnknown, Unconfigured, Withheld:
+	case Known, ProjectFederationCatalogOutStatusUnconfigured, ProjectFederationCatalogOutStatusUnknown, Withheld:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ProjectFederationCatalogOutStatus value, got: %v", p))

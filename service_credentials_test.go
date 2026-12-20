@@ -155,3 +155,21 @@ func serviceAdapterManagedCredential() config.FederationCredential {
 	credential.SpokeProjectName = "spoke-project"
 	return credential
 }
+
+func TestServiceCredentialStoreAdapterWorkspaceLookup(t *testing.T) {
+	ctx := t.Context()
+	store := newServiceFederationCredentialStore()
+	original := serviceAdapterPublicCredential()
+	require.NoError(t, store.StoreFederationCredential(ctx, serviceAdapterTargetProjectUID, original))
+	adapter := serviceCredentialStoreAdapter{store: store}
+	for _, bound := range []bool{false, true} {
+		got, reservation, found, err := config.WorkspaceFederationCredential(ctx, adapter, serviceAdapterTargetProjectUID, "spoke-project", bound)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Empty(t, reservation)
+		assert.Equal(t, internalFederationCredential(original), got)
+		_, _, found, err = config.WorkspaceFederationCredential(ctx, adapter, serviceAdapterSourceProjectUID, "spoke-project", bound)
+		require.NoError(t, err)
+		assert.False(t, found)
+	}
+}
