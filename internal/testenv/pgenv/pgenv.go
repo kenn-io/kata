@@ -1,3 +1,4 @@
+// Package pgenv provides isolated PostgreSQL environments for tests.
 package pgenv
 
 import (
