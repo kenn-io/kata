@@ -29,7 +29,7 @@ func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 	})
 	read := func() db.ImportMappingExport {
 		var state db.ImportMappingExport
-		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&state.ObservedStatus, &state.ObservedStatusAt, &state.PendingEventUID, &state.RemoteLocator))
+		require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator,observed_effective_status FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&state.ObservedStatus, &state.ObservedStatusAt, &state.PendingEventUID, &state.RemoteLocator, &state.ObservedEffectiveStatus))
 		return state
 	}
 	require.Equal(t, db.ImportMappingExport{}, read(), "new mappings have no historical outbound intent")
@@ -67,18 +67,19 @@ func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 		records = append(records, &record)
 	}
 	// The independent null-observation export above is followed by a fully
-	// populated row to exercise preservation and clearing of all four columns.
+	// populated row to exercise preservation and clearing of all five columns.
 	_, event, _, err := store.CloseIssue(ctx, fixture.Issue.ID, "done", "worker", "Completed mapped task", nil)
 	require.NoError(t, err)
 	rawStatus, pending := "closed", event.UID
-	_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,pending_event_uid=$2 WHERE id=$3`, rawStatus, pending, mapping.ID)
+	_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,pending_event_uid=$2,observed_effective_status='closed' WHERE id=$3`, rawStatus, pending, mapping.ID)
 	require.NoError(t, err)
 	_, err = store.UpsertImportMapping(ctx, p)
 	require.NoError(t, err)
 	populated := state
 	populated.ObservedStatus = &rawStatus
 	populated.PendingEventUID = &pending
-	require.Equal(t, populated, read(), "same-target upsert preserves all four columns")
+	populated.ObservedEffectiveStatus = new("closed")
+	require.Equal(t, populated, read(), "same-target upsert preserves all five columns")
 	peer, err := createFixtureIssue(ctx, store, fixture.Project.ID, "Different task", "worker", nil)
 	require.NoError(t, err)
 	p.IssueID = &peer.ID
@@ -99,10 +100,11 @@ func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 			valid := *checkpoint
 			raw, badStamp, badUID, empty := "closed", "invalid", "bad", ""
 			for _, invalid := range []db.ImportMappingExport{
-				{ObservedStatus: &raw}, {ObservedStatusAt: &badStamp}, {PendingEventUID: &badUID}, {RemoteLocator: &empty},
+				{ObservedStatus: &raw}, {ObservedStatusAt: &badStamp}, {PendingEventUID: &badUID}, {RemoteLocator: &empty}, {ObservedEffectiveStatus: new("invalid")},
 			} {
 				checkpoint.ObservedStatus, checkpoint.ObservedStatusAt = invalid.ObservedStatus, invalid.ObservedStatusAt
 				checkpoint.PendingEventUID, checkpoint.RemoteLocator = invalid.PendingEventUID, invalid.RemoteLocator
+				checkpoint.ObservedEffectiveStatus = invalid.ObservedEffectiveStatus
 				for _, trusted := range []bool{false, true} {
 					require.Error(t, store.ImportReplay(ctx, records, db.ImportOptions{PreserveIssueSyncBindingEnabled: trusted}), "malformed checkpoint must be rejected even when it would be cleared")
 					require.Equal(t, state, read(), "failed replay must retain the prior store")

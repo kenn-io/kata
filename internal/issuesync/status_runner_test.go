@@ -588,3 +588,65 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
 }
+
+func TestStatusRunnerDeliveryOnlyRetriesWithoutEcho(t *testing.T) {
+	ctx := t.Context()
+	s, sibling, mappings, at := statusFixture(t, 1)
+	issue, err := s.IssueByID(ctx, *mappings[0].Mapping.IssueID)
+	require.NoError(t, err)
+	_, _, _, err = s.CloseIssue(ctx, issue.ID, "wontfix", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	closed, err := s.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	origin, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: sibling.ProjectID, Provider: "notion", SourceKey: "notion:origin", RemoteID: "origin", DisplayName: "Origin", AddSource: true, Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	mapping, err := s.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: sibling.ProjectID, Source: origin.SourceKey, ExternalID: "origin-page", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	_, err = s.ExecContext(ctx, `UPDATE import_mappings SET observed_status='option',observed_status_at=?,observed_effective_status='open' WHERE id=?`, at.Format(time.RFC3339Nano), mapping.ID)
+	require.NoError(t, err)
+	var emitted []db.Event
+	originRun := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+		return StatusObservation{RawStatus: new("option"), Status: "closed", Version: at}, nil
+	}, write: func(context.Context, db.IssueStatusMapping, string, func() error) (StatusObservation, error) {
+		t.Fatal("origin must not receive an echo")
+		return StatusObservation{}, nil
+	}}
+	result, err := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(origin, originRun), Clock: func() time.Time { return at }, EventSink: func(_ context.Context, _ int64, events []db.Event) error {
+		emitted = append(emitted, events...)
+		return nil
+	}}).RunOnce(ctx, origin.ID)
+	require.NoError(t, err)
+	require.Zero(t, result.StatusUpdated)
+	require.Len(t, emitted, 1)
+	desired, ok := db.IssueStatusEventDesiredForSource(emitted[0].Type, []byte(emitted[0].Payload), sibling.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "closed", desired)
+	require.Nil(t, privateMapping(t, s, db.IssueStatusMapping{Mapping: mapping}).PendingEventUID)
+	require.Equal(t, emitted[0].UID, *privateMapping(t, s, mappings[0]).PendingEventUID)
+	after, err := s.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, closed, after)
+	writes := 0
+	siblingRun := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+		t.Fatal("pending delivery must not perform an ordinary read")
+		return StatusObservation{}, nil
+	}, write: func(_ context.Context, current db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+		require.Equal(t, emitted[0].UID, current.State.PendingEventUID)
+		require.Equal(t, "closed", desired)
+		require.NoError(t, admit())
+		writes++
+		if writes == 1 {
+			return StatusObservation{}, &StatusError{Message: "temporary failure", HTTPStatus: 503}
+		}
+		return observed("closed", at), nil
+	}}
+	runner := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(sibling, siblingRun), Clock: func() time.Time { return at }})
+	_, err = runner.RunOnce(ctx, sibling.ID)
+	require.ErrorContains(t, err, "temporary failure")
+	require.Equal(t, emitted[0].UID, *privateMapping(t, s, mappings[0]).PendingEventUID)
+	_, err = runner.RunOnce(ctx, sibling.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, writes)
+	require.Nil(t, privateMapping(t, s, mappings[0]).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, db.IssueStatusMapping{Mapping: mapping}).PendingEventUID)
+}

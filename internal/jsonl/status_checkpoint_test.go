@@ -12,7 +12,7 @@ import (
 )
 
 func TestStatusCheckpointExportAndRestore(t *testing.T) {
-	for _, version := range []string{"29", "30"} {
+	for _, version := range []string{"29", "30", "64"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := t.Context()
 			source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
@@ -36,12 +36,16 @@ func TestStatusCheckpointExportAndRestore(t *testing.T) {
 			}
 			const stamp = "2026-09-29T12:00:00Z"
 			switch version {
-			case "30":
+			case "30", "64":
 				_, err = source.ExecContext(ctx, `UPDATE import_mappings SET observed_status_at=?,pending_event_uid=?,remote_locator='7' WHERE id=?`, stamp, pendingUID, mappings[1].ID)
 				require.NoError(t, err)
 				_, err = source.ExecContext(ctx, `UPDATE import_mappings SET observed_status='closed',observed_status_at=? WHERE id=?`, stamp, mappings[2].ID)
 			}
 			require.NoError(t, err)
+			if version == "64" {
+				_, err = source.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status='closed' WHERE id=?`, mappings[2].ID)
+				require.NoError(t, err)
+			}
 			_, err = source.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, version)
 			require.NoError(t, err)
 			for _, legacyExporter := range []bool{false, true} {
@@ -63,8 +67,13 @@ func TestStatusCheckpointExportAndRestore(t *testing.T) {
 					t.Cleanup(func() { _ = target.Close() })
 					require.NoError(t, ImportWithOptions(ctx, bytes.NewReader(output.Bytes()), target, ImportOptions{PreserveIssueSyncBindingEnabled: trusted}))
 					for i, mapping := range mappings {
-						var raw, at, pending, locator sql.NullString
-						require.NoError(t, target.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator FROM import_mappings WHERE id=?`, mapping.ID).Scan(&raw, &at, &pending, &locator))
+						var raw, at, pending, locator, effective sql.NullString
+						require.NoError(t, target.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator,observed_effective_status FROM import_mappings WHERE id=?`, mapping.ID).Scan(&raw, &at, &pending, &locator, &effective))
+						if trusted && version == "64" && i == 2 {
+							require.Equal(t, sql.NullString{String: "closed", Valid: true}, effective)
+						} else {
+							require.False(t, effective.Valid)
+						}
 						if !trusted || version == "29" || i == 0 {
 							require.False(t, raw.Valid)
 							require.False(t, at.Valid)

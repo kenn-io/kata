@@ -395,3 +395,61 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 	require.Equal(t, local.UpdatedAt, got.UpdatedAt)
 	return nil
 }
+
+// A live same-version reclassification can propagate even across a newer
+// native edit, without taking ownership of that edit's workflow fields.
+func checkClaimedDerivedStatusTransition(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-derived-transition")
+	require.NoError(t, err)
+	at := time.Date(2020, 9, 1, 10, 0, 0, 0, time.UTC)
+	origin, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "plane", SourceKey: "plane:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, origin.ID, origin.Provider, at.Add(time.Hour), at)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	guard := db.IssueSyncImportGuard{BindingID: origin.ID, Provider: origin.Provider, StartedAt: at.Add(time.Hour)}
+	item := db.ImportItem{ExternalID: "item", Title: "Source task", Author: "plane-sync", Status: "open", CreatedAt: at, UpdatedAt: at}
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: origin.SourceKey, Actor: "plane-sync", IssueSyncGuard: &guard, ReconcileStatusForUnchanged: true, Items: []db.ImportItem{item}}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, origin.SourceKey, "issue", item.ExternalID)
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, *mapping.IssueID, "wontfix", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	closed, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	sibling, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	linked, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: sibling.SourceKey, ExternalID: "issue", ObjectType: "issue", IssueID: mapping.IssueID})
+	require.NoError(t, err)
+	batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = "closed", new("done"), &at
+	_, events, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	state, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, closed, state)
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	batch.Items[0].Status, batch.Items[0].ClosedReason, batch.Items[0].ClosedAt = "open", nil, nil
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	desired, ok := db.IssueStatusEventDesiredForSource(events[0].Type, []byte(events[0].Payload), sibling.SourceKey)
+	require.True(t, ok)
+	require.Equal(t, "open", desired)
+	state, err = store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, closed, state, "a newer native close survives the source transition")
+	var pending *string
+	require.NoError(t, store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1`, linked.ID).Scan(&pending))
+	require.Equal(t, &events[0].UID, pending)
+	_, events, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	return nil
+}

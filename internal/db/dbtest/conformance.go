@@ -479,6 +479,7 @@ var storageScenarios = []scenario{
 	{name: "issue status fan-out between bindings", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping", "ImportBatch", "ReopenIssue"}, run: checkIssueStatusFanOut},
 	{name: "issue status fan-out settles after a one-way take-back", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping", "ImportBatch", "ImportMappingBySource"}, run: checkIssueStatusFanOutSettles},
 	{name: "issue status import freshness", run: checkImportStatusFreshness},
+	{name: "claimed derived status transition", run: checkClaimedDerivedStatusTransition},
 	{name: "issue status native intent", methods: []string{"CloseIssueWithEvents", "ReopenIssue", "CreateIssue", "UpsertIssueSyncBinding"}, runWithBackend: checkIssueStatusNativeIntent},
 	{name: "issue status mapping reads", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusMappingReads},
 	{name: "issue status mapping storage", methods: []string{"CreateProject", "CreateIssue", "UpsertImportMapping"}, run: checkIssueStatusMappingStorage},

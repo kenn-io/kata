@@ -79,10 +79,31 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	require.Empty(t, pending(oneWay), "one-way siblings receive no intent")
 	require.Equal(t, inbound.UID, pending(paused), "paused two-way siblings retain intent")
 
-	// Corrupt state must not deliver an inbound event back to its source.
+	// A live regrouping can change the effective status while both the raw
+	// option and provider timestamp remain unchanged. It queues delivery but
+	// cannot rewrite already-matching native close metadata.
 	sqlWriter := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
+	_, err = sqlWriter.ExecContext(ctx, `UPDATE import_mappings SET observed_effective_status='open' WHERE id=$1`, origin.mapping.ID)
+	require.NoError(t, err)
+	before, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	changed, events = observe(base, "closed", "")
+	require.False(t, changed)
+	require.Len(t, events, 1)
+	inbound = events[0]
+	require.Empty(t, pending(origin))
+	require.Equal(t, inbound.UID, pending(sibling))
+	require.Equal(t, inbound.UID, pending(undelivered))
+	after, err := store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	changed, events = observe(base, "closed", "")
+	require.False(t, changed)
+	require.Empty(t, events)
+
+	// Corrupt state must not deliver an inbound event back to its source.
 	_, err = sqlWriter.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1 WHERE id=$2`, inbound.UID, origin.mapping.ID)
 	require.NoError(t, err)
 	_, err = reader.IssueStatusMappingByID(ctx, originGuard, origin.mapping.ID)

@@ -26,7 +26,7 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &fixture.Issue.ID})
 	require.NoError(t, err)
-	_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1, observed_status_at=$2, remote_locator=$3 WHERE id=$4`, "status-option", "2026-09-29T12:00:00Z", "remote-17", mapping.ID)
+	_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1, observed_status_at=$2, remote_locator=$3, observed_effective_status='open' WHERE id=$4`, "status-option", "2026-09-29T12:00:00Z", "remote-17", mapping.ID)
 	require.NoError(t, err)
 	closed, _, changed, err := store.CloseIssueWithEvents(ctx, fixture.Issue.ID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
@@ -35,12 +35,13 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"})
 	require.NoError(t, err)
 
-	var raw, observedAt, pending, locator *string
-	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&raw, &observedAt, &pending, &locator))
+	var raw, observedAt, pending, locator, effective *string
+	require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator, observed_effective_status FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&raw, &observedAt, &pending, &locator, &effective))
 	require.Nil(t, raw, "a moved mapping drops the old binding's observation")
 	require.Nil(t, observedAt)
 	require.Nil(t, pending, "a moved mapping drops intent whose event stays in the source project")
 	require.Nil(t, locator)
+	require.Nil(t, effective)
 
 	var records []db.ImportRecord
 	for record, err := range store.ExportProjects(ctx, db.ExportFilter{}) {

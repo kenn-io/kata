@@ -97,7 +97,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `ALTER TABLE import_mappings DROP COLUMN observed_effective_status; UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
@@ -211,7 +211,7 @@ func stageSchema62Bindings(t *testing.T, path string) (first, removed db.IssueSy
 	tableDDL = strings.Replace(tableDDL, "CREATE TABLE issue_sync_bindings", "CREATE TABLE legacy_issue_sync_bindings", 1)
 	tableDDL = strings.Replace(tableDDL, "project_id       INTEGER NOT NULL REFERENCES", "project_id       INTEGER NOT NULL UNIQUE REFERENCES", 1)
 	require.Contains(t, tableDDL, "NOT NULL UNIQUE")
-	_, err = raw.ExecContext(ctx, tableDDL+`; INSERT INTO legacy_issue_sync_bindings SELECT * FROM issue_sync_bindings; DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); `+triggerDDL+`; UPDATE meta SET value='62' WHERE key='schema_version'`)
+	_, err = raw.ExecContext(ctx, tableDDL+`; INSERT INTO legacy_issue_sync_bindings SELECT * FROM issue_sync_bindings; DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); `+triggerDDL+`; ALTER TABLE import_mappings DROP COLUMN observed_effective_status; UPDATE meta SET value='62' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	// The copy reset the AUTOINCREMENT high-water mark to the highest surviving id.
 	_, err = raw.ExecContext(ctx, `UPDATE sqlite_sequence SET seq=? WHERE name='issue_sync_bindings'`, removed.ID)

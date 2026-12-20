@@ -21,6 +21,7 @@ func dropIssueStatusSchema(ctx context.Context, t *testing.T, admin *sql.DB, sch
 	dropProjectAccessSchema(ctx, t, admin, schema)
 	// Reconstruct the released schema-29 table shape from the current DDL.
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.import_mappings
+		DROP COLUMN IF EXISTS observed_effective_status,
 		DROP COLUMN IF EXISTS observed_status,
 		DROP COLUMN IF EXISTS observed_status_at,
 		DROP COLUMN IF EXISTS pending_event_uid,
@@ -61,12 +62,13 @@ func TestIssueStatusMigrationUpgradesVersion29(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	var status, observedAt, pending, locator sql.NullString
-	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT observed_status, observed_status_at, pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`, mappingID).Scan(&status, &observedAt, &pending, &locator))
+	var status, observedAt, pending, locator, effective sql.NullString
+	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT observed_status, observed_status_at, pending_event_uid, remote_locator, observed_effective_status FROM import_mappings WHERE id=$1`, mappingID).Scan(&status, &observedAt, &pending, &locator, &effective))
 	require.False(t, status.Valid)
 	require.False(t, observedAt.Valid)
 	require.False(t, pending.Valid)
 	require.False(t, locator.Valid)
+	require.False(t, effective.Valid)
 	retained, err := upgraded.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, issue.UID, retained.UID)

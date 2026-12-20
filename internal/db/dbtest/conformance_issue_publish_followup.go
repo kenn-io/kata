@@ -111,6 +111,11 @@ func checkIssuePublishTickTickRecoveryStatus(t *testing.T, store db.Storage, _ B
 		guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: "ticktick", StartedAt: now}
 		state, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, m.ID)
 		require.NoError(t, err)
+		if state.State.Observed == nil {
+			require.Empty(t, state.State.ObservedEffectiveStatus)
+		} else {
+			require.Equal(t, remote.Status, state.State.ObservedEffectiveStatus)
+		}
 		if localIntent {
 			require.NotEmpty(t, state.State.PendingEventUID)
 			require.NotNil(t, state.State.Observed)

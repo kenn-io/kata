@@ -111,3 +111,16 @@ func TestFoldStatusClockIncludesSameStateRestatements(t *testing.T) {
 	require.Equal(t, "event-003", got.StatusClock.EventUID)
 	require.Equal(t, "event-002", got.StatusIntentUID)
 }
+
+func TestFoldDeliveryOnlyStatusDoesNotAdvanceWorkflowClock(t *testing.T) {
+	events := []FoldEvent{
+		testEvent("issue.created", 1, `{"uid":"issue-1","status":"open"}`),
+		testEvent("issue.closed", 2, `{"reason":"wontfix"}`),
+	}
+	before := FoldEvents(events).Issues["issue-1"]
+	events = append(events, testEvent("issue.updated", 3, `{"source":"notion:example","external_id":"page","status_sync_version":1,"status_sync_target":"closed"}`))
+	after := FoldEvents(events).Issues["issue-1"]
+	require.Equal(t, before.Status, after.Status)
+	require.Equal(t, before.StatusClock, after.StatusClock)
+	require.Equal(t, before.StatusIntentUID, after.StatusIntentUID)
+}
