@@ -213,7 +213,7 @@ func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, p
 // ImportOwnsDerivedClosure permits a source-owned reason change without
 // treating a repeated binary status as a transition.
 func ImportOwnsDerivedClosure(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, eligible, explicit bool) bool {
-	return eligible && !explicit && !params.ManageStatusSeparately && params.ReconcileStatusForUnchanged &&
+	return eligible && !explicit && !params.ManageStatusSeparately &&
 		mapping.SourceUpdatedAt != nil && SameImportTimestamp(existing.UpdatedAt, *mapping.SourceUpdatedAt) &&
 		!item.UpdatedAt.Before(*mapping.SourceUpdatedAt) && existing.Status == "closed" && item.Status == "closed" &&
 		!equalImportOptionalString(existing.ClosedReason, item.ClosedReason)
