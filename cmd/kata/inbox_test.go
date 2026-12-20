@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 )
 
 func TestInboxFiltersRecipientAndTracksIssueLifecycle(t *testing.T) {
@@ -193,7 +194,7 @@ func TestInboxReturnsEveryMatchAndStaysProjectScoped(t *testing.T) {
 func TestInboxFederatedSender(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "review")
 	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	value, err := json.Marshal(notificationValue{From: actor, Message: "Please review"})
+	value, err := json.Marshal(notificationValue{From: actor, Teammate: "reviewer", Message: "Please review"})
 	require.NoError(t, err)
 	runCLI(t, env, dir, "meta", "set", ref, "notify.cmV2aWV3ZXI", string(value), "--json-value")
 	for _, mode := range [][]string{{}, {"--context"}} {
@@ -204,7 +205,7 @@ func TestInboxFederatedSender(t *testing.T) {
 	}
 	agent := runCLI(t, env, dir, "inbox", "--for", "reviewer", "--agent")
 	assert.Contains(t, agent, "from=Ana")
-	assert.Contains(t, agent, "from_address=")
+	assert.Contains(t, agent, "from_address="+agentValue(notification.Address(actor, "reviewer")))
 	out := runCLI(t, env, dir, "inbox", "--for", "reviewer", "--json")
 	assert.Contains(t, out, actor)
 }

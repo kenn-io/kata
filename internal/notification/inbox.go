@@ -9,24 +9,25 @@ type InboxFields struct {
 	Broadcast                                      bool
 }
 
-// ProjectInbox formats a stored request after its references have been checked.
-// Callers may pass an empty handle when the reference cannot be resolved.
-func ProjectInbox(raw any, handle string) (InboxFields, bool) {
-	value, ok := ParseValue(raw)
-	if !ok {
-		return InboxFields{}, false
-	}
-	address := Address(value.From, value.Teammate)
+// FormatInboxReply refreshes a parsed notification's reply handle without
+// discarding its routable sender identity.
+func FormatInboxReply(value Value, handle string) Value {
 	if value.Kind != "" && value.Re != "" {
 		if handle == "" {
 			handle = value.Re
 		}
-		note := "latest: " + value.Kind + " " + handle + " by " + address
+		note := "latest: " + value.Kind + " " + handle + " by " + Address(value.From, value.Teammate)
 		if !strings.HasPrefix(value.Message, "latest: ") {
 			note += ": " + value.Message
 		}
 		value.Message = note
 	}
-	value = DisplayValue(value)
-	return InboxFields{From: value.From, FromAddress: address, Teammate: value.Teammate, Message: value.Message, Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast}, true
+	return value
+}
+
+// ProjectInbox formats an authorized, already parsed notification for display.
+func ProjectInbox(value Value, handle string) InboxFields {
+	address := Address(value.From, value.Teammate)
+	value = DisplayValue(FormatInboxReply(value, handle))
+	return InboxFields{From: value.From, FromAddress: address, Teammate: value.Teammate, Message: value.Message, Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast}
 }

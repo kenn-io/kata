@@ -236,10 +236,10 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not refresh notification on %s; using comment UID\n", textsafe.Line(ref))
 			}
 		}
-		fields, _ := notification.ProjectInbox(value, currentHandle)
+		value = notification.FormatInboxReply(value, currentHandle)
 
 		requests = append(requests, inboxRequest{
-			Ref: ref, Project: project, Title: issue.Title, From: fields.From, Teammate: fields.Teammate, Message: fields.Message, Re: fields.Re, Kind: fields.Kind, Broadcast: fields.Broadcast,
+			Ref: ref, Project: project, Title: issue.Title, From: value.From, Teammate: value.Teammate, Message: value.Message, Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast,
 		})
 	}
 	sort.Slice(requests, func(i, j int) bool { return requests[i].Ref < requests[j].Ref })

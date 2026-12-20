@@ -191,7 +191,7 @@ func (h toolHandlers) inbox(ctx context.Context, request *sdkmcp.CallToolRequest
 				}
 			}
 		}
-		fields, _ := notification.ProjectInbox(issue.metadata[key], handle)
+		fields := notification.ProjectInbox(value, handle)
 		output.Requests = append(output.Requests, InboxRequest{
 			IssueUID: issue.UID, ProjectUID: issue.projectUID, Ref: issue.Ref, QualifiedRef: issue.QualifiedRef, WebURL: issue.WebURL, Title: issue.Title,
 			From: fields.From, FromAddress: fields.FromAddress, Teammate: fields.Teammate, Message: fields.Message,

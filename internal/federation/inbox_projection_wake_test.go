@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type failPullCursorStore struct{ db.Storage }
@@ -133,7 +134,7 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.StatusCode)
 		t.Cleanup(func() { _ = response.Body.Close() })
 		reader := bufio.NewReader(response.Body)
-		require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, reader))
+		require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 		return reader
 	}
 	source := open(spoke.projects[0].ID)
@@ -148,8 +149,8 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		binding, bindingErr := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[to].ID)
 		require.NoError(t, bindingErr)
 		require.NoError(t, SyncFederationOnceWithPulledEvents(wakeCtx, spoke.env.DB, binding, spoke.credentials[projects[to].UID], clientpkg.Opts{}, nil, spoke.credentials))
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, source))
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, readInboxWakeFrame(t, destination))
+		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, source))
+		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, destination))
 		for index, project := range spoke.projects {
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/inbox?for=reader&project_id=%d", spoke.env.URL, project.ID), nil)
 			require.NoError(t, requestErr)
@@ -169,17 +170,4 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 	}
 	moveAndPull(0, 1)
 	moveAndPull(1, 0)
-}
-
-func readInboxWakeFrame(t *testing.T, reader *bufio.Reader) string {
-	t.Helper()
-	var out strings.Builder
-	for {
-		line, err := reader.ReadString('\n')
-		require.NoError(t, err)
-		if line == "\n" {
-			return out.String()
-		}
-		out.WriteString(line)
-	}
 }

@@ -124,7 +124,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 				t.Cleanup(func() { _ = resp.Body.Close() })
 				require.Equal(t, http.StatusOK, resp.StatusCode)
 				reader := bufio.NewReader(resp.Body)
-				require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
+				require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 				return reader
 			}
 			baselineStart := time.Now()
@@ -156,25 +156,33 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 				t.Logf("%s sequential=%d burst=%d", view, sequential[view]-before[view], burst[view]-sequential[view])
 				require.Equal(t, before[view], burst[view], "unrelated metadata must not rescan this inbox")
 			}
+			commentStart := time.Now()
+			commentBefore := counter.counts()
+			graphsBefore := counter.graphCount()
+			for range 12 {
+				_, event, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "unrelated"})
+				require.NoError(t, err)
+				broadcast.Broadcast(daemon.NewEventMsg(first.ID, event))
+				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: distinguish sequential activity from bursts
+			}
+			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the final recheck
+			t.Logf("sequential comments: elapsed=%s scans before=%v after=%v graph reads=%d", time.Since(commentStart), commentBefore, counter.counts(), counter.graphCount()-graphsBefore)
+			burstBefore, burstGraphs := counter.counts(), counter.graphCount()
+			burstStart := time.Now()
+			for range 30 {
+				_, event, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "burst"})
+				require.NoError(t, err)
+				broadcast.Broadcast(daemon.NewEventMsg(first.ID, event))
+			}
+			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the burst
+			t.Logf("burst comments: elapsed=%s scans before=%v after=%v graph reads=%d", time.Since(burstStart), burstBefore, counter.counts(), counter.graphCount()-burstGraphs)
+			require.Equal(t, commentBefore, counter.counts(), "unrelated comments must not rescan inboxes")
 			out, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"visible"}`)}})
 			require.NoError(t, err)
 			require.True(t, out.Changed)
 			broadcast.Broadcast(daemon.NewEventMsg(first.ID, out.Event))
-			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
+			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 		})
-	}
-}
-
-func scanCostFrame(t *testing.T, reader *bufio.Reader) string {
-	t.Helper()
-	var out strings.Builder
-	for {
-		line, err := reader.ReadString('\n')
-		require.NoError(t, err)
-		if line == "\n" {
-			return out.String()
-		}
-		out.WriteString(line)
 	}
 }
 
@@ -219,7 +227,7 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	reader := bufio.NewReader(response.Body)
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
+	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 	waitRead := func(expected int) {
 		t.Helper()
 		select {
@@ -243,10 +251,49 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	}
 	patch("first")
 	blocking.gates[0] <- struct{}{}
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
+	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 	waitRead(3)
 	second := patch("second")
 	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, second))
 	blocking.gates[1] <- struct{}{}
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, scanCostFrame(t, reader))
+	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+}
+
+func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "collision-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Request", Author: "sender"})
+	require.NoError(t, err)
+	other, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Other", Author: "sender"})
+	require.NoError(t, err)
+	reply, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "Reply"})
+	require.NoError(t, err)
+	reply.UID = "01AAAAAAAAAAAAAAAAAAABCDEF"
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE comments SET uid=? WHERE id=?`, reply.UID, reply.ID)
+	require.NoError(t, err)
+	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{
+		notification.MetadataKey("reader"): jsontext.Value(fmt.Sprintf(`{"from":"sender","message":"reply","kind":"reply","re":%q}`, reply.UID)),
+	}})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := env.HTTP.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	reader := bufio.NewReader(resp.Body)
+	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.ready")
+	collision, event, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "sender", Body: "Collision"})
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(ctx, `UPDATE comments SET uid=? WHERE id=?`, "01BBBBBBBBBBBBBBBBBBABCDEF", collision.ID)
+	require.NoError(t, err)
+	event.Payload = `{"comment_uid":"01BBBBBBBBBBBBBBBBBBABCDEF"}`
+	env.Broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
+	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.changed")
+	status, body := env.Get(t, "/api/v1/inbox?for=reader")
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.Contains(t, string(body), "latest: reply c:aabcdef by sender")
 }

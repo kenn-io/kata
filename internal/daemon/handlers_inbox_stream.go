@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -17,14 +18,15 @@ import (
 )
 
 type inboxSnapshot struct {
-	public  string
-	private [sha256.Size]byte
+	public     string
+	private    [sha256.Size]byte
+	projection *inboxProjection
 }
 
 // readInboxSnapshot hashes only authorized output and retains no request bodies.
 func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) (inboxSnapshot, error) {
 	var public inboxsnapshot.Accumulator
-	private := sha256.New()
+	private := newInboxProjection()
 	cursor := ""
 	seen := map[string]bool{}
 	for {
@@ -40,8 +42,7 @@ func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, 
 		}
 		next := page.Body.NextCursor
 		if page.Body.Complete && !page.Body.Truncated && next == "" {
-			var result inboxSnapshot
-			result.public = public.Sum()
+			result := inboxSnapshot{public: public.Sum(), projection: private}
 			copy(result.private[:], private.Sum(nil))
 			return result, nil
 		}
@@ -102,10 +103,11 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 		return nil
 	}
 	previous, readCtx, err := read()
-	if err != nil {
-		return
+	if err == nil {
+		err = validate(readCtx)
 	}
-	if err = validate(readCtx); err != nil {
+	if err != nil {
+		writeInboxBaselineError(w, err)
 		return
 	}
 	hctx.SetHeader("Content-Type", "text/event-stream")
@@ -128,7 +130,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 				return
 			}
 		case msg, open := <-sub.Ch:
-			dirty := !open || inboxWakeMayMatter(base, msg, projectID, recipient)
+			dirty := !open || inboxWakeMayMatter(readCtx, msg, projectID, recipient, previous.projection)
 			if !open {
 				sub.Unsub()
 				sub = cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
@@ -145,7 +147,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 						dirty = true
 						break draining
 					}
-					dirty = dirty || inboxWakeMayMatter(base, next, projectID, recipient)
+					dirty = dirty || inboxWakeMayMatter(readCtx, next, projectID, recipient, previous.projection)
 				default:
 					break draining
 				}
@@ -158,7 +160,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 				return
 			}
 			readCtx = nextCtx //nolint:fatcontext // Freshly revalidated context replaces the previous snapshot authority.
-			if previous == current {
+			if inboxUnchanged(&previous, current) {
 				continue
 			}
 			if err := validate(readCtx); err != nil {
@@ -167,29 +169,51 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 			if !writeSSEFrame(w, flusher, []byte(fmt.Sprintf("event: inbox.changed\ndata: {\"snapshot\":\"%s\"}\n\n", current.public))) {
 				return
 			}
-			previous = current
 		}
 	}
+}
+
+func inboxUnchanged(previous *inboxSnapshot, current inboxSnapshot) bool {
+	unchanged := previous.public == current.public && previous.private == current.private
+	*previous = current
+	return unchanged
+}
+
+func writeInboxBaselineError(w http.ResponseWriter, err error) {
+	var mapped *api.APIError
+	if errors.As(err, &mapped) {
+		api.WriteEnvelope(w, mapped.Status, mapped.Code, mapped.Message)
+		return
+	}
+	api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal server error")
 }
 
 // An unrestricted single-project inbox cannot depend on ordinary activity in
 // another project. Moves and resets remain conservative; scoped readers may
 // depend on references and ancestors outside the selected project.
-func inboxWakeMayMatter(ctx context.Context, msg StreamMsg, projectID int64, recipient string) bool {
+func inboxWakeMayMatter(ctx context.Context, msg StreamMsg, projectID int64, recipient string, projection *inboxProjection) bool {
 	if notificationReadRestricted(ctx) || msg.Kind != StreamKindEvent || msg.Event == nil {
 		return true
 	}
 	if projectID != 0 && msg.ProjectID != projectID && msg.Event.Type != "issue.moved" {
 		return false
 	}
-	if msg.Event.Type == "issue.metadata_updated" {
-		var payload struct {
-			Diff map[string]jsontext.Value `json:"diff"`
-		}
-		if json.Unmarshal([]byte(msg.Event.Payload), &payload) == nil && payload.Diff != nil {
-			_, present := payload.Diff[notification.MetadataKey(recipient)]
-			return present
-		}
+	if msg.Event.Type == "issue.commented" {
+		return projection.commentMayMatter(msg)
+	}
+	return inboxMetadataMayMatter(msg, recipient)
+}
+
+func inboxMetadataMayMatter(msg StreamMsg, recipient string) bool {
+	if msg.Event.Type != "issue.metadata_updated" {
+		return true
+	}
+	var payload struct {
+		Diff map[string]jsontext.Value `json:"diff"`
+	}
+	if json.Unmarshal([]byte(msg.Event.Payload), &payload) == nil && payload.Diff != nil {
+		_, present := payload.Diff[notification.MetadataKey(recipient)]
+		return present
 	}
 	return true
 }

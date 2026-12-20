@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"hash"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
@@ -23,7 +22,7 @@ func snapshotRequest(r api.InboxRequest) inboxsnapshot.Request {
 	return inboxsnapshot.Request{IssueUID: r.IssueUID, ProjectUID: r.ProjectUID, Ref: r.Ref, QualifiedRef: r.QualifiedRef, WebURL: r.WebURL, Title: r.Title, From: r.From, FromAddress: r.FromAddress, Teammate: r.Teammate, Message: r.Message, Re: r.Re, Kind: r.Kind, Broadcast: r.Broadcast}
 }
 
-func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxRequest, private hash.Hash) (*api.ListInboxResponse, error) {
+func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxRequest, private *inboxProjection) (*api.ListInboxResponse, error) {
 	recipient, err := notification.NormalizeRecipient(in.For)
 	if err != nil {
 		return nil, api.NewError(400, "validation", err.Error(), "", nil)
@@ -132,12 +131,10 @@ func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxReque
 				}
 			}
 		}
-		fields, _ := notification.ProjectInbox(decoded, handle)
+		fields := notification.ProjectInbox(value, handle)
 		request := api.InboxRequest{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Ref: issue.ShortID, QualifiedRef: row.QualifiedID, WebURL: row.WebURL, Title: issue.Title, From: fields.From, FromAddress: fields.FromAddress, Teammate: fields.Teammate, Message: fields.Message, Re: fields.Re, Kind: fields.Kind, Broadcast: fields.Broadcast}
+		private.observe(issue.ProjectID, request, rows[0].Oversized)
 		if rows[0].Oversized {
-			if private != nil {
-				inboxsnapshot.WriteRequest(private, snapshotRequest(request))
-			}
 			out.Body.Oversized = append(out.Body.Oversized, row.QualifiedID)
 			continue
 		}
