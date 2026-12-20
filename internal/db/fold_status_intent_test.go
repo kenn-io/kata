@@ -101,26 +101,28 @@ func TestFoldStatusMetadataStaysOutOfSerialization(t *testing.T) {
 }
 
 func TestFoldStatusClockIncludesSameStateRestatements(t *testing.T) {
-	events := []FoldEvent{
-		testEvent("issue.created", 1, `{"uid":"issue-1","status":"open"}`),
-		testEvent("issue.closed", 2, `{"reason":"done"}`),
-		testEvent("issue.snapshot", 3, `{"uid":"issue-1","status":"closed"}`),
-		testEvent("issue.updated", 4, `{"title":"Unrelated edit"}`),
+	for _, tc := range []struct {
+		name   string
+		events []FoldEvent
+		clock  string
+	}{
+		{"title edit after snapshot", []FoldEvent{
+			testEvent("issue.created", 1, `{"uid":"issue-1","status":"open"}`),
+			testEvent("issue.closed", 2, `{"reason":"done"}`),
+			testEvent("issue.snapshot", 3, `{"uid":"issue-1","status":"closed"}`),
+			testEvent("issue.updated", 4, `{"title":"Unrelated edit"}`),
+		}, "event-003"},
+		{"delivery-only update", []FoldEvent{
+			testEvent("issue.created", 1, `{"uid":"issue-1","status":"open"}`),
+			testEvent("issue.closed", 2, `{"reason":"wontfix"}`),
+			testEvent("issue.updated", 3, `{"source":"notion:example","external_id":"page","status_sync_version":1,"status_sync_target":"closed"}`),
+		}, "event-002"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FoldEvents(tc.events).Issues["issue-1"]
+			require.Equal(t, "closed", got.Status)
+			require.Equal(t, tc.clock, got.StatusClock.EventUID)
+			require.Equal(t, "event-002", got.StatusIntentUID)
+		})
 	}
-	got := FoldEvents(events).Issues["issue-1"]
-	require.Equal(t, "event-003", got.StatusClock.EventUID)
-	require.Equal(t, "event-002", got.StatusIntentUID)
-}
-
-func TestFoldDeliveryOnlyStatusDoesNotAdvanceWorkflowClock(t *testing.T) {
-	events := []FoldEvent{
-		testEvent("issue.created", 1, `{"uid":"issue-1","status":"open"}`),
-		testEvent("issue.closed", 2, `{"reason":"wontfix"}`),
-	}
-	before := FoldEvents(events).Issues["issue-1"]
-	events = append(events, testEvent("issue.updated", 3, `{"source":"notion:example","external_id":"page","status_sync_version":1,"status_sync_target":"closed"}`))
-	after := FoldEvents(events).Issues["issue-1"]
-	require.Equal(t, before.Status, after.Status)
-	require.Equal(t, before.StatusClock, after.StatusClock)
-	require.Equal(t, before.StatusIntentUID, after.StatusIntentUID)
 }

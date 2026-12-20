@@ -154,18 +154,22 @@ func (d *Store) ListIssueStatusMappings(ctx context.Context, query db.IssueStatu
 	})
 }
 
+const issueStatusModeExpression = `json_extract(b.config_json,'$.status_sync')`
+
+const issueStatusEligibleMappings = db.IssueStatusEligibleMappingsPrefix + issueStatusModeExpression + db.IssueStatusEligibleMappingsSuffix
+
 // enqueueIssueStatusIntentTx records the exact committed status change on the
 // issue's two-way mappings, except those from exceptSource, the source an
 // inbound change arrived from. A local close or reopen passes "". Paused
 // two-way bindings retain intent; default/one-way bindings do not.
 func hasIssueStatusSiblingTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64, exceptSource string) (bool, error) {
 	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings m WHERE `+db.IssueStatusEligibleMappingsPredicate(`json_extract(b.config_json,'$.status_sync')`)+`)`, issueID, projectID, exceptSource).Scan(&exists)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings m WHERE `+issueStatusEligibleMappings+`)`, issueID, projectID, exceptSource).Scan(&exists)
 	return exists, err
 }
 
 func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event, exceptSource string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE import_mappings AS m SET pending_event_uid=$4 WHERE `+db.IssueStatusEligibleMappingsPredicate(`json_extract(b.config_json,'$.status_sync')`), event.IssueID, event.ProjectID, exceptSource, event.UID)
+	_, err := tx.ExecContext(ctx, `UPDATE import_mappings AS m SET pending_event_uid=$4 WHERE `+issueStatusEligibleMappings, event.IssueID, event.ProjectID, exceptSource, event.UID)
 	// publicationOwnershipTx rejects issues with mappings, so an inbound change
 	// cannot belong to a pending publication. Revisit if that rule changes.
 	if err != nil || exceptSource != "" {

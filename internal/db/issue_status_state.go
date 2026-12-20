@@ -14,14 +14,15 @@ import (
 // Queries using it must alias issue_sync_bindings as b.
 const IssueStatusProviderPredicate = "b.provider IN ('notion','github','plane','linear','twenty','todoist','ticktick','gitlab')"
 
-// IssueStatusEligibleMappingsPredicate selects delivery targets using mapping
-// alias m and binding alias b. modeExpression is a backend-owned SQL expression.
-func IssueStatusEligibleMappingsPredicate(modeExpression string) string {
-	return `m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue' AND m.source<>$3
+// IssueStatusEligibleMappingsPrefix and Suffix select delivery targets using
+// mapping alias m and binding alias b, around a backend-specific mode expression.
+const IssueStatusEligibleMappingsPrefix = `m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue' AND m.source<>$3
  AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source
- AND ` + IssueStatusProviderPredicate + ` AND ` + modeExpression + `='two-way')
+ AND ` + IssueStatusProviderPredicate + ` AND `
+
+// IssueStatusEligibleMappingsSuffix completes the shared delivery-target predicate.
+const IssueStatusEligibleMappingsSuffix = `='two-way')
  AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=m.project_id AND f.role='spoke' AND f.enabled=1)`
-}
 
 // IssueStatusState is private to an import identity. Desired status and order
 // are obtained from the referenced event, never copied into this checkpoint.

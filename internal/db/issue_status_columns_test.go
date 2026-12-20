@@ -72,7 +72,7 @@ func TestReplayPendingStatusRequiresExactMappedMutation(t *testing.T) {
 	issueUID := "01HZZZZZZZZZZZZZZZZZZZZZ11"
 	pendingUID := "01HZZZZZZZZZZZZZZZZZZZZZ13"
 	issue := &db.IssueExport{ID: issueID, UID: issueUID, ProjectID: 2}
-	mapping := db.ImportMappingExport{ProjectID: 2, IssueID: &issueID, ObjectType: "issue", PendingEventUID: &pendingUID}
+	mapping := db.ImportMappingExport{ProjectID: 2, IssueID: &issueID, ObjectType: "issue", Source: "notion:example", PendingEventUID: &pendingUID}
 	event := db.EventExport{UID: pendingUID, ProjectID: 2, IssueID: &issueID, IssueUID: &issueUID, Type: "issue.closed"}
 	require.NoError(t, db.ValidateImportRecords([]db.ImportRecord{issue, &mapping, &event}))
 	t.Run("header without local ID", func(t *testing.T) {

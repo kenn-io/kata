@@ -59,6 +59,28 @@ func statusProviderFixture(t *testing.T, n int, provider string) (*sqlitestore.S
 	}
 	return s, b, mappings, at
 }
+
+// statusMappingFixture creates a target mapping without importing content from it.
+func statusMappingFixture(t *testing.T) (*sqlitestore.Store, db.IssueSyncBinding, []db.IssueStatusMapping, time.Time) {
+	t.Helper()
+	s := testStore(t)
+	b := testBinding(t, s, "example-project", "notion")
+	b, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	issue, _, err := s.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Example task", Author: "worker"})
+	require.NoError(t, err)
+	m, err := s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: b.ProjectID, Source: b.SourceKey, ExternalID: "page-0", ObjectType: "issue", IssueID: &issue.ID})
+	require.NoError(t, err)
+	return s, b, []db.IssueStatusMapping{{Mapping: m}}, time.Now().UTC().Truncate(time.Millisecond)
+}
+func claimStatusImport(t *testing.T, s *sqlitestore.Store, binding db.IssueSyncBinding) *db.IssueSyncImportGuard {
+	t.Helper()
+	now := time.Now().UTC()
+	_, claimed, err := s.ClaimIssueSyncBinding(t.Context(), binding.ID, binding.Provider, now, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	return &db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: now}
+}
 func statusAdapter(_ db.IssueSyncBinding, run StatusRun) *statusTestAdapter {
 	return &statusTestAdapter{run: run, testAdapter: &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, _ time.Time) (Prepared, error) {
 		return Prepared{Binding: binding, Batch: db.ImportBatchParams{Actor: "notion-sync"}}, nil
@@ -98,7 +120,7 @@ func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *t
 			_, err = s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: b.ProjectID, Source: origin.SourceKey, ExternalID: "origin-1", ObjectType: "issue", IssueID: &issue.ID})
 			require.NoError(t, err)
 			closedAt := issue.UpdatedAt.Add(time.Second)
-			_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: b.ProjectID, Source: origin.SourceKey, Actor: "github-sync", Items: []db.ImportItem{{ExternalID: "origin-1", Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
+			_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: b.ProjectID, Source: origin.SourceKey, Actor: "github-sync", IssueSyncGuard: claimStatusImport(t, s, origin), Items: []db.ImportItem{{ExternalID: "origin-1", Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
 			require.NoError(t, err)
 			require.Len(t, events, 1)
 			return events[0]
@@ -112,7 +134,7 @@ func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *t
 			require.NoError(t, err)
 			mapping, err := s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: b.ProjectID, Source: origin.SourceKey, ExternalID: "origin-1", ObjectType: "issue", IssueID: &issue.ID})
 			require.NoError(t, err)
-			_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: b.ProjectID, Source: origin.SourceKey, Actor: "github-sync", Items: []db.ImportItem{{ExternalID: "origin-1", Title: issue.Title, Author: "worker", Status: "open", CreatedAt: issue.CreatedAt, UpdatedAt: issue.UpdatedAt.Add(time.Second)}}})
+			_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: b.ProjectID, Source: origin.SourceKey, Actor: "github-sync", IssueSyncGuard: claimStatusImport(t, s, origin), Items: []db.ImportItem{{ExternalID: "origin-1", Title: issue.Title, Author: "worker", Status: "open", CreatedAt: issue.CreatedAt, UpdatedAt: issue.UpdatedAt.Add(time.Second)}}})
 			require.NoError(t, err)
 			require.Len(t, events, 1)
 			require.Nil(t, privateMapping(t, s, db.IssueStatusMapping{Mapping: mapping}).PendingEventUID)
@@ -120,7 +142,7 @@ func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *t
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, b, ms, at := statusFixture(t, 1)
+			s, b, ms, at := statusMappingFixture(t)
 			issue, err := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
 			require.NoError(t, err)
 			event := tc.pending(t, s, b, issue)
@@ -153,7 +175,7 @@ func TestStatusRunnerDeliveryPrecedesBrokenContentAndAcknowledgesExactEvent(t *t
 }
 
 func TestStatusRunnerInboundFanOutDeliversSiblingsIndependently(t *testing.T) {
-	s, first, mappings, at := statusFixture(t, 1)
+	s, first, mappings, at := statusMappingFixture(t)
 	issue, err := s.IssueByID(t.Context(), *mappings[0].Mapping.IssueID)
 	require.NoError(t, err)
 	second, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: first.ProjectID, Provider: "notion", SourceKey: "notion:second", RemoteID: "second", DisplayName: "Second", AddSource: true, Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
@@ -165,7 +187,7 @@ func TestStatusRunnerInboundFanOutDeliversSiblingsIndependently(t *testing.T) {
 	originMapping, err := s.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: first.ProjectID, Source: origin.SourceKey, ExternalID: "origin-issue", ObjectType: "issue", IssueID: &issue.ID})
 	require.NoError(t, err)
 	closedAt := issue.UpdatedAt.Add(time.Minute)
-	_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: first.ProjectID, Source: origin.SourceKey, Actor: "github-sync", Items: []db.ImportItem{{ExternalID: originMapping.ExternalID, Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
+	_, events, err := s.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: first.ProjectID, Source: origin.SourceKey, Actor: "github-sync", IssueSyncGuard: claimStatusImport(t, s, origin), Items: []db.ImportItem{{ExternalID: originMapping.ExternalID, Title: issue.Title, Author: "worker", Status: "closed", CreatedAt: issue.CreatedAt, UpdatedAt: closedAt, ClosedAt: &closedAt}}})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Equal(t, "issue.updated", events[0].Type)

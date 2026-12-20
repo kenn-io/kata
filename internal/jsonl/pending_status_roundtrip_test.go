@@ -15,7 +15,7 @@ import (
 func claimedLinearMapping(t *testing.T, store *sqlitestore.Store, projectID, issueID int64) db.IssueSyncImportGuard {
 	t.Helper()
 	ctx := t.Context()
-	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: projectID, Provider: "linear", SourceKey: "linear:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: projectID, Provider: "linear", SourceKey: "linear:00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", RemoteID: "00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: projectID, Source: binding.SourceKey, ExternalID: "item", ObjectType: "issue", IssueID: &issueID})
 	require.NoError(t, err)
@@ -39,9 +39,12 @@ func TestPendingInboundStatusTrustedCutover(t *testing.T) {
 	require.NoError(t, err)
 	guard := claimedLinearMapping(t, src, p.ID, issue.ID)
 	at := issue.UpdatedAt.Add(time.Minute)
-	_, events, err := src.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "linear:example", Actor: "linear-sync", IssueSyncGuard: &guard, Items: []db.ImportItem{{ExternalID: "item", Title: issue.Title, Author: "linear-sync", CreatedAt: issue.CreatedAt, UpdatedAt: at, Status: "closed", ClosedAt: &at}}})
+	_, events, err := src.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ID, Source: "linear:00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", Actor: "linear-sync", IssueSyncGuard: &guard, Items: []db.ImportItem{{ExternalID: "item", Title: issue.Title, Author: "linear-sync", CreatedAt: issue.CreatedAt, UpdatedAt: at, Status: "closed", ClosedAt: &at}}})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
+	current, err := src.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
 	var out bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, src, &out, jsonl.ExportOptions{IncludeDeleted: true}))
 	target := openImportTargetDB(t)
@@ -88,6 +91,9 @@ func TestDeliveryOnlyStatusTrustedCutover(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Len(t, events, 1)
+	current, err := src.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", current.Status)
 	var out bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, src, &out, jsonl.ExportOptions{IncludeDeleted: true}))
 	target := openImportTargetDB(t)

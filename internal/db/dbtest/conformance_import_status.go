@@ -488,9 +488,12 @@ func checkClaimedDerivedStatusBoundary(t *testing.T, store db.Storage) error {
 	require.Empty(t, events)
 	staleGuard := guard
 	staleGuard.StartedAt = staleGuard.StartedAt.Add(time.Second)
-	candidate.IssueSyncGuard = &staleGuard
-	_, _, err = store.ImportBatch(ctx, candidate)
-	require.Error(t, err)
+	stale := batch
+	stale.Items = append([]db.ImportItem(nil), batch.Items...)
+	stale.Items[0].Status, stale.Items[0].ClosedReason, stale.Items[0].ClosedAt = "closed", new("done"), &at
+	stale.IssueSyncGuard = &staleGuard
+	_, _, err = store.ImportBatch(ctx, stale)
+	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 	var effective *string
 	require.NoError(t, store.(interface {
 		QueryRowContext(context.Context, string, ...any) *sql.Row

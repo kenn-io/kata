@@ -35,8 +35,12 @@ func TestImportEndpointPreservesPendingTrackerDelivery(t *testing.T) {
 			require.True(t, changed)
 			require.NotNil(t, reopened)
 			at := time.Now().UTC().Add(time.Hour)
-			status, body := b.post(t, importEndpointPath(b.project), map[string]any{"actor": "importer", "source": "github:example", "items": []map[string]any{{"external_id": "item", "title": issue.Title, "author": "worker", "status": "closed", "closed_reason": "done", "created_at": issue.CreatedAt, "updated_at": at, "closed_at": at}}})
+			status, body := b.post(t, importEndpointPath(b.project), map[string]any{"actor": "importer", "source": "github:example", "items": []map[string]any{{"external_id": "item", "title": "Updated content", "author": "worker", "status": "closed", "closed_reason": "done", "created_at": issue.CreatedAt, "updated_at": at, "closed_at": at}}})
 			require.Equal(t, http.StatusOK, status, string(body))
+			updated, err := b.store.IssueByID(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Updated content", updated.Title)
+			require.Equal(t, "closed", updated.Status)
 			reader := b.store.(interface {
 				QueryRowContext(context.Context, string, ...any) *sql.Row
 			})
