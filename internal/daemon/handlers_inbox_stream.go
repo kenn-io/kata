@@ -103,10 +103,11 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 		return nil
 	}
 	previous, readCtx, err := read()
-	if err == nil {
-		err = validate(readCtx)
-	}
 	if err != nil {
+		writeInboxBaselineError(w, err)
+		return
+	}
+	if err := validate(readCtx); err != nil {
 		writeInboxBaselineError(w, err)
 		return
 	}
@@ -180,8 +181,7 @@ func inboxUnchanged(previous *inboxSnapshot, current inboxSnapshot) bool {
 }
 
 func writeInboxBaselineError(w http.ResponseWriter, err error) {
-	var mapped *api.APIError
-	if errors.As(err, &mapped) {
+	if mapped, ok := errors.AsType[*api.APIError](err); ok {
 		api.WriteEnvelope(w, mapped.Status, mapped.Code, mapped.Message)
 		return
 	}
