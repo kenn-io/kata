@@ -122,6 +122,13 @@ func discoverLocalProfileWithVerifier(
 	return resolved, false, unreachable
 }
 
+func (d ResolvedDaemon) VerifyLocalProfileInstance(ctx context.Context) error {
+	if d.LocalProfile == nil {
+		return nil
+	}
+	return verifyLocalProfileInstance(ctx, d)
+}
+
 func verifyLocalProfileInstance(ctx context.Context, resolved ResolvedDaemon) error {
 	timeout, _ := ParseHTTPTimeout(os.Getenv(HTTPTimeoutEnvVar), DefaultHTTPTimeout)
 	hc, err := NewHTTPClientForResolved(ctx, resolved, Opts{Timeout: timeout})

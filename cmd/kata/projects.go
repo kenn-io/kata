@@ -537,15 +537,26 @@ func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error
 	return resolveProjectSelector(a, selector)
 }
 
-func workspaceProjectClient(ctx context.Context, start string) (*kataclient.Client, error) {
+func discoverWorkspaceDaemon(ctx context.Context, start string) (client.ResolvedDaemon, error) {
 	resolved, found, err := discoverSelectedDaemon(ctx, client.DiscoverRequest{
 		WorkspaceStart: start, Name: flags.Daemon, ReadOnly: true,
 	})
 	if err != nil {
-		return nil, cliDaemonTargetError(err)
+		return client.ResolvedDaemon{}, cliDaemonTargetError(err)
 	}
 	if !found {
-		return nil, noDaemonRunningError()
+		return client.ResolvedDaemon{}, noDaemonRunningError()
+	}
+	return resolved, nil
+}
+
+func workspaceProjectClient(ctx context.Context, start string) (*kataclient.Client, error) {
+	resolved, err := discoverWorkspaceDaemon(ctx, start)
+	if err != nil {
+		return nil, err
+	}
+	if err := resolved.VerifyLocalProfileInstance(ctx); err != nil {
+		return nil, cliDaemonTargetError(err)
 	}
 	hc, err := httpClientForResolved(ctx, resolved)
 	if err != nil {

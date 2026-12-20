@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-20
 ---
 
 # CLI reference
@@ -2353,7 +2353,9 @@ Omit the project argument to inspect the checkout at `--workspace` (default
 current directory). Kata reads the selected daemon without attaching a new
 alias, repairing `.kata.toml`, or contacting upstream hubs. A registered alias
 can still resolve a renamed project. If the alias and the file identify two
-different active projects, the lookup fails.
+different active projects, the lookup fails. For a local profile, Kata checks
+the running database against the saved instance UID before looking up the
+project. A mismatch returns `wrong_database`.
 
 For a restricted caller, a stale project name in `.kata.toml` can return a
 generic 404 even after a rename. The same response protects potentially hidden
