@@ -19,7 +19,7 @@ func TestSyncSourceRejectsBlankSelectors(t *testing.T) {
 					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 				case r.URL.Path == "/api/v1/health":
 					probes++
-					writeJSON(w, map[string]any{"api_schema_version": "0.142.0"})
+					writeJSON(w, map[string]any{"api_schema_version": "0.147.0"})
 				case strings.Contains(r.URL.Path, "/issue-sync/"):
 					syncRequests++
 					writeJSON(w, map[string]any{"status": map[string]any{}, "binding": map[string]any{}, "import": map[string]any{}})
@@ -65,7 +65,7 @@ func TestScopedSyncEnableRejectsBeforeSourceProbe(t *testing.T) {
 }
 
 func TestSyncSourceSelectionAndVersionGate(t *testing.T) {
-	for _, version := range []string{"0.141.0", "0.142.0"} {
+	for _, version := range []string{"0.146.0", "0.147.0"} {
 		t.Run(version, func(t *testing.T) {
 			sourceKey := "github:R_web"
 			var queries []string
@@ -89,9 +89,9 @@ func TestSyncSourceSelectionAndVersionGate(t *testing.T) {
 			_, _, e2 := h.syncUpdate(t.Context(), nil, SyncUpdateInput{Project: "example-project", Action: "enable", SourceKey: &sourceKey})
 			_, _, e3 := h.syncUpdate(t.Context(), nil, SyncUpdateInput{Project: "example-project", Action: "disable", SourceKey: &sourceKey})
 			_, _, e4 := h.syncOnce(t.Context(), nil, SyncOnceInput{Project: "example-project", SourceKey: &sourceKey})
-			if version == "0.141.0" {
+			if version == "0.146.0" {
 				for _, err := range []error{e1, e2, e3, e4} {
-					require.ErrorContains(t, err, "0.142.0")
+					require.ErrorContains(t, err, "0.147.0")
 				}
 				require.Empty(t, queries)
 			} else {

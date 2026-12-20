@@ -12,7 +12,20 @@ import (
 	"time"
 )
 
-func main() { os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT"))) }
+func main() {
+	if mode := os.Getenv("KATA_TEST_CLAUDE_MCP"); mode != "" {
+		if strings.Join(os.Args[1:], " ") != "mcp get -- kata" {
+			os.Exit(1)
+		}
+		status := map[string]string{"connected": "Connected", "failed": "Failed to connect"}[mode]
+		if status == "" {
+			os.Exit(1)
+		}
+		fmt.Printf("Scope: User config\nStatus: %s\n", status)
+		return
+	}
+	os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT")))
+}
 
 // run answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.
@@ -57,6 +70,12 @@ func run(mode string) int {
 		case "initialize":
 		case "config/read":
 			result = map[string]any{"config": map[string]any{"features": map[string]bool{"hooks": true}}}
+		case "mcpServerStatus/list":
+			server := map[string]any{"name": "kata", "tools": map[string]any{}}
+			if mode == "mcp-failure" {
+				server["toolsError"] = "MCP startup failed"
+			}
+			result = map[string]any{"data": []map[string]any{server}}
 		case "hooks/list":
 			path := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
 			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.

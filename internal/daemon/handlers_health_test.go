@@ -175,6 +175,7 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bs, &body))
 	assert.NotContains(t, body, "embeddings")
 	assert.NotContains(t, body, "docbank")
+	assert.NotContains(t, body, "docbank_config")
 }
 
 func TestHealth_KeylessDaemonRejectsExplicitInvalidAuthorizationBeforeDiagnostics(t *testing.T) {
@@ -331,15 +332,19 @@ func TestHealthReportsDocbankKeySource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
-			ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, Docbank: docbank.NewClient("http://127.0.0.1:9", tc.key)})
+			fake := docbanktest.New(t)
+			ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, Docbank: docbank.NewClient(fake.Server.URL, tc.key)})
 			var body struct {
 				OK      bool               `json:"ok"`
 				Docbank *api.DocbankHealth `json:"docbank"`
+				Config  jsontext.Value     `json:"docbank_config"`
 			}
 			getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 			require.True(t, body.OK, "a Docbank key problem is advisory")
 			require.NotNil(t, body.Docbank)
 			assert.Equal(t, tc.want, *body.Docbank)
+			assert.JSONEq(t, `{"configured":true,"state":"remote"}`, string(body.Config))
+			assert.Empty(t, fake.Requests())
 		})
 	}
 }
@@ -349,7 +354,16 @@ func TestHealthOmitsDocbankKeyStateForLocalDocbank(t *testing.T) {
 	ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, Docbank: docbank.NewLocalClient(docbank.Local{})})
 	var body map[string]jsontext.Value
 	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	assert.JSONEq(t, `{"configured":true,"state":"local"}`, string(body["docbank_config"]))
 	assert.NotContains(t, body, "docbank", "the local Docbank's key comes from its runtime record, not a key source")
+}
+
+func TestHealthReportsUnconfiguredDocbank(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	var body map[string]jsontext.Value
+	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	assert.JSONEq(t, `{"configured":false,"state":"unconfigured"}`, string(body["docbank_config"]))
+	assert.NotContains(t, body, "docbank")
 }
 
 func TestHealthSerializesSanitizedEmbeddingRejection(t *testing.T) {

@@ -78,6 +78,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
   import type { IssueNavigationTarget } from './issueEditorProps'
@@ -212,6 +213,7 @@
       | undefined
     /** Loads the next page of the board's closed issues from the server. */
     onShowMoreBoardDone?: (() => void) | undefined
+    onShowMoreLogbook?: (() => void) | undefined
   }
 
   let {
@@ -283,6 +285,7 @@
     onCompleteBoardIssue = async () => false,
     onAskBoardIssue = undefined,
     onShowMoreBoardDone = undefined,
+    onShowMoreLogbook = undefined,
     onCreateBoardIssue = undefined,
   }: Props = $props()
 
@@ -1647,6 +1650,21 @@
             ? noProjects
             : undefined}
       />
+      {#if viewName === 'logbook' && onShowMoreLogbook}
+        {@const loaded = snapshot.collection.filter((issue) => issue.status === 'closed').length}
+        {@const total = snapshot.closed_total ?? loaded}
+        <div class="logbook-page">
+          <span aria-live="polite">{loaded} of {total} closed tasks</span>
+          {#if loaded < total}
+            <Button
+              size="sm"
+              label={loaded >= maxDoneLimit ? 'Load all' : 'Show more'}
+              disabled={loading}
+              onclick={onShowMoreLogbook}
+            />
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
 {/snippet}
@@ -2189,6 +2207,17 @@
     background: var(--bg-surface);
     container-type: inline-size;
     container-name: list-pane;
+  }
+
+  .logbook-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px;
+    border-top: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .board-pane {

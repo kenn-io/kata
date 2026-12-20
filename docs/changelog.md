@@ -22,7 +22,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata sync <provider> enable --add-source`, and pick one with `--source-key`
   on `status`, `disable`, `once`, `publish`, and `enable`. The status shows each
   source's key. With one source per provider nothing changes. The flags require
-  daemon API `0.142.0`, and the CLI refuses older daemons. Older CLIs get a
+  daemon API `0.147.0`, and the CLI refuses older daemons. Older CLIs get a
   `409 issue_sync_source_ambiguous` error naming the sources once a project has
   two. See [several sources of one provider](reference/cli.md#several-sources-of-one-provider).
 

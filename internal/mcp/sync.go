@@ -174,5 +174,5 @@ func (h toolHandlers) checkSyncSource(ctx context.Context, sourceKey *string) er
 	if strings.TrimSpace(*sourceKey) == "" {
 		return errors.New("source_key must not be empty")
 	}
-	return h.requireDaemonAPI(ctx, "0.142.0", "source_key")
+	return h.requireDaemonAPI(ctx, "0.147.0", "source_key")
 }

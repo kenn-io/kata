@@ -86,8 +86,7 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
 	require.NoError(t, err)
-	require.NoError(t, source.Checkpoint(ctx))
-	require.NoError(t, source.DB.Close())
+	require.NoError(t, source.Close())
 	err = autoCutover(ctx, path, cutoverOperations{replaceFile: atomicfile.Replace, exportSource: func(ctx context.Context, sourcePath, exportPath string) (int64, error) {
 		count, err := exportCutoverSource(ctx, sourcePath, exportPath)
 		if err != nil {
@@ -134,8 +133,7 @@ func TestAutoCutoverInstallFailure(t *testing.T) {
 		require.NoError(t, err)
 		_, err = source.ExecContext(t.Context(), `UPDATE meta SET value='28' WHERE key='schema_version'`)
 		require.NoError(t, err)
-		require.NoError(t, source.Checkpoint(t.Context()))
-		require.NoError(t, source.DB.Close())
+		require.NoError(t, source.Close())
 		return path
 	}
 	issueTitle := func(t *testing.T, path string) string {
@@ -289,7 +287,7 @@ func indexOnlySource(t *testing.T, version int) string {
 	path := filepath.Join(t.TempDir(), "kata.db")
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = source.DB.Close() })
+	t.Cleanup(func() { _ = source.Close() })
 	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	if version < 51 {

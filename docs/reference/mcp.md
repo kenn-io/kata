@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Model Context Protocol server
@@ -408,7 +408,7 @@ require startup flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
-| `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
+| `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_brief`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
 | `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
@@ -469,6 +469,23 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
+20) and optional nonnegative `comment_offset` to get the `kata_show` result
+plus a `context` object for handoff. The offset skips that many newest
+comments; each window is ordered oldest to newest. Use `next_comment_offset`
+when present to retrieve the next older window. Offsets apply to the current
+authorized response, so new comments can shift windows between calls. It
+includes the parent body, blocker state and related titles within the
+connection's scope, root comment UIDs without a visible confirm, refute, or
+supersede reply among the returned comments,
+[reading lists](metadata.md#reading-lists), and completion guidance. The
+server leaves paths as supplied and never checks its own filesystem. These
+comment UIDs are reading hints, distinct from the verification verdict.
+Check `comments_truncated` for an incomplete window, including on older pages.
+The daemon redacts the reply link when its target is invisible to the caller,
+so the visible reply can appear as an open finding. `kata_brief` requires
+daemon API 0.28.0 or newer for comment-link annotations.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new
@@ -943,7 +960,7 @@ daemon's configured GitHub credentials read, `kata_sync_update` with
 still disable an operator-configured binding and run `kata_sync_once` against
 it. `kata_sync_status`, `kata_sync_update`, and `kata_sync_once` accept an
 optional nonblank `source_key` to select a binding; it requires daemon API
-`0.142.0` or newer. Without a selector, multiple sources return an ambiguity error.
+`0.147.0` or newer. Without a selector, multiple sources return an ambiguity error.
 
 Federation leave exposes `preflight`, `prepare`, `abort`, and `commit` phases
 so an operator can keep the normal revoke-before-local-teardown order, and the
