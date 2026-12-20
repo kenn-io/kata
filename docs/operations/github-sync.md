@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-16
+last_edited: 2026-12-20
 ---
 
 # GitHub sync
@@ -20,6 +20,11 @@ federation hub that distributes GitHub-origin work to spokes.
 
 A Kata project can sync GitHub alongside other providers, and can sync more
 than one GitHub repository; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`.
+New GitHub Enterprise source keys include the host and repository node ID;
+existing Enterprise bindings retain their original keys. When updating a
+selected source, an omitted host keeps its saved host. If a legacy Enterprise
+binding already occupies the unqualified key for a github.com repository with
+the same node ID, Kata cannot add that github.com source to the same project.
 
 ## Publish a native issue
 

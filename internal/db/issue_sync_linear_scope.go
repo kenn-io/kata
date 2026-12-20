@@ -6,18 +6,16 @@ import (
 	"fmt"
 	"strings"
 
-	"go.kenn.io/kata/internal/lazyre"
+	"go.kenn.io/kata/internal/uuidutil"
 )
-
-var linearUUIDPattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 
 // CanonicalLinearID normalizes compact or hyphenated UUIDs to lowercase with hyphens.
 func CanonicalLinearID(value string) (string, error) {
-	if !linearUUIDPattern.MatchString(value) {
+	canonical, ok := uuidutil.Canonical(value)
+	if !ok {
 		return "", fmt.Errorf("linear identity must be a UUID")
 	}
-	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:], nil
+	return canonical, nil
 }
 
 type linearTeam struct {

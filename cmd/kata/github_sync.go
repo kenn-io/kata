@@ -155,7 +155,10 @@ or keeps the selected source when --source-key is supplied.
 				if err != nil {
 					return err
 				}
-				body.Config["host"], body.Config["owner"], body.Config["repo"] = binding.Host, binding.Owner, binding.Repo
+				body.Config["owner"], body.Config["repo"] = binding.Owner, binding.Repo
+				if source.key == "" || cmd.Flags().Changed("host") {
+					body.Config["host"] = binding.Host
+				}
 			}
 			if cmd.Flags().Changed("title-prefix") {
 				body.Config["title_prefix"] = opts.titlePrefix

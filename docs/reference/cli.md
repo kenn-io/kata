@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-20
 ---
 
 # CLI reference
@@ -1925,8 +1925,9 @@ uses the same successful empty output as compact mode.
 
 A project can sync more than one source of the same provider, such as two
 GitHub repositories. Each source has a source key, which `status` prints as
-`Source key:` (`source_key=` in agent output). Keys look like
-`github:<repository node ID>` and come from the provider, so you learn a key
+`Source key:` (`source_key=` in agent output). GitHub.com keys look like `github:<repository node ID>`. New GitHub
+Enterprise keys include the host: `github:<host>:<repository node ID>`.
+Existing Enterprise bindings retain their original keys. Learn the exact key
 from `enable` or `status` output rather than writing it yourself.
 
 1. Enable the first source as usual: `kata sync github enable --repo example-org/api`.

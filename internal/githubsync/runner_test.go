@@ -2192,3 +2192,20 @@ func TestRunnerCommentWindowsAndFallbacks(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerImportsHostQualifiedSource(t *testing.T) {
+	h := newRunnerHarness(t)
+	binding, err := h.db.UpsertIssueSyncBinding(h.ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: h.project.ID, Provider: "github", SourceKey: "github:enterprise.example:R_enterprise", RemoteID: "R_enterprise",
+		DisplayName: "example-owner/enterprise-repo", Config: mustTestGitHubConfig(t, "enterprise.example", "example-owner", "enterprise-repo", 202),
+		IntervalSeconds: 300, AddSource: true,
+	})
+	require.NoError(t, err)
+	h.fetcher.repo = Repository{NodeID: binding.RemoteID, ID: 202, FullName: binding.DisplayName}
+	h.fetcher.issues = []Issue{testIssue(201, 1, "enterprise issue", h.now.Add(-time.Hour))}
+	result, err := h.runner.RunOnce(h.ctx, binding.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Import.Created)
+	_, err = h.db.ImportMappingBySource(h.ctx, h.project.ID, binding.SourceKey, "issue", "issue-id:201")
+	require.NoError(t, err)
+}

@@ -11,18 +11,16 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/lazyre"
+	"go.kenn.io/kata/internal/uuidutil"
 )
-
-var uuidPattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 
 // CanonicalID accepts only UUIDs that are safe as fixed API path segments.
 func CanonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
+	canonical, ok := uuidutil.Canonical(value)
+	if !ok {
 		return "", fmt.Errorf("twenty identity must be a UUID")
 	}
-	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:], nil
+	return canonical, nil
 }
 
 // ParseSince accepts exclusive UTC dates and whole-second RFC3339 cutoffs.

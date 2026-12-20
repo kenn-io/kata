@@ -103,6 +103,55 @@ func TestScheduledLaterDueSourceRunsWhileSiblingStalled(t *testing.T) {
 	})
 }
 
+type fairScheduleStore struct {
+	*stalledScheduleStore
+	scans atomic.Int32
+}
+
+func (s *fairScheduleStore) ListDueIssueSyncBindings(context.Context, string, time.Time, time.Time, int) ([]db.IssueSyncBinding, error) {
+	if s.scans.Add(1) == 1 {
+		return []db.IssueSyncBinding{{ID: 1, ProjectID: 1}}, nil
+	}
+	return []db.IssueSyncBinding{{ID: 3, ProjectID: 2}, {ID: 2, ProjectID: 1}}, nil
+}
+
+func TestScheduledOlderProjectIsNotBypassed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var sibling, other atomic.Bool
+		r := scheduledRunner(func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+			switch b.ID {
+			case 1:
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			case 2:
+				sibling.Store(true)
+			case 3:
+				other.Store(true)
+			}
+			return Prepared{}, errors.New("synthetic failure")
+		})
+		r.config.Store = &fairScheduleStore{stalledScheduleStore: &stalledScheduleStore{}}
+		r.config.Interval = time.Minute
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		bypassed := sibling.Load()
+		close(release)
+		synctest.Wait()
+		progress := other.Load()
+		cancel()
+		<-done
+		require.False(t, bypassed, "a later sibling must not bypass an older project")
+		require.True(t, progress, "the older project must run after the active project finishes")
+	})
+}
+
 func TestScheduledCanceledContextDoesNotAdmitWork(t *testing.T) {
 	var admitted atomic.Int32
 	r := scheduledRunner(func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {

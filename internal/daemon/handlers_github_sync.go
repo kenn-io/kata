@@ -431,11 +431,11 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "stored GitHub config is invalid", "", nil)
 		}
 		previous = &decoded
+		if host == "" {
+			host = strings.ToLower(strings.TrimSpace(decoded.Host))
+		}
 		if in.SourceKey != "" && owner == "" && repoName == "" {
 			owner, repoName = decoded.Owner, decoded.Repo
-			if host == "" {
-				host = decoded.Host
-			}
 		}
 		statusSync = decoded.StatusSync
 		titlePrefixDefault = decoded.UseTitlePrefix()
@@ -443,6 +443,9 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	if host == "" {
 		host = "github.com"
+	}
+	if previous != nil && host != strings.ToLower(strings.TrimSpace(previous.Host)) {
+		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitHub source host cannot be changed", "", nil)
 	}
 	if owner == "" || repoName == "" {
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitHub owner and repo are required", "", nil)
@@ -491,6 +494,23 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		owner = canonicalOwner
 		repoName = canonicalRepo
 	}
+	sourceKey := githubsync.SourceKey(host, fetched.NodeID)
+	if previous != nil && existing.RemoteID == fetched.NodeID {
+		sourceKey = existing.SourceKey
+	} else if in.AddSource {
+		legacy, lookupErr := cfg.DB.IssueSyncBindingBySource(ctx, in.ProjectID, issueSyncProviderGitHub, "github:"+fetched.NodeID)
+		if lookupErr != nil && !errors.Is(lookupErr, db.ErrNotFound) {
+			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(lookupErr, issueSyncProviderGitHub)
+		}
+		if lookupErr == nil {
+			stored, decodeErr := githubsync.DecodeConfig(legacy.Config)
+			if decodeErr == nil && strings.EqualFold(strings.TrimSpace(stored.Host), host) && legacy.RemoteID == fetched.NodeID {
+				sourceKey = legacy.SourceKey
+			} else if host == "github.com" {
+				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "cannot add this github.com source: its key is occupied by a legacy GitHub binding for another host", "", nil)
+			}
+		}
+	}
 	ghConfig := githubsync.Config{
 		StatusSync:  statusSync,
 		Since:       since,
@@ -507,7 +527,7 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	return db.UpsertIssueSyncBindingParams{
 		ProjectID:       in.ProjectID,
 		Provider:        issueSyncProviderGitHub,
-		SourceKey:       "github:" + fetched.NodeID,
+		SourceKey:       sourceKey,
 		RemoteID:        fetched.NodeID,
 		DisplayName:     ghConfig.DisplayName(),
 		ExpectedBinding: expected,

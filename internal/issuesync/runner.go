@@ -219,21 +219,11 @@ func (r *Runner) runPeriodic(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			index := 0
-			if len(running) > 0 {
-				index = -1
-				for i, b := range queue {
-					if b.ProjectID == project {
-						index = i
-						break
-					}
-				}
-				if index < 0 {
-					break
-				}
+			if len(running) > 0 && queue[0].ProjectID != project {
+				break
 			}
-			b := queue[index]
-			queue = append(queue[:index], queue[index+1:]...)
+			b := queue[0]
+			queue = queue[1:]
 			var lease *activity.Lease
 			if r.config.DrainAdmission != nil {
 				var admitted bool
@@ -252,7 +242,7 @@ func (r *Runner) runPeriodic(ctx context.Context) error {
 			project = b.ProjectID
 			running[b.ID] = true
 			workers.Go(func() {
-				r.runScheduled(ctx, b.ID, lease)
+				_ = r.runScheduled(ctx, b.ID, lease) // Errors are logged by runScheduled.
 				finished <- b.ID
 			})
 		}

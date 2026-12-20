@@ -200,3 +200,12 @@ func TestIssueSyncSourceFlagsSendQueryOnlyWhenSet(t *testing.T) {
 	require.Len(t, added.queries, 1)
 	assert.Equal(t, url.Values{"add_source": {"true"}}, added.queries[0])
 }
+
+func TestGitHubEnableSelectedEnterpriseSourceWithoutHost(t *testing.T) {
+	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "enterprise.example")
+	f := newGitHubSyncCLIFixture(t)
+	f.fetcher.repo = githubsync.Repository{NodeID: "R_enterprise", ID: 1, FullName: "example-owner/api"}
+	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/api", "--host", "enterprise.example")
+	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--source-key", "github:enterprise.example:R_enterprise", "--repo", "example-owner/api")
+	assert.Equal(t, githubSyncFetcherCall{host: "enterprise.example", owner: "example-owner", repo: "api"}, f.fetcher.calls[len(f.fetcher.calls)-1])
+}
