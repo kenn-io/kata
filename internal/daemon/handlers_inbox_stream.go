@@ -21,6 +21,7 @@ type inboxSnapshot struct {
 	public     string
 	private    [sha256.Size]byte
 	projection *inboxProjection
+	restricted bool
 }
 
 // readInboxSnapshot hashes only authorized output and retains no request bodies.
@@ -42,7 +43,7 @@ func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, 
 		}
 		next := page.Body.NextCursor
 		if page.Body.Complete && !page.Body.Truncated && next == "" {
-			result := inboxSnapshot{public: public.Sum(), projection: private}
+			result := inboxSnapshot{public: public.Sum(), projection: private, restricted: notificationReadRestricted(ctx)}
 			copy(result.private[:], private.Sum(nil))
 			return result, nil
 		}
@@ -131,7 +132,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 				return
 			}
 		case msg, open := <-sub.Ch:
-			dirty := !open || inboxWakeMayMatter(readCtx, msg, projectID, recipient, previous.projection)
+			dirty := !open || inboxWakeMayMatter(previous, msg, projectID, recipient)
 			if !open {
 				sub.Unsub()
 				sub = cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
@@ -148,7 +149,7 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 						dirty = true
 						break draining
 					}
-					dirty = dirty || inboxWakeMayMatter(readCtx, next, projectID, recipient, previous.projection)
+					dirty = dirty || inboxWakeMayMatter(previous, next, projectID, recipient)
 				default:
 					break draining
 				}
@@ -191,15 +192,15 @@ func writeInboxBaselineError(w http.ResponseWriter, err error) {
 // An unrestricted single-project inbox cannot depend on ordinary activity in
 // another project. Moves and resets remain conservative; scoped readers may
 // depend on references and ancestors outside the selected project.
-func inboxWakeMayMatter(ctx context.Context, msg StreamMsg, projectID int64, recipient string, projection *inboxProjection) bool {
-	if notificationReadRestricted(ctx) || msg.Kind != StreamKindEvent || msg.Event == nil {
+func inboxWakeMayMatter(snapshot inboxSnapshot, msg StreamMsg, projectID int64, recipient string) bool {
+	if snapshot.restricted || msg.Kind != StreamKindEvent || msg.Event == nil {
 		return true
 	}
 	if projectID != 0 && msg.ProjectID != projectID && msg.Event.Type != "issue.moved" {
 		return false
 	}
 	if msg.Event.Type == "issue.commented" {
-		return projection.commentMayMatter(msg)
+		return snapshot.projection.commentMayMatter(msg)
 	}
 	return inboxMetadataMayMatter(msg, recipient)
 }
