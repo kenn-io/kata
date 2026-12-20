@@ -368,7 +368,7 @@ func (s *Store) importIssue(
 	if params.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
-	item, sourceTransition, sourceTarget := db.ResolveImportStatus(existing, item, sourceStatus, previousEffective, statusEligible, hasStatusObservation, newStatusObservation)
+	item, sourceTransition, sourceTarget := db.ResolveImportStatus(existing, item, sourceStatus, previousEffective, statusEligible, hasStatusObservation, newStatusObservation, db.ImportOwnsDerivedClosure(params, mapping, existing, item, statusEligible, hasStatusObservation))
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
 	// Keep older observations from gaining current-version label authority on

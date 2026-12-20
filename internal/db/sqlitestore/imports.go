@@ -390,7 +390,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			newStatusObservation = false
 		}
 	}
-	item, sourceTransition, sourceTarget := db.ResolveImportStatus(existing, item, sourceStatus, previousEffective, statusEligible, hasStatusObservation, newStatusObservation)
+	item, sourceTransition, sourceTarget := db.ResolveImportStatus(existing, item, sourceStatus, previousEffective, statusEligible, hasStatusObservation, newStatusObservation, db.ImportOwnsDerivedClosure(p, mapping, existing, item, statusEligible, hasStatusObservation))
 	sourceCurrent := mapping.SourceUpdatedAt != nil &&
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
 	// Keep older observations from gaining current-version label authority on

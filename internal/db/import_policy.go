@@ -190,7 +190,7 @@ func ImportStatusEligible(params ImportBatchParams, mapping ImportMapping, item 
 
 // ResolveImportStatus retains the native workflow on repeats while preserving
 // a known source transition for sibling delivery even when local status matches.
-func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, previous *string, eligible, explicit, changed bool) (ImportItem, bool, string) {
+func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, previous *string, eligible, explicit, changed, ownsClosure bool) (ImportItem, bool, string) {
 	if explicit && eligible && previous != nil && *previous == sourceStatus {
 		changed = false
 	}
@@ -201,13 +201,22 @@ func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, p
 	if transition && sourceStatus == existing.Status {
 		item.ClosedReason, item.ClosedAt = existing.ClosedReason, existing.ClosedAt
 	}
-	if eligible && previous != nil && *previous == sourceStatus {
+	if eligible && previous != nil && *previous == sourceStatus && !ownsClosure {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	if transition {
 		return item, true, sourceStatus
 	}
 	return item, false, ""
+}
+
+// ImportOwnsDerivedClosure permits a source-owned reason change without
+// treating a repeated binary status as a transition.
+func ImportOwnsDerivedClosure(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, eligible, explicit bool) bool {
+	return eligible && !explicit && !params.ManageStatusSeparately && params.ReconcileStatusForUnchanged &&
+		mapping.SourceUpdatedAt != nil && SameImportTimestamp(existing.UpdatedAt, *mapping.SourceUpdatedAt) &&
+		!item.UpdatedAt.Before(*mapping.SourceUpdatedAt) && existing.Status == "closed" && item.Status == "closed" &&
+		!equalImportOptionalString(existing.ClosedReason, item.ClosedReason)
 }
 
 // ImportedWorkflowStatusDiffers reports whether an imported item changes any

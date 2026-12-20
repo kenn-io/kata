@@ -485,6 +485,7 @@ var storageScenarios = []scenario{
 	{name: "claimed transition after title edit", run: checkClaimedTransitionAfterTitleEdit},
 	{name: "status opt-in reconciles inward", run: checkStatusOptInReconcilesInward},
 	{name: "repeated import preserves closure", run: checkRepeatedImportPreservesClosure},
+	{name: "derived import updates source closure reason", run: checkDerivedImportClosureReason},
 	{name: "direct two-way reconciles", run: checkDirectTwoWayReconciles},
 	{name: "legacy newer import delivers", run: checkLegacyNewerImportDelivers},
 	{name: "status opt-in preserves known transition", run: checkStatusOptInPreservesKnownTransition},

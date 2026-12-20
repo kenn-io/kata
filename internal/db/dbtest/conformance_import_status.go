@@ -400,6 +400,40 @@ type claimedDerivedStatusFixture struct {
 	at              time.Time
 }
 
+func checkDerivedImportClosureReason(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-closure-reason")
+	require.NoError(t, err)
+	at := time.Date(2020, 9, 1, 10, 0, 0, 0, time.UTC)
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "plane", SourceKey: "plane:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, claimed, err := store.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, at.Add(time.Hour), at)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: binding.SourceKey, Actor: "sync", IssueSyncGuard: &db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: at.Add(time.Hour)}, ReconcileStatusForUnchanged: true, Items: []db.ImportItem{{ExternalID: "item", Title: "Task", Author: "sync", Status: "closed", ClosedReason: new("done"), ClosedAt: &at, CreatedAt: at, UpdatedAt: at}}}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, binding.SourceKey, "issue", "item")
+	require.NoError(t, err)
+	batch.Items[0].ClosedReason = new("wontfix")
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, new("wontfix"), issue.ClosedReason)
+	localTitle := "Local edit"
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: &localTitle, Actor: "worker"})
+	require.NoError(t, err)
+	batch.Items[0].ClosedReason = new("done")
+	batch.Items[0].UpdatedAt = at.Add(time.Minute)
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err = store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, new("wontfix"), issue.ClosedReason)
+	return nil
+}
+
 func checkRepeatedImportPreservesClosure(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	f := newClaimedDerivedStatusFixture(t, store)
