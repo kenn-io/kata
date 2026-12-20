@@ -103,7 +103,9 @@ func briefPaths(paths []string, project string) []brief.Path {
 	return entries
 }
 
-func printBrief(w io.Writer, packet *brief.Context) error {
+// printBrief writes the brief packet; width wraps the parent body as agent
+// output does (0 leaves lines whole).
+func printBrief(w io.Writer, packet *brief.Context, width int) error {
 	if packet == nil {
 		return nil
 	}
@@ -124,7 +126,7 @@ func printBrief(w io.Writer, packet *brief.Context) error {
 		}
 	}
 	if parentBody != "" {
-		if _, err := fmt.Fprint(w, "\nParent body:\n", agentFencedText(parentBody)); err != nil {
+		if _, err := fmt.Fprint(w, "\nParent body:\n", agentFencedText(parentBody, width)); err != nil {
 			return err
 		}
 	}

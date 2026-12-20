@@ -574,7 +574,16 @@ jobs:
       - name: Check for breaking API contract changes
         env:
           BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
-        run: make api-breaking BASE_REF="$BASE_REF"
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify "$BASE_REF^{commit}")
+          # Approval delays and reruns can leave GitHub's test merge behind the fetched base.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$(git rev-parse HEAD^1)" != "$base_sha" ]]; then
+            git switch --detach "$base_sha"
+            git -c user.name=github-actions -c user.email=github-actions@github.com \
+              merge --no-commit --no-ff "$PR_HEAD"
+          fi
+          make api-breaking BASE_REF="$base_sha"
 
   api-check:
     needs: changes
