@@ -201,7 +201,7 @@ func TestProjectsShowWorkspaceTextAndNameFallback(t *testing.T) {
 	p, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	dir := testfix.InitGitRepo(t)
-	testfix.RunGit(t, dir, "remote", "add", "origin", "not-a-valid-remote")
+	testfix.RunGit(t, dir, "remote", "add", "origin", "git@example.org:group/unregistered.git")
 	testfix.WriteKataToml(t, dir, p.Name)
 	for _, mode := range []string{"human", "--agent"} {
 		t.Run(mode, func(t *testing.T) {
@@ -215,4 +215,32 @@ func TestProjectsShowWorkspaceTextAndNameFallback(t *testing.T) {
 			assert.Contains(t, out, "unknown")
 		})
 	}
+}
+
+func TestProjectsShowWorkspaceFailsClosedOnAliasDiscoveryError(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	aliasProject, err := env.DB.CreateProject(ctx, "alias-project")
+	require.NoError(t, err)
+	nameProject, err := env.DB.CreateProject(ctx, "name-project")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(ctx, aliasProject.ID, "example.org/group/repo", "git")
+	require.NoError(t, err)
+	dir := testfix.InitGitRepo(t)
+	testfix.RunGit(t, dir, "remote", "add", "origin", "git@example.org:group/repo.git")
+	testfix.WriteKataToml(t, dir, nameProject.Name)
+	gitConfig := filepath.Join(dir, ".git", "config")
+	original, err := os.ReadFile(gitConfig)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(gitConfig, append(original, []byte("\n[broken\n")...), 0600))
+	out, err := runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
+	requireCLIError(t, err, ExitValidation)
+	assert.NotContains(t, out, nameProject.UID)
+	body, _, err := buildResolveRequest(ctx, dir, false)
+	require.NoError(t, err)
+	assert.Equal(t, nameProject.Name, body["name"])
+	require.NoError(t, os.WriteFile(gitConfig, original, 0600))
+	out, err = runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
+	require.Error(t, err)
+	assert.NotContains(t, out, nameProject.UID)
 }

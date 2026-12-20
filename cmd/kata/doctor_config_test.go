@@ -119,7 +119,7 @@ func TestDoctorSelectsTheSameProjectAsOrdinaryCommands(t *testing.T) {
 			require.EqualValues(t, "ok", finding.Status)
 			require.Equal(t, tc.wantProject, state.project)
 
-			ordinary, _, err := buildResolveRequest(t.Context(), workspace)
+			ordinary, _, err := buildResolveRequest(t.Context(), workspace, false)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantProject, ordinary["name"], "ordinary commands must resolve the same project")
 		})

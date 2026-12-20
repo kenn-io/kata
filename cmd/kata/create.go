@@ -465,7 +465,7 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 	startPath string,
 	headers map[string]string,
 ) (int64, string, error) {
-	body, repair, err := buildResolveRequest(a.ctx, startPath)
+	body, repair, err := buildResolveRequest(a.ctx, startPath, false)
 	if err != nil {
 		return 0, "", err
 	}
@@ -514,7 +514,7 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 
 // buildResolveRequest selects the wire shape for a resolve and returns
 // an optional callback for client-side .kata.toml repair on rename.
-func buildResolveRequest(ctx context.Context, startPath string) (map[string]any, func(string) error, error) {
+func buildResolveRequest(ctx context.Context, startPath string, requireAlias bool) (map[string]any, func(string) error, error) {
 	body := map[string]any{}
 
 	if project := strings.TrimSpace(flags.Project); project != "" {
@@ -562,17 +562,16 @@ func buildResolveRequest(ctx context.Context, startPath string) (map[string]any,
 		}
 	}
 
-	// Alias derivation is best-effort: a broken git config shouldn't
-	// block resolve when .kata.toml supplies a name. Without a name to
-	// fall back to, the derivation error must surface so the user can
-	// fix it instead of seeing an opaque daemon stat error.
+	// Ordinary resolution can fall back to a .kata.toml name when Git
+	// discovery fails. Workspace routing requires the alias to detect
+	// conflicting bindings, so it must surface the error instead.
 	var alias *config.AliasInfo
 	if disc.GitRoot != "" || disc.WorkspaceRoot != "" {
 		info, derr := config.ComputeAliasIdentity(ctx, disc)
 		switch {
 		case derr == nil:
 			alias = &info
-		case tomlCfg == nil:
+		case tomlCfg == nil || requireAlias:
 			return nil, nil, &cliError{
 				Message:  derr.Error(),
 				Kind:     kindValidation,

@@ -31,7 +31,7 @@ type projectMutation struct {
 func prepareProjectMutation(cmd *cobra.Command, a daemonAPI, start string, resolveNow bool) (*projectMutation, error) {
 	p := &projectMutation{api: a, cmd: cmd, start: start}
 	if !resolveNow {
-		body, repair, err := buildResolveRequest(a.ctx, start)
+		body, repair, err := buildResolveRequest(a.ctx, start, false)
 		if err != nil {
 			return nil, err
 		}

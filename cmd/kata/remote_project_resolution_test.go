@@ -364,7 +364,7 @@ func TestLocalProjectResolutionKeepsPathFallback(t *testing.T) {
 				if missing {
 					path = filepath.Join(path, "missing")
 				}
-				body, repair, err := buildResolveRequest(ctx, path)
+				body, repair, err := buildResolveRequest(ctx, path, false)
 				require.NoError(t, err)
 				assert.Nil(t, repair)
 				assert.Equal(t, map[string]any{"start_path": path}, body)
