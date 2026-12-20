@@ -2355,7 +2355,10 @@ alias, repairing `.kata.toml`, or contacting upstream hubs. A registered alias
 can still resolve a renamed project. If the alias and the file identify two
 different active projects, the lookup fails. For a local profile, Kata checks
 the running database against the saved instance UID before looking up the
-project. A mismatch returns `wrong_database`.
+project. A mismatch returns `wrong_database`. This lookup does not auto-start a
+stopped local daemon; start it with `kata daemon start` and retry. If the
+checkout has multiple Git remotes and none is named `origin`, the lookup fails;
+add or rename an `origin` remote to disambiguate.
 
 For a restricted caller, a stale project name in `.kata.toml` can return a
 generic 404 even after a rename. The same response protects potentially hidden
