@@ -20,7 +20,7 @@ func TestIssueSyncSourceFlagsAddSelectAndShowSourceKey(t *testing.T) {
 	f.fetcher.repo = githubsync.Repository{NodeID: "R_web", ID: 2, FullName: "example-owner/web"}
 
 	_, _, err := runCLIWithErr(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/web")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, ExitConflict)
 	assert.Contains(t, ce.Message, "--add-source")
 
 	out := runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/web", "--add-source")
