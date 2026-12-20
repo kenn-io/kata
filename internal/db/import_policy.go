@@ -47,24 +47,6 @@ func RecordImportEffectiveStatus(ctx context.Context, tx *sql.Tx, mappingID int6
 	return previous, true, nil
 }
 
-// WithImportStatusTarget adds delivery authority to an existing scalar event.
-// A real local flip already has a status field and needs no separate target.
-func WithImportStatusTarget(payload, target string) (string, error) {
-	if target == "" {
-		return payload, nil
-	}
-	var fields map[string]any
-	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
-		return "", err
-	}
-	if _, ok := fields["status"]; !ok {
-		fields["status_sync_version"] = 1
-		fields["status_sync_target"] = target
-	}
-	result, err := json.Marshal(fields)
-	return string(result), err
-}
-
 // ValidateImportBatch validates backend-neutral import shape and timestamp rules.
 func ValidateImportBatch(params ImportBatchParams) error {
 	if params.ManageStatusSeparately && params.IssueSyncGuard == nil {
@@ -192,6 +174,42 @@ func ImportKeepsNativeWorkflow(existing Issue, item ImportItem, newObservation b
 	return !newObservation || item.Status == existing.Status
 }
 
+// ImportStatusEligible distinguishes an accepted explicit read from a
+// claimed derived read; an explicit rejected read cannot fall back to derived.
+func ImportStatusEligible(params ImportBatchParams, mapping ImportMapping, item ImportItem, explicit, accepted bool) bool {
+	_, statusItem := params.ReconcileLabelsForUnchanged[item.ExternalID]
+	if params.IssueSyncGuard == nil || params.ManageStatusSeparately || (params.ReconcileLabelsForUnchanged != nil && !statusItem) {
+		return false
+	}
+	if explicit {
+		return accepted
+	}
+	return mapping.SourceUpdatedAt != nil && (item.UpdatedAt.After(*mapping.SourceUpdatedAt) ||
+		(params.ReconcileStatusForUnchanged && SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt)))
+}
+
+// ResolveImportStatus retains the native workflow on repeats while preserving
+// a known source transition for sibling delivery even when local status matches.
+func ResolveImportStatus(existing Issue, item ImportItem, sourceStatus string, previous *string, eligible, explicit, changed bool) (ImportItem, bool, string) {
+	if explicit && eligible && previous != nil && *previous == sourceStatus {
+		changed = false
+	}
+	if explicit && ImportKeepsNativeWorkflow(existing, item, changed) {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	transition := eligible && previous != nil && *previous != sourceStatus
+	if transition && sourceStatus == existing.Status {
+		item.ClosedReason, item.ClosedAt = existing.ClosedReason, existing.ClosedAt
+	}
+	if eligible && previous != nil && *previous == sourceStatus && sourceStatus != existing.Status {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	if transition {
+		return item, true, sourceStatus
+	}
+	return item, false, ""
+}
+
 // ImportedWorkflowStatusDiffers reports whether an imported item changes any
 // native workflow field while leaving content and ownership out of scope.
 func ImportedWorkflowStatusDiffers(existing Issue, item ImportItem) bool {
@@ -270,35 +288,27 @@ func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {
 }
 
 // ImportedPresentationTitlePayload builds the replayable title-only correction.
-func ImportedPresentationTitlePayload(source, externalID string, existing Issue, item ImportItem) (string, error) {
+func ImportedPresentationTitlePayload(source, externalID string, existing Issue, item ImportItem, target string) (string, error) {
 	payload := map[string]any{
 		"source": source, "external_id": externalID,
 		"updated_at": item.UpdatedAt.UTC().Format(EventTimestampFormat),
 		"title":      item.Title, "old_title": existing.Title,
 	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal import title payload: %w", err)
-	}
-	return string(encoded), nil
+	return marshalImportPayload(payload, target, "import title payload")
 }
 
 // ImportedCreatedAtHealedPayload builds a replayable creation-time repair.
-func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, item ImportItem) (string, error) {
+func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, item ImportItem, target string) (string, error) {
 	payload := map[string]any{
 		"source": source, "external_id": externalID,
 		"created_at": item.CreatedAt.UTC().Format(EventTimestampFormat),
 		"updated_at": existing.UpdatedAt.UTC().Format(EventTimestampFormat),
 	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal created_at heal payload: %w", err)
-	}
-	return string(encoded), nil
+	return marshalImportPayload(payload, target, "created_at heal payload")
 }
 
 // ImportedIssueUpdatedPayload builds the scalar diff folded by import update events.
-func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item ImportItem) (string, error) {
+func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item ImportItem, target string) (string, error) {
 	payload := map[string]any{
 		"source": source, "external_id": externalID,
 		"updated_at": item.UpdatedAt.UTC().Format(EventTimestampFormat),
@@ -317,7 +327,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 		payload["priority"], payload["old_priority"] = optionalInt64Value(item.Priority), optionalInt64Value(existing.Priority)
 	}
 	if item.Status != existing.Status {
-		MarkInboundIssueStatus(payload, item.Status)
+		SetInboundStatus(payload, item.Status, true)
 	}
 	if !equalImportOptionalString(existing.ClosedReason, item.ClosedReason) {
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)
@@ -331,9 +341,16 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		payload["created_at"] = item.CreatedAt.UTC().Format(EventTimestampFormat)
 	}
+	return marshalImportPayload(payload, target, "import event payload")
+}
+
+func marshalImportPayload(payload map[string]any, target, description string) (string, error) {
+	if _, hasStatus := payload["status"]; target != "" && !hasStatus {
+		payload["status_sync_version"], payload["status_sync_target"] = 1, target
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("marshal import event payload: %w", err)
+		return "", fmt.Errorf("marshal %s: %w", description, err)
 	}
 	return string(encoded), nil
 }

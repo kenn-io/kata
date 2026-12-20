@@ -21,7 +21,7 @@ func TestImportedIssueUpdatedPayloadStatusAuthority(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			item := db.ImportItem{Title: "New", Status: tc.status, CreatedAt: now, UpdatedAt: now}
-			payload, err := db.ImportedIssueUpdatedPayload("github:example", "123", existing, item)
+			payload, err := db.ImportedIssueUpdatedPayload("github:example", "123", existing, item, "")
 			require.NoError(t, err)
 			var fields map[string]any
 			require.NoError(t, json.Unmarshal([]byte(payload), &fields))

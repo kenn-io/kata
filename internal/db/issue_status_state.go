@@ -95,7 +95,7 @@ func PlanBoundIssueStatusObservation(current IssueStatusMapping, p IssueStatusOb
 func SetInboundStatus(payload map[string]any, status string, deliver bool) {
 	payload["status"] = status
 	if deliver {
-		MarkInboundIssueStatus(payload, status)
+		payload["status_sync_version"] = 1
 	}
 }
 
@@ -199,13 +199,6 @@ type IssueStatusObservationParams struct {
 // pending-event acknowledgement.
 type IssueStatusWriter interface {
 	ObserveIssueStatus(context.Context, IssueStatusObservationParams) (bool, []Event, error)
-}
-
-// MarkInboundIssueStatus adds the versioned delivery instruction to an issue update.
-// The payload must already identify the source for event folding and delivery.
-func MarkInboundIssueStatus(payload map[string]any, status string) {
-	payload["status_sync_version"] = 1
-	payload["status"] = status
 }
 
 // IssueStatusEventDesired returns the provider status a pending status event

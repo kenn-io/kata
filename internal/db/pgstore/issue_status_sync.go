@@ -153,13 +153,6 @@ func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event,
 	return publications.RecordStatusIntent(ctx, tx, event)
 }
 
-func enqueueIssueStatusIntentWhenTx(ctx context.Context, tx *sql.Tx, event db.Event, source string, deliver bool) error {
-	if !deliver {
-		return nil
-	}
-	return enqueueIssueStatusIntentTx(ctx, tx, event, source)
-}
-
 // Only newly accepted, effective status intent can enqueue a provider write.
 // Prior status clocks come from the already loaded event slice, not a second
 // persisted clock or another database read of the project's history.

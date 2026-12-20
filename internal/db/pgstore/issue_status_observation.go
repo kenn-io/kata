@@ -120,10 +120,10 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 		return false, nil, err
 	}
 	event, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &issue.ID, IssueUID: &issue.UID, Type: "issue.updated", Actor: actorParams.Actor, Payload: string(body)})
-	if err != nil {
-		return false, nil, err
+	if err == nil && deliver {
+		err = enqueueIssueStatusIntentTx(ctx, tx, event, binding.SourceKey)
 	}
-	if err := enqueueIssueStatusIntentWhenTx(ctx, tx, event, binding.SourceKey, deliver); err != nil {
+	if err != nil {
 		return false, nil, err
 	}
 	return apply, []db.Event{event}, nil

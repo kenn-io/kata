@@ -49,7 +49,7 @@ func checkIssueStatusFanOut(t *testing.T, store db.Storage) error {
 	origin := bind("notion", "first", "two-way")
 	sibling := bind("github", "example-source", "two-way")
 	undelivered := bind("notion", "second", "two-way")
-	oneWay := bind("linear", "example-source", "one-way")
+	oneWay := bind("linear", "00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", "one-way")
 	paused := bind("plane", "example-source", "two-way")
 	_, err = store.DisableIssueSyncBindingByID(ctx, paused.binding.ID)
 	require.NoError(t, err)
