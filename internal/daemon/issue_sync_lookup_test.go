@@ -39,3 +39,11 @@ func TestSelectedSourceDoesNotReadSyntheticSiblings(t *testing.T) {
 	require.Equal(t, 1, s.exact)
 	require.Zero(t, s.lists, "selected lookup must not fetch the 100 sibling configurations")
 }
+
+func TestMissingSelectedSourceDoesNotSelectLaterListEntry(t *testing.T) {
+	s := &measuredSourceStore{siblings: []db.IssueSyncBinding{{SourceKey: "gitlab:example:7", DisplayName: "example"}}}
+	_, err := resolveIssueSyncBinding(t.Context(), s, 1, "gitlab", "gitlab:example:7")
+	require.Error(t, err)
+	require.Equal(t, 1, s.exact)
+	require.Equal(t, 1, s.lists)
+}

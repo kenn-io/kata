@@ -57,7 +57,7 @@ type issueSyncSource struct {
 }
 
 func (s *issueSyncSource) register(cmd *cobra.Command, enable bool) {
-	cmd.Flags().StringVar(&s.key, "source-key", "", "select one source by the source key status prints; required when the project has several sources of this provider")
+	cmd.Flags().StringArray("source-key", nil, "select one source by the source key status prints; required when the project has several sources of this provider")
 	if enable {
 		cmd.Flags().BoolVar(&s.addSource, "add-source", false, "bind this source as another source of the provider instead of updating the existing one")
 	}
@@ -67,8 +67,15 @@ func (s *issueSyncSource) register(cmd *cobra.Command, enable bool) {
 // honors it: older daemons ignore unknown query parameters and would act on
 // their only source.
 func (s *issueSyncSource) check(cmd *cobra.Command, a daemonAPI) error {
-	if cmd.Flags().Changed("source-key") && strings.TrimSpace(s.key) == "" {
-		return &cliError{Message: "--source-key cannot be empty", Kind: kindValidation, ExitCode: ExitValidation}
+	if cmd.Flags().Changed("source-key") {
+		keys, err := cmd.Flags().GetStringArray("source-key")
+		if err != nil {
+			return err
+		}
+		if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
+			return &cliError{Message: "--source-key must be specified once and cannot be empty", Kind: kindValidation, ExitCode: ExitValidation}
+		}
+		s.key = keys[0]
 	}
 	if s.key != "" && s.addSource {
 		return &cliError{Message: "--add-source cannot be combined with --source-key", Kind: kindValidation, ExitCode: ExitValidation}

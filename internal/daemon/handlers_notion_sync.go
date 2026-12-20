@@ -209,7 +209,7 @@ func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	if previous != nil {
 		if err := notionsync.ValidateReenable(*previous, resolved); err != nil {
-			return empty, notionSyncValidation(err.Error())
+			return empty, notionSyncValidation(err.Error() + "; to bind a different source, omit --source-key and use --add-source with all required source settings")
 		}
 	}
 	raw, err := notionsync.EncodeConfig(resolved)

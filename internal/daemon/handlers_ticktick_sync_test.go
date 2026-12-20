@@ -50,6 +50,9 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	require.Equal(t, "ticktick:project-1", out.Binding.SourceKey)
 	require.Equal(t, 120, out.Binding.IntervalSeconds)
 	require.Equal(t, 1, wakes)
+	badResponse, badBody := postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "enable"), map[string]any{"config": map[string]any{"project_id": "other-project"}})
+	require.Equal(t, 400, badResponse.StatusCode, string(badBody))
+	require.Contains(t, string(badBody), "--add-source")
 	for _, bad := range []map[string]any{{"project_id": "other-project"}, {"project_id": "../project"}, {"token": "secret"}, {"api_origin": "https://foreign.example"}, {"_provider_checkpoint": map[string]any{}}, {"title_prefix": "false"}} {
 		calls := f.calls
 		enable(map[string]any{"config": bad}, 400)

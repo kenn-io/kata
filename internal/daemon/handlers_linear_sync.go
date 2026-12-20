@@ -105,7 +105,7 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return empty, linearSyncValidation(err.Error())
 	}
 	if expected.ID != 0 && (existing.SourceKey != resolved.SourceKey() || existing.RemoteID != resolved.RemoteID()) {
-		return empty, linearSyncValidation("Linear source identity is immutable")
+		return empty, linearSyncValidation("Linear source identity is immutable; to bind a different source, omit --source-key and use --add-source with --linear-workspace and --linear-team and all required source settings")
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderLinear); err != nil {
 		return empty, err

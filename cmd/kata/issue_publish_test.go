@@ -66,6 +66,15 @@ func TestIssuePublishCLISourceKeyQuery(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
+func TestIssuePublishCLIRejectsRepeatedSourceKeys(t *testing.T) {
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { calls++ })
+	_, _, err := runCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4", "--source-key", "notion:first", "--source-key", "notion:second")
+	ce := requireCLIError(t, err, ExitValidation)
+	require.Contains(t, ce.Message, "--source-key")
+	require.Zero(t, calls)
+}
+
 func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		result, human, externalID, url string

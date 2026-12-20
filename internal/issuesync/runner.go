@@ -23,6 +23,9 @@ const (
 const (
 	runnerDueLimit       = 100
 	runnerCleanupTimeout = 10 * time.Second
+	// Bound scheduled work for adapters that intentionally leave RunTimeout
+	// unset, while preserving explicit RunOnce and detached finalization.
+	runnerScheduledTimeout = 20 * time.Minute
 )
 
 // Runner runs durable issue sync bindings through the import pipeline.
@@ -233,11 +236,17 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 			}
 		}
 		_, runErr := func() (RunResult, error) {
+			passCtx := ctx
+			if r.config.RunTimeout <= 0 {
+				var cancel context.CancelFunc
+				passCtx, cancel = context.WithTimeout(ctx, runnerScheduledTimeout)
+				defer cancel()
+			}
 			if drain != nil {
 				defer drain.Release()
-				return r.runOnce(ctx, binding.ID, drain.Fork)
+				return r.runOnce(passCtx, binding.ID, drain.Fork)
 			}
-			return r.runOnce(ctx, binding.ID, nil)
+			return r.runOnce(passCtx, binding.ID, nil)
 		}()
 		if runErr != nil {
 			err := runErr

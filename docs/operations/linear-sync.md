@@ -13,6 +13,9 @@ all API calls to Linear.
 
 A Kata project can sync Linear alongside other providers, and can sync more
 than one Linear source; [add another source](../reference/cli.md#several-sources-of-one-provider) with `--add-source`.
+For a given Linear workspace and team, choose either the whole team or one or
+more individual projects. A team binding and a project binding for that same
+team overlap and cannot be added to the same Kata project.
 
 ## Publish a native issue
 

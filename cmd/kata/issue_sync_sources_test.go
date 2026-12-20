@@ -58,6 +58,13 @@ func TestIssueSyncSourceFlagsRejectEmptySourceKey(t *testing.T) {
 	assert.Contains(t, ce.Message, "--source-key")
 }
 
+func TestIssueSyncSourceFlagsRejectRepeatedSourceKey(t *testing.T) {
+	f := newGitHubSyncCLIFixture(t)
+	_, _, err := runCLIWithErr(t, f.env, f.dir, "sync", "github", "status", "--source-key", "github:R_api", "--source-key", "github:R_web")
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "--source-key")
+}
+
 func TestGitHubAddSourceRequiresExplicitRepo(t *testing.T) {
 	f := newGitHubSyncCLIFixture(t)
 	_, err := f.env.DB.AttachAlias(t.Context(), f.projectID, "github.com/example-owner/api", "git")

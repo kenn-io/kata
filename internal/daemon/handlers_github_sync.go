@@ -613,9 +613,6 @@ func resolveIssueSyncBinding(ctx context.Context, store db.Storage, projectID in
 	keys := make([]string, 0, len(bindings))
 	labels := make([]string, 0, len(bindings))
 	for _, binding := range bindings {
-		if sourceKey != "" && binding.SourceKey == sourceKey {
-			return binding, nil
-		}
 		keys = append(keys, binding.SourceKey)
 		labels = append(labels, fmt.Sprintf("%s (%s)", binding.SourceKey, binding.DisplayName))
 	}

@@ -56,6 +56,20 @@ func newLifecycleLinearFetcher() *lifecycleLinearFetcher {
 func linearEnableBody() map[string]any {
 	return map[string]any{"config": map[string]any{"workspace_id": linearWorkspaceID, "team_id": linearProjectID}}
 }
+
+func TestLinearEnableDifferentTeamSuggestsAddingSource(t *testing.T) {
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: newLifecycleLinearFetcher()})
+	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"config": map[string]any{"team_id": linearItemID}})
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "--add-source")
+	require.Contains(t, string(raw), "--linear-workspace")
+	require.Contains(t, string(raw), "--linear-team")
+}
 func TestLinearSyncLifecycle(t *testing.T) {
 	d := openTestDB(t)
 	ctx := t.Context()

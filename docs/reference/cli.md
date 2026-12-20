@@ -1943,6 +1943,10 @@ With two or more, a command without `--source-key` fails with
 source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
 support publication.
 
+Scheduled imports run sources serially. A slow source can delay later sources;
+scheduled GitHub and GitLab passes have a 20-minute deadline, followed by a
+short cleanup period. Other providers apply their own per-pass deadlines.
+
 Imported GitHub titles carry only the issue number, so same-numbered issues
 from different repositories look alike in lists; the `Imported from …` URL in
 the body identifies the source. Browser import does not offer a source selector;
