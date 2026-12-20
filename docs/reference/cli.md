@@ -109,7 +109,8 @@ gives its restore command. With an explicit `--project`, the hint gives a create
 or restore command for that project.
 
 When you pass `--json`, a `project_not_initialized` error names the alias or
-project Kata looked up in `error.data`. For details, see
+project Kata looked up in `error.data`. For an unattached Git remote,
+`error.data.project` is the project the hint names. For details, see
 [HTTP API errors](http-api.md#errors).
 
 ## Workspace initialization
