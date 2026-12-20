@@ -199,7 +199,17 @@ func (s *inboxBlockingStore) ListAllIssues(ctx context.Context, p db.ListAllIssu
 	s.reads++
 	read := s.reads
 	s.mu.Unlock()
-	if read == 2 || read == 3 {
+	if read == 3 {
+		rows, err := s.Storage.ListAllIssues(ctx, p)
+		s.reached <- read
+		select {
+		case <-s.gates[1]:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return rows, err
+	}
+	if read == 2 {
 		s.reached <- read
 		select {
 		case <-s.gates[read-2]:
@@ -255,8 +265,13 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	waitRead(3)
 	second := patch("second")
 	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, second))
+	currentResponse, err := env.HTTP.Do(request.Clone(ctx))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = currentResponse.Body.Close() })
+	current := testenv.ReadSSEFrame(t, bufio.NewReader(currentResponse.Body))
+	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, current)
 	blocking.gates[1] <- struct{}{}
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+	require.Equal(t, strings.Replace(current, "inbox.ready", "inbox.changed", 1), testenv.ReadSSEFrame(t, reader))
 }
 
 func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
