@@ -322,11 +322,9 @@ and replay refuses such an event pending on its own source. The event's
 payload carries `status_sync_version: 1`, its `source`, and exactly one of
 `status` (when the issue changed) or `status_sync_target` (delivery only).
 Both forms identify an open or closed target. A later local close or reopen
-replaces it as usual. After a downgrade, a binary that predates this delivery
-treats each mapping holding a pending `issue.updated` as invalid state rather
-than guessing.
-That mapping fails its status pass; other mappings in the sweep can still
-proceed. Older binaries also reject JSONL replay containing such a pointer.
+replaces it as usual. Older binaries also reject JSONL replay containing such a
+pointer. See the [PostgreSQL migration rules](../development/postgres-migrations.md)
+for rollback.
 
 Federation ingestion records only newly accepted user intent that survives
 the existing deterministic HLC fold and outranks the previous projection's
@@ -436,9 +434,8 @@ backends. Acknowledgement saves both observation columns and clears only the
 serviced `pending_event_uid` in the same transaction.
 
 PostgreSQL adds the original four columns with the version-29-to-30 forward migration;
-existing mappings receive null in all four. Fresh canonical schemas use version
-30. Schema 64 adds the nullable effective classification without backfilling
-older mappings. SQLite upgrades it in place. Follow the
+existing mappings receive null in all four. Schema 64 adds the nullable effective
+classification without backfilling older mappings. SQLite upgrades it in place. Follow the
 [PostgreSQL migration rules](../development/postgres-migrations.md).
 
 Export the five columns as optional fields with those names on existing
