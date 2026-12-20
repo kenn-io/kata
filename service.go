@@ -617,6 +617,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		}
 	}
 	federationRetries := federation.NewSyncRetries()
+	pushPending := federation.DirectSpokePushPending(store, publisher.Events, federationCredentials)
 	serverConfig := daemon.ServerConfig{
 		DB:            store,
 		EmbeddingsOff: cfg.Embeddings.Off,
@@ -631,13 +632,18 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		FederationWake:        federationWake.WakeAll,
 		FederationWakeProject: federationWake.WakeProject,
 		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, broadcaster.InvalidateInbox)
 			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
 		},
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, broadcaster.InvalidateInbox)
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
 		},
-		FederationCredentials:     federationCredentials,
-		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
+		FederationCredentials: federationCredentials,
+		FederationPushPending: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, broadcaster.InvalidateInbox)
+			return pushPending(ctx, binding, credential)
+		},
 		FederationHubClient:       federation.CredentialHTTPClient,
 		FederationSyncRetry:       federationRetries.FederationSyncRetry,
 		DisableFederationRebind:   true,
@@ -1130,11 +1136,12 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 
 func (s *Service) serviceWorkers() []namedWorker {
 	runner := &federation.Runner{
-		DB:          s.store,
-		Credentials: s.federationCredentials,
-		Interval:    30 * time.Second,
-		Wake:        s.federationWake,
-		Retries:     s.federationRetries,
+		DB:                  s.store,
+		OnProjectionChanged: s.broadcaster.InvalidateInbox,
+		Credentials:         s.federationCredentials,
+		Interval:            30 * time.Second,
+		Wake:                s.federationWake,
+		Retries:             s.federationRetries,
 		OnError: func(err error) {
 			s.logger.Error("kata federation worker", "err", err)
 		},

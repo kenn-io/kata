@@ -15,7 +15,7 @@ import (
 // a const matching spec §11.
 const channelBuffer = 256
 
-// StreamKind discriminates the two envelope shapes a subscriber can receive.
+// StreamKind discriminates the envelope shapes a subscriber can receive.
 // Producers should use the named constants below so they share one vocabulary
 // instead of scattering string literals that runLivePhase can silently drop.
 type StreamKind string
@@ -25,11 +25,12 @@ const (
 	StreamKindEvent StreamKind = "event"
 	// StreamKindReset carries a reset signal; Event is nil.
 	StreamKindReset StreamKind = "reset"
+	// StreamKindInboxDirty is private to inbox subscribers and is never sent on the wire.
+	StreamKindInboxDirty StreamKind = "inbox-dirty"
 )
 
-// StreamMsg is the envelope on each subscriber's channel. Build one with
-// NewEventMsg or NewResetMsg: the constructors are what keep Kind and the
-// payload fields consistent.
+// StreamMsg is the envelope on each subscriber's channel. Use NewEventMsg or
+// NewResetMsg for public events, and InvalidateInbox for a private wake.
 type StreamMsg struct {
 	Kind                StreamKind
 	Event               *db.Event // non-nil iff Kind == StreamKindEvent
@@ -63,6 +64,7 @@ func NewResetMsg(projectID, resetAfterID int64) StreamMsg {
 // SubFilter restricts which broadcasts a subscriber receives. ProjectID 0
 // (zero value) means cross-project — every event flows through.
 type SubFilter struct {
+	Inbox     bool
 	ProjectID int64
 	// ProjectUID additionally matches moves departing this project, whose
 	// durable event and numeric ProjectID belong to the destination.
@@ -74,6 +76,9 @@ type SubFilter struct {
 }
 
 func (f SubFilter) matches(msg StreamMsg) bool {
+	if msg.Kind == StreamKindInboxDirty {
+		return f.Inbox
+	}
 	if msg.Kind == StreamKindReset && msg.ProjectID == 0 {
 		return true
 	}
@@ -96,6 +101,11 @@ func (f SubFilter) matches(msg StreamMsg) bool {
 	}
 	return msg.ProjectID == f.ProjectID ||
 		(msg.Kind == StreamKindEvent && f.ProjectUID != "" && msg.movedFromProjectUID == f.ProjectUID)
+}
+
+// InvalidateInbox asks inbox streams to compare their authorized views.
+func (b *EventBroadcaster) InvalidateInbox() {
+	b.Broadcast(StreamMsg{Kind: StreamKindInboxDirty})
 }
 
 // Subscription is the handle returned by Subscribe. Caller must call Unsub()

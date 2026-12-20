@@ -1280,6 +1280,9 @@ func applyForwardedAssignmentClaim(
 		if err := db.MaterializeFederatedEvents(ctx, cfg.DB, group.projectID, group.eventUIDs); err != nil {
 			return nil, err
 		}
+		if cfg.Broadcaster != nil {
+			cfg.Broadcaster.InvalidateInbox()
+		}
 	}
 	storedByUID := make(map[string]db.Event, len(receivedEvents))
 	for _, group := range groups {

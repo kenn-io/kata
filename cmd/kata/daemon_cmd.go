@@ -1987,6 +1987,7 @@ func runDaemonProcess(
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.
 	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
+	pushPending := federation.DirectSpokePushPending(store, publisher.Events)
 	srv := daemon.NewServer(daemon.ServerConfig{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
@@ -2008,9 +2009,11 @@ func runDaemonProcess(
 		FederationWake:            federationWake,
 		FederationWakeProject:     federationWakes.WakeProject,
 		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, publisher.Broadcaster.InvalidateInbox)
 			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, publisher.Broadcaster.InvalidateInbox)
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
 		EmbeddingWake:          embeddingWake,
@@ -2054,8 +2057,11 @@ func runDaemonProcess(
 		ExternalRootService:    externalRootService,
 		ExternalRootReconciler: externalRootReconciler,
 		ExternalRootWake:       externalRootWake,
-		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
-		FederationHubClient:    federation.CredentialHTTPClient,
+		FederationPushPending: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			ctx = db.WithFederationProjectionWake(ctx, publisher.Broadcaster.InvalidateInbox)
+			return pushPending(ctx, binding, credential)
+		},
+		FederationHubClient: federation.CredentialHTTPClient,
 		CloseThrottle: daemon.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
@@ -2405,12 +2411,13 @@ func startFederationRunner(
 	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
 	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
-		DB:                store,
-		Interval:          federationRunnerInterval(),
-		Wake:              wake,
-		DrainAdmission:    drainAdmission,
-		Retries:           retries,
-		OnProviderRefused: onProviderRefused,
+		DB:                  store,
+		OnProjectionChanged: publisher.Broadcaster.InvalidateInbox,
+		Interval:            federationRunnerInterval(),
+		Wake:                wake,
+		DrainAdmission:      drainAdmission,
+		Retries:             retries,
+		OnProviderRefused:   onProviderRefused,
 		OnError: func(err error) {
 			daemonLog.Printf("federation: %v", err)
 		},

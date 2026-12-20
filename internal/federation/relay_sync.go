@@ -160,6 +160,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := installer.InstallRelayReset(ctx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 			return err
 		}
+		db.WakeFederationProjection(ctx)
 		current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
 		if err != nil {
 			return err
@@ -337,6 +338,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			if err != nil {
 				return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPull, batch, err, validateLease)
 			}
+			db.WakeFederationProjection(ctx)
 			if len(accepted.InsertedEvents) > 0 && onPulledEvents != nil {
 				onPulledEvents(binding.ProjectID, accepted.InsertedEvents)
 			}

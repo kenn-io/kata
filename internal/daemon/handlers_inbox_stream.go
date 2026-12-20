@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,12 +12,13 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // readInboxSnapshot exhausts the same authorized candidate pages as the HTTP
 // route, retaining full visible values internally even for oversized rows.
-func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) ([]api.InboxRequest, error) {
-	result := []api.InboxRequest{}
+func readInboxSnapshot(ctx context.Context, cfg ServerConfig, recipient string, projectID int64) ([]inboxSnapshotRow, error) {
+	result := []inboxSnapshotRow{}
 	cursor := ""
 	seen := map[string]bool{}
 	for {
@@ -48,9 +51,9 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 	base := hctx.Context()
 	// Subscribe before every baseline, including after overflow, so a write
 	// concurrent with a read is always followed by another comparison.
-	sub := cfg.Broadcaster.Subscribe(SubFilter{})
+	sub := cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
 	defer func() { sub.Unsub() }()
-	read := func() ([]api.InboxRequest, context.Context, error) {
+	read := func() ([]inboxSnapshotRow, context.Context, error) {
 		ctx, err := revalidateEventStreamAuthority(base, cfg.DB)
 		if err != nil {
 			return nil, nil, err
@@ -104,17 +107,17 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 		case <-base.Done():
 			return
 		case <-ticker.C:
-			if _, err := revalidateEventStreamAuthority(base, cfg.DB); err != nil {
+			if err := validate(readCtx); err != nil {
 				return
 			}
 			if !writeSSEFrame(w, flusher, []byte(": keepalive\n\n")) {
 				return
 			}
 		case msg, open := <-sub.Ch:
-			dirty := !open || inboxWakeMayMatter(base, msg, projectID)
+			dirty := !open || inboxWakeMayMatter(base, msg, projectID, recipient)
 			if !open {
 				sub.Unsub()
-				sub = cfg.Broadcaster.Subscribe(SubFilter{})
+				sub = cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
 			}
 			// Collapse a burst into one read; a closed channel is replaced before
 			// reading so updates during the rebuild cannot fall into a gap.
@@ -124,11 +127,11 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 				case next, more := <-sub.Ch:
 					if !more {
 						sub.Unsub()
-						sub = cfg.Broadcaster.Subscribe(SubFilter{})
+						sub = cfg.Broadcaster.Subscribe(SubFilter{Inbox: true})
 						dirty = true
 						break draining
 					}
-					dirty = dirty || inboxWakeMayMatter(base, next, projectID)
+					dirty = dirty || inboxWakeMayMatter(base, next, projectID, recipient)
 				default:
 					break draining
 				}
@@ -136,10 +139,11 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 			if !dirty {
 				continue
 			}
-			current, readCtx, err := read()
+			current, nextCtx, err := read()
 			if err != nil {
 				return
 			}
+			readCtx = nextCtx
 			if slices.Equal(previous, current) {
 				continue
 			}
@@ -157,9 +161,21 @@ func runInboxStream(hctx huma.Context, cfg ServerConfig, recipient string, proje
 // An unrestricted single-project inbox cannot depend on ordinary activity in
 // another project. Moves and resets remain conservative; scoped readers may
 // depend on references and ancestors outside the selected project.
-func inboxWakeMayMatter(ctx context.Context, msg StreamMsg, projectID int64) bool {
-	if projectID == 0 || notificationReadRestricted(ctx) || msg.Kind != StreamKindEvent || msg.Event == nil {
+func inboxWakeMayMatter(ctx context.Context, msg StreamMsg, projectID int64, recipient string) bool {
+	if notificationReadRestricted(ctx) || msg.Kind != StreamKindEvent || msg.Event == nil {
 		return true
 	}
-	return msg.ProjectID == projectID || msg.Event.Type == "issue.moved"
+	if projectID != 0 && msg.ProjectID != projectID && msg.Event.Type != "issue.moved" {
+		return false
+	}
+	if msg.Event.Type == "issue.metadata_updated" {
+		var payload struct {
+			Diff map[string]jsontext.Value `json:"diff"`
+		}
+		if json.Unmarshal([]byte(msg.Event.Payload), &payload) == nil && payload.Diff != nil {
+			_, present := payload.Diff[notification.MetadataKey(recipient)]
+			return present
+		}
+	}
+	return true
 }

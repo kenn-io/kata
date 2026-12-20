@@ -168,3 +168,19 @@ func TestBroadcaster_MoveWakesSourceWithoutUnrelatedOverflow(t *testing.T) {
 	default:
 	}
 }
+
+// Projection wakeups are internal and cannot enter ordinary event consumers.
+func TestBroadcasterInboxProjectionWakeIsPrivate(t *testing.T) {
+	b := daemon.NewEventBroadcaster()
+	ordinary := b.Subscribe(daemon.SubFilter{})
+	inbox := b.Subscribe(daemon.SubFilter{Inbox: true})
+	defer ordinary.Unsub()
+	defer inbox.Unsub()
+	b.InvalidateInbox()
+	receiveMsg(t, inbox.Ch, time.Second, "inbox projection wake")
+	select {
+	case msg := <-ordinary.Ch:
+		t.Fatalf("private projection wake reached an ordinary subscriber: %+v", msg)
+	default:
+	}
+}

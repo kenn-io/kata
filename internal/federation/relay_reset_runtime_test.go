@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/federation"
 )
 
 // R4/R5: an authenticated epoch change retrieves and installs the exact root
@@ -56,7 +57,10 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			}
 			_, err = executor.ExecContext(t.Context(), query, project.ID)
 			require.NoError(t, err)
-			syncRelayMatrixNode(t, personal)
+			wakes := 0
+			wakeCtx := db.WithFederationProjectionWake(t.Context(), func() { wakes++ })
+			require.NoError(t, federation.SyncFederationOnce(wakeCtx, personal.store, binding, personal.credential))
+			require.Positive(t, wakes, "checkpoint installation must wake private local views")
 			installed, err := personal.store.FederationBindingByProject(t.Context(), personal.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, checkpoint.Translation.Authority.Epoch, installed.RelayConfig.ResetEpoch)

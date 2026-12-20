@@ -17,7 +17,14 @@ func listInboxHandler(cfg ServerConfig) func(context.Context, *api.ListInboxRequ
 	}
 }
 
-func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxRequest) (*api.ListInboxResponse, []api.InboxRequest, error) {
+// inboxSnapshotRow also tracks whether the public page returns the request or
+// its oversized marker, without using unrelated issue revision or metadata.
+type inboxSnapshotRow struct {
+	Request   api.InboxRequest
+	Oversized bool
+}
+
+func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxRequest) (*api.ListInboxResponse, []inboxSnapshotRow, error) {
 	recipient, err := notification.NormalizeRecipient(in.For)
 	if err != nil {
 		return nil, nil, api.NewError(400, "validation", err.Error(), "", nil)
@@ -77,7 +84,7 @@ func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxReque
 	out := &api.ListInboxResponse{}
 	out.Body.Recipient, out.Body.PageMetadata = recipient, page
 	out.Body.Requests = make([]api.InboxRequest, 0, len(issues))
-	comparable := make([]api.InboxRequest, 0, len(issues))
+	comparable := make([]inboxSnapshotRow, 0, len(issues))
 	names := projectNames{store: cfg.DB, byID: map[int64]string{}}
 	for i, issue := range issues {
 		raw, exists := slots[i][key]
@@ -97,7 +104,13 @@ func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxReque
 		if err != nil {
 			return nil, nil, internalAPIError(err)
 		}
-		row := api.IssueOut{Issue: issue, QualifiedID: qualifiedID(name, issue.ShortID), WebURL: issueWebURL(cfg, issue.UID)}
+		// Only fields that can appear in this inbox determine its compact-row
+		// limit. Owner, revision and timestamps cannot turn an unrelated write
+		// into a visible oversized marker.
+		row := api.IssueOut{Issue: db.Issue{
+			ID: issue.ID, UID: issue.UID, ProjectID: issue.ProjectID, ProjectUID: issue.ProjectUID,
+			ShortID: issue.ShortID, Title: issue.Title, Status: issue.Status,
+		}, QualifiedID: qualifiedID(name, issue.ShortID), WebURL: issueWebURL(cfg, issue.UID)}
 		metadata, err := json.Marshal(map[string]jsontext.Value{key: raw})
 		if err != nil {
 			return nil, nil, internalAPIError(err)
@@ -122,7 +135,7 @@ func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxReque
 		}
 		fields, _ := notification.ProjectInbox(decoded, handle)
 		request := api.InboxRequest{IssueUID: issue.UID, ProjectUID: issue.ProjectUID, Ref: issue.ShortID, QualifiedRef: row.QualifiedID, WebURL: row.WebURL, Title: issue.Title, From: fields.From, FromAddress: fields.FromAddress, Teammate: fields.Teammate, Message: fields.Message, Re: fields.Re, Kind: fields.Kind, Broadcast: fields.Broadcast}
-		comparable = append(comparable, request)
+		comparable = append(comparable, inboxSnapshotRow{Request: request, Oversized: rows[0].Oversized})
 		if rows[0].Oversized {
 			out.Body.Oversized = append(out.Body.Oversized, row.QualifiedID)
 			continue
