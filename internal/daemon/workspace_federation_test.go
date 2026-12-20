@@ -35,7 +35,7 @@ func (s *workspaceAliasMissStore) ProjectByNameIncludingArchived(context.Context
 
 func TestWorkspaceAliasMissDoesNotSuggestInit(t *testing.T) {
 	store := &workspaceAliasMissStore{}
-	_, err := resolveByAliasInputWithOptions(t.Context(), store, &api.AliasInput{Identity: "example.org/group/missing", Kind: "git"}, "", false, workspaceLookup)
+	_, err := resolveByAliasInputWithPurpose(t.Context(), store, &api.AliasInput{Identity: "example.org/group/missing", Kind: "git"}, "", workspaceLookup)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "workspace project not found")
 	require.Equal(t, 1, store.aliasReads)
@@ -159,7 +159,7 @@ func TestWorkspaceAliasErrorsHaveNoInitHint(t *testing.T) {
 	_, _, err = store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "tester"})
 	require.NoError(t, err)
 	for _, tc := range []struct{ identity, name string }{{"example.org/group/archived", ""}, {"example.org/group/missing", "missing-project"}} {
-		_, err := resolveByAliasInputWithOptions(t.Context(), store, &api.AliasInput{Identity: tc.identity, Kind: "git"}, tc.name, false, workspaceLookup)
+		_, err := resolveByAliasInputWithPurpose(t.Context(), store, &api.AliasInput{Identity: tc.identity, Kind: "git"}, tc.name, workspaceLookup)
 		var apiErr *api.APIError
 		require.ErrorAs(t, err, &apiErr)
 		require.Empty(t, apiErr.Hint)

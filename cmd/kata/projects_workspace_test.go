@@ -239,7 +239,7 @@ func TestProjectsShowWorkspaceFailsClosedOnAliasDiscoveryError(t *testing.T) {
 	out, err := runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
 	_ = requireCLIError(t, err, ExitValidation)
 	assert.NotContains(t, out, nameProject.UID)
-	body, _, err := buildResolveRequest(ctx, dir, false)
+	body, _, err := buildResolveRequest(ctx, dir)
 	require.NoError(t, err)
 	assert.Equal(t, nameProject.Name, body["name"])
 	require.NoError(t, root.WriteFile(".git/config", original, 0600))

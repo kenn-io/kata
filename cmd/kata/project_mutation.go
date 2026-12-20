@@ -52,7 +52,7 @@ func projectMutationHeaders(body map[string]any) (map[string]string, error) {
 func prepareProjectMutation(cmd *cobra.Command, a daemonAPI, start string, resolveNow bool) (*projectMutation, error) {
 	p := &projectMutation{api: a, cmd: cmd, start: start}
 	if !resolveNow {
-		body, repair, err := buildResolveRequest(a.ctx, start, false)
+		body, repair, err := buildResolveRequest(a.ctx, start)
 		if err != nil {
 			return nil, err
 		}

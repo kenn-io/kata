@@ -579,7 +579,7 @@ func showWorkspaceProject(cmd *cobra.Command) error {
 	}
 	// Even on a local daemon, never send start_path or run the rename repair.
 	ctx := context.WithValue(cmd.Context(), pathFreeProjectContextKey{}, true)
-	body, _, err := buildResolveRequest(ctx, start, true)
+	body, _, err := buildResolveRequestWithAliasRequirement(ctx, start, true)
 	if err != nil {
 		var cliErr *cliError
 		if errors.As(err, &cliErr) && cliErr.Code == "project_not_initialized" {

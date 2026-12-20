@@ -465,7 +465,7 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 	startPath string,
 	headers map[string]string,
 ) (int64, string, error) {
-	body, repair, err := buildResolveRequest(a.ctx, startPath, false)
+	body, repair, err := buildResolveRequest(a.ctx, startPath)
 	if err != nil {
 		return 0, "", err
 	}
@@ -514,7 +514,11 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 
 // buildResolveRequest selects the wire shape for a resolve and returns
 // an optional callback for client-side .kata.toml repair on rename.
-func buildResolveRequest(ctx context.Context, startPath string, requireAlias bool) (map[string]any, func(string) error, error) {
+func buildResolveRequest(ctx context.Context, startPath string) (map[string]any, func(string) error, error) {
+	return buildResolveRequestWithAliasRequirement(ctx, startPath, false)
+}
+
+func buildResolveRequestWithAliasRequirement(ctx context.Context, startPath string, requireAlias bool) (map[string]any, func(string) error, error) {
 	body := map[string]any{}
 
 	if project := strings.TrimSpace(flags.Project); project != "" {
