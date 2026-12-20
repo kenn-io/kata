@@ -21,27 +21,32 @@ import (
 const defaultGitHubSyncIntervalSeconds = 300
 const issueSyncProviderGitHub = "github"
 
-// resolveGitHubBrowserBinding verifies the host even for legacy unqualified keys.
-func resolveGitHubBrowserBinding(ctx context.Context, store db.Storage, projectID int64, key, host string) (db.IssueSyncBinding, error) {
-	binding, err := resolveIssueSyncBinding(ctx, store, projectID, issueSyncProviderGitHub, "")
-	original := err
-	if ambiguous, ok := errors.AsType[*api.APIError](err); ok && ambiguous.Code == "issue_sync_source_ambiguous" {
-		binding, err = store.IssueSyncBindingBySource(ctx, projectID, issueSyncProviderGitHub, key)
+// Browser imports target github.com. A legacy Enterprise binding can
+// occupy the unqualified key, so verify the host before retrying.
+func resolveGitHubBrowserBinding(ctx context.Context, store db.Storage, projectID int64, nodeID, host string) (db.IssueSyncBinding, error) {
+	for _, key := range []string{githubsync.SourceKey(host, nodeID), githubsync.QualifiedSourceKey(host, nodeID)} {
+		binding, err := store.IssueSyncBindingBySource(ctx, projectID, issueSyncProviderGitHub, key)
 		if errors.Is(err, db.ErrNotFound) {
-			return binding, original
+			continue
+		}
+		if err != nil {
+			return binding, err
+		}
+		stored, err := githubsync.DecodeConfig(binding.Config)
+		if err == nil && stored.Host == host && binding.RemoteID == nodeID {
+			return binding, nil
 		}
 	}
-	if err != nil {
-		return binding, err
+	return unmatchedGitHubBrowserBinding(ctx, store, projectID)
+}
+
+// Preserve first import, sole mismatch and unmatched ambiguity.
+func unmatchedGitHubBrowserBinding(ctx context.Context, store db.Storage, projectID int64) (db.IssueSyncBinding, error) {
+	binding, err := resolveIssueSyncBinding(ctx, store, projectID, issueSyncProviderGitHub, "")
+	if err == nil {
+		err = api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
 	}
-	stored, decodeErr := githubsync.DecodeConfig(binding.Config)
-	if decodeErr != nil || stored.Host != host {
-		if original != nil {
-			return binding, original
-		}
-		return binding, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
-	}
-	return binding, nil
+	return binding, err
 }
 
 func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -75,11 +80,9 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		params.ProjectID = out.Project.ID
-		existing, err := resolveGitHubBrowserBinding(ctx, cfg.DB, params.ProjectID, params.SourceKey, ghConfig.Host)
+		existing, err := resolveGitHubBrowserBinding(ctx, cfg.DB, params.ProjectID, params.RemoteID, ghConfig.Host)
 		if err == nil {
-			if existing.SourceKey != params.SourceKey {
-				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
-			}
+			params.SourceKey = existing.SourceKey
 			if !existing.Enabled {
 				storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
 				if decodeErr != nil || storedConfig.Host != "github.com" || (storedConfig.StatusSync != "" && storedConfig.StatusSync != "one-way") {
@@ -327,7 +330,7 @@ func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, par
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
 		if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) && params.ExpectedBinding != nil && params.ExpectedBinding.ID != 0 {
-			return db.IssueSyncBinding{}, api.NewError(http.StatusBadRequest, "validation", err.Error()+"; to bind a different source, pass --add-source", "", nil)
+			err = fmt.Errorf("%w; to bind a different source, pass --add-source", err)
 		}
 		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
 	}
@@ -518,7 +521,7 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 			if decodeErr == nil && strings.EqualFold(strings.TrimSpace(stored.Host), host) && legacy.RemoteID == fetched.NodeID {
 				sourceKey = legacy.SourceKey
 			} else if host == "github.com" {
-				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "cannot add this github.com source: its key is occupied by a legacy GitHub binding for another host", "", nil)
+				sourceKey = githubsync.QualifiedSourceKey(host, fetched.NodeID)
 			}
 		}
 	}
@@ -715,7 +718,7 @@ func issueSyncStorageError(err error, provider string) error {
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) {
-		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		return api.NewError(http.StatusConflict, "issue_sync_project_bound", err.Error(), "", nil)
 	}
 	if errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)

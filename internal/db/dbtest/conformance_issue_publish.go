@@ -569,3 +569,25 @@ func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ B
 	require.Equal(t, pending.AttemptUID, saved.AttemptUID)
 	return nil
 }
+
+func checkIssuePublishProviderAmbiguity(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	publisher, claim := publicationClaimFixture(t, store, `{}`)
+	require.NoError(t, publisher.ReleaseIssuePublication(ctx, claim.Guard))
+	second, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: claim.Issue.ProjectID, Provider: "notion", SourceKey: "notion:second", RemoteID: "second",
+		DisplayName: "Second", Config: []byte(`{}`), IntervalSeconds: 60, AddSource: true,
+	})
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{})
+	require.NoError(t, err)
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+	_, err = tryClaimPublication(t, publisher, claim.Issue.ProjectID, claim.Issue.ID, false)
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	for _, id := range []int64{claim.Binding.ID, second.ID} {
+		status, err := store.IssueSyncStatusByBinding(ctx, id)
+		require.NoError(t, err)
+		require.Nil(t, status.SyncStartedAt)
+	}
+	return nil
+}

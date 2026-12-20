@@ -53,7 +53,7 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if p.AddSource && err == nil {
 			return db.IssueSyncBinding{}, db.ErrIssueSyncSourceExists
 		}
-		if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, p); overlapErr != nil {
+		if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, p, existing); overlapErr != nil {
 			return db.IssueSyncBinding{}, overlapErr
 		}
 		if expected := p.ExpectedBinding; expected != nil {

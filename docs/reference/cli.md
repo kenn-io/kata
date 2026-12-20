@@ -1925,10 +1925,11 @@ uses the same successful empty output as compact mode.
 
 A project can sync more than one source of the same provider, such as two
 GitHub repositories. Each source has a source key, which `status` prints as
-`Source key:` (`source_key=` in agent output). GitHub.com keys look like `github:<repository node ID>`. New GitHub
-Enterprise keys include the host: `github:<host>:<repository node ID>`.
-Existing Enterprise bindings retain their original keys. Learn the exact key
-from `enable` or `status` output rather than writing it yourself.
+`Source key:` (`source_key=` in agent output). GitHub.com keys normally use
+`github:<repository node ID>`. If a legacy Enterprise binding already uses
+that key, Kata assigns `github:github.com:<repository node ID>` to the new
+GitHub.com source. New Enterprise keys use `github:<host>:<repository node ID>`.
+Existing bindings keep their keys. Copy the exact key from `enable` or `status`.
 
 1. Enable the first source as usual: `kata sync github enable --repo example-org/api`.
 2. Add another with `--add-source`: `kata sync github enable --repo example-org/web --add-source`.

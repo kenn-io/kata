@@ -90,6 +90,33 @@ func TestGitHubImportAmbiguityExplainsBrowserLimitation(t *testing.T) {
 	require.Equal(t, []int64{first.ID}, h.runnerBindingIDs())
 }
 
+func TestGitHubImportReenablesQualifiedPublicSource(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	h.fetcher.repo.NodeID = "R_one"
+	params := db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: "github", SourceKey: "github:R_one", RemoteID: "R_one",
+		DisplayName: "example", Config: mustDaemonGitHubSyncConfig(t, "enterprise.example", "example-owner", "example-repo", 12345), IntervalSeconds: 300,
+	}
+	legacy, err := h.store.UpsertIssueSyncBinding(t.Context(), params)
+	require.NoError(t, err)
+	params.SourceKey, params.AddSource = "github:github.com:R_one", true
+	params.Config = mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345)
+	public, err := h.store.UpsertIssueSyncBinding(t.Context(), params)
+	require.NoError(t, err)
+	_, err = h.store.DisableIssueSyncBindingByID(t.Context(), public.ID)
+	require.NoError(t, err)
+	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	got, err := h.store.IssueSyncBindingByID(t.Context(), public.ID)
+	require.NoError(t, err)
+	require.True(t, got.Enabled)
+	got, err = h.store.IssueSyncBindingByID(t.Context(), legacy.ID)
+	require.NoError(t, err)
+	require.Equal(t, legacy, got)
+}
+
 func TestGitHubImportRejectsSoleLegacyOtherHost(t *testing.T) {
 	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
 	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
