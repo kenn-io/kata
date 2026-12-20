@@ -1,12 +1,41 @@
 package db_test
 
 import (
+	"encoding/json/v2"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
+
+func TestImportedIssueUpdatedPayloadStatusAuthority(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	existing := db.Issue{Title: "Old", Status: "open", CreatedAt: now}
+	for _, tc := range []struct {
+		name, status string
+		wantDelivery bool
+	}{
+		{"content only", "open", false},
+		{"status change", "closed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := db.ImportItem{Title: "New", Status: tc.status, CreatedAt: now, UpdatedAt: now}
+			payload, err := db.ImportedIssueUpdatedPayload("github:example", "123", existing, item)
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal([]byte(payload), &fields))
+			require.Equal(t, "github:example", fields["source"])
+			status, ok := db.IssueStatusEventDesiredForSource("issue.updated", []byte(payload), "todoist:example")
+			require.Equal(t, tc.wantDelivery, ok)
+			if tc.wantDelivery {
+				require.Equal(t, "closed", status)
+				_, originOK := db.IssueStatusEventDesiredForSource("issue.updated", []byte(payload), "github:example")
+				require.False(t, originOK)
+			}
+		})
+	}
+}
 
 func TestIssueStatusColumnsPreserveNullObservation(t *testing.T) {
 	stamp := "2026-09-29T14:00:00+02:00"

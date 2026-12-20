@@ -312,11 +312,11 @@ a one-way source taking back a status it already sent after a two-way link
 changed it, so the trackers agree instead of trading the status on every
 sweep. Mappings from the source it came from get none, so there is no echo,
 and replay refuses such an event pending on its own source. The event's
-payload names its `source` and the `status` it set, which is what makes it a
-status write; an update without both is not one. A later local close or reopen
-replaces it as usual. There is no version gate for this widened pending-event
-contract. After a downgrade, a binary that predates this delivery treats each
-mapping holding a pending `issue.updated` as invalid state rather than guessing.
+payload carries `status_sync_version: 1`, its `source`, and the `status` it
+set; all three are required for a status write. A later local close or reopen
+replaces it as usual. After a downgrade, a binary that predates this delivery
+treats each mapping holding a pending `issue.updated` as invalid state rather
+than guessing.
 That mapping fails its status pass; other mappings in the sweep can still
 proceed. Older binaries also reject JSONL replay containing such a pointer.
 

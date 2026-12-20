@@ -130,10 +130,9 @@ type IssueStatusWriter interface {
 }
 
 // MarkInboundIssueStatus adds the versioned delivery instruction to an issue update.
-// The ordinary scalar fields remain available to event folding and consumers.
-func MarkInboundIssueStatus(payload map[string]any, source, status string) {
+// The payload must already identify the source for event folding and delivery.
+func MarkInboundIssueStatus(payload map[string]any, status string) {
 	payload["status_sync_version"] = 1
-	payload["source"] = source
 	payload["status"] = status
 }
 
