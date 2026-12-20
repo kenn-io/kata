@@ -35,23 +35,65 @@ func (*stalledScheduleStore) RecordIssueSyncError(context.Context, db.IssueSyncE
 	return db.IssueSyncStatus{}, nil
 }
 
+func scheduledRunner(prepare func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error)) *Runner {
+	return NewRunner(RunnerConfig{Store: &stalledScheduleStore{}, Adapter: &testAdapter{prepare: prepare}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+}
+
 func TestScheduledStalledSourceHasBoundedDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 21*time.Minute)
-		defer cancel()
-		second := false
-		a := &testAdapter{prepare: func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+		var second atomic.Bool
+		r := scheduledRunner(func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
 			if b.ID == 1 {
 				<-ctx.Done()
 				return Prepared{}, ctx.Err()
 			}
-			second = true
+			second.Store(true)
 			return Prepared{}, errors.New("synthetic failure")
-		}}
-		r := NewRunner(RunnerConfig{Store: &stalledScheduleStore{}, Adapter: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-		_, _, _ = r.runDue(ctx)
-		require.True(t, second, "a stalled scheduled source must not indefinitely delay the next source")
+		})
+		waitForScheduledWork(t, r.runDue)
+		require.True(t, second.Load(), "a stalled source prevented the next source from starting")
 	})
+}
+
+// Wait until all runnable work finishes, then cancel and join blocked workers.
+func waitForScheduledWork(t *testing.T, run func(context.Context) (<-chan struct{}, bool, error)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { _, _, _ = run(ctx); close(done) }()
+	synctest.Wait()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+func TestScheduledSourceConcurrencyLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int32
+		r := scheduledRunner(func(ctx context.Context, _ db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+			started.Add(1)
+			<-ctx.Done()
+			return Prepared{}, ctx.Err()
+		})
+		waitForScheduledWork(t, func(ctx context.Context) (<-chan struct{}, bool, error) {
+			return r.runDueProject(ctx, []int64{1, 2, 3, 4, 5})
+		})
+		require.Equal(t, int32(4), started.Load())
+	})
+}
+
+func TestScheduledSourceHasNoAddedDeadline(t *testing.T) {
+	var deadline atomic.Bool
+	r := scheduledRunner(func(ctx context.Context, _ db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+		if _, ok := ctx.Deadline(); ok {
+			deadline.Store(true)
+		}
+		return Prepared{}, errors.New("synthetic failure")
+	})
+	_, _, err := r.runDue(t.Context())
+	require.ErrorContains(t, err, "synthetic failure")
+	require.False(t, deadline.Load(), "scheduler must not add a deadline to an unbounded run")
 }
 
 func (*testAdapter) Provider() string     { return "synthetic" }

@@ -205,8 +205,7 @@ limit of at most one request per second. Each run checks workspace identity and
 loads task metadata once, so a status read then costs one request and a status
 write costs three requests: read, `PATCH`, and verified readback. Read requests
 allow four attempts for HTTP 429 and server errors, and `Retry-After` cooldowns
-are capped at 20 minutes. Bindings run serially, so a slow workspace delays
-others.
+are capped at 20 minutes. A slow workspace can delay later Kata projects.
 
 Each sync run enforces these limits as failure guards rather than supported-size
 promises: 10,000 tasks or metadata records, 1,000 pages per collection, 8 MiB per

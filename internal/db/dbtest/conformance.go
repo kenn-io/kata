@@ -1006,6 +1006,11 @@ var storageScenarios = []scenario{
 		run:     checkIssueSyncLinearOverlappingScopes,
 	},
 	{
+		name:    "issue_sync_linear_replay_scopes",
+		methods: []string{"ImportReplay"},
+		run:     checkIssueSyncLinearReplayScopes,
+	},
+	{
 		name:    "issue_status_content_warning",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding"},
 		run:     checkIssueStatusContentWarning,

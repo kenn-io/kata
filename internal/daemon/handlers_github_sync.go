@@ -660,9 +660,6 @@ func issueSyncStorageError(err error, provider string) error {
 	if errors.Is(err, db.ErrIssueSyncSourceExists) {
 		return api.NewError(http.StatusBadRequest, "validation", "source already exists; omit add_source and select it with source_key (CLI: --source-key)", "", nil)
 	}
-	if pending, ok := errors.AsType[*db.IssuePublicationPendingError](err); ok {
-		return issuePublicationPendingError(pending)
-	}
 	if errors.Is(err, db.ErrIssueSyncBindingChanged) {
 		return api.NewError(http.StatusConflict, "issue_sync_binding_changed", "issue sync binding changed during validation; retry enable", "", nil)
 	}

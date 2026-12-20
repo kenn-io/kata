@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
@@ -13,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestIssueSyncSourceFlagsAddSelectAndShowSourceKey(t *testing.T) {
@@ -104,12 +102,9 @@ type issueSyncRequestLog struct {
 	queries []url.Values
 }
 
-func newIssueSyncRequestProxy(t *testing.T, target, health string, log *issueSyncRequestLog) string {
+func newIssueSyncRequestProxy(t *testing.T, env *testenv.Env, health string, log *issueSyncRequestLog) string {
 	t.Helper()
-	upstream, err := url.Parse(target)
-	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(upstream) }}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
 		log.mu.Lock()
 		if r.URL.Path == "/api/v1/health" {
 			log.probes++
@@ -121,24 +116,10 @@ func newIssueSyncRequestProxy(t *testing.T, target, health string, log *issueSyn
 		if r.URL.Path == "/api/v1/health" && health != "" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(health))
-			return
+			return true
 		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
-}
-
-func runCLIAt(t *testing.T, base, dir string, args ...string) error {
-	t.Helper()
-	resetFlags(t)
-	cmd := newRootCmd()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-	cmd.SetContext(contextWithBaseURL(t.Context(), base))
-	return cmd.Execute()
+		return false
+	})
 }
 
 func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
@@ -155,8 +136,8 @@ func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 	} {
 		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
 			var log issueSyncRequestLog
-			base := newIssueSyncRequestProxy(t, f.env.URL, `{"api_schema_version":"0.79.0"}`, &log)
-			err := runCLIAt(t, base, f.dir, args...)
+			base := newIssueSyncRequestProxy(t, f.env, `{"api_schema_version":"0.79.0"}`, &log)
+			_, _, err := runCLIAgainst(t, base, f.dir, args...)
 			ce := requireCLIError(t, err, ExitValidation)
 			assert.Equal(t, "daemon_api_too_old", ce.Code)
 			if args[len(args)-1] != "--add-source" {
@@ -172,20 +153,26 @@ func TestIssueSyncSourceFlagsRefuseOlderDaemon(t *testing.T) {
 	}
 }
 
+func runSourceCommands(t *testing.T, base, dir string, commands ...[]string) {
+	t.Helper()
+	for _, args := range commands {
+		_, _, err := runCLIAgainst(t, base, dir, args...)
+		require.NoError(t, err, args)
+	}
+}
+
 func TestIssueSyncSourceFlagsSendQueryOnlyWhenSet(t *testing.T) {
 	f := newGitHubSyncCLIFixture(t)
 	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
 
 	var unflagged issueSyncRequestLog
-	base := newIssueSyncRequestProxy(t, f.env.URL, "", &unflagged)
-	for _, args := range [][]string{
-		{"sync", "github", "status"},
-		{"sync", "github", "once"},
-		{"sync", "github", "enable", "--repo", "example-owner/example-repo"},
-		{"sync", "github", "disable"},
-	} {
-		require.NoError(t, runCLIAt(t, base, f.dir, args...), args)
-	}
+	base := newIssueSyncRequestProxy(t, f.env, "", &unflagged)
+	runSourceCommands(t, base, f.dir,
+		[]string{"sync", "github", "status"},
+		[]string{"sync", "github", "once"},
+		[]string{"sync", "github", "enable", "--repo", "example-owner/example-repo"},
+		[]string{"sync", "github", "disable"},
+	)
 	assert.Zero(t, unflagged.probes, "commands without source flags skip the version probe")
 	require.Len(t, unflagged.queries, 4)
 	for _, query := range unflagged.queries {
@@ -193,24 +180,23 @@ func TestIssueSyncSourceFlagsSendQueryOnlyWhenSet(t *testing.T) {
 	}
 
 	var flagged issueSyncRequestLog
-	base = newIssueSyncRequestProxy(t, f.env.URL, "", &flagged)
-	for _, args := range [][]string{
-		{"sync", "github", "enable", "--repo", "example-owner/example-repo", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "status", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "once", "--source-key", "github:R_exampleNode"},
-		{"sync", "github", "disable", "--source-key", "github:R_exampleNode"},
-	} {
-		require.NoError(t, runCLIAt(t, base, f.dir, args...), args)
-	}
+	base = newIssueSyncRequestProxy(t, f.env, "", &flagged)
+	runSourceCommands(t, base, f.dir,
+		[]string{"sync", "github", "enable", "--repo", "example-owner/example-repo", "--source-key", "github:R_exampleNode"},
+		[]string{"sync", "github", "status", "--source-key", "github:R_exampleNode"},
+		[]string{"sync", "github", "once", "--source-key", "github:R_exampleNode"},
+		[]string{"sync", "github", "disable", "--source-key", "github:R_exampleNode"},
+	)
 	require.Len(t, flagged.queries, 4)
 	for _, query := range flagged.queries {
 		assert.Equal(t, url.Values{"source_key": {"github:R_exampleNode"}}, query)
 	}
 
 	var added issueSyncRequestLog
-	base = newIssueSyncRequestProxy(t, f.env.URL, "", &added)
+	base = newIssueSyncRequestProxy(t, f.env, "", &added)
 	f.fetcher.repo = githubsync.Repository{NodeID: "R_other", ID: 3, FullName: "example-owner/other"}
-	require.NoError(t, runCLIAt(t, base, f.dir, "sync", "github", "enable", "--repo", "example-owner/other", "--add-source"))
+	_, _, err := runCLIAgainst(t, base, f.dir, "sync", "github", "enable", "--repo", "example-owner/other", "--add-source")
+	require.NoError(t, err)
 	require.Len(t, added.queries, 1)
 	assert.Equal(t, url.Values{"add_source": {"true"}}, added.queries[0])
 }

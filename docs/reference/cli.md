@@ -1943,9 +1943,9 @@ With two or more, a command without `--source-key` fails with
 source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
 support publication.
 
-Scheduled imports run sources serially. A slow source can delay later sources;
-scheduled GitHub and GitLab passes have a 20-minute deadline, followed by a
-short cleanup period. Other providers apply their own per-pass deadlines.
+Each provider schedules one Kata project at a time and runs up to four due
+sources in that project concurrently. A slow source can delay later projects.
+Provider-specific timeouts still apply.
 
 Imported GitHub titles carry only the issue number, so same-numbered issues
 from different repositories look alike in lists; the `Imported from …` URL in

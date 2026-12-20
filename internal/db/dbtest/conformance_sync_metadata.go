@@ -1003,29 +1003,29 @@ func checkIssueSyncExpectedBinding(t *testing.T, store db.Storage) error {
 
 func checkIssueSyncLinearOverlappingScopes(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	for _, order := range [][]string{{"workspace/team", "workspace/team/project"}, {"workspace/team/project", "workspace/team"}} {
-		project, err := store.CreateProject(ctx, "linear-overlap-"+strings.ReplaceAll(order[0], "/", "-"))
+	for i, order := range [][]string{{syncfixture.LinearTeam, linearProject}, {linearProject, syncfixture.LinearTeam}} {
+		project, err := store.CreateProject(ctx, fmt.Sprintf("linear-overlap-%d", i))
 		require.NoError(t, err)
 		params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:" + order[0], RemoteID: order[0], DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300}
 		_, err = store.UpsertIssueSyncBinding(ctx, params)
 		require.NoError(t, err)
 		params.SourceKey, params.RemoteID, params.AddSource = "linear:"+order[1], order[1], true
 		_, err = store.UpsertIssueSyncBinding(ctx, params)
-		require.Error(t, err, "overlapping team and project scopes must be rejected")
+		require.ErrorIs(t, err, db.ErrImportValidation)
 	}
 	project, err := store.CreateProject(ctx, "linear-distinct-projects")
 	require.NoError(t, err)
-	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:workspace/team/one", RemoteID: "workspace/team/one", DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300}
+	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:" + linearProject, RemoteID: linearProject, DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300}
 	_, err = store.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
-	params.SourceKey, params.RemoteID, params.AddSource = "linear:workspace/team/two", "workspace/team/two", true
+	params.SourceKey, params.RemoteID, params.AddSource = "linear:"+otherLinearProject, otherLinearProject, true
 	_, err = store.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
 	raceProject, err := store.CreateProject(ctx, "linear-overlap-race")
 	require.NoError(t, err)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	for i, remote := range []string{"workspace/team", "workspace/team/project"} {
+	for i, remote := range []string{syncfixture.LinearTeam, linearProject} {
 		wg.Go(func() {
 			_, errs[i] = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: raceProject.ID, Provider: "linear", SourceKey: "linear:" + remote, RemoteID: remote, DisplayName: "source", Config: jsontext.Value(`{}`), IntervalSeconds: 300, AddSource: true})
 		})

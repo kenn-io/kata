@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -23,9 +25,7 @@ const (
 const (
 	runnerDueLimit       = 100
 	runnerCleanupTimeout = 10 * time.Second
-	// Bound scheduled work for adapters that intentionally leave RunTimeout
-	// unset, while preserving explicit RunOnce and detached finalization.
-	runnerScheduledTimeout = 20 * time.Minute
+	runnerSourceLimit    = 4
 )
 
 // Runner runs durable issue sync bindings through the import pipeline.
@@ -70,6 +70,7 @@ func (e *contentPreparationFailure) Error() string { return e.cause.Error() }
 func (e *contentPreparationFailure) Unwrap() error { return e.cause }
 
 // Adapter prepares provider data after the engine acquires a durable claim.
+// Different bindings may use the same adapter concurrently.
 type Adapter interface {
 	Provider() string
 	InitialPhase() string
@@ -147,7 +148,7 @@ func (r *Runner) runOnce(
 	return result, nil
 }
 
-// Run processes currently due bindings serially, then repeats on Interval when
+// Run processes projects serially with concurrent sibling sources, then repeats when
 // configured. With Interval <= 0 it performs one admitted due scan and returns;
 // reversible admission denial waits for reopening before that one scan.
 func (r *Runner) Run(ctx context.Context) error {
@@ -219,12 +220,37 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	// Keep projects in first-due order even if sibling rows are interleaved.
+	byProject := make(map[int64][]int64)
+	var projects []int64
+	for _, b := range bindings {
+		if byProject[b.ProjectID] == nil {
+			projects = append(projects, b.ProjectID)
+		}
+		byProject[b.ProjectID] = append(byProject[b.ProjectID], b.ID)
+	}
 	var errs []error
-	for _, binding := range bindings {
-		select {
-		case <-ctx.Done():
+	for _, project := range projects {
+		retry, denied, err := r.runDueProject(ctx, byProject[project])
+		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
-		default:
+		}
+		errs = append(errs, err)
+		if denied {
+			return retry, true, errors.Join(errs...)
+		}
+	}
+	return nil, false, errors.Join(errs...)
+}
+
+func (r *Runner) runDueProject(ctx context.Context, ids []int64) (<-chan struct{}, bool, error) {
+	slots := semaphore.NewWeighted(runnerSourceLimit)
+	errs := make([]error, len(ids))
+	var workers sync.WaitGroup
+	for i, id := range ids {
+		if err := slots.Acquire(ctx, 1); err != nil {
+			workers.Wait()
+			return nil, false, err
 		}
 		var drain *activity.Lease
 		if r.config.DrainAdmission != nil {
@@ -232,34 +258,25 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 			var retry <-chan struct{}
 			drain, admitted, retry = r.config.DrainAdmission()
 			if !admitted {
+				workers.Wait()
 				return retry, true, errors.Join(errs...)
 			}
 		}
-		_, runErr := func() (RunResult, error) {
-			passCtx := ctx
-			if r.config.RunTimeout <= 0 {
-				var cancel context.CancelFunc
-				passCtx, cancel = context.WithTimeout(ctx, runnerScheduledTimeout)
-				defer cancel()
-			}
+		workers.Go(func() {
+			defer slots.Release(1)
+			var fork activity.Admission
 			if drain != nil {
 				defer drain.Release()
-				return r.runOnce(passCtx, binding.ID, drain.Fork)
+				fork = drain.Fork
 			}
-			return r.runOnce(passCtx, binding.ID, nil)
-		}()
-		if runErr != nil {
-			err := runErr
-			if errorsIsAlreadyRunning(err) {
-				continue
+			_, err := r.runOnce(ctx, id, fork)
+			if err != nil && !errors.Is(err, db.ErrIssueSyncAlreadyRunning) && ctx.Err() == nil {
+				r.config.Logger.Warn("issue sync binding failed", "binding_id", id, "error", err)
+				errs[i] = err
 			}
-			if ctx.Err() != nil {
-				return nil, false, ctx.Err()
-			}
-			r.config.Logger.Warn("issue sync binding failed", "binding_id", binding.ID, "error", err)
-			errs = append(errs, err)
-		}
+		})
 	}
+	workers.Wait()
 	return nil, false, errors.Join(errs...)
 }
 
@@ -490,8 +507,4 @@ func mergeImportResult(dst *db.ImportBatchResult, src db.ImportBatchResult) {
 	dst.Links += src.Links
 	dst.Items = append(dst.Items, src.Items...)
 	dst.Errors = append(dst.Errors, src.Errors...)
-}
-
-func errorsIsAlreadyRunning(err error) bool {
-	return errors.Is(err, db.ErrIssueSyncAlreadyRunning)
 }
