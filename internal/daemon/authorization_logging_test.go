@@ -59,7 +59,7 @@ func (c *disconnectAfterCheck) Err() error {
 func TestAuthorizationCancellationDecisionIsStable(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	ctx := &disconnectAfterCheck{Context: context.Background()}
+	ctx := &disconnectAfterCheck{Context: t.Context()}
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil)
 	rec := httptest.NewRecorder()
 	writeProjectAuthorizationError(logger, rec, req, "test operation", context.Canceled)
