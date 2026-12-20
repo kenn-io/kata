@@ -88,12 +88,8 @@ func readInboxPage(ctx context.Context, cfg ServerConfig, in *api.ListInboxReque
 		if !exists || len(raw) == 0 {
 			continue
 		}
-		var decoded any
-		if json.Unmarshal(raw, &decoded) != nil {
-			continue
-		}
-		value, valid := notification.ParseValue(decoded)
-		if !valid {
+		value, _, err := notification.DecodeValue(raw)
+		if err != nil {
 			continue
 		}
 		db.RecordIssueScopeTarget(ctx, issue.ID)

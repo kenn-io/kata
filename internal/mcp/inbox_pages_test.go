@@ -7,15 +7,54 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
+
+func TestInboxTypedRepliesDoNotFetchThreads(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "inbox.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	for i := range 3 {
+		issue, _, createErr := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprint("Reply ", i), Author: "sender"})
+		require.NoError(t, createErr)
+		comment, _, commentErr := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "reply"})
+		require.NoError(t, commentErr)
+		_, patchErr := store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(fmt.Sprintf(`{"from":"sender","message":"stored","kind":"reply","re":%q}`, comment.UID))}})
+		require.NoError(t, patchErr)
+	}
+	service := daemon.NewServer(daemon.ServerConfig{DB: store})
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	var threadReads atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/issues/") {
+			threadReads.Add(1)
+		}
+		service.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	scope, err := NewBoundScope(ProjectIdentity{ID: project.ID, Name: project.Name})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope}}
+	_, out, err := h.inbox(t.Context(), nil, InboxInput{For: "reader"})
+	require.NoError(t, err)
+	require.Len(t, out.Requests, 3)
+	require.Zero(t, threadReads.Load(), "inbox must not fetch a thread for each reply")
+}
 
 // Imports can also make a title or the request itself larger than the inbox's
 // response bound. Such a candidate is named instead of listed, and pagination

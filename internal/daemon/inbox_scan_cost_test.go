@@ -274,23 +274,48 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	require.Equal(t, strings.Replace(current, "inbox.ready", "inbox.changed", 1), testenv.ReadSSEFrame(t, reader))
 }
 
-func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "collision-project")
+func inboxCollisionFixture(t *testing.T, store *sqlitestore.Store, message string) (db.Project, db.Issue) {
+	t.Helper()
+	project, err := store.CreateProject(t.Context(), "collision-project")
 	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Request", Author: "sender"})
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Request", Author: "sender"})
 	require.NoError(t, err)
-	other, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Other", Author: "sender"})
+	other, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Other", Author: "sender"})
 	require.NoError(t, err)
-	reply, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "Reply"})
+	reply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "Reply"})
 	require.NoError(t, err)
 	reply.UID = "01AAAAAAAAAAAAAAAAAAABCDEF"
-	_, err = env.DB.ExecContext(t.Context(), `UPDATE comments SET uid=? WHERE id=?`, reply.UID, reply.ID)
+	_, err = store.ExecContext(t.Context(), `UPDATE comments SET uid=? WHERE id=?`, reply.UID, reply.ID)
 	require.NoError(t, err)
-	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{
-		notification.MetadataKey("reader"): jsontext.Value(fmt.Sprintf(`{"from":"sender","message":"reply","kind":"reply","re":%q}`, reply.UID)),
+	_, err = store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{
+		notification.MetadataKey("reader"): jsontext.Value(fmt.Sprintf(`{"from":"sender","message":%q,"kind":"reply","re":%q}`, message, reply.UID)),
 	}})
 	require.NoError(t, err)
+	return project, other
+}
+
+func addInboxCollision(t *testing.T, store *sqlitestore.Store, other db.Issue) db.Event {
+	t.Helper()
+	collision, event, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: other.ID, Author: "sender", Body: "Collision"})
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), `UPDATE comments SET uid=? WHERE id=?`, "01BBBBBBBBBBBBBBBBBBABCDEF", collision.ID)
+	require.NoError(t, err)
+	event.Payload = `{"comment_uid":"01BBBBBBBBBBBBBBBBBBABCDEF"}`
+	return event
+}
+
+func TestInboxReplyUsesCurrentCommentHandle(t *testing.T) {
+	env := testenv.New(t)
+	_, other := inboxCollisionFixture(t, env.DB, "latest: reply c:abcdef by sender")
+	addInboxCollision(t, env.DB, other)
+	status, body := env.Get(t, "/api/v1/inbox?for=reader")
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.Contains(t, string(body), "latest: reply c:aabcdef by sender")
+}
+
+func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
+	env := testenv.New(t)
+	project, other := inboxCollisionFixture(t, env.DB, "reply")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
@@ -301,11 +326,7 @@ func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	reader := bufio.NewReader(resp.Body)
 	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.ready")
-	collision, event, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "sender", Body: "Collision"})
-	require.NoError(t, err)
-	_, err = env.DB.ExecContext(ctx, `UPDATE comments SET uid=? WHERE id=?`, "01BBBBBBBBBBBBBBBBBBABCDEF", collision.ID)
-	require.NoError(t, err)
-	event.Payload = `{"comment_uid":"01BBBBBBBBBBBBBBBBBBABCDEF"}`
+	event := addInboxCollision(t, env.DB, other)
 	env.Broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
 	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.changed")
 	status, body := env.Get(t, "/api/v1/inbox?for=reader")
