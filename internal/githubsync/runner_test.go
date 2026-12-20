@@ -1024,7 +1024,8 @@ func TestRunnerRunWaitsForCancellationAfterTerminalDrainDenial(t *testing.T) {
 
 func TestRunnerIntervalModeLogsBindingFailuresAndKeepsRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newRunnerHarness(t, withInterval(time.Hour))
+		var logs bytes.Buffer
+		h := newRunnerHarness(t, withInterval(time.Hour), withLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 		secondBinding := h.mustCreateBinding("hub-project", "R_second_repo", "second-repo", 202)
 		h.fetcher.repos = map[string]Repository{
 			"second-repo": {NodeID: secondBinding.RemoteID, ID: 202, FullName: "example-owner/second-repo"},
@@ -1048,10 +1049,18 @@ func TestRunnerIntervalModeLogsBindingFailuresAndKeepsRunning(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, got.LastCursorAt)
 		require.Equal(t, h.now, *got.LastCursorAt)
+		status, err := syncfixture.SingleIssueSyncStatus(h.ctx, h.db, h.project.ID)
+		require.NoError(t, err)
+		require.NotNil(t, status.LastErrorAt)
+		require.Contains(t, status.LastError, "github unavailable")
+		require.Nil(t, status.SyncStartedAt)
+		assertCursorNil(h.ctx, t, h.db, h.binding.ID)
 		cancel()
 		synctest.Wait()
 		require.ErrorIs(t, <-runDone, context.Canceled)
-		assert.Equal(t, []string{"example-repo", "second-repo"}, h.fetcher.repoCallsSnapshot())
+		assert.ElementsMatch(t, []string{"example-repo", "second-repo"}, h.fetcher.repoCallsSnapshot())
+		assert.Contains(t, logs.String(), "github unavailable")
+		assert.Contains(t, logs.String(), "issue sync binding failed")
 	})
 }
 
