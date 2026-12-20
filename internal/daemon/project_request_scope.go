@@ -1,9 +1,8 @@
 package daemon
 
 import (
-	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -14,8 +13,9 @@ import (
 	"go.kenn.io/kata/internal/projectscope"
 )
 
-func requestProjectScope(ctx context.Context, store db.Storage, header http.Header) ([]string, error) {
-	values, present := header[http.CanonicalHeaderKey(projectscope.Header)]
+func requestProjectScope(logger *slog.Logger, r *http.Request, store db.Storage) ([]string, *api.APIError) {
+	ctx := r.Context()
+	values, present := r.Header[http.CanonicalHeaderKey(projectscope.Header)]
 	if !present {
 		return nil, nil
 	}
@@ -41,7 +41,11 @@ func requestProjectScope(ctx context.Context, store db.Storage, header http.Head
 					return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 				}
 				if err != nil {
-					return nil, fmt.Errorf("resolving project scope: %w", err)
+					if api.IsClientCanceled(ctx, err) {
+						return nil, api.NewError(api.StatusClientClosedRequest, api.CodeClientClosed, "client closed request", "", nil)
+					}
+					logAuthorizationError(logger, r, "project scope", err)
+					return nil, api.NewError(http.StatusInternalServerError, "internal", "internal error", "", nil)
 				}
 				projectUID = project.UID
 			}

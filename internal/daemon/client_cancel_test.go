@@ -39,6 +39,13 @@ func (s *cancelFaultStore) fail(ctx context.Context, op string) error {
 	return nil
 }
 
+func (s *cancelFaultStore) MaxEventID(ctx context.Context) (int64, error) {
+	if err := s.fail(ctx, "MaxEventID"); err != nil {
+		return 0, err
+	}
+	return s.Storage.MaxEventID(ctx)
+}
+
 func (s *cancelFaultStore) ProjectAccessRevision(ctx context.Context) (int64, error) {
 	if err := s.fail(ctx, fmt.Sprintf("ProjectAccessRevision#%d", s.revCalls.Add(1))); err != nil {
 		return 0, err
@@ -223,6 +230,9 @@ type cancelScenario struct {
 	wantStatus  int
 	wantCode    string
 	forbidBody  string
+	listener    daemon.ListenerKind
+	wantLog     string
+	quiet       bool
 }
 
 func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
@@ -254,7 +264,8 @@ func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
 			if tc.cancelOp2 != "" {
 				faults[tc.cancelOp2] = func(ctx context.Context) error { cancel(); return ctx.Err() }
 			}
-			cfg := daemon.ServerConfig{DB: &cancelFaultStore{Storage: f.store, fault: faults}}
+			var logs bytes.Buffer
+			cfg := daemon.ServerConfig{DB: &cancelFaultStore{Storage: f.store, fault: faults}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
 			switch tc.op {
 			case "HostAccess":
 				cfg.HostAccess = funcHostAccess(func(ctx context.Context, _ daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
@@ -271,7 +282,24 @@ func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
 			srv := daemon.NewServer(cfg)
 			t.Cleanup(func() { _ = srv.Close() })
 			rec := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(rec, f.request(reqCtx, tc.path, tc.principal, tc.scope))
+			handler := srv.Handler()
+			if tc.listener != "" {
+				var err error
+				handler, err = srv.HandlerFor(daemon.ListenerPolicy{Kind: tc.listener})
+				require.NoError(t, err)
+			}
+			req := f.request(reqCtx, tc.path, tc.principal, tc.scope)
+			handler.ServeHTTP(rec, req)
+			if tc.wantLog != "" {
+				assert.Contains(t, logs.String(), tc.wantLog)
+				assert.Contains(t, logs.String(), strings.Split(tc.err.Error(), "\n")[0])
+				assert.Contains(t, logs.String(), req.Method)
+				assert.Contains(t, logs.String(), req.URL.Path)
+				assert.Contains(t, logs.String(), "operation=")
+			}
+			if tc.quiet {
+				assert.NotContains(t, logs.String(), "authorization failed")
+			}
 			if tc.wantCode != "" {
 				assertErrorEnvelope(t, rec, tc.wantStatus, tc.wantCode)
 			} else {
@@ -426,5 +454,34 @@ func TestIngestAuthorizationFailureLogging(t *testing.T) {
 				require.NotContains(t, logs.String(), "secret=hidden")
 			})
 		}
+	}
+}
+
+func TestAuthorizationFailureLoggingFixture(t *testing.T) {
+	f := newCancelFixture(t)
+	failure := errors.New("synthetic disk failure")
+	wrapped := fmt.Errorf("synthetic disk failure: %w", api.NewError(http.StatusForbidden, "forbidden", "private detail", "", nil))
+	for _, listener := range []daemon.ListenerKind{daemon.ListenerSocket, daemon.ListenerFederation} {
+		t.Run(string(listener), func(t *testing.T) {
+			cases := []cancelScenario{
+				{name: "cursor", op: "MaxEventID", path: "/api/v1/events/stream", err: failure, listener: listener, wantStatus: 500, wantLog: "read event cursor", forbidBody: failure.Error()},
+				{name: "revision", op: "ProjectAccessRevision#1", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantLog: "read project access revision", forbidBody: failure.Error()},
+				{name: "anonymous", op: "AnonymousAccessibleProjectUIDs", path: "/api/v1/projects", err: failure, listener: listener, wantStatus: 500, wantLog: "admit projects", forbidBody: failure.Error()},
+				{name: "url watch", op: "AnonymousProjectAccess", err: failure, listener: listener, wantStatus: 500, wantLog: "admit projects", forbidBody: failure.Error()},
+				{name: "project lookup", op: "ProjectByID", scope: `["id:` + strconv.FormatInt(f.project.ID, 10) + `"]`, err: wrapped, listener: listener, wantStatus: 500, wantLog: "synthetic disk failure", forbidBody: "private detail"},
+				{name: "project release", op: "ProjectAccessRevision#2", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate project response"},
+			}
+			if listener == daemon.ListenerSocket {
+				cases = append(cases, []cancelScenario{
+					{name: "scoped token", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate scoped principal"},
+					{name: "scoped token release", op: "APITokenByID#2", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: failure, listener: listener, wantStatus: 500, wantLog: "revalidate scoped response"},
+					{name: "live canceled", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, listener: listener, wantStatus: 500, wantLog: "context canceled"},
+					{name: "deadline", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.DeadlineExceeded, listener: listener, wantStatus: 500, wantLog: "context deadline exceeded"},
+					{name: "joined", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: errors.Join(failure, context.Canceled), cancelFirst: true, listener: listener, wantStatus: 500, wantLog: "synthetic disk failure"},
+					{name: "disconnect", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, err: context.Canceled, cancelFirst: true, listener: listener, wantStatus: 499, quiet: true},
+				}...)
+			}
+			f.run(t, cases)
+		})
 	}
 }

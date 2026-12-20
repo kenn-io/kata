@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -64,17 +67,18 @@ func (s *requestScopeLookupStore) ProjectByID(context.Context, int64) (db.Projec
 // Contract: a missing numeric project is not found, while a storage failure
 // stays an internal error instead of masquerading as a missing project.
 func TestRequestProjectScopeLookupErrors(t *testing.T) {
-	header := http.Header{}
-	header.Set(projectscope.Header, `["id:7"]`)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/issues", nil)
+	req.Header.Set(projectscope.Header, `["id:7"]`)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	t.Run("missing project", func(t *testing.T) {
-		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: db.ErrNotFound}, header)
+		_, err := requestProjectScope(logger, req, &requestScopeLookupStore{err: db.ErrNotFound})
 		var apiErr *api.APIError
 		require.ErrorAs(t, err, &apiErr)
 		require.Equal(t, http.StatusNotFound, apiErr.Status)
 	})
 	t.Run("storage failure", func(t *testing.T) {
 		failure := errors.New("database unavailable")
-		_, err := requestProjectScope(t.Context(), &requestScopeLookupStore{err: failure}, header)
-		require.ErrorIs(t, err, failure)
+		_, err := requestProjectScope(logger, req, &requestScopeLookupStore{err: failure})
+		require.Equal(t, http.StatusInternalServerError, err.Status)
 	})
 }

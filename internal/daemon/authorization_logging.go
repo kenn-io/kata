@@ -8,9 +8,6 @@ import (
 )
 
 func logAuthorizationError(logger *slog.Logger, r *http.Request, operation string, err error) {
-	if api.IsClientCanceled(r.Context(), err) {
-		return
-	}
 	logger.ErrorContext(r.Context(), "authorization failed", "operation", operation, "method", r.Method, "path", r.URL.Path, "error", err)
 }
 

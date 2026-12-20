@@ -272,13 +272,9 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 			api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 			return
 		}
-		fixedUIDs, scopeErr := requestProjectScope(r.Context(), store, r.Header)
+		fixedUIDs, scopeErr := requestProjectScope(logger, r, store)
 		if scopeErr != nil {
-			if apiErr, ok := scopeErr.(*api.APIError); ok {
-				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
-			} else {
-				writeProjectAuthorizationError(logger, w, r, "project scope", scopeErr)
-			}
+			api.WriteEnvelope(w, scopeErr.Status, scopeErr.Code, scopeErr.Message)
 			return
 		}
 		owner := projectOwnerAuthority(r.Context())
@@ -405,8 +401,12 @@ func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, tru
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
-			if api.IsClientCanceled(ctx, err) && response.status < http.StatusInternalServerError {
-				api.WriteClientClosed(w)
+			if api.IsClientCanceled(ctx, err) {
+				if response.status < http.StatusInternalServerError {
+					api.WriteClientClosed(w)
+				} else {
+					api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				}
 				return
 			}
 			writeAuthorizationInternalError(logger, w, r, "revalidate project response", err)
