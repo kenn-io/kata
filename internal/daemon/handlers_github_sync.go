@@ -53,6 +53,18 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		params.ProjectID = out.Project.ID
 		existing, err := resolveIssueSyncBinding(ctx, cfg.DB, params.ProjectID, issueSyncProviderGitHub, "")
+		if ambiguous, ok := errors.AsType[*api.APIError](err); ok && ambiguous.Code == "issue_sync_source_ambiguous" {
+			match, lookupErr := cfg.DB.IssueSyncBindingBySource(ctx, params.ProjectID, issueSyncProviderGitHub, params.SourceKey)
+			if lookupErr != nil && !errors.Is(lookupErr, db.ErrNotFound) {
+				return nil, issueSyncStorageError(lookupErr, issueSyncProviderGitHub)
+			}
+			if lookupErr == nil {
+				stored, decodeErr := githubsync.DecodeConfig(match.Config)
+				if decodeErr == nil && stored.Host == ghConfig.Host {
+					existing, err = match, nil
+				}
+			}
+		}
 		if err == nil {
 			if existing.SourceKey != params.SourceKey {
 				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
@@ -304,10 +316,7 @@ func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, par
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
 		if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) && params.ExpectedBinding != nil && params.ExpectedBinding.ID != 0 {
-			existing, lookupErr := cfg.DB.IssueSyncBindingByID(ctx, params.ExpectedBinding.ID)
-			if lookupErr == nil && existing.SourceKey != params.SourceKey {
-				return db.IssueSyncBinding{}, api.NewError(http.StatusBadRequest, "validation", err.Error()+"; pass --add-source to bind another source", "", nil)
-			}
+			return db.IssueSyncBinding{}, api.NewError(http.StatusBadRequest, "validation", err.Error()+"; to bind a different source, pass --add-source", "", nil)
 		}
 		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
 	}

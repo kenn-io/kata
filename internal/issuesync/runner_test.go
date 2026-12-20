@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -24,6 +25,19 @@ type testAdapter struct {
 }
 
 type stalledScheduleStore struct{ db.Storage }
+
+type staggeredScheduleStore struct {
+	*stalledScheduleStore
+	scans atomic.Int32
+}
+
+func (s *staggeredScheduleStore) ListDueIssueSyncBindings(context.Context, string, time.Time, time.Time, int) ([]db.IssueSyncBinding, error) {
+	bindings := []db.IssueSyncBinding{{ID: 1, ProjectID: 1}, {ID: 2, ProjectID: 1}}
+	if s.scans.Add(1) == 1 {
+		return bindings[:1], nil
+	}
+	return bindings, nil
+}
 
 func (*stalledScheduleStore) ListDueIssueSyncBindings(context.Context, string, time.Time, time.Time, int) ([]db.IssueSyncBinding, error) {
 	return []db.IssueSyncBinding{{ID: 1, ProjectID: 1, Provider: "synthetic", SourceKey: "synthetic:first"}, {ID: 2, ProjectID: 1, Provider: "synthetic", SourceKey: "synthetic:second"}}, nil
@@ -53,6 +67,56 @@ func TestScheduledStalledSourceHasBoundedDelay(t *testing.T) {
 		waitForScheduledWork(t, r.runDue)
 		require.True(t, second.Load(), "a stalled source prevented the next source from starting")
 	})
+}
+
+func TestScheduledLaterDueSourceRunsWhileSiblingStalled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var second atomic.Bool
+		var firstStarts atomic.Int32
+		r := scheduledRunner(func(ctx context.Context, b db.IssueSyncBinding, _ time.Time) (Prepared, error) {
+			if b.ID == 1 {
+				firstStarts.Add(1)
+				<-ctx.Done()
+				return Prepared{}, ctx.Err()
+			}
+			return Prepared{}, errors.New("synthetic failure")
+		})
+		r.config.Store = &staggeredScheduleStore{stalledScheduleStore: &stalledScheduleStore{}}
+		r.config.Progress = NewProgressTracker()
+		r.config.Progress.OnResult = func(_ string, id int64, _ error) {
+			if id == 2 {
+				second.Store(true)
+			}
+		}
+		r.config.Interval = time.Minute
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		got := second.Load()
+		cancel()
+		<-done
+		require.True(t, got, "later-due sibling must finish before stalled source is released")
+		require.Equal(t, int32(1), firstStarts.Load(), "a running source must not be admitted twice")
+	})
+}
+
+func TestScheduledCanceledContextDoesNotAdmitWork(t *testing.T) {
+	var admitted atomic.Int32
+	r := scheduledRunner(func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {
+		return Prepared{}, errors.New("unexpected work")
+	})
+	r.config.Interval = time.Minute
+	r.config.DrainAdmission = func() (*activity.Lease, bool, <-chan struct{}) {
+		admitted.Add(1)
+		return activity.NewLease(func() {}, nil), true, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, r.Run(ctx), context.Canceled)
+	require.Zero(t, admitted.Load())
 }
 
 // Wait until all runnable work finishes, then cancel and join blocked workers.

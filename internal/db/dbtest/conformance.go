@@ -997,7 +997,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "issue_sync_add_source",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "IssueSyncBindingBySource", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
 		run:     checkIssueSyncAddSource,
 	},
 	{

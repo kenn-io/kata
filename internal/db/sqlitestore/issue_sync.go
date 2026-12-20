@@ -294,7 +294,18 @@ func (d *Store) ListDueIssueSyncBindings(ctx context.Context, provider string, n
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", err)
 	}
-	return scanIssueSyncBindings(rows)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, binding)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate due issue sync bindings: %w", err)
+	}
+	return out, nil
 }
 
 // ClaimIssueSyncBinding marks a provider binding in-flight unless a non-stale

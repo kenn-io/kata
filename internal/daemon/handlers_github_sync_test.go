@@ -58,13 +58,36 @@ func TestGitHubImportAmbiguityExplainsBrowserLimitation(t *testing.T) {
 	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
 	require.NoError(t, err)
 	for i, key := range []string{"github:R_one", "github:R_two"} {
-		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: key, RemoteID: key, DisplayName: key, Config: []byte(`{}`), IntervalSeconds: 300, AddSource: i > 0})
+		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: key, RemoteID: key, DisplayName: key, Config: mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345), IntervalSeconds: 300, AddSource: i > 0})
 		require.NoError(t, err)
 	}
 	resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
 	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_source_ambiguous")
 	require.Contains(t, envelope.Error.Message, "CLI or HTTP API")
 	require.NotContains(t, envelope.Error.Message, "upgrade")
+	// The verified repository identifies an existing failed binding among siblings.
+	h.fetcher.repo.NodeID = "R_one"
+	first, err := h.store.IssueSyncBindingBySource(t.Context(), project.ID, "github", "github:R_one")
+	require.NoError(t, err)
+	started := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	_, claimed, err := h.store.ClaimIssueSyncBinding(t.Context(), first.ID, "github", started, started.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	_, err = h.store.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: first.ID, StartedAt: started, At: started.Add(time.Second), Error: "synthetic failure"})
+	require.NoError(t, err)
+	h.runnerResult.Binding = first
+	resp, body = postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, []int64{first.ID}, h.runnerBindingIDs())
+	// Node IDs alone do not identify a repository across GitHub hosts.
+	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: "github", SourceKey: first.SourceKey, RemoteID: first.RemoteID,
+		DisplayName: first.DisplayName, Config: mustDaemonGitHubSyncConfig(t, "enterprise.example", "example-owner", "example-repo", 12345), IntervalSeconds: 300,
+	})
+	require.NoError(t, err)
+	resp, body = postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_source_ambiguous")
+	require.Equal(t, []int64{first.ID}, h.runnerBindingIDs())
 }
 
 func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {

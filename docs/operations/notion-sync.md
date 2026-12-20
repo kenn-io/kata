@@ -288,7 +288,7 @@ hits the same ceiling.
 Preparation reads every eligible page before importing any of them. If that work
 exceeds the deadline, Kata imports nothing and leaves the cursor unchanged, so
 repeated polls can time out indefinitely. An oversized binding can delay
-later Kata projects by 25 minutes on each polling pass. If a
+later Kata projects until it finishes or reaches its deadline. If a
 binding stalls, disable it while you shrink its source or narrow `--since`. A
 later cutoff skips older tasks without backfilling them. Resumable content
 batches are outside v1.
