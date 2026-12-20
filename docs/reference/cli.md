@@ -849,6 +849,8 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--comments all|index|none]
+kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
@@ -886,6 +888,17 @@ You cannot combine `--render` with `--json` or `--agent`. Redirected output and
 pipelines, including `kata show <issue-ref> --render | less -R`, intentionally
 stay plain text. This version has no force-render option for non-terminal
 output.
+
+`--comments index` lists the comments one row each (handle, author, time, size
+and the start of the text) instead of printing them, and `--comments none`
+leaves them out. `--comment` prints only the named comment, or the newest with
+`last`, without the description; it cannot be combined with `--thread`,
+`--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
+`--json` rejects them because it always returns every comment. In agent output,
+long issues also get a comment index and, under omp, wrapped lines; the same
+holds for `kata next --full --agent` and `kata brief --agent` (which has no
+`--comments` or `--comment` flag); see
+[Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
 of `.issues[].labels` from `kata list --json`. On `show`, the key is always
@@ -2762,8 +2775,9 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | --- | --- |
 | `j` / `k` | Move through records or every line of a detail. |
 | Enter / `l` | Open a record or follow a detail link. |
-| `h` / Esc | Return from a detail. Esc clears a list filter; h or Esc on an unfiltered list returns to Kata. |
-| `/` | Filter a list; Enter applies the filter and Esc clears it. |
+| `h` / Esc | Return from a detail. Esc clears the text and Jobs status filters. With no active filter, Esc returns to Kata. On a list, `h` always returns to Kata. |
+| `/` | Filter a list by text. Enter applies the filter and Esc clears the text while leaving the Jobs status filter in place. |
+| `s` | On the Jobs list, cycle the [latest run status](cron.md#latest-run-per-job) filter. It combines with `/` and requires daemon API `0.117.0` or newer. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
 | `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |

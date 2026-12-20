@@ -297,13 +297,13 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			// either admitted now or recognized later as new to the stream.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
-				api.WriteEnvelope(w, 500, "internal", "internal error")
+				writeProjectAuthorizationError(r.Context(), w, err)
 				return
 			}
 		}
 		revision, err := store.ProjectAccessRevision(r.Context())
 		if err != nil {
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeProjectAuthorizationError(r.Context(), w, err)
 			return
 		}
 		decision.PolicyRevision = revision
@@ -323,7 +323,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			decision.ProjectUIDs, err = accessibleProjectUIDs(r.Context(), store, principal.Actor)
 		}
 		if err != nil {
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeProjectAuthorizationError(r.Context(), w, err)
 			return
 		}
 		decision.ProjectUIDs = narrowProjectUIDs(decision.ProjectUIDs, fixedUIDs)
@@ -382,6 +382,13 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
+		// A pure client-canceled error response carries no protected data; emit
+		// the cancellation envelope without running a doomed revision query on
+		// the already-canceled context.
+		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(ctx) {
+			api.WriteClientClosed(w)
+			return
+		}
 		// One rule for every response: the caller must still hold each project
 		// admitted for the request, and each issue a store reader returned to
 		// it must still sit in one of those projects. A write that committed
@@ -393,11 +400,25 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
+			// Never release an un-revalidated response, and never mask a real
+			// 5xx error from the handler as a client disconnect.
+			if api.IsClientCanceled(ctx, err) && response.status < http.StatusInternalServerError {
+				api.WriteClientClosed(w)
+				return
+			}
 			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 		response.writeTo(w)
 	})
+}
+
+func writeProjectAuthorizationError(ctx context.Context, w http.ResponseWriter, err error) {
+	if api.IsClientCanceled(ctx, err) {
+		api.WriteClientClosed(w)
+		return
+	}
+	api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
 }
 
 func (d *ProjectAccessDecision) revalidateRelease(ctx context.Context) error {
@@ -473,6 +494,10 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 		if valid {
 			project, err := store.ProjectByID(ctx.Context(), id)
 			if err != nil {
+				if api.IsClientCanceled(ctx.Context(), err) {
+					writeHostAccessError(ctx, api.StatusClientClosedRequest, api.CodeClientClosed, "client closed request")
+					return
+				}
 				writeHostAccessError(ctx, 404, "not_found", "resource not found")
 				return
 			}

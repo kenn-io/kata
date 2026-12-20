@@ -40,6 +40,9 @@ func requestProjectScope(ctx context.Context, store db.Storage, header http.Head
 					return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 				}
 				if err != nil {
+					if api.IsClientCanceled(ctx, err) {
+						return nil, api.NewClientClosedError()
+					}
 					return nil, api.NewError(http.StatusInternalServerError, "internal", "internal error", "", nil)
 				}
 				projectUID = project.UID

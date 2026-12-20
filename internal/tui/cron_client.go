@@ -63,9 +63,10 @@ func (c *Client) CronIssueTranscript(ctx context.Context, projectID int64, issue
 	return closingTranscriptURL(events, closeUID), nil
 }
 
-// CronJobsRead is a project's job list with the missed-run cutoffs that apply.
+// CronJobsRead is a project's job list with its latest runs and missed-run cutoffs.
 type CronJobsRead struct {
 	Jobs      []generated.CronJob              `json:"jobs"`
+	LastRuns  map[string]generated.CronRun     `json:"last_runs"` // nil on daemons before API 0.117.0
 	Passovers map[string]*db.CronPassoverState `json:"passovers"`
 }
 

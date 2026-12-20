@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -451,7 +452,11 @@ func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64, includeDelet
 		// Like the real client, a failed read returns no jobs or cutoffs.
 		return CronJobsRead{}, a.data.jobsErr
 	}
-	return CronJobsRead{listed(a.data.jobs, func(j generated.CronJob) *time.Time { return j.DeletedAt }, includeDeleted), a.data.passovers}, nil
+	return CronJobsRead{
+		Jobs:      listed(a.data.jobs, func(j generated.CronJob) *time.Time { return j.DeletedAt }, includeDeleted),
+		Passovers: a.data.passovers,
+		LastRuns:  a.data.lastRuns,
+	}, nil
 }
 func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64, includeDeleted bool) ([]generated.CronWorkflow, error) {
 	if id != 7 {
@@ -627,6 +632,178 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 	m = sendRune(m, '4')
 	require.Contains(t, stripANSI(m.viewBody()), "unknown")
 	require.NotContains(t, stripANSI(m.viewBody()), "1 job")
+}
+
+func TestCronJobLatestOutsideRunsPage(t *testing.T) {
+	m := cronFixture(t)
+	api := &cronReadTestAPI{data: *m.cron.data}
+	api.data.runs = nil
+	api.data.lastRuns = map[string]generated.CronRun{historyJob: historyRun("01", "failed", "", time.Hour)}
+	m.api = api
+	m = deliverCron(m, m.fetchCron())
+	_, _, lines := cronScreen(m)
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0].text, "failed")
+	require.NotContains(t, lines[0].text, "—")
+
+	m = sendRune(m, 's')
+	api.data.jobsErr = errors.New("jobs read failed")
+	m = deliverCron(m, m.fetchCron())
+	require.ErrorIs(t, m.cron.data.jobsErr, api.data.jobsErr)
+	require.Contains(t, stripANSI(m.viewBody()), "1 job · status failed")
+	_, _, lines = cronScreen(m)
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0].text, "failed")
+	require.NotContains(t, lines[0].text, "—")
+}
+
+func TestCronJobSkippedLatest(t *testing.T) {
+	m := cronFixture(t)
+	m.cron.data.lastRuns = map[string]generated.CronRun{historyJob: historyRun("03", "skipped", "", time.Hour)}
+	// Runs are fetched after Jobs, so the page can already include a newer run.
+	m.cron.data.runs = []generated.CronRun{
+		historyRun("01", "succeeded", "", time.Minute),
+		historyRun("09", "failed", "", 2*time.Hour),
+	}
+	_, _, lines := cronScreen(m)
+	require.Len(t, lines, 1)
+	require.True(t, strings.HasSuffix(strings.TrimSpace(lines[0].text), "skipped·failed"))
+	_, _, failed := cronScreen(sendRune(m, 's'))
+	require.Empty(t, failed)
+
+	m.cron.data.runs[1].Status = "running"
+	m.cron.data.runs[1].Staleness = &generated.RunStaleness{Stale: true}
+	_, _, lines = cronScreen(m)
+	require.Contains(t, lines[0].text, "skipped·run·stale")
+	// Equal timestamps use the UID as the daemon's tie-breaker.
+	m.cron.data.runs = []generated.CronRun{
+		historyRun("04", "failed", "", time.Hour),
+		historyRun("02", "cancelled", "", time.Hour),
+	}
+	_, _, lines = cronScreen(m)
+	require.Contains(t, lines[0].text, "skipped·cancelled")
+	m.cron.data.runs = m.cron.data.runs[:1]
+	_, _, lines = cronScreen(m)
+	require.True(t, strings.HasSuffix(strings.TrimSpace(lines[0].text), "skipped"))
+}
+
+func TestCronJobStatusCycle(t *testing.T) {
+	m := cronFixture(t)
+	p := m.cron.data
+	p.lastRuns = map[string]generated.CronRun{}
+	statuses := []string{"failed", "running", "succeeded", "cancelled", "unknown", "skipped", "never_ran"}
+	job := p.jobs[0]
+	p.jobs = nil
+	for _, status := range statuses {
+		job.UID = "job-" + status
+		p.jobs = append(p.jobs, job)
+		if status != "never_ran" {
+			run := generated.CronRun{UID: "01", JobUID: new(job.UID), Status: status}
+			if status == "running" {
+				run.Staleness = &generated.RunStaleness{Stale: true}
+			}
+			p.lastRuns[job.UID] = run
+		}
+	}
+	m = sendRune(m, 'j')
+	for _, status := range statuses {
+		m = sendRune(m, 's')
+		title, _, lines := cronScreen(m)
+		require.Equal(t, "1 job · status "+status, title)
+		require.Zero(t, m.cron.lists[cronJobs].cursor)
+		require.Len(t, lines, 1)
+		require.Equal(t, "job-"+status, lines[0].target.uid)
+		if status == "running" {
+			require.Contains(t, lines[0].text, "running · stale")
+		}
+		if status == "never_ran" {
+			require.Contains(t, lines[0].text, "never ran")
+		}
+	}
+	title, _, lines := cronScreen(sendRune(m, 's'))
+	require.Equal(t, "7 jobs", title)
+	require.Len(t, lines, len(statuses))
+}
+
+func TestCronJobStatusWithSearchAndArchive(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.data.lastRuns = map[string]generated.CronRun{
+		archivedJobUID: {Status: "failed"},
+	}
+	other := api.data.jobs[0]
+	other.UID, other.Name = "another", "Another digest"
+	api.data.jobs = append(api.data.jobs, other)
+	m = showArchived(t, m)
+	m = sendRune(m, 's')
+	m = sendRune(m, '/')
+	for _, r := range "digest" {
+		m = sendRune(m, r)
+	}
+	m = sendKey(m, tea.KeyEnter)
+	title, _, lines := cronScreen(m)
+	require.Equal(t, "1 job · status failed", title)
+	require.Len(t, lines, 1)
+	require.Equal(t, archivedJobUID, lines[0].target.uid)
+	m = sendRune(m, 's')
+	require.Contains(t, stripANSI(m.viewBody()), `no jobs with status running match "digest"`)
+	m = sendKey(m, tea.KeyEsc)
+	require.Empty(t, m.cron.jobStatus)
+	require.Empty(t, m.cron.lists[cronJobs].query)
+	require.Equal(t, viewCron, m.view)
+}
+
+func TestCronJobFilterReset(t *testing.T) {
+	t.Run("switch tabs", func(t *testing.T) {
+		m := cronFixture(t)
+		m.cron.data.lastRuns = map[string]generated.CronRun{}
+		m = sendRune(m, 's')
+		m = sendRune(m, '3')
+		m = sendRune(m, '/')
+		m = sendRune(m, 'x')
+		m = sendKey(m, tea.KeyEnter)
+		m = sendKey(m, tea.KeyEsc)
+		require.Equal(t, "failed", m.cron.jobStatus)
+		m = sendRune(m, '2')
+		m = sendKey(m, tea.KeyEsc)
+		require.Empty(t, m.cron.jobStatus)
+		require.Equal(t, viewCron, m.view)
+	})
+	t.Run("hidden status", func(t *testing.T) {
+		m := cronFixture(t)
+		m.cron.data.lastRuns = map[string]generated.CronRun{}
+		m = sendRune(m, 's')
+		m = sendRune(m, '/')
+		m = sendRune(m, 'x')
+		m = sendKey(m, tea.KeyEsc)
+		require.Equal(t, "failed", m.cron.jobStatus)
+		require.Empty(t, m.cron.lists[cronJobs].query)
+		// A hidden status filter must not consume Esc on an older daemon.
+		m.cron.data.lastRuns = nil
+		m = sendKey(m, tea.KeyEsc)
+		require.NotEqual(t, viewCron, m.view)
+	})
+}
+
+func TestCronJobStatusAvailability(t *testing.T) {
+	m := cronFixture(t)
+	require.Contains(t, stripANSI(m.viewBody()), "Last loaded run")
+	require.Contains(t, stripANSI(m.viewBody()), "succeeded")
+	statusHint := regexp.MustCompile(`(?:^|[[:space:]│])s +status(?:[[:space:]│]|$)`)
+	check := func(m Model, enabled bool) {
+		t.Helper()
+		require.Equal(t, enabled, statusHint.MatchString(stripANSI(m.viewBody())))
+		help := sendRune(m, '?')
+		require.Equal(t, enabled, strings.Contains(strings.Join(strings.Fields(stripANSI(help.viewBody())), " "), "s status"))
+		require.Equal(t, enabled, sendRune(m, 's').cron.jobStatus == "failed")
+	}
+	check(m, false)
+	m.cron.data.lastRuns = map[string]generated.CronRun{}
+	check(m, true)
+	check(sendRune(m, '3'), false)
+	check(sendRune(m, '4'), false)
+	check(sendKey(m, tea.KeyEnter), false)
+	m.scope.allProjects = true
+	check(m, false)
 }
 
 func TestCronFilterAndTabState(t *testing.T) {

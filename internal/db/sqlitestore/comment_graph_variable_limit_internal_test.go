@@ -34,30 +34,28 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	original := d.DB
-	d.DB = limited
-	d.readQ = limited
-	t.Cleanup(func() { d.DB, d.readQ = original, original; _ = limited.Close() })
+	t.Cleanup(func() { require.NoError(t, limited.Close()) })
+	reader := d.WithSinglePoolForTest(limited)
 
 	large := []int64{source.ID}
 	for i := range int64(limit) {
 		large = append(large, 1_000_000+i) // distinct IDs with no issue row
 	}
 
-	graph, err := d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large})
+	graph, err := reader.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
 	require.Equal(t, comment.UID, graph.Comments[0].Comment.UID)
 
-	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: &db.CommentGraphReference{UID: comment.UID}})
+	graph, err = reader.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: &db.CommentGraphReference{UID: comment.UID}})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
 
-	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, SelectedIssueID: source.ID})
+	graph, err = reader.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, SelectedIssueID: source.ID})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
 
-	snapshot, err := d.ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: p.UID, SelectedIssueUID: source.UID, AllowedIssueIDs: large})
+	snapshot, err := reader.ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: p.UID, SelectedIssueUID: source.UID, AllowedIssueIDs: large})
 	require.NoError(t, err)
 	require.Len(t, snapshot.CommentGraph.Comments, 1)
 }
