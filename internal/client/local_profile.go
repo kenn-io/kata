@@ -122,6 +122,8 @@ func discoverLocalProfileWithVerifier(
 	return resolved, false, unreachable
 }
 
+// VerifyLocalProfileInstance checks the daemon's instance UID against the local
+// profile's configured UID. It does nothing when no local profile is selected.
 func (d ResolvedDaemon) VerifyLocalProfileInstance(ctx context.Context) error {
 	if d.LocalProfile == nil {
 		return nil
