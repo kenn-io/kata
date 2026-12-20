@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -89,11 +91,7 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	testfix.WriteKataToml(t, dir, p.Name)
-	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 7, HubProjectUID: p.UID,
-		Actor: "member", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1,
-	})
-	require.NoError(t, err)
+	testfix.BindTestSpoke(t, env.DB, p)
 	args := []string{"projects", "show", "--workspace", dir, "--json"}
 	checkState := func(want string) {
 		t.Helper()
@@ -253,6 +251,51 @@ func TestProjectsShowWorkspaceFailsClosedOnAliasDiscoveryError(t *testing.T) {
 	assert.NotContains(t, out, nameProject.UID)
 }
 
+func TestProjectsShowWorkspaceRejectsMalformedGitAssignment(t *testing.T) {
+	env := testenv.New(t)
+	p, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), p.ID, "example.org/group/repo", "git")
+	require.NoError(t, err)
+	dir := testfix.InitGitRepo(t)
+	testfix.RunGit(t, dir, "remote", "add", "origin", "git@example.org:group/repo.git")
+	testfix.WriteKataToml(t, dir, p.Name)
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+	original, err := root.ReadFile(".git/config")
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile(".git/config", append(original, []byte("\n[core]\nnot valid = value\n")...), 0600))
+	out, err := runCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.Empty(t, out)
+}
+
+func TestProjectsShowWorkspaceSymlinkSelectsPhysicalRepositoryDaemon(t *testing.T) {
+	outer := testenv.New(t)
+	inner := testenv.New(t)
+	outerProject, err := outer.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	innerProject, err := inner.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	require.NotEqual(t, outerProject.UID, innerProject.UID)
+	a, b := testfix.InitGitRepo(t), testfix.InitGitRepo(t)
+	testfix.WriteKataToml(t, b, innerProject.Name)
+	subdir := filepath.Join(b, "src")
+	require.NoError(t, os.Mkdir(subdir, 0700))
+	link := filepath.Join(a, "link")
+	require.NoError(t, os.Symlink(subdir, link))
+	for dir, endpoint := range map[string]string{a: outer.URL, b: inner.URL} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", endpoint)), 0600))
+	}
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_DAEMON", "")
+	out, err := runCmdOutput(t, nil, "projects", "show", "--workspace", link, "--json")
+	require.NoError(t, err)
+	assert.Contains(t, out, innerProject.UID)
+	assert.NotContains(t, out, outerProject.UID)
+}
+
 func TestProjectsShowWorkspaceRejectsWhitespaceAlias(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows normalizes trailing spaces in directory names")
@@ -295,6 +338,8 @@ func TestProjectsShowWorkspaceStoppedDaemonReadOnly(t *testing.T) {
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_DAEMON", "")
 	_, err := runCmdOutput(t, nil, "projects", "show", "--workspace", filepath.Join(home, "missing"), "--json")
+	_ = requireCLIError(t, err, ExitValidation)
+	_, err = runCmdOutput(t, nil, "projects", "show", "--workspace", home, "--json")
 	_ = requireCLIError(t, err, ExitDaemonUnavail)
 	_, err = os.Stat(filepath.Join(home, "kata"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -313,26 +358,37 @@ func TestWorkspaceRejectsAmbiguousRemotes(t *testing.T) {
 			body, _, err := buildResolveRequest(t.Context(), dir)
 			require.NoError(t, err)
 			require.NotNil(t, body["alias"])
-			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			disc, err := config.DiscoverPaths(dir)
+			require.NoError(t, err)
+			_, _, err = resolveRequestFromPaths(t.Context(), dir, disc, true)
 			require.ErrorContains(t, err, "multiple")
 			testfix.RunGit(t, dir, "remote", "add", "origin", "https://example.org/group/origin.git")
-			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			_, _, err = resolveRequestFromPaths(t.Context(), dir, disc, true)
 			require.NoError(t, err)
 			testfix.RunGit(t, dir, "remote", "remove", "origin")
 			testfix.RunGit(t, dir, "remote", "remove", "fork")
-			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			_, _, err = resolveRequestFromPaths(t.Context(), dir, disc, true)
 			require.NoError(t, err)
 			testfix.RunGit(t, dir, "remote", "remove", "upstream")
-			_, _, err = buildResolveRequestWithAliasRequirement(t.Context(), dir, true)
+			_, _, err = resolveRequestFromPaths(t.Context(), dir, disc, true)
 			require.NoError(t, err)
 		})
 	}
 }
 
 func TestWorkspaceRejectsUnknownConnectionState(t *testing.T) {
+	assertInvalidWorkspaceResponse(t, `{"project":{"id":1,"name":"example","uid":"project-uid","federation":{"role":"leaf","connection_state":"future_state","root_authority_uid":"root-uid"}}}`)
+}
+
+func TestWorkspaceRejectsUnknownCatalogStatus(t *testing.T) {
+	assertInvalidWorkspaceResponse(t, `{"project":{"id":1,"name":"example","uid":"project-uid","federation":{"role":"leaf","connection_state":"connected","root_authority_uid":"root-uid","upstream":{"catalog":{"status":"future_status"}}}}}`)
+}
+
+func assertInvalidWorkspaceResponse(t *testing.T, body string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example","uid":"project-uid","federation":{"role":"leaf","connection_state":"future_state","root_authority_uid":"root-uid"}}}`))
+		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
 	api, err := kataclient.NewWithHTTPClient(srv.URL, srv.Client())

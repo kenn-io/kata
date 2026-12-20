@@ -52,10 +52,16 @@ func (unavailableWorkspaceCredentials) DeleteFederationCredential(context.Contex
 	return errors.New("unexpected delete")
 }
 
-func TestWorkspaceRootSkipsCredentials(t *testing.T) {
+func openWorkspaceStore(t *testing.T) *sqlitestore.Store {
+	t.Helper()
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
+}
+
+func TestWorkspaceRootSkipsCredentials(t *testing.T) {
+	store := openWorkspaceStore(t)
 	project, err := store.CreateProject(t.Context(), "root-project")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectUID: project.UID, Enabled: true})
@@ -70,13 +76,10 @@ func TestWorkspaceRootSkipsCredentials(t *testing.T) {
 }
 
 func TestWorkspaceRecordedRelayAuthority(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	store := openWorkspaceStore(t)
 	project, err := store.CreateProject(t.Context(), "relay-project")
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "member", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1})
-	require.NoError(t, err)
+	testfix.BindTestSpoke(t, store, project)
 	root, upstream := testfix.RecordRelayAuthority(t, store, project)
 	require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), project.ID, time.Now()))
 	t.Setenv("KATA_HOME", t.TempDir())
@@ -97,9 +100,7 @@ func TestWorkspaceRecordedRelayAuthority(t *testing.T) {
 }
 
 func TestWorkspaceRestrictedCallerSkipsCredentials(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	store := openWorkspaceStore(t)
 	project, err := store.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	credentials := &unavailableWorkspaceCredentials{}
@@ -112,9 +113,7 @@ func TestWorkspaceRestrictedCallerSkipsCredentials(t *testing.T) {
 
 func TestWorkspaceCredentialReservations(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	store := openWorkspaceStore(t)
 	project, err := store.CreateProject(t.Context(), "renamed-project")
 	require.NoError(t, err)
 	credentials := config.DefaultFederationCredentialStore()
@@ -132,10 +131,8 @@ func TestWorkspaceCredentialReservations(t *testing.T) {
 }
 
 func TestWorkspaceUnavailableCredentialsHTTP(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	_, err = store.CreateProject(t.Context(), "spoke-project")
+	store := openWorkspaceStore(t)
+	_, err := store.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	credentials := &unavailableWorkspaceCredentials{}
 	server := NewServer(ServerConfig{DB: store, FederationCredentials: credentials})
@@ -149,9 +146,7 @@ func TestWorkspaceUnavailableCredentialsHTTP(t *testing.T) {
 }
 
 func TestWorkspaceAliasErrorsHaveNoInitHint(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	store := openWorkspaceStore(t)
 	project, err := store.CreateProject(t.Context(), "archived-project")
 	require.NoError(t, err)
 	_, err = store.AttachAlias(t.Context(), project.ID, "example.org/group/archived", "git")

@@ -569,17 +569,17 @@ func showWorkspaceProject(cmd *cobra.Command) error {
 	if strings.TrimSpace(flags.Project) != "" {
 		return externalCLIValidation("pass a project as an argument to projects show or omit --project for workspace lookup")
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	disc, err := config.DiscoverPaths(flags.Workspace)
 	if err != nil {
-		return err
+		return projectDiscoveryError(flags.Workspace, err)
 	}
-	apiClient, err := workspaceProjectClient(cmd.Context(), start)
+	apiClient, err := workspaceProjectClient(cmd.Context(), disc.WalkStart)
 	if err != nil {
 		return err
 	}
 	// Even on a local daemon, never send start_path or run the rename repair.
 	ctx := context.WithValue(cmd.Context(), pathFreeProjectContextKey{}, true)
-	body, _, err := buildResolveRequestWithAliasRequirement(ctx, start, true)
+	body, _, err := resolveRequestFromPaths(ctx, disc.WalkStart, disc, true)
 	if err != nil {
 		var cliErr *cliError
 		if errors.As(err, &cliErr) && cliErr.Code == "project_not_initialized" {
@@ -610,7 +610,7 @@ func readWorkspaceProject(cmd *cobra.Command, apiClient *kataclient.Client, body
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Role.Validate() != nil || response.JSON200.Project.Federation.ConnectionState.Validate() != nil {
+	if response.JSON200 == nil || response.JSON200.Project.UID == "" || response.JSON200.Project.Federation == nil || response.JSON200.Project.Federation.Validate() != nil {
 		return &cliError{Message: "daemon returned incomplete workspace project details", Kind: kindInternal, ExitCode: ExitInternal}
 	}
 	_, emitted, err := emitPassthrough(cmd, response.Body)

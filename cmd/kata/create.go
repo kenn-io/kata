@@ -515,40 +515,29 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 // buildResolveRequest selects the wire shape for a resolve and returns
 // an optional callback for client-side .kata.toml repair on rename.
 func buildResolveRequest(ctx context.Context, startPath string) (map[string]any, func(string) error, error) {
-	return buildResolveRequestWithAliasRequirement(ctx, startPath, false)
-}
-
-func buildResolveRequestWithAliasRequirement(ctx context.Context, startPath string, requireAlias bool) (map[string]any, func(string) error, error) {
-	body := map[string]any{}
-
 	if project := strings.TrimSpace(flags.Project); project != "" {
-		body["name"] = project
-		return body, nil, nil
+		return map[string]any{"name": project}, nil, nil
 	}
-
 	disc, err := config.DiscoverPaths(startPath)
 	if err != nil {
-		// Local clients retain daemon-side validation for a missing
-		// --workspace; remote clients report it here because the daemon
-		// cannot see client paths. Other stat failures (permission,
-		// etc.) propagate.
-		if errors.Is(err, os.ErrNotExist) {
-			if resolvesPathFree(ctx) {
-				return nil, nil, &cliError{
-					Message:  fmt.Sprintf("workspace path %q does not exist", startPath),
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
-				}
-			}
+		// Local clients retain daemon-side validation for a missing workspace.
+		if errors.Is(err, os.ErrNotExist) && !resolvesPathFree(ctx) {
 			return map[string]any{"start_path": startPath}, nil, nil
 		}
-		return nil, nil, &cliError{
-			Message:  err.Error(),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
-		}
+		return nil, nil, projectDiscoveryError(startPath, err)
 	}
+	return resolveRequestFromPaths(ctx, startPath, disc, false)
+}
 
+func projectDiscoveryError(startPath string, err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return externalCLIValidation(fmt.Sprintf("workspace path %q does not exist", startPath))
+	}
+	return externalCLIValidation(err.Error())
+}
+
+func resolveRequestFromPaths(ctx context.Context, startPath string, disc config.DiscoveredPaths, requireAlias bool) (map[string]any, func(string) error, error) {
+	body := map[string]any{}
 	var tomlCfg *config.ProjectConfig
 	if disc.WorkspaceRoot != "" {
 		cfg, err := config.ReadProjectConfig(disc.WorkspaceRoot)

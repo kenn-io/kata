@@ -8,6 +8,16 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// BindTestSpoke creates a spoke before relay negotiation.
+func BindTestSpoke(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
+	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 7, HubProjectUID: project.UID,
+		Actor: "member", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1,
+	})
+	require.NoError(t, err)
+}
+
 // RecordRelayAuthority pins a synthetic authority and records a negotiated relay path.
 func RecordRelayAuthority(t *testing.T, store db.Storage, project db.Project) (string, string) {
 	t.Helper()

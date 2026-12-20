@@ -33,8 +33,11 @@ func readGitRemoteWithPolicy(ctx context.Context, gitRoot string, requireAlias b
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if remote, ok, err := readGitRemoteFromConfig(gitRoot, requireAlias); ok || err != nil {
-		return remote, err
+	// Strict discovery needs Git to validate even unrelated configuration.
+	if !requireAlias {
+		if remote, ok := readGitRemoteFromConfig(gitRoot); ok {
+			return remote, nil
+		}
 	}
 	return readGitRemoteViaGit(ctx, gitRoot, requireAlias)
 }
@@ -56,8 +59,8 @@ func readGitRemoteViaGit(ctx context.Context, gitRoot string, requireAlias bool)
 	}
 	target := "origin"
 	if !slices.Contains(remotes, "origin") {
-		if err := validateRemoteSelection(requireAlias, len(remotes)); err != nil {
-			return "", err
+		if requireAlias && len(remotes) > 1 {
+			return "", fmt.Errorf("multiple git remotes without origin; cannot select a workspace alias")
 		}
 		target = remotes[0]
 	}
@@ -68,43 +71,36 @@ func readGitRemoteViaGit(ctx context.Context, gitRoot string, requireAlias bool)
 	return strings.TrimSpace(string(out)), nil
 }
 
-func validateRemoteSelection(requireAlias bool, count int) error {
-	if requireAlias && count > 1 {
-		return fmt.Errorf("multiple git remotes without origin; cannot select a workspace alias")
-	}
-	return nil
-}
-
-func readGitRemoteFromConfig(gitRoot string, requireAlias bool) (string, bool, error) {
+func readGitRemoteFromConfig(gitRoot string) (string, bool) {
 	gitDir, commonDir, ok := resolveGitConfigDirs(gitRoot)
 	if !ok {
-		return "", false, nil
+		return "", false
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil {
-		return "", false, nil
+		return "", false
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "config.worktree")); !errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
+		return "", false
 	}
 	for _, legacy := range []string{"remotes", "branches"} {
 		entries, err := os.ReadDir(filepath.Join(commonDir, legacy))
 		if err == nil && len(entries) > 0 {
-			return "", false, nil
+			return "", false
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
+			return "", false
 		}
 	}
 	configPath := filepath.Join(commonDir, "config")
 	info, err := os.Stat(configPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGitConfigFileBytes {
-		return "", false, nil
+		return "", false
 	}
 	data, err := os.ReadFile(configPath) //nolint:gosec // G304: workspace-discovered .git/config inside gitRoot.
 	if err != nil {
-		return "", false, nil
+		return "", false
 	}
-	return parseGitConfigRemote(data, requireAlias)
+	return parseGitConfigRemote(data)
 }
 
 func resolveGitConfigDirs(gitRoot string) (gitDir, commonDir string, ok bool) {
@@ -159,7 +155,7 @@ func resolveGitConfigDirs(gitRoot string) (gitDir, commonDir string, ok bool) {
 	return gitDir, filepath.Clean(commonTarget), true
 }
 
-func parseGitConfigRemote(data []byte, requireAlias bool) (string, bool, error) {
+func parseGitConfigRemote(data []byte) (string, bool) {
 	// Git strips a leading UTF-8 BOM from config files before parsing.
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -177,7 +173,7 @@ func parseGitConfigRemote(data []byte, requireAlias bool) (string, bool, error) 
 	for scanner.Scan() {
 		rawLine := strings.TrimSuffix(scanner.Text(), "\r")
 		if strings.HasSuffix(rawLine, `\`) {
-			return "", false, nil
+			return "", false
 		}
 		line := strings.TrimSpace(rawLine)
 		if line == "" || line[0] == '#' || line[0] == ';' {
@@ -186,11 +182,11 @@ func parseGitConfigRemote(data []byte, requireAlias bool) (string, bool, error) 
 		if line[0] == '[' {
 			section, subsection, hasSub, ok := parseGitSectionHeader(line)
 			if !ok {
-				return "", false, nil
+				return "", false
 			}
 			switch section {
 			case "include", "includeif", "url":
-				return "", false, nil
+				return "", false
 			}
 			inExtensions = section == "extensions" && !hasSub
 			inRemote = section == "remote" && hasSub && subsection != ""
@@ -204,42 +200,39 @@ func parseGitConfigRemote(data []byte, requireAlias bool) (string, bool, error) 
 		key, val, hasEq := strings.Cut(line, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
 		if inExtensions && key == "worktreeconfig" {
-			return "", false, nil
+			return "", false
 		}
 		if !inRemote || key != "url" {
 			continue
 		}
 		if !hasEq {
-			return "", false, nil
+			return "", false
 		}
 		val = strings.TrimSpace(val)
 		if val == "" || strings.ContainsAny(val, "\"\\#;") {
-			return "", false, nil
+			return "", false
 		}
 		if _, duplicate := remoteURLs[remoteName]; duplicate {
-			return "", false, nil
+			return "", false
 		}
 		remoteURLs[remoteName] = val
 	}
 	if err := scanner.Err(); err != nil {
-		return "", false, nil
+		return "", false
 	}
 	if len(remoteOrder) == 0 {
-		return "", true, nil
+		return "", true
 	}
 	target := "origin"
 	if !remoteSeen["origin"] {
-		if err := validateRemoteSelection(requireAlias, len(remoteOrder)); err != nil {
-			return "", true, err
-		}
 		slices.Sort(remoteOrder)
 		target = remoteOrder[0]
 	}
 	url, ok := remoteURLs[target]
 	if !ok {
-		return "", false, nil
+		return "", false
 	}
-	return url, true, nil
+	return url, true
 }
 
 func parseGitSectionHeader(line string) (section, subsection string, hasSub, ok bool) {

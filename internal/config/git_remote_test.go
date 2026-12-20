@@ -30,8 +30,7 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 		runTestGit(t, dir, "remote", "add", "upstream", "https://example.org/org/upstream.git")
 		runTestGit(t, dir, "remote", "add", "origin", "https://example.org/org/origin.git")
 
-		got, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		got, ok := readGitRemoteFromConfig(dir)
 		require.True(t, ok)
 		assert.Equal(t, "https://example.org/org/origin.git", got)
 
@@ -45,8 +44,7 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 		runTestGit(t, dir, "remote", "add", "upstream", "https://example.org/org/upstream.git")
 		runTestGit(t, dir, "remote", "add", "fork", "https://example.org/org/fork.git")
 
-		got, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		got, ok := readGitRemoteFromConfig(dir)
 		require.True(t, ok)
 		assert.Equal(t, "https://example.org/org/fork.git", got)
 
@@ -58,8 +56,7 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 	t.Run("handles repo with zero remotes without spawning git", func(t *testing.T) {
 		dir := initTestGitRepo(t)
 
-		got, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		got, ok := readGitRemoteFromConfig(dir)
 		require.True(t, ok)
 		assert.Empty(t, got)
 	})
@@ -75,8 +72,7 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 		wtDir := filepath.Join(t.TempDir(), "wt")
 		runTestGit(t, dir, "worktree", "add", "-b", "feature", wtDir)
 
-		got, ok, err := readGitRemoteFromConfig(wtDir, false)
-		require.NoError(t, err)
+		got, ok := readGitRemoteFromConfig(wtDir)
 		require.True(t, ok)
 		assert.Equal(t, "https://example.org/org/worktree-repo.git", got)
 
@@ -95,8 +91,7 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "https://example.org/org/bom-repo.git", viaGit)
 
-		got, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		got, ok := readGitRemoteFromConfig(dir)
 		require.True(t, ok)
 		assert.Equal(t, viaGit, got)
 	})
@@ -109,8 +104,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		require.NoError(t, os.WriteFile(extra, []byte("[remote \"origin\"]\n\turl = https://example.org/org/included.git\n"), 0o600))
 		runTestGit(t, dir, "config", "include.path", filepath.ToSlash(extra))
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 
 		got, err := readGitRemote(t.Context(), dir)
@@ -123,8 +117,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		runTestGit(t, dir, "config", "url.https://example.org/org/.insteadOf", "ex:")
 		runTestGit(t, dir, "remote", "add", "origin", "ex:rewritten.git")
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 
 		got, err := readGitRemote(t.Context(), dir)
@@ -137,8 +130,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		runTestGit(t, dir, "remote", "add", "origin", "https://example.org/org/first.git")
 		runTestGit(t, dir, "remote", "set-url", "--add", "origin", "https://example.org/org/second.git")
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 
 		got, err := readGitRemote(t.Context(), dir)
@@ -151,8 +143,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		runTestGit(t, dir, "remote", "add", "origin", "https://example.org/org/base.git")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config.worktree"), []byte(""), 0o600))
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 
 		got, err := readGitRemote(t.Context(), dir)
@@ -167,8 +158,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(cfgPath, append(existing, []byte("\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n")...), 0o600)) //nolint:gosec // G703: writes to test-owned temporary git config.
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 	})
 
@@ -176,18 +166,15 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755)) //nolint:gosec // test fixture
 
-		_, ok, err := readGitRemoteFromConfig(dir, false)
-		require.NoError(t, err)
+		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
 	})
 
 	t.Run("falls back on line continuation and quoted values", func(t *testing.T) {
-		_, ok, err := parseGitConfigRemote([]byte("[remote \"origin\"]\n\turl = https://example.org/\\\n\torg/repo.git\n"), false)
-		require.NoError(t, err)
+		_, ok := parseGitConfigRemote([]byte("[remote \"origin\"]\n\turl = https://example.org/\\\n\torg/repo.git\n"))
 		assert.False(t, ok)
 
-		_, ok, err = parseGitConfigRemote([]byte("[remote \"origin\"]\n\turl = \"https://example.org/org/repo.git\"\n"), false)
-		require.NoError(t, err)
+		_, ok = parseGitConfigRemote([]byte("[remote \"origin\"]\n\turl = \"https://example.org/org/repo.git\"\n"))
 		assert.False(t, ok)
 	})
 }

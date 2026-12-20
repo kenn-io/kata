@@ -132,8 +132,9 @@ func WriteDestination(disc DiscoveredPaths, startPath string) string {
 }
 
 // DiscoveredPaths is the result of walking upward from a start path.
-// Both fields may be empty (no .kata.toml and no .git ancestor).
+// Both roots may be empty (no .kata.toml and no .git ancestor).
 type DiscoveredPaths struct {
+	WalkStart     string // directory chosen for project and daemon config traversal
 	WorkspaceRoot string // first ancestor with .kata.toml (inclusive)
 	GitRoot       string // first ancestor with .git (inclusive)
 }
@@ -178,7 +179,10 @@ func DiscoverPaths(startPath string) (DiscoveredPaths, error) {
 		lexicalWalkRoot = filepath.Dir(abs)
 		physicalWalkRoot = filepath.Dir(resolved)
 	}
-	d := DiscoveredPaths{}
+	return discoverWorkspacePaths(lexicalWalkRoot, physicalWalkRoot)
+}
+
+func discoverWorkspacePaths(lexicalWalkRoot, physicalWalkRoot string) (DiscoveredPaths, error) {
 	lexicalGitRoot, err := walkUp(lexicalWalkRoot, ".git", true, "")
 	if err != nil {
 		return DiscoveredPaths{}, fmt.Errorf("discover .git: %w", err)
@@ -187,23 +191,15 @@ func DiscoverPaths(startPath string) (DiscoveredPaths, error) {
 	if err != nil {
 		return DiscoveredPaths{}, fmt.Errorf("discover .git: %w", err)
 	}
-	if physicalGitRoot == "" {
-		d.GitRoot = lexicalGitRoot
-		if d.WorkspaceRoot, err = walkUp(lexicalWalkRoot, ProjectConfigFilename, false, d.GitRoot); err != nil {
-			return DiscoveredPaths{}, fmt.Errorf("discover %s: %w", ProjectConfigFilename, err)
+	d := DiscoveredPaths{WalkStart: lexicalWalkRoot, GitRoot: lexicalGitRoot}
+	if physicalGitRoot != "" {
+		resolved, err := pathresolve.EvalSymlinks(lexicalGitRoot)
+		if err != nil || resolved != physicalGitRoot {
+			d.WalkStart, d.GitRoot = physicalWalkRoot, physicalGitRoot
 		}
-		return d, nil
 	}
-	resolvedLexicalGitRoot, resolveErr := pathresolve.EvalSymlinks(lexicalGitRoot)
-	if resolveErr == nil && resolvedLexicalGitRoot == physicalGitRoot {
-		d.GitRoot = lexicalGitRoot
-		if d.WorkspaceRoot, err = walkUp(lexicalWalkRoot, ProjectConfigFilename, false, lexicalGitRoot); err != nil {
-			return DiscoveredPaths{}, fmt.Errorf("discover %s: %w", ProjectConfigFilename, err)
-		}
-		return d, nil
-	}
-	d.GitRoot = physicalGitRoot
-	if d.WorkspaceRoot, err = walkUp(physicalWalkRoot, ProjectConfigFilename, false, physicalGitRoot); err != nil {
+	d.WorkspaceRoot, err = walkUp(d.WalkStart, ProjectConfigFilename, false, d.GitRoot)
+	if err != nil {
 		return DiscoveredPaths{}, fmt.Errorf("discover %s: %w", ProjectConfigFilename, err)
 	}
 	return d, nil
