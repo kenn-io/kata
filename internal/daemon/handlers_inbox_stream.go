@@ -202,6 +202,9 @@ func inboxWakeMayMatter(snapshot inboxSnapshot, msg StreamMsg, projectID int64, 
 	if msg.Event.Type == "issue.commented" {
 		return snapshot.projection.commentMayMatter(msg)
 	}
+	if msg.Event.Type == "issue.updated" {
+		return snapshot.projection.titleMayMatter(msg)
+	}
 	return inboxMetadataMayMatter(msg, recipient)
 }
 

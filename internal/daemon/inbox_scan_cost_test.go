@@ -83,6 +83,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			require.NoError(t, err)
 			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: first.ID, Title: "request", Author: "sender"})
 			require.NoError(t, err)
+			var watched db.Issue
 			// Populate several recipients with typed replies and an oversized row,
 			// so the baseline records the actual projection work per watcher.
 			for _, project := range []db.Project{first, second} {
@@ -93,6 +94,9 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 					}
 					row, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "sender"})
 					require.NoError(t, err)
+					if project.ID == first.ID && i == 0 {
+						watched = row
+					}
 					comment, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: row.ID, Author: "sender", Body: "reply"})
 					require.NoError(t, err)
 					recipient := "third"
@@ -177,6 +181,24 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the burst
 			t.Logf("burst comments: elapsed=%s scans before=%v after=%v graph reads=%d", time.Since(burstStart), burstBefore, counter.counts(), counter.graphCount()-burstGraphs)
 			require.Equal(t, commentBefore, counter.counts(), "unrelated comments must not rescan inboxes")
+			titleBefore, titleGraphs := counter.counts(), counter.graphCount()
+			for i := range 12 {
+				title := fmt.Sprintf("unrelated title %d", i)
+				_, event, changed, editErr := store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: &title, Actor: "sender"})
+				require.NoError(t, editErr)
+				require.True(t, changed)
+				broadcast.Broadcast(daemon.NewEventMsg(first.ID, *event))
+				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: distinguish sequential edits
+			}
+			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish
+			t.Logf("unrelated titles: scans before=%v after=%v graph reads=%d", titleBefore, counter.counts(), counter.graphCount()-titleGraphs)
+			require.Equal(t, titleBefore, counter.counts(), "unrelated title edits must not rescan inboxes")
+			require.Equal(t, titleGraphs, counter.graphCount())
+			_, titleEvent, changed, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: watched.ID, Title: new("changed watched title"), Actor: "sender"})
+			require.NoError(t, err)
+			require.True(t, changed)
+			broadcast.Broadcast(daemon.NewEventMsg(first.ID, *titleEvent))
+			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
 			out, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"visible"}`)}})
 			require.NoError(t, err)
 			require.True(t, out.Changed)

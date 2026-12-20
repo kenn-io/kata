@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -24,4 +25,21 @@ func TestInboxWakeSkipsOtherRecipientMetadata(t *testing.T) {
 	require.True(t, inboxWakeMayMatter(inboxSnapshot{restricted: notificationReadRestricted(ctx)}, event(`{"diff":null}`), 7, "reader"))
 	require.True(t, inboxWakeMayMatter(inboxSnapshot{restricted: notificationReadRestricted(ctx)}, NewResetMsg(7, 0), 7, "reader"))
 	require.True(t, inboxWakeMayMatter(inboxSnapshot{restricted: notificationReadRestricted(ctx)}, NewEventMsg(8, db.Event{Type: "issue.moved"}), 7, "reader"))
+}
+
+func TestInboxWakeTitleDependencies(t *testing.T) {
+	projection := newInboxProjection()
+	projection.observe(7, api.InboxRequest{IssueUID: "visible"}, true)
+	snapshot := inboxSnapshot{projection: projection}
+	event := func(uid *string, payload string) StreamMsg {
+		return NewEventMsg(7, db.Event{ProjectID: 7, IssueUID: uid, Type: "issue.updated", Payload: payload})
+	}
+	title := `{"title":"new","old_title":"old","updated_at":"now"}`
+	require.False(t, inboxWakeMayMatter(snapshot, event(new("unrelated"), title), 7, "reader"))
+	require.True(t, inboxWakeMayMatter(snapshot, event(new("visible"), title), 7, "reader"))
+	require.True(t, inboxWakeMayMatter(inboxSnapshot{projection: projection, restricted: true}, event(new("unrelated"), title), 7, "reader"))
+	for _, payload := range []string{`{}`, `{"title":"new"}`, `{"title":"new","old_title":"old","updated_at":"now","owner":null}`, `{"title":null,"old_title":"old","updated_at":"now"}`} {
+		require.True(t, inboxWakeMayMatter(snapshot, event(new("unrelated"), payload), 7, "reader"))
+	}
+	require.True(t, inboxWakeMayMatter(snapshot, event(nil, title), 7, "reader"))
 }
