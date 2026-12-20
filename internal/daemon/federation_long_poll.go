@@ -467,7 +467,7 @@ func holdFederationPoll(
 	for federationPollCaughtUp(result) && time.Now().Before(deadline) {
 		woken, err := waiter.wait(ctx, deadline)
 		if err != nil {
-			return result, false, fmt.Errorf("held federation poll ended: %w", err)
+			return result, false, internalAPIError(fmt.Errorf("held federation poll ended: %w", err))
 		}
 		if len(woken) == 0 {
 			break

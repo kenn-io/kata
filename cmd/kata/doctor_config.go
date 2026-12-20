@@ -63,6 +63,11 @@ func doctorDaemonConfig(ctx context.Context) diagnostics.Check {
 	if _, err := config.ReadAgentHooksConfig(); err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [agent_hooks] configuration is invalid", Fix: "Correct [agent_hooks] in <KATA_HOME>/config.toml; each section must name a supported agent with boolean contract."}
 	}
+	if out, err := config.ReadAgentOutputConfig(); err != nil ||
+		out.LineWidth != nil && !validAgentOutputValue(*out.LineWidth, agentLineWidthMin) ||
+		out.IndexThreshold != nil && !validAgentOutputValue(*out.IndexThreshold, agentIndexThresholdMin) {
+		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [agent_output] configuration is invalid", Fix: "Correct [agent_output] in <KATA_HOME>/config.toml; line_width must be 0 or at least 80 and index_threshold 0 or at least 4096."}
+	}
 	path, err := config.DaemonConfigPath()
 	if err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Cannot resolve local configuration path", Fix: "Set KATA_HOME to the intended local data directory."}
