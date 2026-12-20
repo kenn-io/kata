@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-20
 ---
 
 # CLI reference
@@ -1925,8 +1925,9 @@ uses the same successful empty output as compact mode.
 
 A project can sync more than one source of the same provider, such as two
 GitHub repositories. Each source has a source key, which `status` prints as
-`Source key:` (`source_key=` in agent output). Keys look like
-`github:<repository node ID>` and come from the provider, so you learn a key
+`Source key:` (`source_key=` in agent output). GitHub.com keys look like `github:<repository node ID>`. New GitHub
+Enterprise keys include the host: `github:<host>:<repository node ID>`.
+Existing Enterprise bindings retain their original keys. Learn the exact key
 from `enable` or `status` output rather than writing it yourself.
 
 1. Enable the first source as usual: `kata sync github enable --repo example-org/api`.
@@ -1943,17 +1944,19 @@ With two or more, a command without `--source-key` fails with
 source still counts. Every provider supports source selection. GitHub and GitLab require `--repo` with `--add-source`; GitLab does not
 support publication.
 
-Scheduled imports run sources serially. A slow source can delay later sources;
-scheduled GitHub and GitLab passes have a 20-minute deadline, followed by a
-short cleanup period. Other providers apply their own per-pass deadlines.
+Each provider schedules one Kata project at a time and runs up to four due
+sources in that project concurrently. A slow source can delay later projects.
+Provider-specific timeouts still apply.
 
 Imported GitHub titles carry only the issue number, so same-numbered issues
 from different repositories look alike in lists; the `Imported from …` URL in
-the body identifies the source. Browser import does not offer a source selector;
-use the CLI, MCP sync tools, or HTTP API when a provider has multiple sources.
+the body identifies the source. Browser import can retry or re-enable an existing
+GitHub source when the verified repository matches it, even with multiple
+sources. It does not offer a source selector or add another source; use the CLI,
+MCP sync tools, or HTTP API for other operations on multiple sources.
 
 `--source-key` and `--add-source` require daemon API `0.147.0`. An older daemon
-would ignore them and act on its only source, so the CLI checks the daemon
+could ignore a selector and act on its only source, so the CLI checks the daemon
 version first and stops with `daemon_api_too_old`. Commands without either flag
 skip that check. Older CLIs cannot select a source; when a project has two,
 their provider commands fail with the ambiguity error until you upgrade.

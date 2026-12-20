@@ -53,10 +53,8 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 		if p.AddSource && err == nil {
 			return db.IssueSyncBinding{}, db.ErrIssueSyncSourceExists
 		}
-		if errors.Is(err, db.ErrNotFound) {
-			if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, p); overlapErr != nil {
-				return db.IssueSyncBinding{}, overlapErr
-			}
+		if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, p); overlapErr != nil {
+			return db.IssueSyncBinding{}, overlapErr
 		}
 		if expected := p.ExpectedBinding; expected != nil {
 			// A precondition naming another source of this provider still
@@ -291,7 +289,18 @@ func (d *Store) ListDueIssueSyncBindings(ctx context.Context, provider string, n
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", err)
 	}
-	return scanIssueSyncBindings(rows)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, binding)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate due issue sync bindings: %w", err)
+	}
+	return out, nil
 }
 
 // ClaimIssueSyncBinding marks a provider binding in-flight unless a non-stale

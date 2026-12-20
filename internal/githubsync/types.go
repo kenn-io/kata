@@ -13,6 +13,20 @@ const (
 	githubGhost     = "github-ghost"
 )
 
+// SourceKey identifies a new repository binding, retaining github.com keys.
+func SourceKey(host, nodeID string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "github.com" {
+		return "github:" + nodeID
+	}
+	return "github:" + host + ":" + nodeID
+}
+
+// MatchesSourceKey accepts existing legacy bindings as well as host-qualified keys.
+func MatchesSourceKey(host, nodeID, key string) bool {
+	return key == "github:"+nodeID || key == SourceKey(host, nodeID)
+}
+
 // User is the subset of a GitHub user object needed for imports.
 type User struct {
 	Login string `json:"login"`

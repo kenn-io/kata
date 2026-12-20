@@ -208,14 +208,14 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	bind := func(provider, mode string) db.IssueSyncBinding {
-		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: provider, SourceKey: provider + ":example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"` + mode + `"}`), IntervalSeconds: 60})
+	bind := func(provider, remote, mode string) db.IssueSyncBinding {
+		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: provider, SourceKey: provider + ":" + remote, RemoteID: remote, DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"` + mode + `"}`), IntervalSeconds: 60})
 		require.NoError(t, err)
 		return binding
 	}
-	owner := bind("linear", "one-way")
-	link := bind("github", "two-way")
-	paused := bind("todoist", "two-way")
+	owner := bind("linear", "00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", "one-way")
+	link := bind("github", "example-source", "two-way")
+	paused := bind("todoist", "example-source", "two-way")
 	_, err = store.DisableIssueSyncBindingByID(ctx, paused.ID)
 	require.NoError(t, err)
 	version := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -272,7 +272,7 @@ func checkIssueStatusFanOutSettles(t *testing.T, store db.Storage) error {
 	require.Empty(t, ownerState.State.PendingEventUID, "the one-way origin receives no echo")
 
 	// The paused sibling catches up and acknowledges exactly the close intent.
-	paused = bind("todoist", "two-way")
+	paused = bind("todoist", "example-source", "two-way")
 	pausedGuard := claim(paused)
 	raw := "closed"
 	_, events, err := store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{Guard: pausedGuard, MappingID: pausedMapping.ID, ExternalID: pausedMapping.ExternalID, IssueUID: issue.UID, Observation: db.IssueStatusObservation{Raw: &raw, Version: version.Add(time.Hour)}, Status: "closed", ServicedEventUID: closed[0].UID})

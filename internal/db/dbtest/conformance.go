@@ -1009,13 +1009,18 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "issue_sync_add_source",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingsByProjectProvider", "IssueSyncBindingBySource", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID"},
 		run:     checkIssueSyncAddSource,
 	},
 	{
 		name:    "issue_sync_linear_overlapping_scopes",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding"},
 		run:     checkIssueSyncLinearOverlappingScopes,
+	},
+	{
+		name:    "issue_sync_linear_replay_scopes",
+		methods: []string{"ImportReplay"},
+		run:     checkIssueSyncLinearReplayScopes,
 	},
 	{
 		name:    "issue_status_content_warning",

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -23,9 +25,7 @@ const (
 const (
 	runnerDueLimit       = 100
 	runnerCleanupTimeout = 10 * time.Second
-	// Bound scheduled work for adapters that intentionally leave RunTimeout
-	// unset, while preserving explicit RunOnce and detached finalization.
-	runnerScheduledTimeout = 20 * time.Minute
+	runnerSourceLimit    = 4
 )
 
 // Runner runs durable issue sync bindings through the import pipeline.
@@ -70,6 +70,7 @@ func (e *contentPreparationFailure) Error() string { return e.cause.Error() }
 func (e *contentPreparationFailure) Unwrap() error { return e.cause }
 
 // Adapter prepares provider data after the engine acquires a durable claim.
+// Different bindings may use the same adapter concurrently.
 type Adapter interface {
 	Provider() string
 	InitialPhase() string
@@ -147,17 +148,15 @@ func (r *Runner) runOnce(
 	return result, nil
 }
 
-// Run processes currently due bindings serially, then repeats on Interval when
+// Run processes projects serially with concurrent sibling sources, then repeats when
 // configured. With Interval <= 0 it performs one admitted due scan and returns;
 // reversible admission denial waits for reopening before that one scan.
 func (r *Runner) Run(ctx context.Context) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	var ticker *time.Ticker
 	if r.config.Interval > 0 {
-		ticker = time.NewTicker(r.config.Interval)
-		defer ticker.Stop()
+		return r.runPeriodic(ctx)
 	}
 	for {
 		retry, denied, err := r.runDue(ctx)
@@ -165,66 +164,181 @@ func (r *Runner) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if ticker == nil {
-				return err
-			}
-			r.config.Logger.Warn("issue sync due pass failed", "error", err)
+			return err
 		}
-		if denied && retry != nil {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-retry:
-				continue
-			}
-		}
-		if denied {
-			if ticker == nil {
-				return nil
-			}
-			<-ctx.Done()
-			return ctx.Err()
-		}
-		if ticker == nil {
+		if !denied || retry == nil {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-retry:
+		}
+	}
+}
+
+// runPeriodic keeps sibling work in flight across scans while retaining serial
+// project admission and joining every worker before returning.
+func (r *Runner) runPeriodic(ctx context.Context) error {
+	ticker := time.NewTicker(r.config.Interval)
+	defer ticker.Stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	finished := make(chan int64, runnerSourceLimit)
+	running := make(map[int64]bool)
+	var project int64
+	var queue []db.IssueSyncBinding
+	var retry <-chan struct{}
+	blocked := false
+	scan := true
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if scan && !blocked {
+			scan = false
+			bindings, wait, denied, err := r.listDue(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if denied {
+				retry, blocked = wait, true
+			}
+			if err != nil {
+				r.config.Logger.Warn("issue sync due pass failed", "error", err)
+			} else if !denied {
+				queue = queue[:0]
+				for _, b := range bindings {
+					if !running[b.ID] {
+						queue = append(queue, b)
+					}
+				}
+			}
+		}
+		for !blocked && len(running) < runnerSourceLimit && len(queue) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(running) > 0 && queue[0].ProjectID != project {
+				break
+			}
+			b := queue[0]
+			queue = queue[1:]
+			var lease *activity.Lease
+			if r.config.DrainAdmission != nil {
+				var admitted bool
+				lease, admitted, retry = r.config.DrainAdmission()
+				if !admitted {
+					blocked = true
+					break
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				if lease != nil {
+					lease.Release()
+				}
+				return err
+			}
+			project = b.ProjectID
+			running[b.ID] = true
+			workers.Go(func() {
+				_ = r.runScheduled(ctx, b.ID, lease) // Errors are logged by runScheduled.
+				finished <- b.ID
+			})
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case id := <-finished:
+			delete(running, id)
+		case <-retry:
+			retry = nil
+			blocked = false
+			scan = true
 		case <-ticker.C:
+			scan = true
 		case <-r.config.Wake:
+			scan = true
 		}
 	}
 }
 
 func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
-	var scan *activity.Lease
+	bindings, retry, denied, err := r.listDue(ctx)
+	if err != nil || denied {
+		return retry, denied, err
+	}
+	// Keep projects in first-due order even if sibling rows are interleaved.
+	byProject := make(map[int64][]int64)
+	var projects []int64
+	for _, b := range bindings {
+		if byProject[b.ProjectID] == nil {
+			projects = append(projects, b.ProjectID)
+		}
+		byProject[b.ProjectID] = append(byProject[b.ProjectID], b.ID)
+	}
+	var errs []error
+	for _, project := range projects {
+		retry, denied, err := r.runDueProject(ctx, byProject[project])
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		errs = append(errs, err)
+		if denied {
+			return retry, true, errors.Join(errs...)
+		}
+	}
+	return nil, false, errors.Join(errs...)
+}
+
+// listDue uses the same finite drain admission for each kind of scan.
+func (r *Runner) listDue(ctx context.Context) ([]db.IssueSyncBinding, <-chan struct{}, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	var lease *activity.Lease
 	if r.config.DrainAdmission != nil {
 		var admitted bool
 		var retry <-chan struct{}
-		scan, admitted, retry = r.config.DrainAdmission()
+		lease, admitted, retry = r.config.DrainAdmission()
 		if !admitted {
-			return retry, true, nil
+			return nil, retry, true, nil
 		}
+	}
+	if lease != nil {
+		defer lease.Release()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
 	}
 	now := r.now()
-	bindings, err := func() ([]db.IssueSyncBinding, error) {
-		if scan != nil {
-			defer scan.Release()
-		}
-		return r.config.Store.ListDueIssueSyncBindings(
-			ctx, r.config.Adapter.Provider(), now, now.Add(-r.staleLockTTL()), runnerDueLimit,
-		)
-	}()
-	if err != nil {
-		return nil, false, err
+	bindings, err := r.config.Store.ListDueIssueSyncBindings(ctx, r.config.Adapter.Provider(), now, now.Add(-r.staleLockTTL()), runnerDueLimit)
+	return bindings, nil, false, err
+}
+
+// runScheduled carries the admitted lease through provider work and logging.
+func (r *Runner) runScheduled(ctx context.Context, id int64, drain *activity.Lease) error {
+	var fork activity.Admission
+	if drain != nil {
+		defer drain.Release()
+		fork = drain.Fork
 	}
-	var errs []error
-	for _, binding := range bindings {
-		select {
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		default:
+	_, err := r.runOnce(ctx, id, fork)
+	if err != nil && !errors.Is(err, db.ErrIssueSyncAlreadyRunning) && ctx.Err() == nil {
+		r.config.Logger.Warn("issue sync binding failed", "binding_id", id, "error", err)
+		return err
+	}
+	return nil
+}
+
+func (r *Runner) runDueProject(ctx context.Context, ids []int64) (<-chan struct{}, bool, error) {
+	slots := semaphore.NewWeighted(runnerSourceLimit)
+	errs := make([]error, len(ids))
+	var workers sync.WaitGroup
+	for i, id := range ids {
+		if err := slots.Acquire(ctx, 1); err != nil {
+			workers.Wait()
+			return nil, false, err
 		}
 		var drain *activity.Lease
 		if r.config.DrainAdmission != nil {
@@ -232,34 +346,16 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 			var retry <-chan struct{}
 			drain, admitted, retry = r.config.DrainAdmission()
 			if !admitted {
+				workers.Wait()
 				return retry, true, errors.Join(errs...)
 			}
 		}
-		_, runErr := func() (RunResult, error) {
-			passCtx := ctx
-			if r.config.RunTimeout <= 0 {
-				var cancel context.CancelFunc
-				passCtx, cancel = context.WithTimeout(ctx, runnerScheduledTimeout)
-				defer cancel()
-			}
-			if drain != nil {
-				defer drain.Release()
-				return r.runOnce(passCtx, binding.ID, drain.Fork)
-			}
-			return r.runOnce(passCtx, binding.ID, nil)
-		}()
-		if runErr != nil {
-			err := runErr
-			if errorsIsAlreadyRunning(err) {
-				continue
-			}
-			if ctx.Err() != nil {
-				return nil, false, ctx.Err()
-			}
-			r.config.Logger.Warn("issue sync binding failed", "binding_id", binding.ID, "error", err)
-			errs = append(errs, err)
-		}
+		workers.Go(func() {
+			defer slots.Release(1)
+			errs[i] = r.runScheduled(ctx, id, drain)
+		})
 	}
+	workers.Wait()
 	return nil, false, errors.Join(errs...)
 }
 
@@ -490,8 +586,4 @@ func mergeImportResult(dst *db.ImportBatchResult, src db.ImportBatchResult) {
 	dst.Links += src.Links
 	dst.Items = append(dst.Items, src.Items...)
 	dst.Errors = append(dst.Errors, src.Errors...)
-}
-
-func errorsIsAlreadyRunning(err error) bool {
-	return errors.Is(err, db.ErrIssueSyncAlreadyRunning)
 }

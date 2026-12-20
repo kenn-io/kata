@@ -12,6 +12,14 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
+func nativeIntentBinding(projectID int64, provider, config string) db.UpsertIssueSyncBindingParams {
+	remote := "example-source"
+	if provider == "linear" {
+		remote = syncfixture.LinearTeam
+	}
+	return db.UpsertIssueSyncBindingParams{ProjectID: projectID, Provider: provider, SourceKey: provider + ":" + remote, RemoteID: remote, DisplayName: "Example tasks", Config: jsontext.Value(config), IntervalSeconds: 60}
+}
+
 func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
 	sqlStore := store.(interface {
@@ -30,7 +38,7 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 				}
 				config = `{"status_sync":"` + selected + `"}`
 			}
-			binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: provider, SourceKey: provider + ":example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(config), IntervalSeconds: 60})
+			binding, err := store.UpsertIssueSyncBinding(ctx, nativeIntentBinding(fixture.Project.ID, provider, config))
 			require.NoError(t, err)
 			if mode == "paused" {
 				_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, store, fixture.Project.ID)

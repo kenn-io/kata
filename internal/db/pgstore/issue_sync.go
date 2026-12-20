@@ -61,10 +61,8 @@ func (s *Store) UpsertIssueSyncBinding(
 		if params.AddSource && err == nil {
 			return db.ErrIssueSyncSourceExists
 		}
-		if errors.Is(err, db.ErrNotFound) {
-			if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, params); overlapErr != nil {
-				return overlapErr
-			}
+		if overlapErr := db.RejectOverlappingLinearScopes(ctx, tx, params); overlapErr != nil {
+			return overlapErr
 		}
 		if expected := params.ExpectedBinding; expected != nil {
 			// A precondition naming another source of this provider still
@@ -275,8 +273,19 @@ func (s *Store) ListDueIssueSyncBindings(
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", mapSQLError(err, nil))
 	}
-	bindings, err := scanIssueSyncBindings(rows)
-	return bindings, mapSQLError(err, nil)
+	defer func() { _ = rows.Close() }()
+	bindings := make([]db.IssueSyncBinding, 0)
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, binding)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate due issue sync bindings: %w", mapSQLError(err, nil))
+	}
+	return bindings, nil
 }
 
 // ClaimIssueSyncBinding claims one enabled binding unless its current claim is

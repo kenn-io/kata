@@ -30,7 +30,7 @@ func (s *measuredSourceStore) IssueSyncBindingsByProjectProvider(context.Context
 
 func TestSelectedSourceDoesNotReadSyntheticSiblings(t *testing.T) {
 	s := &measuredSourceStore{selected: db.IssueSyncBinding{ID: 7, ProjectID: 1, Provider: "gitlab", SourceKey: "gitlab:example:7"}}
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		s.siblings = append(s.siblings, db.IssueSyncBinding{Config: make([]byte, 65536)})
 	}
 	got, err := resolveIssueSyncBinding(t.Context(), s, 1, "gitlab", "gitlab:example:7")

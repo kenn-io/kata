@@ -241,3 +241,57 @@ func TestIssueSyncSources_ImportIsolation(t *testing.T) {
 	require.NotNil(t, b.IssueID)
 	require.NotEqual(t, *a.IssueID, *b.IssueID)
 }
+
+func TestIssueSyncSources_GitHubHostIdentity(t *testing.T) {
+	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "enterprise.example")
+	h := newGitHubSyncHandlerHarness(t)
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_same", ID: 1, FullName: "example-org/api"}
+	config := func(host string) map[string]any {
+		return map[string]any{"config": map[string]any{"host": host, "owner": "example-org", "repo": "api"}}
+	}
+	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), config("github.com"))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {"github:R_same"}}), config("enterprise.example"))
+	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), config("enterprise.example"))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var out issueSyncResponseBody
+	decodeJSON(t, body, &out)
+	require.Equal(t, "github:enterprise.example:R_same", out.Binding.SourceKey)
+	require.Equal(t, "R_same", out.Binding.RemoteID)
+}
+
+func TestIssueSyncSources_GitHubLegacyEnterpriseBinding(t *testing.T) {
+	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "enterprise.example")
+	h := newGitHubSyncHandlerHarness(t)
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_legacy", ID: 1, FullName: "example-org/api"}
+	_, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: "github", SourceKey: "github:R_legacy", RemoteID: "R_legacy", DisplayName: "example-org/api", Config: mustDaemonGitHubSyncConfig(t, "enterprise.example", "example-org", "api", 1), IntervalSeconds: 300})
+	require.NoError(t, err)
+	config := map[string]any{"config": map[string]any{"host": "enterprise.example", "owner": "example-org", "repo": "api"}}
+	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {"github:R_legacy"}}), config)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), config)
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	require.Contains(t, envelope.Error.Message, "already exists")
+}
+
+func TestIssueSyncSources_GitHubEnterpriseHostDefaultsAndLegacyCollision(t *testing.T) {
+	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "enterprise.example")
+	h := newGitHubSyncHandlerHarness(t)
+	h.fetcher.repo = githubsync.Repository{NodeID: "R_legacy", ID: 1, FullName: "example-org/api"}
+	_, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: "github", SourceKey: "github:R_legacy", RemoteID: "R_legacy", DisplayName: "example-org/api", Config: mustDaemonGitHubSyncConfig(t, "enterprise.example", "example-org", "api", 1), IntervalSeconds: 300})
+	require.NoError(t, err)
+	config := map[string]any{"config": map[string]any{"owner": "example-org", "repo": "api"}}
+	resp, body := postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"source_key": {"github:R_legacy"}}), config)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, "enterprise.example", h.fetcher.repositoryCallLog[len(h.fetcher.repositoryCallLog)-1].host)
+	resp, body = postJSON(t, h.server, issueSyncSourceEndpoint(h.project.ID, "enable", url.Values{"add_source": {"true"}}), config)
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	require.Contains(t, envelope.Error.Message, "legacy")
+	require.NotContains(t, envelope.Error.Message, "already exists")
+	stored, err := h.store.IssueSyncBindingBySource(t.Context(), h.project.ID, "github", "github:R_legacy")
+	require.NoError(t, err)
+	decoded, err := githubsync.DecodeConfig(stored.Config)
+	require.NoError(t, err)
+	require.Equal(t, "enterprise.example", decoded.Host)
+}

@@ -8,18 +8,11 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/lazyre"
 )
-
-var uuidPattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 
 // CanonicalID normalizes compact or hyphenated UUIDs to lowercase with hyphens.
 func CanonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
-		return "", fmt.Errorf("linear identity must be a UUID")
-	}
-	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:], nil
+	return db.CanonicalLinearID(value)
 }
 
 // ParseSince reads a date or whole-second RFC3339 cutoff and normalizes it to UTC.

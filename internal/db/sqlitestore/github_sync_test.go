@@ -184,7 +184,7 @@ func TestGitHubSyncDueListing(t *testing.T) {
 	require.NoError(t, err)
 
 	otherProviderProject := createProject(ctx, t, d, "other-provider-project")
-	otherProviderParams := issueSyncBindingParams(otherProviderProject.ID, "linear", "linear:team-1", "team-1", "example-workspace/team-1")
+	otherProviderParams := issueSyncBindingParams(otherProviderProject.ID, "linear", "linear:"+syncfixture.LinearTeam, syncfixture.LinearTeam, "example-workspace/team-1")
 	otherProvider, err := d.UpsertIssueSyncBinding(ctx, otherProviderParams)
 	require.NoError(t, err)
 
@@ -237,7 +237,7 @@ func TestGitHubSyncClaimRejectsBindingDisabledOrProjectArchivedAfterListing(t *t
 func TestGitHubSyncClaimRejectsDifferentProvider(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupGitHubSyncProject(t)
-	bindingParams := issueSyncBindingParams(p.ID, "linear", "linear:team-1", "team-1", "example-workspace/team-1")
+	bindingParams := issueSyncBindingParams(p.ID, "linear", "linear:"+syncfixture.LinearTeam, syncfixture.LinearTeam, "example-workspace/team-1")
 	binding, err := d.UpsertIssueSyncBinding(ctx, bindingParams)
 	require.NoError(t, err)
 	now := time.Date(2026, 6, 23, 12, 45, 0, 0, time.UTC)

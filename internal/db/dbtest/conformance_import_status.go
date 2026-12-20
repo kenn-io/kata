@@ -512,7 +512,7 @@ func checkClaimedTransitionAfterTitleEdit(t *testing.T, store db.Storage) error 
 			project, err := store.CreateProject(ctx, name)
 			require.NoError(t, err)
 			base := time.Date(2020, 9, 1, 10, 0, 0, 0, time.UTC)
-			origin, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
+			origin, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "linear", SourceKey: "linear:00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", RemoteID: "00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002", DisplayName: "Example", Config: jsontext.Value(`{"status_sync":"one-way"}`), IntervalSeconds: 60})
 			require.NoError(t, err)
 			_, claimed, err := store.ClaimIssueSyncBinding(ctx, origin.ID, origin.Provider, base.Add(time.Hour), base)
 			require.NoError(t, err)

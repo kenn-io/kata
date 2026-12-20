@@ -260,3 +260,20 @@ func TestPublishGitHubRejectedCreate(t *testing.T) {
 	require.ErrorAs(t, err, &rejected)
 	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationWritePermissionRequired), rejected.Cause)
 }
+
+func TestPublishGitHubAcceptsHostQualifiedAndLegacyKeys(t *testing.T) {
+	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "enterprise.example")
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+	c := statusConfig()
+	c.Host = "enterprise.example"
+	raw, err := EncodeConfig(c)
+	require.NoError(t, err)
+	for _, key := range []string{"github:R_example", "github:enterprise.example:R_example"} {
+		_, err = NewPublishAdapter(f).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "github", SourceKey: key, RemoteID: "R_example", Config: raw})
+		require.NoError(t, err, key)
+	}
+	_, err = NewPublishAdapter(f).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "github", SourceKey: "github:other.example:R_example", RemoteID: "R_example", Config: raw})
+	require.Error(t, err)
+}

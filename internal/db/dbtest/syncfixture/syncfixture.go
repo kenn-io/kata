@@ -9,6 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// LinearTeam identifies a synthetic workspace and team.
+const LinearTeam = "11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222"
+
 // SingleIssueSyncBinding finds the sole binding in a synthetic test project.
 func SingleIssueSyncBinding(ctx context.Context, store db.Storage, projectID int64) (db.IssueSyncBinding, error) {
 	var id int64
