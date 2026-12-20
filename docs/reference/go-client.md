@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-14
+last_edited: 2026-12-20
 ---
 
 # Go client
@@ -234,26 +234,65 @@ To set request timeouts, pass `client.WithTransportOptions`.
 
 ## Read and watch an inbox
 
-Use the generated `ListInbox` method to page through the exact recipient's
-inbox, following `next_cursor` even on empty pages. `WatchInbox` connects to
-the event stream and yields the initial inbox and later changed snapshots:
+Use `EventsWithConnect` with `EventsOptions.For` and read the inbox after its
+readiness callback, each `inbox.changed` event, and every reconnect. The stream
+is live only and has no cursor. Follow `NextCursor` even when a page has no
+requests; retain `Oversized` identifiers. An application should reduce its page
+limit and retry the same cursor when a response exceeds its configured size
+limit, and treat any other page error as a failed read rather than an empty page.
+The examples below use `api` for a configured client and `ctx` for its context.
 
 ```go
-for inbox, err := range api.WatchInbox(ctx, client.WatchInboxOptions{For: "coordinator/reviewer"}) {
-    if err != nil { return err }
-    _ = inbox // Requests plus identifiers of Oversized candidates
+ready := make(chan struct{})
+changes := make(chan struct{}, 1)
+errs := make(chan error, 1)
+go func() {
+    for event, err := range api.EventsWithConnect(ctx, client.EventsOptions{For: "coordinator/reviewer"}, func() { close(ready) }) {
+        if err != nil { errs <- err; return }
+        if event.Type == "inbox.changed" { select { case changes <- struct{}{}: default: } }
+    }
+}()
+select { case <-ready: case err := <-errs: return err; case <-ctx.Done(): return ctx.Err() }
+// Call readInbox below now, and again after each signal from changes.
+```
+
+The page reader can retry a smaller page without changing its cursor. Import
+`generated` from `go.kenn.io/kata/pkg/client/generated` and `errors` from the
+standard library:
+
+```go
+func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxRequest, []string, error) {
+    limit := int64(100)
+    query := &generated.ListInboxQuery{For: "coordinator/reviewer", Limit: &limit}
+    var requests []generated.InboxRequest
+    var oversized []string
+    for {
+        page, err := api.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
+        if err != nil {
+            var large *client.ResponseTooLargeError
+            if errors.As(err, &large) && large.StatusCode >= 200 && large.StatusCode < 300 && limit > 1 {
+                limit = max(1, limit/2)
+                continue
+            }
+            return nil, nil, err
+        }
+        requests = append(requests, page.Requests...)
+        oversized = append(oversized, page.Oversized...)
+        if page.Complete && !page.Truncated && (page.NextCursor == nil || *page.NextCursor == "") {
+            return requests, oversized, nil
+        }
+        if page.Complete || !page.Truncated || page.NextCursor == nil || *page.NextCursor == "" ||
+            (query.Cursor != nil && *query.Cursor == *page.NextCursor) {
+            return nil, nil, errors.New("inconsistent inbox pagination")
+        }
+        query.Cursor = page.NextCursor
+    }
 }
 ```
 
-Each visible event wakes an unscoped watch to reread the whole inbox; wakeups
-coalesce while reads run one at a time. When oversized candidates are present,
-every reread yields a snapshot because their contents cannot be compared. Set
-`ProjectID` to limit wakes to one
-project. Intermediate states can be missed. A change stored by a federation
-spoke before materialization can be missed until another frame or reconnect. On a federation spoke, use a slow periodic reread or the
-`kata.inbox.changed` webhook as a backstop. On a reset, the watch reconnects
-and rereads. Repeated resets at the same position use a delay that cancellation
-interrupts. Other stream failures end the watch; start it again to reread.
+Keep the connection context cancellable and cancel it when finished. A change
+that appears and disappears between reads can be coalesced. On a stream or read
+error, reconnect and build a fresh snapshot; do not reuse a stream cursor.
 
 ## Follow the event stream
 

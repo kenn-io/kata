@@ -34,6 +34,9 @@ var (
 
 // EventsOptions selects what Events streams.
 type EventsOptions struct {
+	// For selects a live stream of changes to this exact recipient's inbox.
+	// Inbox streams have no event IDs and cannot be resumed with LastEventID.
+	For string
 	// ProjectID limits the stream to one project. Nil streams every project the
 	// caller can see.
 	ProjectID *int64
@@ -86,7 +89,17 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 // not yield an event or change the resume cursor.
 func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onConnect func()) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
-		resp, err := c.openEvents(ctx, opts)
+		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
+		if opts.For != "" {
+			query.For = &opts.For
+		}
+		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
+			func(_ context.Context, req *http.Request) error {
+				if opts.LastEventID > 0 {
+					req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
+				}
+				return nil
+			})
 		if err != nil {
 			yield(Event{}, err)
 			return
@@ -116,16 +129,6 @@ func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onCo
 			}
 		}
 	}
-}
-
-func (c *Client) openEvents(ctx context.Context, opts EventsOptions) (*http.Response, error) {
-	return c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: &generated.StreamEventsQuery{ProjectID: opts.ProjectID}},
-		func(_ context.Context, req *http.Request) error {
-			if opts.LastEventID > 0 {
-				req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
-			}
-			return nil
-		})
 }
 
 type frameReader struct {

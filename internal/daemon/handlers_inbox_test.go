@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -16,7 +17,62 @@ import (
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
+
+func TestInboxFilteredStreamChange(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "inbox-stream")
+	issue := mkIssue(t, env, pid, "Request")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := env.HTTP.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	reader := bufio.NewReader(resp.Body)
+	frame := func() string {
+		t.Helper()
+		var lines strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			require.NoError(t, err)
+			if line == "\n" {
+				return lines.String()
+			}
+			lines.WriteString(line)
+		}
+	}
+	require.Contains(t, frame(), "connected")
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
+	written, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
+	require.Equal(t, http.StatusOK, written.StatusCode, string(body))
+	require.Equal(t, "event: inbox.changed\ndata: {}\n", frame())
+}
+
+func TestInboxFilteredStreamRejectsInvalidSelectors(t *testing.T) {
+	env := testenv.New(t)
+	for _, query := range []string{"?for=", "?for=reader&for=other", "?for=reader&after_id=0"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+"/api/v1/events/stream"+query, nil)
+		require.NoError(t, err)
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := env.HTTP.Do(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, query)
+		require.NoError(t, resp.Body.Close())
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Last-Event-ID", "0")
+	resp, err := env.HTTP.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+}
 
 // An inbox addresses exactly one recipient and contains only valid requests.
 func TestInboxHTTPExactRecipient(t *testing.T) {
@@ -191,37 +247,51 @@ func TestInboxWatchScopedReplacement(t *testing.T) {
 	require.Len(t, next().Requests, 1)
 }
 
-func watchInboxSnapshots(t *testing.T, client *kataclient.Client) func() kataclient.Inbox {
+func watchInboxSnapshots(t *testing.T, client *kataclient.Client) func() *generated.ListInboxResponse {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	snapshots := make(chan kataclient.Inbox)
+	wakes := make(chan struct{}, 1)
+	ready := make(chan struct{})
 	errs := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for inbox, err := range client.WatchInbox(ctx, kataclient.WatchInboxOptions{For: "reader"}) {
+		for event, err := range client.EventsWithConnect(ctx, kataclient.EventsOptions{For: "reader"}, func() { close(ready) }) {
 			if err != nil {
 				errs <- err
 				return
 			}
-			select {
-			case snapshots <- inbox:
-			case <-ctx.Done():
-				return
+			if event.Type == "inbox.changed" {
+				select {
+				case wakes <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
 	t.Cleanup(func() { cancel(); <-done })
-	return func() kataclient.Inbox {
+	select {
+	case <-ready:
+	case err := <-errs:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	first := true
+	return func() *generated.ListInboxResponse {
 		t.Helper()
-		select {
-		case inbox := <-snapshots:
-			return inbox
-		case err := <-errs:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+		if !first {
+			select {
+			case <-wakes:
+			case err := <-errs:
+				t.Fatal(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
 		}
-		return kataclient.Inbox{}
+		first = false
+		page, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: &generated.ListInboxQuery{For: "reader"}})
+		require.NoError(t, err)
+		return page
 	}
 }

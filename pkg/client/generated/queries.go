@@ -114,6 +114,9 @@ type PollEventsQuery struct {
 }
 
 type StreamEventsQuery struct {
+	// For Optional exact inbox recipient; streams live inbox changes without event IDs.
+	For *string `json:"for,omitempty"`
+
 	// AfterID Exclusive event cursor. Mutually exclusive with Last-Event-ID.
 	AfterID *int64 `json:"after_id,omitempty"`
 

@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate"
 )
 
@@ -712,6 +713,10 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 		Description: "Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.",
 		Parameters: []*huma.Param{
 			{
+				Name: "for", In: "query", Description: "Optional exact inbox recipient; streams live inbox changes without event IDs.",
+				Schema: &huma.Schema{Type: huma.TypeString},
+			},
+			{
 				Name:        "after_id",
 				In:          "query",
 				Description: "Exclusive event cursor. Mutually exclusive with Last-Event-ID.",
@@ -748,6 +753,18 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(406, "not_acceptable", "Accept must be text/event-stream", "", nil)
 		}
 
+		recipients, inboxStream := in.query["for"]
+		var recipient string
+		if inboxStream {
+			if len(recipients) != 1 || in.lastEventIDPresent || len(in.query["after_id"]) > 0 {
+				return nil, api.NewError(400, "validation", "inbox streams require one recipient and do not accept a replay cursor", "", nil)
+			}
+			var err error
+			recipient, err = notification.NormalizeRecipient(recipients[0])
+			if err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
 		cursor, err := parseSSECursor(in)
 		if err != nil {
 			return nil, err
@@ -775,10 +792,21 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 		if err := requireHostAccessLease(ctx); err != nil {
 			return nil, err
 		}
+		if inboxStream && hostAccessGoverns(ctx) {
+			ctx, err = authorizeAdditionalHostOperation(ctx, "listInbox")
+			if err != nil {
+				return nil, err
+			}
+		}
 
+		streamCtx := ctx
 		return &huma.StreamResponse{
 			Body: func(ctx huma.Context) {
-				runSSEStream(ctx, cfg, cursor, projectID, projectUID)
+				if inboxStream {
+					runInboxStream(huma.WithContext(ctx, streamCtx), cfg, recipient, projectID)
+				} else {
+					runSSEStream(ctx, cfg, cursor, projectID, projectUID)
+				}
 			},
 		}, nil
 	})

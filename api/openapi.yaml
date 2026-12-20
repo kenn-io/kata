@@ -10841,6 +10841,11 @@ paths:
       description: Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.
       operationId: streamEvents
       parameters:
+        - description: Optional exact inbox recipient; streams live inbox changes without event IDs.
+          in: query
+          name: for
+          schema:
+            type: string
         - description: Exclusive event cursor. Mutually exclusive with Last-Event-ID.
           in: query
           name: after_id

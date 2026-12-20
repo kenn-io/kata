@@ -214,9 +214,13 @@ func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (
 	operation := state.request.Operation
 	operation.ID = operationID
 	operation.Policy = policy
-	if operationID == "removeProject" {
+	switch operationID {
+	case "removeProject":
 		operation.Method = http.MethodDelete
 		operation.Path = "/api/v1/projects/{project_id}"
+	case "listInbox":
+		operation.Method = http.MethodGet
+		operation.Path = "/api/v1/inbox"
 	}
 	decision, err := state.controller.Authorize(ctx, HostAccessRequest{
 		Subject:   state.request.Subject,

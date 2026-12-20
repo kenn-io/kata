@@ -28,12 +28,14 @@ stable comment UID. Reply messages use the current readable comment handle,
 falling back to the UID when it cannot be resolved. Reads obey project and
 issue scope, including reference checks before reporting oversized candidates.
 
-Follow the existing unfiltered `/api/v1/events/stream` and reread the inbox on
-any frame, after a reset, and after reconnecting. Frames are wake signals for
-current state, not a log of inbox changes: changes that cancel between reads can
-be missed. A federation spoke may store an event before materializing its state,
-so a change can be missed until another frame or reconnect. The inbox route
-requires API `0.147.0` or newer.
+To watch one inbox, connect to `/api/v1/events/stream?for=coordinator/reviewer`
+with `Accept: text/event-stream`. After the `: connected` readiness comment,
+read every inbox page. Each `inbox.changed` frame has empty data (`{}`); reread
+all pages when it arrives. Supply the same optional `project_id` to both reads.
+This live-only stream does not accept `after_id` or `Last-Event-ID`; reconnect
+and reread after a disconnect. It signals current state rather than every
+intermediate change. The inbox route and filtered stream require API `0.147.0`
+or newer.
 
 ## Cron run usage
 

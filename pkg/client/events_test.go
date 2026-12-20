@@ -117,6 +117,14 @@ func TestEventsOmitsCursorAndScopeByDefault(t *testing.T) {
 	assert.False(t, req.URL.Query().Has("project_id"))
 }
 
+func TestEventsSendsInboxRecipient(t *testing.T) {
+	api, requests := eventsServer(t, "event: inbox.changed\ndata: {}\n\n")
+	events, _ := collectEvents(t, api, EventsOptions{For: "coordinator/reviewer"})
+	require.Len(t, events, 1)
+	assert.Equal(t, "inbox.changed", events[0].Type)
+	assert.Equal(t, "coordinator/reviewer", (<-requests).URL.Query().Get("for"))
+}
+
 // lowerEventCap makes a frame of a few hundred bytes count as oversized.
 func lowerEventCap(t *testing.T) {
 	t.Helper()
