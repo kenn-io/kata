@@ -79,17 +79,19 @@ func FederationTransportCredential(
 	allowInsecure bool,
 	credential FederationCredential,
 ) FederationCredential {
-	credentialBaseURL, credentialURLErr := httpurl.CanonicalHTTPBaseURL(credential.HubURL)
-	bindingBaseURL, bindingURLErr := httpurl.CanonicalHTTPBaseURL(hubURL)
-	legacyAllowInsecure := credential.AllowInsecure &&
-		credential.HubProjectID == hubProjectID &&
-		credentialURLErr == nil && bindingURLErr == nil &&
-		credentialBaseURL == bindingBaseURL
+	legacyAllowInsecure := credential.AllowInsecure && FederationEndpointMatches(credential.HubURL, credential.HubProjectID, hubURL, hubProjectID)
 
 	credential.HubURL = hubURL
 	credential.HubProjectID = hubProjectID
 	credential.AllowInsecure = allowInsecure || legacyAllowInsecure
 	return credential
+}
+
+// FederationEndpointMatches compares a recorded endpoint and project with a binding.
+func FederationEndpointMatches(recordedURL string, recordedProjectID int64, bindingURL string, bindingProjectID int64) bool {
+	recorded, recordedErr := httpurl.CanonicalHTTPBaseURL(recordedURL)
+	binding, bindingErr := httpurl.CanonicalHTTPBaseURL(bindingURL)
+	return recordedProjectID == bindingProjectID && recordedErr == nil && bindingErr == nil && recorded == binding
 }
 
 // FederationCredentialMetadata is the redacted credential information safe

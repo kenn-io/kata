@@ -129,7 +129,7 @@ func TestProjectsShowWorkspaceRecordedAuthority(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &native))
 	assert.Equal(t, "leaf", native.Project.Federation.Role)
 	assert.Empty(t, native.Project.Federation.Authority)
-	root, _ := testfix.RecordRelayAuthority(t, env.DB, p)
+	root, _ := testfix.RecordRelayAuthority(t, env.DB, p, false)
 	out = requireCmdOutput(t, env, args...)
 	var response struct {
 		Project struct {
@@ -406,4 +406,32 @@ func assertInvalidWorkspaceResponse(t *testing.T, body string) {
 			assert.Empty(t, out.String())
 		})
 	}
+}
+
+func TestProjectsShowWorkspaceRelayRole(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("test-owner"), testenv.WithRequireTokenIdentity())
+	p, err := env.DB.CreateProject(t.Context(), "relay-project")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	testfix.WriteKataToml(t, dir, p.Name)
+	testfix.BindTestSpoke(t, env.DB, p)
+	root, upstream := testfix.RecordRelayAuthority(t, env.DB, p, true)
+	var result struct {
+		Project struct {
+			UID        string
+			Federation struct {
+				Role     string
+				Root     string `json:"root_authority_uid"`
+				Upstream struct {
+					InstanceUID string `json:"instance_uid"`
+				}
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, "projects", "show", "--workspace", dir, "--json")), &result))
+	require.Equal(t, p.UID, result.Project.UID)
+	require.Equal(t, "relay", result.Project.Federation.Role)
+	require.Equal(t, root, result.Project.Federation.Root)
+	require.Equal(t, upstream, result.Project.Federation.Upstream.InstanceUID)
+	require.NotEqual(t, root, upstream)
 }

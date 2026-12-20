@@ -80,7 +80,7 @@ func TestWorkspaceRecordedRelayAuthority(t *testing.T) {
 	project, err := store.CreateProject(t.Context(), "relay-project")
 	require.NoError(t, err)
 	testfix.BindTestSpoke(t, store, project)
-	root, upstream := testfix.RecordRelayAuthority(t, store, project)
+	root, upstream := testfix.RecordRelayAuthority(t, store, project, false)
 	require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), project.ID, time.Now()))
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})
@@ -158,5 +158,29 @@ func TestWorkspaceAliasErrorsHaveNoInitHint(t *testing.T) {
 		var apiErr *api.APIError
 		require.ErrorAs(t, err, &apiErr)
 		require.Empty(t, apiErr.Hint)
+	}
+}
+
+func TestWorkspaceCredentialEndpointIdentity(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	store := openWorkspaceStore(t)
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	testfix.BindTestSpoke(t, store, project)
+	testfix.RecordRelayAuthority(t, store, project, false)
+	credentials := config.DefaultFederationCredentialStore()
+	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})
+	selected := api.ProjectOut{ID: project.ID, UID: project.UID, Name: project.Name}
+	for _, tc := range []struct{ url, state, catalog string }{
+		{"https://DAEMON.EXAMPLE:443/", api.ProjectFederationStateConnected, "example"},
+		{"https://daemon.example/proxy", api.ProjectFederationStateOffline, ""},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{HubURL: tc.url, HubProjectID: 7, Token: "fixture-token", HubCatalog: "example"}))
+			summary, err := workspaceFederationSummary(ctx, ServerConfig{DB: store, FederationCredentials: credentials}, selected)
+			require.NoError(t, err)
+			require.Equal(t, tc.state, summary.ConnectionState)
+			require.Equal(t, tc.catalog, summary.Upstream.Catalog.Name)
+		})
 	}
 }

@@ -223,6 +223,5 @@ func nativeConnectionState(binding db.FederationBinding, lastSuccess *time.Time,
 }
 
 func matchesBinding(credential config.FederationCredentialMetadata, binding db.FederationBinding) bool {
-	return credential.HubProjectID == binding.HubProjectID &&
-		strings.TrimRight(credential.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	return config.FederationEndpointMatches(credential.HubURL, credential.HubProjectID, binding.HubURL, binding.HubProjectID)
 }

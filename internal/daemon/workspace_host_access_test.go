@@ -72,7 +72,7 @@ func TestWorkspaceMountedHostRecordedAuthority(t *testing.T) {
 	project, err := store.CreateProject(t.Context(), "relay-project")
 	require.NoError(t, err)
 	testfix.BindTestSpoke(t, store, project)
-	root, hop := testfix.RecordRelayAuthority(t, store, project)
+	root, hop := testfix.RecordRelayAuthority(t, store, project, false)
 	require.NotEqual(t, root, hop)
 	for _, tc := range []struct {
 		name, failureOperation string
