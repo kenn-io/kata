@@ -1633,23 +1633,7 @@ func (d *Store) UnresolvedClaimViolationsForProject(
 	if limit == 0 {
 		return []db.ClaimViolationSummary{}, count, nil
 	}
-	rows, err := d.QueryContext(ctx, claimViolationSelect+`
-		 WHERE e.project_id = ?
-		   AND e.type = 'claim.violated'
-		   AND e.id > COALESCE(
-				(SELECT MAX(r.id)
-				   FROM events r
-				  WHERE r.project_id = e.project_id
-				    AND r.issue_uid = e.issue_uid
-				    AND r.type IN ('claim.released', 'claim.expired', 'claim.force_released')),
-				(SELECT MIN(a.id)
-				   FROM events a
-				  WHERE a.project_id = e.project_id
-				    AND a.issue_uid = e.issue_uid
-				    AND a.type = 'claim.acquired'),
-				9223372036854775807)
-		 ORDER BY e.id DESC
-		 LIMIT ?`, projectID, limit)
+	rows, err := d.QueryContext(ctx, projectClaimViolationsQuery, projectID, limit)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list unresolved claim violations for project: %w", err)
 	}
@@ -1660,6 +1644,25 @@ func (d *Store) UnresolvedClaimViolationsForProject(
 	}
 	return violations, count, nil
 }
+
+// The unary + on cutoff project IDs makes SQLite seek each issue even without statistics.
+const projectClaimViolationsQuery = claimViolationSelect + `
+		 WHERE e.project_id = ?
+		   AND e.type = 'claim.violated'
+		   AND e.id > COALESCE(
+				(SELECT MAX(r.id)
+				   FROM events r
+				  WHERE +r.project_id = e.project_id
+				    AND r.issue_uid = e.issue_uid
+				    AND r.type IN ('claim.released', 'claim.expired', 'claim.force_released')),
+				(SELECT MIN(a.id)
+				   FROM events a
+				  WHERE +a.project_id = e.project_id
+				    AND a.issue_uid = e.issue_uid
+				    AND a.type = 'claim.acquired'),
+				9223372036854775807)
+		 ORDER BY e.id DESC
+		 LIMIT ?`
 
 const claimViolationSelect = `
 	SELECT e.id, e.uid, COALESCE(e.issue_uid, ''),
@@ -1743,12 +1746,12 @@ func countUnresolvedClaimViolationsForProject(ctx context.Context, q queryer, pr
 		   AND e.id > COALESCE(
 				(SELECT MAX(r.id)
 				   FROM events r
-				  WHERE r.project_id = e.project_id
+				  WHERE +r.project_id = e.project_id
 				    AND r.issue_uid = e.issue_uid
 				    AND r.type IN ('claim.released', 'claim.expired', 'claim.force_released')),
 				(SELECT MIN(a.id)
 				   FROM events a
-				  WHERE a.project_id = e.project_id
+				  WHERE +a.project_id = e.project_id
 				    AND a.issue_uid = e.issue_uid
 				    AND a.type = 'claim.acquired'),
 				9223372036854775807)`, projectID).Scan(&count)

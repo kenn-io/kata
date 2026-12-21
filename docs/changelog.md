@@ -28,6 +28,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   is unchanged. A capped `--thread` now prints a `Next:` command in agent
   output. See [Agent output format](reference/agent-output.md#wrapped-text).
 
+- Index project claim violations in schema 63 (`idx_events_claim_violated`) so
+  federation status avoids scanning a project’s event history. On 120k events
+  with 1.6 KB payloads, status fell from 2.0–3.5 s to under 1 ms without
+  violations, and from 19–40 s to 5–8 ms with 20 violations. See
+  [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
+
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
