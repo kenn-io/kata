@@ -271,12 +271,7 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 		queue = queue[1:]
 		target := targets[id]
 		delete(targets, id)
-		// A refused scope expansion must never authorize a sibling probe.
-		probe := isolateHostAccess(ctx)
-		issue, ok, err := w.issue(probe, id)
-		if err == nil && ok && hostAccessGoverns(probe) {
-			_, err = authorizeHostProjectScope(probe, []int64{issue.ProjectID}, []string{issue.ProjectUID}, false)
-		}
+		issue, ok, err := w.issue(ctx, id)
 		if err != nil {
 			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
 				continue
@@ -302,7 +297,7 @@ func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, r
 				break
 			}
 		}
-		links, err := w.links(probe, id)
+		links, err := w.links(ctx, id)
 		if err != nil {
 			return paths, err
 		}
