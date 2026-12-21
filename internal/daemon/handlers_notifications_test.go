@@ -66,6 +66,12 @@ func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
+func TestNotificationRejectsHostDependentTimezone(t *testing.T) {
+	_, ts, pid, id := bootstrapProjectWithIssue(t)
+	resp, body := postJSON(t, ts, issueURL(pid, id, "notifications"), map[string]any{"actor": "worker", "to": "reader", "message": "inspect", "scheduled_on": "2026-08-20T09:30[EST]"})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+}
+
 func TestNotifyPushSpokeUsesBoundMutationActor(t *testing.T) {
 	checkNotifyPushSpokeUsesBoundMutationActor(t, "request-agent")
 }

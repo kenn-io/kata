@@ -96,6 +96,11 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
+		for key, raw := range in.Body.Patch {
+			if err := metadata.ValidatePortableWrite(key, raw); err != nil {
+				return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
+			}
+		}
 		res, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 			IssueID:    iss.ID,
 			IfMatchRev: rev,

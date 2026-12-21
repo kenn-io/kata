@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // registerRecurrencesHandlers installs the five recurrence CRUD routes.
@@ -116,9 +117,12 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		if err := rejectPriorityLabels(in.Body.Template.Labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
 			return nil, err
 		}
-		if in.Body.Timezone == "Local" {
+		if in.Body.Timezone != "" && !metadata.PortableTimezone(in.Body.Timezone) {
 			return nil, api.NewError(400, "validation",
-				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
+				fmt.Sprintf("timezone %q depends on the daemon host; use an IANA time zone such as America/New_York or UTC", in.Body.Timezone), "", nil)
+		}
+		if err := validatePortableTemplate(in.Body.Template.Metadata, nil); err != nil {
+			return nil, err
 		}
 		createInput := db.CreateRecurrenceIn{
 			ProjectID: in.ProjectID,
@@ -240,16 +244,16 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		if err != nil {
 			return nil, err
 		}
-		if in.Body.Timezone != nil && *in.Body.Timezone == "Local" {
+		if in.Body.Timezone != nil && *in.Body.Timezone != "" && !metadata.PortableTimezone(*in.Body.Timezone) {
 			// A future revision could become current before storage runs. Check
-			// the read revision before granting the stored-Local exemption.
+			// the read revision before granting the stored-zone exemption.
 			if rev != rec.Revision {
 				return nil, api.NewError(412, "revision_conflict",
 					fmt.Sprintf("recurrence revision is %d", rec.Revision), "", nil)
 			}
-			if rec.Timezone != "Local" {
+			if rec.Timezone != *in.Body.Timezone {
 				return nil, api.NewError(400, "validation",
-					"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
+					fmt.Sprintf("timezone %q depends on the daemon host; use an IANA time zone such as America/New_York or UTC", *in.Body.Timezone), "", nil)
 			}
 		}
 		update := db.RecurrenceUpdate{
@@ -277,6 +281,11 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			update.TemplatePriority = in.Body.Template.Priority
 			update.ClearTemplatePriority = in.Body.Template.ClearPriority
 			update.TemplateLabels = in.Body.Template.Labels
+			if in.Body.Template.Metadata != nil {
+				if err := validatePortableTemplate([]byte(*in.Body.Template.Metadata), []byte(rec.TemplateMetadata)); err != nil {
+					return nil, err
+				}
+			}
 			update.TemplateMetadata = (*jsontext.Value)(in.Body.Template.Metadata)
 		}
 		res, err := cfg.DB.PatchRecurrence(ctx, db.PatchRecurrenceIn{
@@ -339,4 +348,24 @@ func deleteRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Delete
 		cfg.Publish().Event(in.ProjectID, event)
 		return &api.DeleteRecurrenceResponse{}, nil
 	}
+}
+
+func validatePortableTemplate(raw, previous []byte) error {
+	var values, old map[string]jsontext.Value
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if json.Unmarshal(raw, &values) != nil {
+		return nil
+	}
+	_ = json.Unmarshal(previous, &old)
+	for key, value := range values {
+		if string(value) == string(old[key]) {
+			continue
+		}
+		if err := metadata.ValidatePortableWrite(key, value); err != nil {
+			return api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
+		}
+	}
+	return nil
 }

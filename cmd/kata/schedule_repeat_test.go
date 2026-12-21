@@ -203,6 +203,19 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 	}
 }
 
+func TestScheduleRepeatLegacyIssueTimezone(t *testing.T) {
+	isolateCallerZone(t)
+	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "America/New_York" })
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Legacy", Author: "tester"})
+	require.NoError(t, err)
+	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	runCLI(t, env, dir, "schedule", issue.ShortID, "2026-11-02", "--repeat", "FREQ=DAILY")
+	recs := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, recs, 1)
+	assert.Equal(t, "America/New_York", recs[0].Timezone)
+}
+
 func setIssueTimezoneMeta(t *testing.T, env *testenv.Env, dir, ref, zone string) {
 	t.Helper()
 	runCLI(t, env, dir, "meta", "set", ref, "timezone", zone)

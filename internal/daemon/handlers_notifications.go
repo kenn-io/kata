@@ -175,6 +175,9 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if err != nil {
 					return nil, err
 				}
+				if err := metadata.ValidatePortableWrite("scheduled_on", encoded); err != nil {
+					return nil, err
+				}
 				patch["scheduled_on"] = encoded
 			}
 			return patch, nil

@@ -286,6 +286,10 @@ func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 		subject metadataSubject
 		patch   string // registered key with a value of the wrong JSON type
 	}{
+		{metadataSubjects()[0], `{"timezone":"EST"}`},
+		{metadataSubjects()[0], `{"timezone":"Japan"}`},
+		{metadataSubjects()[0], `{"timezone":"Local"}`},
+		{metadataSubjects()[0], `{"scheduled_on":"2026-08-20T09:30[EST]"}`},
 		{metadataSubjects()[0], `{"scheduled_on":123}`}, // scheduled_on expects a date string
 		{metadataSubjects()[1], `{"area":123}`},         // area is TypeString
 	}
@@ -593,4 +597,45 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+}
+
+func TestIssueTimezoneWriteValidation(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "src")
+	for _, tc := range []struct {
+		key, value string
+		want       int
+	}{
+		{"timezone", "EST", http.StatusBadRequest}, {"timezone", "Japan", http.StatusBadRequest}, {"timezone", "Local", http.StatusBadRequest},
+		{"scheduled_on", "2026-08-20T09:30[EST]", http.StatusBadRequest}, {"deadline_on", "2026-08-20[Japan]", http.StatusBadRequest},
+		{"timezone", "UTC", http.StatusOK}, {"timezone", "America/New_York", http.StatusOK},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			body := fmt.Sprintf(`{"actor":"tester","title":%q,"metadata":{%q:%q}}`, tc.value, tc.key, tc.value)
+			resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues", env.URL, p.ID), body)
+			raw := readClose(t, resp)
+			require.Equal(t, tc.want, resp.StatusCode, string(raw))
+			if tc.want == http.StatusBadRequest {
+				assert.Contains(t, string(raw), tc.key)
+			}
+		})
+	}
+}
+
+func TestPatchIssueMetadataLegacyTimezone(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, issue := seedProjectAndIssue(t, env)
+	seeded, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"custom":"value"}}`, fmt.Sprintf(`"rev-%d"`, seeded.Issue.Revision))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(current.Metadata), `"timezone":"EST"`)
+	resp = doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"timezone":null}}`, fmt.Sprintf(`"rev-%d"`, current.Revision))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	current, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, string(current.Metadata), `"timezone"`)
 }

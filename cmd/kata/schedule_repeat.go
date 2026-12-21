@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -123,7 +124,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	var terms recurrenceclient.Terms
 	if !stop {
 		var daemonZone string
-		if strings.TrimSpace(opts.Timezone) == "" && current.Zone() == "" && metadataString(issue.Metadata, "timezone") == "" {
+		if strings.TrimSpace(opts.Timezone) == "" && current.Zone() == "" && !metadata.PortableTimezone(metadataString(issue.Metadata, "timezone")) {
 			daemonZone, err = recurrenceclient.DaemonZone(ctx, api.Client)
 			if err != nil {
 				return err

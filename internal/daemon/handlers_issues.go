@@ -37,6 +37,9 @@ func validateCreateMetadata(md map[string]jsontext.Value) error {
 			return api.NewError(400, "invalid_metadata_value",
 				fmt.Sprintf("metadata %q: %v", key, err), "", nil)
 		}
+		if err := metadata.ValidatePortableWrite(key, raw); err != nil {
+			return api.NewError(400, "invalid_metadata_value", fmt.Sprintf("metadata %q: %v", key, err), "", nil)
+		}
 	}
 	return nil
 }

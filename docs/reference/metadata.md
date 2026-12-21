@@ -69,11 +69,13 @@ values of the wrong shape. Everything else is stored verbatim.
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
 | `checklist` | Issue | Checklist structure |
-| `timezone` | Issue | IANA timezone name |
+| `timezone` | Issue | Portable IANA timezone name or `UTC` |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `work.pr_state` | Issue | `open`, `merged`, or `closed` |
 | `area` | Project | String |
+
+New `timezone` values and bracketed zones in `scheduled_on` and `deadline_on` must be `UTC` or an IANA area/location name included in Kata's timezone data. Existing values remain readable.
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
 local date-time (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`) becomes ready at

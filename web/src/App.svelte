@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPortableZoneName } from './lib/kata/zones'
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
@@ -1035,7 +1036,7 @@
       dtstart: input.dtstart,
       timezone:
         input.timezone ??
-        (typeof issueZone === 'string' && issueZone.trim()
+        (typeof issueZone === 'string' && isPortableZoneName(issueZone.trim())
           ? issueZone.trim()
           : await resolveRecurrenceTimezone(input.fallbackTimezone)),
       template: recurrenceTemplate(input.template),
@@ -1088,7 +1089,7 @@
     if (daemonID !== activeDaemonID) throw new Error('Daemon changed while saving.')
     if (response.status !== 200) throw new Error('Could not load the daemon timezone.')
     const zone = response.data.default_timezone
-    return zone && zone !== 'Local' ? zone : localZone || 'UTC'
+    return zone && isPortableZoneName(zone) ? zone : localZone || 'UTC'
   }
 
   async function deleteRecurrence(recurrence: KataRecurrence): Promise<void> {

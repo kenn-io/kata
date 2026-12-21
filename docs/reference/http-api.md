@@ -210,18 +210,7 @@ When you create a recurrence with
 }
 ```
 
-Creation, including attachment through `initial_issue_ref`, rejects the exact
-value `Local` with HTTP 400 and error code `validation`, and changing another
-timezone to `Local` with PATCH returns the same error. `Local` depends on the
-daemon host, so moving the daemon could change the schedule's timezone.
-
-Existing recurrences stored with `Local` continue to run and remain readable.
-When you edit their schedule or template with PATCH, you may omit `timezone` or
-echo `Local`. To make an existing schedule portable, update its timezone to an
-IANA zone or `UTC` with PATCH. Every PATCH requires the current
-`If-Match: "rev-N"` revision; stale requests return HTTP 412 with code
-`revision_conflict`, including stale `Local` values. Other loadable timezone
-names and aliases keep their existing behavior.
+New recurrence timezones must be `UTC` or an embedded IANA area/location name. Host-dependent names return HTTP 400. An empty timezone is also accepted. Existing values remain readable and usable; PATCH may omit or echo an existing timezone. Template metadata follows the same rule for new values and retains unchanged values. Every PATCH requires the current `If-Match: "rev-N"` revision; stale requests return HTTP 412 with code `revision_conflict`.
 
 ## What the schema is
 

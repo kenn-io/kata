@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"net/http"
@@ -509,6 +510,22 @@ func TestSaveRecurrenceRequiresGuardedStartAPI(t *testing.T) {
 	require.Error(t, err)
 	assert.Zero(t, posts, "an older daemon cannot enforce a guarded start")
 	assert.Contains(t, err.Error(), "upgrade the daemon")
+}
+
+func TestSaveRecurrenceLegacyIssueTimezone(t *testing.T) {
+	h := newRecurrenceHarness(t, viewDetail)
+	updated, err := h.env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: h.issue.ID, Actor: "alice", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v1/health" {
+			return &http.Response{StatusCode: http.StatusOK, Request: r, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true,"api_schema_version":"0.37.0","default_timezone":"America/New_York"}`))}, nil
+		}
+		return h.env.HTTP.Do(r)
+	})}
+	client := newConnectedUndoClient(t, NewClient(h.env.URL, hc))
+	_, err = client.SaveRecurrence(t.Context(), h.issue.ProjectID, h.issue.UID, RecurrenceInput{Rule: "FREQ=DAILY", Start: "2026-11-09", Actor: "alice", IssueRevision: updated.Issue.Revision})
+	require.NoError(t, err)
+	require.Equal(t, "America/New_York", h.rows()[0].Timezone)
 }
 
 func TestRecurrenceIncomingMutationRefreshesDetail(t *testing.T) {

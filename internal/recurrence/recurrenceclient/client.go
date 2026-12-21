@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -121,7 +122,7 @@ var ErrLocalZone = errors.New(`"Local" is not an IANA zone`)
 // zone the daemon can resolve the same way on every host, so it is never
 // returned.
 func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZone func() string) (string, error) {
-	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone, issueZone} {
+	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone} {
 		if zone == "" {
 			continue
 		}
@@ -130,7 +131,10 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 		}
 		return zone, nil
 	}
-	if zone := strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
+	if metadata.PortableTimezone(issueZone) {
+		return issueZone, nil
+	}
+	if zone := strings.TrimSpace(daemonZone); metadata.PortableTimezone(zone) {
 		return zone, nil
 	}
 	if zone := localZone(); zone != "" {
@@ -171,14 +175,9 @@ func ResolveLocalZone(tz string, tzSet bool, localtimePath string) string {
 	return ""
 }
 
-// isIANAZone reports whether name loads as a zone. "Local" is excluded: it
-// means the daemon's zone, not the caller's.
+// isIANAZone reports whether name is portable across daemon hosts.
 func isIANAZone(name string) bool {
-	if name == "" || name == "Local" {
-		return false
-	}
-	_, err := time.LoadLocation(name)
-	return err == nil
+	return metadata.PortableTimezone(name)
 }
 
 // StatusError is a daemon answer with a status of 400 or more.

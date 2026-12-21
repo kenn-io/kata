@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -53,7 +54,7 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 	} else {
 		issueZone, _ := issue.Metadata["timezone"].(string)
 		var daemonZone string
-		if strings.TrimSpace(in.Zone) == "" && in.Recurrence.Zone() == "" && issueZone == "" {
+		if strings.TrimSpace(in.Zone) == "" && in.Recurrence.Zone() == "" && !metadata.PortableTimezone(issueZone) {
 			daemonZone, err = recurrenceclient.DaemonZone(ctx, apiClient)
 			if err != nil {
 				return nil, &mutationPreflightError{err}

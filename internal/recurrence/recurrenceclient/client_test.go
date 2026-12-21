@@ -64,6 +64,7 @@ func TestResolveLocalZone(t *testing.T) {
 		"a TZ that is not an IANA name falls back to the link")
 	assert.Equal(t, "Asia/Tokyo", ResolveLocalZone("Local", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")),
 		"Local names no zone")
+	assert.Equal(t, "Asia/Tokyo", ResolveLocalZone("EST", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")))
 	assert.Equal(t, "UTC", ResolveLocalZone("", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")),
 		"TZ set but empty means UTC")
 	assert.Empty(t, ResolveLocalZone("", false, missing), "no zone known: the daemon decides")
@@ -95,4 +96,20 @@ func TestResolveZoneDaemonDefault(t *testing.T) {
 			require.Equal(t, tc.want, zone)
 		})
 	}
+}
+
+func TestResolveZoneLegacyDefaults(t *testing.T) {
+	for _, tc := range []struct{ explicit, recurrence, issue, daemon, local, want string }{
+		{"", "", "EST", "Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
+		{"", "", "Local", "Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
+		{"", "", "", "Japan", "Asia/Tokyo", "Asia/Tokyo"},
+		{"EST", "", "", "", "", "EST"},
+		{"", "EST", "", "", "", "EST"},
+	} {
+		zone, err := ResolveZone(tc.explicit, tc.recurrence, tc.issue, tc.daemon, func() string { return tc.local })
+		require.NoError(t, err)
+		require.Equal(t, tc.want, zone)
+	}
+	_, err := ResolveZone("Local", "", "", "", func() string { return "UTC" })
+	require.ErrorIs(t, err, ErrLocalZone)
 }

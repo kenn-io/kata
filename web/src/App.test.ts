@@ -5438,6 +5438,23 @@ describe('App', () => {
     ['create with a daemon default', 'create', 'Europe/Paris', false, '', 'Europe/Paris'],
     ['create with Local', 'create', 'Local', false, '', ''],
     [
+      'create with legacy task timezone',
+      'create',
+      'America/New_York',
+      false,
+      'EST',
+      'America/New_York',
+    ],
+    ['create with legacy daemon timezone', 'create', 'Japan', false, '', ''],
+    [
+      'create with portable task timezone',
+      'create',
+      'America/New_York',
+      false,
+      'Europe/Paris',
+      'Europe/Paris',
+    ],
+    [
       'create with task timezone',
       'create',
       'Asia/Tokyo',
