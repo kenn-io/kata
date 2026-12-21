@@ -168,7 +168,7 @@ GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
-	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
+	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.16.0
 
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
