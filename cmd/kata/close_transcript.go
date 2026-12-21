@@ -61,7 +61,7 @@ func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *tran
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	ref, source, err := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
 	if err != nil {
-		if err.Error() == "ambiguous current session" {
+		if errors.Is(err, transcript.ErrAmbiguousSession) {
 			warn("ambiguous current session; skipping attachment")
 		} else if source != "" {
 			warn(fmt.Sprintf("current session from %s invalid; skipping attachment", source))

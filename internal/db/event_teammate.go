@@ -79,7 +79,7 @@ func WithEventTranscript(ctx context.Context, stamp transcript.Stamp) context.Co
 // StampEventTranscript appends provenance to eligible native events before hashing.
 func StampEventTranscript(ctx context.Context, kind, project, payload string) (string, error) {
 	s, _ := ctx.Value(eventTranscriptKey{}).(transcript.Stamp)
-	if s.Validate() != nil || (s.Project != "" && s.Project != project) || ctx.Value(recurringWriteKey{}) == true {
+	if s.Agent == "" || (s.Project != "" && s.Project != project) || ctx.Value(recurringWriteKey{}) == true {
 		return payload, nil
 	}
 	switch kind {

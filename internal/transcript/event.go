@@ -42,6 +42,9 @@ func Decode(value string) Stamp {
 	return s
 }
 
+// ErrAmbiguousSession indicates conflicting session environment variables.
+var ErrAmbiguousSession = errors.New("ambiguous current session")
+
 // Discover resolves the current named agent session without reading transcripts.
 func Discover(getenv func(string) string, configured map[string]string) (*Transcript, string, error) {
 	agent, id := getenv("KATA_TRANSCRIPT_AGENT"), getenv("KATA_TRANSCRIPT_SESSION_ID")
@@ -57,7 +60,7 @@ func Discover(getenv func(string) string, configured map[string]string) (*Transc
 				continue
 			}
 			if id != "" && (agent != v.agent || id != value) {
-				return nil, "", errors.New("ambiguous current session")
+				return nil, "", ErrAmbiguousSession
 			}
 			if id == "" {
 				agent, id, source = v.agent, value, v.name

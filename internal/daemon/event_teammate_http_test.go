@@ -92,10 +92,10 @@ func TestEventTranscriptStoredButNotReturned(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(response.body, &body))
 	require.NotNil(t, body.Event)
-	require.Empty(t, body.Event.ContentHash)
+	require.NotEmpty(t, body.Event.ContentHash)
 	events, err := h.DB().EventsByUIDs(t.Context(), pid, []string{body.Event.UID})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Contains(t, events[0].Payload, `"session_id":"session-1"`)
-	require.NotEmpty(t, events[0].ContentHash)
+	require.Equal(t, events[0].ContentHash, body.Event.ContentHash)
 }

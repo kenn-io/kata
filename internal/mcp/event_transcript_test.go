@@ -22,3 +22,28 @@ func TestMCPEventTranscriptSelection(t *testing.T) {
 	require.Contains(t, events[0].Payload, `"session_id":"explicit"`)
 	require.Contains(t, events[1].Payload, `"session_id":"fallback"`)
 }
+
+func TestMCPEventTranscriptProjectPolicy(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "disabled"}[enabled], func(t *testing.T) {
+			f := newCronFixture(t)
+			issue, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Example", Author: "worker"})
+			require.NoError(t, err)
+			mode := config.CloseTranscriptOff
+			if enabled {
+				mode = config.CloseTranscriptOn
+			}
+			cfg := config.CloseTranscriptConfig{Project: map[string]config.CloseTranscriptTarget{f.project.Name: {Mode: &mode}}}
+			session := connectTestServerWithOptions(t, Options{Client: f.client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "worker", Version: "test", TranscriptConfig: cfg, TranscriptDefault: &transcript.Transcript{Agent: "worker", SessionID: "fallback"}})
+			cronOK(t, session, "set_label", map[string]any{"ref": issue.ShortID, "label": "example", "present": true})
+			events, err := f.store.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.labeled"}, Limit: 10})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			if enabled {
+				require.Contains(t, events[0].Payload, `"session_id":"fallback"`)
+			} else {
+				require.NotContains(t, events[0].Payload, "transcript")
+			}
+		})
+	}
+}

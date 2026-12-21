@@ -13,12 +13,15 @@ import (
 // omitEventTranscripts projects write responses while preserving stored events.
 func omitEventTranscripts(ctx huma.Context, _ string, value any) (any, error) {
 	path := ctx.URL().Path
-	if (ctx.Method() != http.MethodPost && ctx.Method() != http.MethodPut && ctx.Method() != http.MethodPatch && ctx.Method() != http.MethodDelete) || !strings.Contains(path, "/issues/") || strings.HasSuffix(path, "/actions/close") {
+	if (ctx.Method() != http.MethodPost && ctx.Method() != http.MethodPut && ctx.Method() != http.MethodPatch && ctx.Method() != http.MethodDelete) || (!strings.Contains(path, "/issues/") && !strings.HasSuffix(path, "/issues")) || strings.HasSuffix(path, "/actions/close") {
 		return value, nil
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
+	}
+	if !bytes.Contains(raw, []byte("transcript")) {
+		return value, nil
 	}
 	var object map[string]jsontext.Value
 	if json.Unmarshal(raw, &object) != nil || object == nil {
@@ -81,7 +84,6 @@ func redactEventJSON(raw jsontext.Value) jsontext.Value {
 		}
 	}
 	event["payload"] = encoded
-	event["content_hash"] = jsontext.Value(`""`)
 	result, err := json.Marshal(event)
 	if err != nil {
 		return raw

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/teammate/selection"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -98,6 +99,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 		if err != nil {
 			return nil, resolvedIssueRef{}, err
 		}
+		p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
 	// A qualified ref or --project names its project, which init can't create.
@@ -108,6 +110,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 	}
 	if numeric {
 		p.id, p.name, p.selector = selected.ID, selected.Name, strconv.FormatInt(selected.ID, 10)
+		p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
 	if resolveNow {
@@ -117,6 +120,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 		}
 		p.selector = strconv.FormatInt(p.id, 10)
 	}
+	p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 	return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 }
 

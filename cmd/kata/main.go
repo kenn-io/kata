@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -77,11 +78,9 @@ func newRootCmd() *cobra.Command {
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := selection.WithTranscriptPolicy(cmd.Context(), nil)
-			if cmd.CommandPath() != "kata tui" && !strings.HasPrefix(cmd.CommandPath(), "kata daemon") && !strings.HasPrefix(cmd.CommandPath(), "kata mcp") {
-				if cfg, err := config.ReadCloseTranscriptConfig(); err == nil {
-					ref, _, _ := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
-					ctx = selection.WithTranscriptPolicy(ctx, func(project string) string { return transcript.Encode(cfg.EventStamp(ref, project)) })
-				}
+			path := cmd.CommandPath()
+			if path != "kata tui" && path != "kata daemon" && !strings.HasPrefix(path, "kata daemon ") && path != "kata mcp" && !strings.HasPrefix(path, "kata mcp ") {
+				ctx = selection.WithTranscriptPolicy(ctx, lazyEventTranscriptPolicy(config.ReadCloseTranscriptConfig))
 			}
 			cmd.SetContext(ctx)
 			runEEntered = true
@@ -464,4 +463,22 @@ func exitCodeFor(_ error, runEReached bool) int {
 	// RunE entered and returned a plain error — operational failure (daemon
 	// startup, HTTP transport, filesystem).
 	return ExitInternal
+}
+
+// lazyEventTranscriptPolicy reads client configuration only on an issue mutation.
+func lazyEventTranscriptPolicy(load func() (config.CloseTranscriptConfig, error)) func(string) string {
+	var once sync.Once
+	var policy func(string) string
+	return func(project string) string {
+		once.Do(func() {
+			if cfg, err := load(); err == nil {
+				ref, _, _ := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
+				policy = func(project string) string { return transcript.Encode(cfg.EventStamp(ref, project)) }
+			}
+		})
+		if policy == nil {
+			return ""
+		}
+		return policy(project)
+	}
 }

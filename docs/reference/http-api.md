@@ -493,9 +493,8 @@ request proceeds. The header is not part of idempotency, so a keyed retry keeps
 the first committed session. Older daemons ignore it.
 
 Responses to issue mutations other than close omit `transcript` from every
-returned event (`event`, `original_event`, `events`, `replay_events`) and clear
-the `content_hash` of each event they change. The stored event and its hash are
-unchanged; read the field from the events API.
+returned event (`event`, `original_event`, `events`, `replay_events`) while preserving the stored `content_hash`. The hash corresponds to the stored
+event; read the full event from the events API.
 
 ### Version history
 
