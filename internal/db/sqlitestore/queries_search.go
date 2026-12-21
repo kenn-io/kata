@@ -121,7 +121,13 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		}
 	}
 	if issueCount == largeStoreThreshold {
-		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery, r.params.TitleOnly)
+		// With a body, overlap there can make up for a lower title score.
+		tokenize, minimum := similarity.Tokenize, similarity.MinTitleJaccard
+		if r.params.TitleOnly {
+			tokenize, minimum = similarity.TitleWords, similarity.Threshold
+		}
+		titleTokens := tokenize(r.params.TitleQuery)
+		titleMatch, common, err := d.lookalikeMatch(ctx, slices.Clone(titleTokens))
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +150,6 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 				return nil, fmt.Errorf("search titles: %w", err)
 			}
 			var ids []int64
-			titleTokens := similarity.Tokenize(r.params.TitleQuery)
 			for rows.Next() {
 				var id int64
 				var title string
@@ -152,15 +157,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					_ = rows.Close()
 					return nil, err
 				}
-				// With a body, a title may still reach the threshold on body
-				// overlap; scored alone, it must reach it by itself.
-				var eligible bool
-				if r.params.TitleOnly {
-					eligible = similarity.TitleScore(r.params.TitleQuery, title) >= similarity.Threshold
-				} else {
-					eligible = similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title))) >= similarity.MinTitleJaccard
-				}
-				if eligible {
+				titleScore := similarity.Jaccard(titleTokens, tokenize(similarity.TitlePrefix(title)))
+				if titleScore >= minimum {
 					ids = append(ids, id)
 					if len(ids) > 200 {
 						break
@@ -213,7 +211,10 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					}
 					return out, nil
 				}
-				eligibleIDs = ids
+				eligibleIDs = ids[:0]
+				for _, c := range out {
+					eligibleIDs = append(eligibleIDs, c.Issue.ID)
+				}
 			}
 		}
 	}
@@ -555,12 +556,7 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 // splits differently from the scorer, such as "x²", is missed here as it is
 // by ordinary retrieval. It reports common instead when even the rarest word
 // is too frequent to walk, or when the title has no word to filter on.
-func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly bool) (string, bool, error) {
-	tokens := similarity.Tokenize
-	if titleOnly {
-		tokens = similarity.TitleWords
-	}
-	titles := tokens(titleQuery)
+func (d *Store) lookalikeMatch(ctx context.Context, titles []string) (string, bool, error) {
 	slices.Sort(titles)
 	titles = slices.Compact(titles)
 	for i, token := range titles {

@@ -836,7 +836,7 @@ upgrade and creates no issue.
 
 - `--boilerplate-body` leaves the submitted body out of the search query
   and scores titles alone. The score counts single letters and digits as
-  words. A single shared word can now suffice. Punctuation, emoji, and
+  words. Two one-word titles can match. Punctuation, emoji, and
   common words alone still need identical title text.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue

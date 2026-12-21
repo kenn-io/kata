@@ -506,6 +506,12 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 		require.Equal(t, tc.want.ID, hits[0].Issue.ID, tc.query)
 		require.InDelta(t, tc.score, hits[0].Score, 1e-9, tc.query)
 	}
+
+	// With two qualifying issues, BM25 must still exclude the partial match.
+	create(title, strings.Repeat("other details ", 100))
+	page = search(title, body+" red light", false, 1)
+	require.Len(t, page, 1)
+	require.Equal(t, sameTitle.ID, page[0].Issue.ID)
 }
 
 // The look-alike candidate reads cost one statement whatever the candidate count.
