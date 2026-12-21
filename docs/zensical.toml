@@ -105,7 +105,7 @@ nav = [
 [project.theme]
 variant = "modern"
 custom_dir = "overrides"
-favicon = "assets/images/favicon.svg"
+favicon = "assets/images/favicon.ico"
 logo = "assets/images/favicon.svg"
 # extra.css sets the docs faces; the theme's default Google Fonts request
 # would only delay first paint.

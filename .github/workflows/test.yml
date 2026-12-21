@@ -345,6 +345,9 @@ jobs:
       - name: Build the docs site
         run: make docs-install docs-build
 
+      - name: Validate the built site
+        run: python3 docs/scripts/check_built_site.py
+
       # Check the web UI as the daemon serves it.
       - name: Start an isolated daemon
         env:
