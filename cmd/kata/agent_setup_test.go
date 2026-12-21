@@ -617,6 +617,31 @@ func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
 	require.Equal(t, "ok", report.Rows[0].State)
 }
 
+func TestAgentSetupDetectedMCPKeepsMCPInOutdatedNextStep(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	fixturePath := os.Getenv("PATH")
+	old := filepath.Join(t.TempDir(), executableName("kata"))
+	running, err := filepath.Abs(os.Args[0])
+	require.NoError(t, err)
+	if err := os.Symlink(running, old); err != nil {
+		t.Skipf("executable alias is unavailable: %v", err)
+	}
+	newDir := t.TempDir()
+	require.NoError(t, os.Symlink(running, filepath.Join(newDir, executableName("kata"))))
+	t.Setenv("PATH", newDir+string(os.PathListSeparator)+fixturePath)
+	_, err = runHookSetup(t, "install", "claude", "--executable", old)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(old))
+
+	report, err := runAgentSetup(t, "--mcp", "--check")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "claude", report.Rows[0].Agent)
+	require.Equal(t, "outdated", report.Rows[0].State)
+	require.Equal(t, "kata agent setup --mcp", report.Rows[0].NextStep)
+}
+
 func TestAgentSetupKeepsTrustedForeignCodexHook(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	installCodexAgentFixture(t, "trusted")

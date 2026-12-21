@@ -878,16 +878,17 @@ func newAgentSetupCmd() *cobra.Command {
 			if row.AgentName == row.Agent {
 				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
 			}
+			if mcp && row.NextStep == "kata agent setup" {
+				report.Rows[i].NextStep = setup
+				if len(args) > 0 {
+					report.Rows[i].NextStep += " " + strings.Join(args, " ")
+				}
+			}
 			if detected {
-				report.Rows[i].NextStep = strings.ReplaceAll(row.NextStep, selectedSetup, setup)
-			} else {
-				if mcp && row.NextStep == "kata agent setup" {
-					report.Rows[i].NextStep = setup + " " + strings.Join(args, " ")
-				}
-				if prefix, names, ok := strings.Cut(report.Rows[i].NextStep, setup+" --agent "); ok {
-					report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
-					report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
-				}
+				report.Rows[i].NextStep = strings.ReplaceAll(report.Rows[i].NextStep, selectedSetup, setup)
+			} else if prefix, names, ok := strings.Cut(report.Rows[i].NextStep, setup+" --agent "); ok {
+				report.Rows[i].NextStep = prefix + setup + " " + strings.ReplaceAll(names, ",", " ")
+				report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
 			}
 		}
 		if currentOutputMode() == outputJSON {
