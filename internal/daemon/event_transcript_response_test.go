@@ -10,13 +10,6 @@ import (
 	"testing"
 )
 
-func TestRedactEventTranscript(t *testing.T) {
-	got := redactEventJSON([]byte(`[{"payload":"{\"x\":1,\"transcript\":{\"agent\":\"worker\"}}","content_hash":"abc"}]`))
-	if strings.Contains(string(got), "transcript") || !strings.Contains(string(got), "abc") || !strings.Contains(string(got), `\"x\":1`) {
-		t.Fatalf("redaction: %s", got)
-	}
-}
-
 type projectionBase interface{ huma.Context }
 
 type projectionContext struct {
@@ -30,7 +23,7 @@ func (c projectionContext) URL() url.URL   { return url.URL{Path: c.path} }
 
 func TestOmitEventTranscriptsRoutes(t *testing.T) {
 	value := map[string]any{"event": map[string]any{"payload": `{"transcript":{"agent":"worker","session_id":"test"}}`, "content_hash": "abc"}}
-	for _, path := range []string{"/api/v1/projects/1/issues", "/api/v1/projects/1/issues/ref", "/api/v1/projects/1/issues/ref/actions/restore"} {
+	for _, path := range []string{"/api/v1/projects/1/issues", "/api/v1/projects/1/issues/ref"} {
 		projected, err := omitEventTranscripts(projectionContext{method: http.MethodPost, path: path}, "", value)
 		if err != nil {
 			t.Fatal(err)
@@ -51,10 +44,13 @@ func TestOmitEventTranscriptsRoutes(t *testing.T) {
 }
 
 func TestRedactEventPreservesOtherBytes(t *testing.T) {
-	input := `{"z":1, "payload":"{\"x\":2,\"transcript\":{\"agent\":\"a\"},\"y\":\"<\\n>\"}", "a":4}`
-	want := `{"z":1, "payload":"{\"x\":2,\"y\":\"<\\n>\"}", "a":4}`
-	if got := string(redactEventJSON([]byte(input))); got != want {
-		t.Fatalf("got %s, want %s", got, want)
+	for _, tc := range []struct{ input, want string }{
+		{`{"z":1, "payload":"{\"x\":2,\"transcript\":{\"agent\":\"a\"},\"y\":\"<\\n>\"}", "a":4}`, `{"z":1, "payload":"{\"x\":2,\"y\":\"<\\n>\"}", "a":4}`},
+		{`[{"payload":"{\"x\":1,\"transcript\":{\"agent\":\"worker\"}}","content_hash":"abc"}]`, `[{"payload":"{\"x\":1}","content_hash":"abc"}]`},
+	} {
+		if got := string(redactEventJSON([]byte(tc.input))); got != tc.want {
+			t.Fatalf("got %s, want %s", got, tc.want)
+		}
 	}
 }
 

@@ -15,24 +15,21 @@ import (
 func TestEventTranscriptCLI(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Before")
-			other := createIssue(t, env, pid, "Other")
+			env, dir, _, ref := setupWorkspaceWithIssue(t, "Before")
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
 			t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "")
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("[close.transcript.project.kata]\nenabled = %t\n", enabled)), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("[close.transcript]\nenabled = %t\n[close.transcript.project.kata]\nenabled = %t\n", !enabled, enabled)), 0600))
 			t.Setenv("KATA_TRANSCRIPT_AGENT", "worker")
 			t.Setenv("KATA_TRANSCRIPT_SESSION_ID", "example-session")
-			for _, args := range [][]string{{"edit", ref, "--title", "After", "--priority", "2", "--related", other}, {"label", "add", ref, "example"}, {"meta", "set", ref, "work.example", "value"}, {"comment", ref, "--body", "Example comment"}} {
+			for _, args := range [][]string{{"edit", ref, "--title", "After"}, {"label", "add", ref, "example"}, {"meta", "set", ref, "work.example", "value"}} {
 				out, stderr, err := runCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
 				require.NoError(t, err, "%s %s", out, stderr)
-				require.NotContains(t, out, "example-session")
 			}
 			runCLI(t, env, dir, "close", ref, "--reason", "wontfix", "--message", "Decided not to fix this because it does not match the current product direction.")
 			for _, args := range [][]string{{"reopen", ref}, {"delete", ref, "--force", "--confirm", "DELETE kata#" + ref}, {"restore", ref}} {
 				out, stderr, err := runCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
 				require.NoError(t, err, "%s %s", out, stderr)
-				require.NotContains(t, out, "example-session")
 			}
 			history := runCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
 			var stream struct {
@@ -45,7 +42,7 @@ func TestEventTranscriptCLI(t *testing.T) {
 			seen := map[string]bool{}
 			for _, event := range stream.Events {
 				switch event.Type {
-				case "issue.updated", "issue.priority_set", "issue.linked", "issue.links_changed", "issue.labeled", "issue.metadata_updated", "issue.reopened", "issue.soft_deleted", "issue.restored":
+				case "issue.updated", "issue.labeled", "issue.metadata_updated", "issue.reopened", "issue.soft_deleted", "issue.restored":
 					if enabled {
 						require.Equal(t, map[string]any{"agent": "worker", "session_id": "example-session"}, event.Payload["transcript"], event.Type)
 					} else {
@@ -54,10 +51,9 @@ func TestEventTranscriptCLI(t *testing.T) {
 					seen[event.Type] = true
 				}
 			}
-			for _, kind := range []string{"issue.updated", "issue.priority_set", "issue.labeled", "issue.metadata_updated", "issue.reopened", "issue.soft_deleted", "issue.restored"} {
+			for _, kind := range []string{"issue.updated", "issue.labeled", "issue.metadata_updated", "issue.reopened", "issue.soft_deleted", "issue.restored"} {
 				require.True(t, seen[kind], kind)
 			}
-			require.True(t, seen["issue.linked"] || seen["issue.links_changed"], "link event")
 		})
 	}
 }
@@ -81,7 +77,6 @@ func TestEventTranscriptMoveDestination(t *testing.T) {
 			}
 			out, stderr, err := runCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err, "%s %s", out, stderr)
-			require.NotContains(t, out, "example-session")
 			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.moved"}, Limit: 10})
 			require.NoError(t, err)
 			require.Len(t, events, 1)

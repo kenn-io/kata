@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -121,13 +120,19 @@ func TestEventTranscriptHeaderValidation(t *testing.T) {
 		{"repeated", []string{`{"agent":"worker","session_id":"one"}`, `{"agent":"worker","session_id":"two"}`}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			called := false
 			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
 				got, err := db.StampEventTranscript(r.Context(), "issue.updated", "example", `{}`)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if strings.Contains(got, `"session_id":"one"`) != (tc.want == "one") {
-					t.Fatalf("payload: %s", got)
+				var payload map[string]any
+				require.NoError(t, json.Unmarshal([]byte(got), &payload))
+				if tc.want == "" {
+					require.NotContains(t, payload, "transcript")
+				} else {
+					require.Equal(t, tc.want, payload["transcript"].(map[string]any)["session_id"])
 				}
 			})
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
@@ -135,6 +140,7 @@ func TestEventTranscriptHeaderValidation(t *testing.T) {
 				req.Header.Add(transcript.Header, v)
 			}
 			withEventTeammate(next, selfAuthenticatedRouteMatcher{}).ServeHTTP(httptest.NewRecorder(), req)
+			require.True(t, called)
 		})
 	}
 }
