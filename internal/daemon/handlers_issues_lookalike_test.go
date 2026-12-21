@@ -179,6 +179,45 @@ func TestCreate_LookalikesReport(t *testing.T) {
 	assert.Len(t, issues, 2, "the refused request must create nothing")
 }
 
+// Recurring work reuses a finished issue's title, and the web UI and TUI cannot
+// override a refusal, so a closed issue needs similar text to refuse a create.
+func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	path := issuesURL(pid)
+	create := func(body, lookalikes string) (*http.Response, []byte) {
+		return envDoRaw(t, env, http.MethodPost, path, map[string]any{
+			"actor": "agent-1", "title": "Weekly report", "body": body, "lookalikes": lookalikes,
+		}, nil)
+	}
+	resp, raw := create("numbers for the first week", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	closed := issueShortIDFromCreate(t, raw)
+	issue, err := env.DB.IssueByShortID(t.Context(), pid, closed, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, _, err = env.DB.CloseIssue(t.Context(), issue.ID, "done", "agent-1", "sent", nil)
+	require.NoError(t, err)
+
+	resp, raw = create("numbers for the first week", "")
+	require.Len(t, conflictCandidates(t, resp.StatusCode, raw), 1, "similar text still refuses")
+
+	resp, raw = create("incident summary", "report")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var reported api.MutationResponse
+	require.NoError(t, json.Unmarshal(raw, &reported.Body))
+	require.Len(t, reported.Body.Lookalikes, 1)
+	assert.Equal(t, closed, reported.Body.Lookalikes[0].ShortID)
+	_, _, _, err = env.DB.CloseIssue(t.Context(), reported.Body.Issue.ID, "done", "agent-1", "sent", nil)
+	require.NoError(t, err)
+
+	resp, raw = create("staffing changes", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	assert.NotContains(t, string(raw), `"lookalikes"`)
+
+	resp, raw = create("budget questions", "")
+	assert.Len(t, conflictCandidates(t, resp.StatusCode, raw), 3, "the open issue refuses, and the list includes the closed ones")
+}
+
 func TestCreate_LookalikeDistinctTitles(t *testing.T) {
 	env := testenv.New(t)
 	defaultPath := issuesURL(mkProject(t, env, "", "example-project"))

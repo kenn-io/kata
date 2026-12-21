@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-21
 ---
 
 # Data model and durability
@@ -143,9 +143,10 @@ title is the same as the new title, as the reference linked below defines it,
 or when its weighted title and body overlap reaches 0.7. A title is compared
 without its body in the first case because clients that create issues in code
 write the same fixed body into each one, which makes body overlap say nothing
-about the work. One word alone is too weak a signal, so a title with one word
-needs body overlap unless the caller sends `lookalike_body: "ignore"` and
-scores titles alone. This check
+about the work. A closed issue needs the overlap as well, because recurring work
+reuses the titles of finished issues. One word alone is too weak a signal, so a
+title with one word needs body overlap unless the caller sends
+`lookalike_body: "ignore"` and scores titles alone. This check
 is bypassable with `force_new`, and a caller that wants the issue and the
 candidates sends `lookalikes: "report"`. If fewer than 20 candidates qualify, an
 exact-title fallback checks up to 20 issues, shortest bodies first, when

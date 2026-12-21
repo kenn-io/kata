@@ -236,7 +236,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			if len(matches) > 0 {
+			if reportLookalikes && len(matches) > 0 || slices.ContainsFunc(matches, lookalikeMatch.refuses) {
 				lookalikes, err = lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
 				if err != nil {
 					return nil, err
@@ -1757,6 +1757,12 @@ type lookalikeMatch struct {
 	issue      db.Issue
 	score      float64
 	exactTitle bool
+}
+
+// refuses reports whether the match stops a create. Recurring work reuses the
+// title of a closed issue, so a closed match needs similar text as well.
+func (m lookalikeMatch) refuses() bool {
+	return m.issue.Status != "closed" || m.score >= similarity.Threshold
 }
 
 // matchLookalikes scores exact full-title matches and SearchFTSAny results

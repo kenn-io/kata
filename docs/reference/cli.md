@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-21
 ---
 
 # CLI reference
@@ -822,7 +822,10 @@ and `race` are not. An existing issue is a look-alike when either rule holds:
   common words, endings, and inner symbols (`1.2.1`, `2026-11-12`, `C++`) stay
   significant so distinct titles do not collide. A title needs at least two
   distinct searchable words (or an unspaced multi-character non-ASCII title) to
-  match this way.
+  match this way. A closed issue that matches only this way does not stop the
+  create, so you can reuse the title of finished work such as `Weekly report`.
+  It still appears in the list when another issue stops the create, and with
+  `--lookalikes report`.
 - **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
   word overlap plus 0.4 × the body word overlap.
 
