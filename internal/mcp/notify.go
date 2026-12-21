@@ -18,7 +18,7 @@ import (
 
 // NotifyInput sends or clears a replaceable inbox signal, not work.attention.
 type NotifyInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	Ref       string  `json:"ref"`
 	To        string  `json:"to,omitempty" jsonschema:"Exact recipient actor or actor/teammate; required except for broadcast"`
 	Message   *string `json:"message,omitempty" jsonschema:"Nonblank request text, at most 1024 UTF-8 bytes; omit when clearing"`

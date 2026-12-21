@@ -31,26 +31,7 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 	if err := teammate.Validate(handle); err != nil {
 		return payload, err
 	}
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
-		return payload, err
-	}
-	if fields == nil {
-		return payload, nil
-	}
-	if _, ok := fields["attributed_teammate"]; ok {
-		return payload, nil
-	}
-	encoded, err := json.Marshal(handle)
-	if err != nil {
-		return payload, err
-	}
-	separator := ""
-	if len(fields) > 0 {
-		separator = ","
-	}
-	end := strings.LastIndexByte(payload, '}')
-	return payload[:end] + separator + `"attributed_teammate":` + string(encoded) + payload[end:], nil
+	return appendEventField(payload, "attributed_teammate", handle)
 }
 
 func contributorEvent(kind string) bool {
@@ -87,6 +68,10 @@ func StampEventTranscript(ctx context.Context, kind, project, payload string) (s
 	default:
 		return payload, nil
 	}
+	return appendEventField(payload, "transcript", s.Transcript)
+}
+
+func appendEventField(payload, key string, value any) (string, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
 		return payload, err
@@ -94,10 +79,10 @@ func StampEventTranscript(ctx context.Context, kind, project, payload string) (s
 	if fields == nil {
 		return payload, nil
 	}
-	if _, exists := fields["transcript"]; exists {
+	if _, exists := fields[key]; exists {
 		return payload, nil
 	}
-	encoded, err := json.Marshal(s.Transcript)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return payload, err
 	}
@@ -106,5 +91,5 @@ func StampEventTranscript(ctx context.Context, kind, project, payload string) (s
 		separator = ","
 	}
 	end := strings.LastIndexByte(payload, '}')
-	return payload[:end] + separator + `"transcript":` + string(encoded) + payload[end:], nil
+	return payload[:end] + separator + `"` + key + `":` + string(encoded) + payload[end:], nil
 }

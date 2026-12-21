@@ -75,7 +75,7 @@ type GraphOutput struct {
 
 // MoveInput selects an issue and destination project.
 type MoveInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref       string `json:"ref"`
 	ToProject string `json:"to_project"`
@@ -99,7 +99,7 @@ type MoveOutput struct {
 
 // DeleteInput carries a soft-delete confirmation.
 type DeleteInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref     string `json:"ref"`
 	Confirm string `json:"confirm"`
@@ -108,7 +108,7 @@ type DeleteInput struct {
 
 // RestoreInput identifies a soft-deleted issue to restore.
 type RestoreInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref string `json:"ref"`
 }

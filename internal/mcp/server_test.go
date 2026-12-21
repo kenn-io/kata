@@ -1693,3 +1693,10 @@ func TestEditContentPreconditionOldDaemon(t *testing.T) {
 	require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.53.0")
 	require.Zero(t, patches.Load())
 }
+
+func TestTranscriptInputShape(t *testing.T) {
+	value := TranscriptInput{Agent: "agent", SessionID: "session"}
+	if value.Agent != "agent" || value.SessionID != "session" {
+		t.Fatal(value)
+	}
+}

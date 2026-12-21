@@ -316,18 +316,18 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.wait", "Wait for issues", "Wait up to 300 seconds for status, delegated work.attention, or an exact recipient's notification change after the first poll. until modes also finish on closure; requests are never consumed. Use any to match one issue; status waits collect a snapshot or return at the deadline.", read, handlers.wait)
 }
 
-// TranscriptInput supplies optional per-call session provenance.
+// TranscriptOverrideInput supplies optional per-call session provenance.
+type TranscriptOverrideInput struct {
+	Transcript *TranscriptInput `json:"transcript,omitempty" jsonschema:"Optional agent session provenance"`
+}
+
+// TranscriptInput names an agent session.
 type TranscriptInput struct {
-	Transcript *TranscriptValue `json:"transcript,omitempty" jsonschema:"Optional agent session provenance"`
+	Agent     string `json:"agent"`
+	SessionID string `json:"session_id"`
 }
 
-// TranscriptValue names an agent session.
-type TranscriptValue struct {
-	Agent     string `json:"agent" jsonschema:"Agent name"`
-	SessionID string `json:"session_id" jsonschema:"Agent session ID"`
-}
-
-func (in TranscriptInput) transcriptOverride() *transcript.Transcript {
+func (in TranscriptOverrideInput) transcriptOverride() *transcript.Transcript {
 	if in.Transcript == nil {
 		return nil
 	}
@@ -949,7 +949,7 @@ type CreateInput struct {
 
 // EditInput applies issue field and relationship deltas atomically.
 type EditInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref                     string         `json:"ref" jsonschema:"Issue ref; project#ref in multi-project mode"`
 	ExpectedContentRevision *int64         `json:"expected_content_revision,omitempty" jsonschema:"Content revision read before editing; API 0.53.0+"`
@@ -996,7 +996,7 @@ type ClaimInput struct {
 
 // SetLabelInput makes label presence explicit and naturally idempotent.
 type SetLabelInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref     string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Label   string `json:"label" jsonschema:"Project label"`
@@ -1005,7 +1005,7 @@ type SetLabelInput struct {
 
 // SetDeadlineInput sets or clears the deadline_on metadata primitive.
 type SetDeadlineInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref           string  `json:"ref" jsonschema:"Issue reference in the bound project"`
 	Deadline      *string `json:"deadline,omitempty" jsonschema:"Deadline date or local date-time with optional [IANA/Zone], or RFC 3339 UTC instant ending in Z"`
@@ -1015,7 +1015,7 @@ type SetDeadlineInput struct {
 
 // SetScheduleInput sets or clears the scheduled_on metadata primitive.
 type SetScheduleInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref           string  `json:"ref" jsonschema:"Issue reference in the bound project"`
 	Schedule      *string `json:"schedule,omitempty" jsonschema:"Schedule date or local date-time with optional [IANA/Zone], or RFC 3339 UTC instant ending in Z"`
@@ -1025,7 +1025,7 @@ type SetScheduleInput struct {
 
 // SetMetadataInput patches several keys in one operation.
 type SetMetadataInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref      string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Patch    map[string]any `json:"patch" jsonschema:"Metadata values to set; JSON null removes a key"`
@@ -1061,7 +1061,7 @@ type CloseInput struct {
 
 // ReopenInput reactivates closed work.
 type ReopenInput struct {
-	TranscriptInput
+	TranscriptOverrideInput
 	ContributionInput
 	Ref string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 }
