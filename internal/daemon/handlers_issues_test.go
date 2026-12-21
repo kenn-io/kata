@@ -2170,22 +2170,24 @@ func TestCreate_LookalikeSoftBlock(t *testing.T) {
 }
 
 func TestCreate_LookalikeScoring(t *testing.T) {
-	const originalBody = "Safari double-submits the callback"
 	for _, tc := range []struct {
-		name, original, title, body, mode string
-		score                             float64
-		exact                             bool
+		name, original, firstBody, title, body, mode string
+		score                                        float64
+		exact                                        bool
 	}{
-		{"no words", "!!!", "!!!", "", "", 1, false},
-		{"case only", "Fix login race", "fix login race", "token refresh loses cookies", "", 0.6, true},
-		{"ignore different body", "fix login crash now", "fix login crash", "Part of the login plan. Todo task.", "ignore", 0.75, false},
-		{"ignore identical body", "fix login crash now", "fix login crash", originalBody, "ignore", 0.75, false},
+		{"no words", "!!!", "alpha", "!!!", "", "", 1, false},
+		{"case only", "Fix login race", "alpha", "fix login race", "beta", "", 0.6, true},
+		{"two characters", "登录", "alpha", "登录", "beta", "", 0.6, true},
+		{"three characters", "로그인", "alpha", "로그인", "beta", "", 0.6, true},
+		{"unspaced empty bodies", "修复登录页面崩溃", "", "修复登录页面崩溃", "", "", 1, true},
+		{"ignore different body", "fix login crash now", "alpha", "fix login crash", "beta", "ignore", 0.75, false},
+		{"ignore identical body", "fix login crash now", "alpha", "fix login crash", "alpha", "ignore", 0.75, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
 			pid := mkProject(t, env, "", "example-project")
 			var first api.MutationResponse
-			envPostJSON(t, env, issuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": originalBody}, &first.Body)
+			envPostJSON(t, env, issuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": tc.firstBody}, &first.Body)
 			request := map[string]any{"actor": "agent-1", "title": tc.title, "body": tc.body}
 			if tc.mode != "" {
 				request["lookalike_body"] = tc.mode

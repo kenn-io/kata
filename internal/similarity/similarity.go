@@ -118,11 +118,9 @@ func SameTitle(a, b string) bool {
 	if normA == "" || normA != normalizeTitle(b) {
 		return false
 	}
-	distinct := tokenSet(Tokenize(TitlePrefix(a)))
-	if len(distinct) >= 2 {
-		return true
-	}
-	return len(distinct) == 1 && !isASCII(normA) && utf8.RuneCountInString(normA) >= 4
+	// Tokenize already excludes single characters.
+	distinct := len(tokenSet(Tokenize(TitlePrefix(a))))
+	return distinct >= 2 || (distinct == 1 && !isASCII(normA))
 }
 
 func normalizeTitle(s string) string {
@@ -130,12 +128,7 @@ func normalizeTitle(s string) string {
 }
 
 func isASCII(s string) bool {
-	for _, r := range s {
-		if r > unicode.MaxASCII {
-			return false
-		}
-	}
-	return true
+	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
 func isSingleASCIIWord(tokens []string) bool {
@@ -144,9 +137,6 @@ func isSingleASCIIWord(tokens []string) bool {
 
 func titleScoreWords(title string) []string {
 	canon := strings.ToLower(Canonical(TitlePrefix(title)))
-	if canon == "" {
-		return nil
-	}
 	var words []string
 	for raw := range strings.FieldsSeq(canon) {
 		if w := strings.Trim(raw, ".,!?:;()[]{}\"'`"); w != "" {
@@ -157,9 +147,6 @@ func titleScoreWords(title string) []string {
 }
 
 func lcsLen(a, b []string) int {
-	if len(a) == 0 || len(b) == 0 {
-		return 0
-	}
 	if len(a) < len(b) {
 		a, b = b, a
 	}
@@ -183,11 +170,11 @@ func lcsLen(a, b []string) int {
 // words, stop words, repeats, and inner symbols intact. A title with no words
 // scores 1 against identical title text and 0 otherwise.
 func TitleScore(a, b string) float64 {
+	if a == b {
+		return 1
+	}
 	wordsA, wordsB := titleScoreWords(a), titleScoreWords(b)
 	if len(wordsA) == 0 || len(wordsB) == 0 {
-		if len(wordsA) == 0 && a == b {
-			return 1
-		}
 		return 0
 	}
 	common := lcsLen(wordsA, wordsB)
