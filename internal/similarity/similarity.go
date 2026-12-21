@@ -5,7 +5,6 @@
 package similarity
 
 import (
-	"maps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -118,35 +117,92 @@ const (
 	MinTitleJaccard = (Threshold - bodyWeight) / titleWeight
 )
 
-// SameTitle reports whether the first 500 code points of both titles hold the
-// same set of two or more tokens. Tokenize lowercases and drops punctuation
-// and stop words, so case, punctuation and word order do not matter. A title
-// with fewer than two distinct tokens never matches this way: one word alone
-// is too weak a signal. Tokenize also drops one-character words, which leaves
-// "migrate table 1" and "migrate table 2" with equal token sets, so those
-// words, the stop word "a" aside, must be the same in both titles too.
+// SameTitle reports whether the first 500 code points of both titles match
+// after NFC normalization, whitespace collapsing, lowercasing, and trimming
+// trailing sentence punctuation (., !, ?). Word order, repeats, stop words,
+// endings, and inner symbols (such as 1.2.1, 2026-11-12, and C++) are
+// preserved so distinct titles never collide. A single ASCII word (such as
+// "Cleanup") or one repeated word never matches on title alone; an unspaced
+// multi-character non-ASCII title (such as a CJK sentence) does.
 func SameTitle(a, b string) bool {
-	words := tokenSet(TitleWords(a))
-	long := 0
-	for word := range words {
-		if utf8.RuneCountInString(word) >= 2 {
-			long++
-		}
+	normA := normalizeTitle(a)
+	if normA == "" || normA != normalizeTitle(b) {
+		return false
 	}
-	return long >= 2 && maps.Equal(words, tokenSet(TitleWords(b)))
+	distinct := tokenSet(Tokenize(TitlePrefix(a)))
+	if len(distinct) >= 2 {
+		return true
+	}
+	return len(distinct) == 1 && !isASCII(normA) && utf8.RuneCountInString(normA) >= 4
 }
 
-// TitleScore returns the Jaccard overlap of the words in the first 500 code
-// points of both titles: their tokens plus the one-character words SameTitle
-// compares, so "migrate table 1" and "migrate table 2" overlap in two words
-// of four. A title with no words scores 1 against identical title text and 0
-// otherwise.
-func TitleScore(a, b string) float64 {
-	wordsA := TitleWords(a)
-	if len(wordsA) == 0 && a == b {
-		return 1
+func normalizeTitle(s string) string {
+	return strings.TrimRight(strings.ToLower(Canonical(TitlePrefix(s))), ".!? ")
+}
+
+func isASCII(s string) bool {
+	for _, r := range s {
+		if r > unicode.MaxASCII {
+			return false
+		}
 	}
-	return Jaccard(wordsA, TitleWords(b))
+	return true
+}
+
+func isSingleASCIIWord(tokens []string) bool {
+	return len(tokens) == 1 && isASCII(tokens[0])
+}
+
+func titleScoreWords(title string) []string {
+	canon := strings.ToLower(Canonical(TitlePrefix(title)))
+	if canon == "" {
+		return nil
+	}
+	var words []string
+	for raw := range strings.FieldsSeq(canon) {
+		if w := strings.Trim(raw, ".,!?:;()[]{}\"'`"); w != "" {
+			words = append(words, w)
+		}
+	}
+	return words
+}
+
+func lcsLen(a, b []string) int {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	prev := make([]int, len(b)+1)
+	curr := make([]int, len(b)+1)
+	for _, wa := range a {
+		for j, wb := range b {
+			if wa == wb {
+				curr[j+1] = prev[j] + 1
+			} else {
+				curr[j+1] = max(prev[j+1], curr[j])
+			}
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(b)]
+}
+
+// TitleScore returns the order-preserving word overlap (LCS / (|A| + |B| - LCS))
+// over the first 500 code points of both titles, keeping case-folded unstemmed
+// words, stop words, repeats, and inner symbols intact. A title with no words
+// scores 1 against identical title text and 0 otherwise.
+func TitleScore(a, b string) float64 {
+	wordsA, wordsB := titleScoreWords(a), titleScoreWords(b)
+	if len(wordsA) == 0 || len(wordsB) == 0 {
+		if len(wordsA) == 0 && a == b {
+			return 1
+		}
+		return 0
+	}
+	common := lcsLen(wordsA, wordsB)
+	return float64(common) / float64(len(wordsA)+len(wordsB)-common)
 }
 
 // Score returns the weighted similarity between two issues:
@@ -154,15 +210,13 @@ func TitleScore(a, b string) float64 {
 //	0.6 * Jaccard(title[:500] tokens) + 0.4 * Jaccard(body[:500] tokens)
 //
 // Field slicing is rune-based: the first 500 Unicode codepoints of each title
-// and body are tokenized. Spec §3.7. A title without tokens (punctuation,
-// emoji, one rune, stop words only) cannot overlap anything, so identical
-// full title strings of that kind score 1 when either bounded body has no
-// tokens. A title with tokens gets no such shortcut: identical one-token
-// titles score 0.6 without body overlap.
+// and body are tokenized. Spec §3.7. When either bounded body has no tokens,
+// byte-identical full titles score 1 unless the title is a single ASCII word
+// (such as "Cleanup"), which needs body overlap to reach the threshold.
 func Score(titleA, bodyA, titleB, bodyB string) float64 {
 	titleTokensA := Tokenize(TitlePrefix(titleA))
 	bodyTokensA, bodyTokensB := Tokenize(BodyPrefix(bodyA)), Tokenize(BodyPrefix(bodyB))
-	if len(titleTokensA) == 0 && titleA == titleB && (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) {
+	if titleA == titleB && (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) && !isSingleASCIIWord(titleTokensA) {
 		return 1
 	}
 	titleScore := Jaccard(titleTokensA, Tokenize(TitlePrefix(titleB)))

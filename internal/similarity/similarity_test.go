@@ -164,13 +164,14 @@ func TestScore_MissingBody(t *testing.T) {
 		name, titleA, bodyA, titleB, bodyB string
 		want                               float64
 	}{
-		{"first empty", "fix login crash", "", "fix login crash", "stack trace here", 0.6},
-		{"second empty", "fix login crash", "stack trace here", "fix login crash", "", 0.6},
+		{"first empty", "fix login crash", "", "fix login crash", "stack trace here", 1},
+		{"second empty", "fix login crash", "stack trace here", "fix login crash", "", 1},
 		{"case differs", "fix LOGIN crash", "", "fix login crash", "", 0.6},
 		{"whitespace differs", " fix\tlogin crash ", "", "fix login crash", "", 0.6},
-		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 0.6},
+		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 1},
 		{"punctuation only", "!!!", "", "!!!", "", 1},
-		{"one-token title", "cleanup", "", "cleanup", "", 0.6},
+		{"one-token ASCII title", "cleanup", "", "cleanup", "", 0.6},
+		{"unspaced CJK title", "修复登录页面崩溃", "", "修复登录页面崩溃", "", 1},
 		{"single character", "x", "", "x", "", 1},
 		{"stop words only", "this is it", "", "this is it", "", 1},
 		{"suffix past rune limit", strings.Repeat("界", 500) + "alpha", "", strings.Repeat("界", 500) + "beta", "", 0.6},
@@ -187,13 +188,21 @@ func TestSameTitle(t *testing.T) {
 		want       bool
 	}{
 		{"case differs", "Fix login race", "fix login race", true},
+		{"whitespace and trailing punctuation", " Fix\tlogin  race! ", "fix login race", true},
 		{"one token", "Cleanup", "Cleanup", false},
 		{"one repeated token", "fix fix", "fix fix", false},
+		{"unspaced CJK sentence", "修复登录页面崩溃", "修复登录页面崩溃", true},
 		{"different token sets", "fix login race", "fix login crash", false},
 		{"numbered series", "migrate table 1", "migrate table 2", false},
 		{"lettered series", "Rollout phase A", "Rollout phase B", false},
 		{"same number", "Migrate table 1", "migrate table 1", true},
-		{"article differs", "Add a retry test", "add retry test", true},
+		{"version numbers", "Release widget 1.2.1", "Release widget 1.2.2", false},
+		{"dates with swapped digits", "Weekly report 2026-11-12", "Weekly report 2026-12-11", false},
+		{"protocol ending", "Serve docs over HTTP", "Serve docs over HTTPS", false},
+		{"swapped numbers", "Upgrade postgres 17 to 18", "Upgrade postgres 18 to 17", false},
+		{"swapped nouns", "Merge hub into spoke", "Merge spoke into hub", false},
+		{"trailing symbol", "Port parser to C", "Port parser to C++", false},
+		{"preposition differs", "Migrate issues to hub", "Migrate issues from hub", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, similarity.SameTitle(tc.a, tc.b))
@@ -209,6 +218,18 @@ func TestTitleScore(t *testing.T) {
 		"scored alone, a one-word title matches by itself")
 	assert.InDelta(t, 0.5, similarity.TitleScore("migrate table 1", "migrate table 2"), epsilon,
 		"a one-character word counts as a word of the title")
+	for _, pair := range [][2]string{
+		{"Release widget 1.2.1", "Release widget 1.2.2"},
+		{"Weekly report 2026-11-12", "Weekly report 2026-12-11"},
+		{"Serve docs over HTTP", "Serve docs over HTTPS"},
+		{"Upgrade postgres 17 to 18", "Upgrade postgres 18 to 17"},
+		{"Merge hub into spoke", "Merge spoke into hub"},
+		{"Port parser to C", "Port parser to C++"},
+		{"Migrate issues to hub", "Migrate issues from hub"},
+	} {
+		assert.Less(t, similarity.TitleScore(pair[0], pair[1]), similarity.Threshold,
+			"distinct titles %q vs %q must score below threshold", pair[0], pair[1])
+	}
 }
 
 func TestScore_Title500RuneLimit(t *testing.T) {

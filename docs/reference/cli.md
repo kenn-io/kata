@@ -816,28 +816,30 @@ as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
 ending is cut as written, so `tests` and `test` are the same word, and `races`
 and `race` are not. An existing issue is a look-alike when either rule holds:
 
-- **Same title.** Both titles have the same words, at least two of them,
-  whatever their case, punctuation, or order, and whatever the bodies say.
-  Single letters and digits are not words, but apart from `a` they must be
-  the same in both titles too, so `migrate table 1` and `migrate table 2` do
-  not match this way.
+- **Same title.** The first 500 Unicode code points of both titles match after
+  Unicode NFC normalization, collapsing whitespace, lowercasing, and trimming
+  trailing `.`, `!`, or `?`, whatever the bodies say. Word order, repeats,
+  common words, endings, and inner symbols (`1.2.1`, `2026-11-12`, `C++`) stay
+  significant so distinct titles do not collide. A title needs at least two
+  distinct searchable words (or an unspaced multi-character non-ASCII title) to
+  match this way.
 - **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
   word overlap plus 0.4 × the body word overlap.
 
-A title with one word, including a title in a script written without spaces,
-does not match on the title alone: it needs body overlap to reach 0.7. A title
-with no words, such as punctuation, an emoji, a single letter, or only common
-words, matches only an issue with identical title text, and only when one of
-the two bodies has no words.
+A single ASCII word such as `Cleanup` does not match on the title alone: it
+needs body overlap to reach 0.7. When either body has no searchable words,
+byte-identical full titles still score 1 (including unspaced non-ASCII titles
+and punctuation-only or stop-word-only titles), except for a single ASCII word.
 
 Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.150.0` or newer. With an older daemon the CLI asks you to
 upgrade and creates no issue.
 
 - `--boilerplate-body` leaves the submitted body out of the search query
-  and scores titles alone. The score counts single letters and digits as
-  words. Two one-word titles can match. Punctuation, emoji, and
-  common words alone still need identical title text.
+  and scores titles alone using order-preserving, unstemmed word overlap (keeping
+  version numbers, dates, stop words, and symbols like `C++` distinct). Two
+  one-word titles can match. Punctuation and emoji alone still need identical
+  title text.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue
   with the same title. Repeat the flag for several labels.

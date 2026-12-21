@@ -178,3 +178,53 @@ func TestCreate_LookalikesReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, issues, 2, "the refused request must create nothing")
 }
+
+func TestCreate_LookalikeDistinctTitlesNotRefusedAndCJKStillCaught(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	path := issuesURL(pid)
+
+	distinctPairs := [][2]string{
+		{"Release widget 1.2.1", "Release widget 1.2.2"},
+		{"Weekly report 2026-11-12", "Weekly report 2026-12-11"},
+		{"Serve docs over HTTP", "Serve docs over HTTPS"},
+		{"Upgrade postgres 17 to 18", "Upgrade postgres 18 to 17"},
+		{"Merge hub into spoke", "Merge spoke into hub"},
+		{"Port parser to C", "Port parser to C++"},
+		{"Migrate issues to hub", "Migrate issues from hub"},
+	}
+	for i, pair := range distinctPairs {
+		resp, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{
+			"actor": "agent-1", "title": pair[0], "body": fmt.Sprintf("unique first body %d alpha", i),
+		}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "seed %q: %s", pair[0], raw)
+		resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+			"actor": "agent-1", "title": pair[1], "body": fmt.Sprintf("different second body %d omega", i),
+		}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "distinct pair %q -> %q must not conflict: %s", pair[0], pair[1], raw)
+	}
+
+	// Verify lookalike_body=ignore also allows every distinct pair.
+	pidIgnore := mkProject(t, env, "", "ignore-project")
+	for _, pair := range distinctPairs {
+		resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(pidIgnore), map[string]any{
+			"actor": "agent-1", "title": pair[0], "body": "boilerplate body", "lookalike_body": "ignore",
+		}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "seed ignore %q: %s", pair[0], raw)
+		resp, raw = envDoRaw(t, env, http.MethodPost, issuesURL(pidIgnore), map[string]any{
+			"actor": "agent-1", "title": pair[1], "body": "boilerplate body", "lookalike_body": "ignore",
+		}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "ignore distinct %q -> %q must not conflict: %s", pair[0], pair[1], raw)
+	}
+
+	// Identical unspaced CJK titles with empty bodies still conflict (no #974 regression).
+	pidCJK := mkProject(t, env, "", "cjk-project")
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(pidCJK), map[string]any{
+		"actor": "agent-1", "title": "修复登录页面崩溃",
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	candidates := lookalikeConflict(t, env, pidCJK, map[string]any{
+		"actor": "agent-1", "title": "修复登录页面崩溃",
+	})
+	require.Len(t, candidates, 1)
+}

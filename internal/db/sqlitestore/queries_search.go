@@ -157,7 +157,12 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					_ = rows.Close()
 					return nil, err
 				}
-				titleScore := similarity.Jaccard(titleTokens, tokenize(similarity.TitlePrefix(title)))
+				var titleScore float64
+				if r.params.TitleOnly {
+					titleScore = similarity.TitleScore(r.params.TitleQuery, title)
+				} else {
+					titleScore = similarity.Jaccard(titleTokens, tokenize(similarity.TitlePrefix(title)))
+				}
 				if titleScore >= minimum {
 					ids = append(ids, id)
 					if len(ids) > 200 {

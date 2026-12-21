@@ -22,15 +22,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
 - Catch a duplicate that shares a title when you run `kata create`. When the
-  look-alike search finds an existing issue with the same title, such as
-  `Fix login race` for a new `fix login race`, it now blocks the create
+  look-alike search finds an existing issue with the same normalized title, such
+  as `Fix login race` for a new `fix login race`, it now blocks the create
   whatever the bodies say, and the refusal shows each match's status, for
-  example `example-project#abc4 (closed: done)`. Titles need two or more words
-  to match this way, and `migrate table 1` and `migrate table 2` are not the
-  same title. A title with a single word, including a title in a script
-  written without spaces, no longer matches on the title alone and needs body
-  overlap, unless the caller asks for titles only. Clients that create issues
-  in code can pass `--boilerplate-body` to compare titles only,
+  example `example-project#abc4 (closed: done)`. Word order, repeats, endings,
+  and symbols like version numbers, dates, and `C++` stay distinct, so
+  `Release widget 1.2.1` and `Release widget 1.2.2` do not collide. A single
+  ASCII word such as `Cleanup` no longer matches on the title alone and needs
+  body overlap, unless the caller asks for titles only. Clients that create
+  issues in code can pass `--boilerplate-body` to compare titles only,
   `--lookalike-exclude-label` to leave their own issues out, or
   `--lookalikes report` to create anyway and get the matches back; these need
   daemon API `0.150.0` or newer. Matches come sorted by score, each with its
