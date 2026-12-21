@@ -2841,6 +2841,12 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, err
 	}
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		in.Payload, err = db.StampEventTranscript(ctx, in.Type, projectName, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
 	issueUID, err := eventIssueUIDTx(ctx, tx, in.IssueID, in.IssueUID)
 	if err != nil {
 		return db.Event{}, err

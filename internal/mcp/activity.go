@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -74,6 +75,7 @@ type GraphOutput struct {
 
 // MoveInput selects an issue and destination project.
 type MoveInput struct {
+	TranscriptInput
 	ContributionInput
 	Ref       string `json:"ref"`
 	ToProject string `json:"to_project"`
@@ -97,6 +99,7 @@ type MoveOutput struct {
 
 // DeleteInput carries a soft-delete confirmation.
 type DeleteInput struct {
+	TranscriptInput
 	ContributionInput
 	Ref     string `json:"ref"`
 	Confirm string `json:"confirm"`
@@ -105,6 +108,7 @@ type DeleteInput struct {
 
 // RestoreInput identifies a soft-deleted issue to restore.
 type RestoreInput struct {
+	TranscriptInput
 	ContributionInput
 	Ref string `json:"ref"`
 }
@@ -476,6 +480,7 @@ func (h toolHandlers) move(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if input.Single && subtreeMoves {
 		body.Single = &input.Single
 	}
+	ctx = selection.WithTranscriptProject(ctx, to.Name)
 	response, err := h.options.Client.MoveIssue(ctx, &generated.MoveIssueRequestOptions{
 		PathParams: &generated.MoveIssuePath{ProjectID: from.ID, Ref: ref},
 		Body:       body,
@@ -514,6 +519,7 @@ func (h toolHandlers) deleteIssue(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	response, err := h.options.Client.DeleteIssue(ctx, &generated.DeleteIssueRequestOptions{
 		PathParams: &generated.DeleteIssuePath{ProjectID: project.ID, Ref: target.UID},
 		Body:       &generated.DeleteIssueBody{Actor: h.options.Actor, Reason: optionalString(input.Reason)},
@@ -530,6 +536,7 @@ func (h toolHandlers) restoreIssue(ctx context.Context, _ *sdkmcp.CallToolReques
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	response, err := h.options.Client.RestoreIssue(ctx, &generated.RestoreIssueRequestOptions{
 		PathParams: &generated.RestoreIssuePath{ProjectID: project.ID, Ref: ref},
 		Body:       &generated.RestoreIssueBody{Actor: h.options.Actor},

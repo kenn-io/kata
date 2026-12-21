@@ -8,12 +8,13 @@ import (
 
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // WithoutEventTeammate suppresses display attribution for writes derived from
 // imported or provider-owned history while preserving request cancellation.
 func WithoutEventTeammate(ctx context.Context) context.Context {
-	return selection.WithRequest(ctx, "")
+	return WithEventTranscript(selection.WithRequest(ctx, ""), transcript.Stamp{})
 }
 
 // StampEventTeammate appends the display field before native event hashing.
@@ -66,4 +67,44 @@ func contributorEvent(kind string) bool {
 	default:
 		return false
 	}
+}
+
+type eventTranscriptKey struct{}
+
+// WithEventTranscript sets daemon-local provenance for native event writes.
+func WithEventTranscript(ctx context.Context, stamp transcript.Stamp) context.Context {
+	return context.WithValue(ctx, eventTranscriptKey{}, stamp)
+}
+
+// StampEventTranscript appends provenance to eligible native events before hashing.
+func StampEventTranscript(ctx context.Context, kind, project, payload string) (string, error) {
+	s, _ := ctx.Value(eventTranscriptKey{}).(transcript.Stamp)
+	if s.Validate() != nil || (s.Project != "" && s.Project != project) || ctx.Value(recurringWriteKey{}) == true {
+		return payload, nil
+	}
+	switch kind {
+	case "issue.updated", "issue.metadata_updated", "issue.labeled", "issue.unlabeled", "issue.priority_set", "issue.priority_cleared", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved":
+	default:
+		return payload, nil
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
+		return payload, err
+	}
+	if fields == nil {
+		return payload, nil
+	}
+	if _, exists := fields["transcript"]; exists {
+		return payload, nil
+	}
+	encoded, err := json.Marshal(s.Transcript)
+	if err != nil {
+		return payload, err
+	}
+	separator := ""
+	if len(fields) > 0 {
+		separator = ","
+	}
+	end := strings.LastIndexByte(payload, '}')
+	return payload[:end] + separator + `"transcript":` + string(encoded) + payload[end:], nil
 }

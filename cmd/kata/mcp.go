@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kata/internal/transcript"
 	"go.kenn.io/kata/internal/version"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -156,9 +158,16 @@ func newMCPServeCmd() *cobra.Command {
 			// served only on stdio and the 2026-07-28 HTTP path. The legacy-session
 			// server never registers or advertises it.
 			admission := mcpserver.NewToolAdmission()
+			transcriptConfig, _ := config.ReadCloseTranscriptConfig()
+			var transcriptDefault *transcript.Transcript
+			if httpAddress == "" {
+				transcriptDefault, _, _ = transcript.Discover(os.Getenv, transcriptConfig.SessionIDEnv)
+			}
 			newServer := func(events bool) (*sdkmcp.Server, error) {
 				return mcpserver.New(mcpserver.Options{
 					StartupSections:   mcpserver.ServeStartupSections(),
+					TranscriptConfig:  transcriptConfig,
+					TranscriptDefault: transcriptDefault,
 					ServeStartup:      true,
 					Events:            events,
 					Admission:         admission,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 func TestScopedEventDisplayContribution(t *testing.T) {
@@ -104,6 +106,35 @@ func TestEventTeammateShadowsParent(t *testing.T) {
 				require.ErrorIs(t, r.Context().Err(), context.Canceled)
 			}), selfAuthenticatedRouteMatcher{}).ServeHTTP(httptest.NewRecorder(), req)
 			require.True(t, called)
+		})
+	}
+}
+
+func TestEventTranscriptHeaderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"valid", []string{`{"agent":"worker","session_id":"one"}`}, "one"},
+		{"invalid", []string{`{"agent":"!"}`}, ""},
+		{"repeated", []string{`{"agent":"worker","session_id":"one"}`, `{"agent":"worker","session_id":"two"}`}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got, err := db.StampEventTranscript(r.Context(), "issue.updated", "example", `{}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(got, `"session_id":"one"`) != (tc.want == "one") {
+					t.Fatalf("payload: %s", got)
+				}
+			})
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			for _, v := range tc.values {
+				req.Header.Add(transcript.Header, v)
+			}
+			withEventTeammate(next, selfAuthenticatedRouteMatcher{}).ServeHTTP(httptest.NewRecorder(), req)
 		})
 	}
 }

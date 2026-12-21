@@ -15,7 +15,10 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/gctune"
+	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // globalFlags carries the universal flags applied on every command. Sel is the
@@ -73,6 +76,14 @@ func newRootCmd() *cobra.Command {
 			return cmd.Help()
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := selection.WithTranscriptPolicy(cmd.Context(), nil)
+			if cmd.CommandPath() != "kata tui" && !strings.HasPrefix(cmd.CommandPath(), "kata daemon") && !strings.HasPrefix(cmd.CommandPath(), "kata mcp") {
+				if cfg, err := config.ReadCloseTranscriptConfig(); err == nil {
+					ref, _, _ := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
+					ctx = selection.WithTranscriptPolicy(ctx, func(project string) string { return transcript.Encode(cfg.EventStamp(ref, project)) })
+				}
+			}
+			cmd.SetContext(ctx)
 			runEEntered = true
 			errorCommandName = commandLeaf(cmd)
 			mode, err := resolveOutputModeForCommand(cmd)

@@ -201,3 +201,25 @@ func checkSessionIDEnv(path string, cfg CloseTranscriptConfig) (CloseTranscriptC
 	}
 	return cfg, nil
 }
+
+// EventStamp selects silent session provenance for one project.
+func (cfg CloseTranscriptConfig) EventStamp(ref *transcript.Transcript, project string) transcript.Stamp {
+	if ref == nil || ref.Validate() != nil {
+		return transcript.Stamp{}
+	}
+	if len(cfg.Project) > 0 && project == "" {
+		return transcript.Stamp{}
+	}
+	target := cfg.Target(project)
+	if *target.Mode == CloseTranscriptOff {
+		return transcript.Stamp{}
+	}
+	stamp := transcript.Stamp{Transcript: *ref}
+	if len(cfg.Project) > 0 {
+		stamp.Project = project
+	}
+	if target.AgentsViewURL != "" {
+		stamp.URL, _ = ref.Link(target.AgentsViewURL)
+	}
+	return stamp
+}

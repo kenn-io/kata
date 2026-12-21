@@ -81,3 +81,21 @@ func TestReadIgnoresInvalidContributionHeader(t *testing.T) {
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
+
+func TestEventTranscriptStoredButNotReturned(t *testing.T) {
+	h, ts, pid, ref := bootstrapProjectWithIssue(t)
+	response := postWithHeader(t, ts, issueURL(pid, ref, "labels"), map[string]string{"X-Kata-Transcript": `{"agent":"worker","session_id":"session-1"}`}, map[string]any{"actor": "tester", "label": "example"})
+	requireOK(t, response)
+	require.NotContains(t, string(response.body), "transcript")
+	var body struct {
+		Event *db.Event `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal(response.body, &body))
+	require.NotNil(t, body.Event)
+	require.Empty(t, body.Event.ContentHash)
+	events, err := h.DB().EventsByUIDs(t.Context(), pid, []string{body.Event.UID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Contains(t, events[0].Payload, `"session_id":"session-1"`)
+	require.NotEmpty(t, events[0].ContentHash)
+}

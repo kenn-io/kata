@@ -460,6 +460,12 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 			return db.Event{}, err
 		}
 	}
+	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
+		input.Payload, err = db.StampEventTranscript(ctx, input.Type, input.ProjectName, input.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
 	hash := input.ContentHash
 	if hash == "" {
 		hash, err = db.EventContentHash(db.EventHashInput{
