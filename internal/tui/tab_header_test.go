@@ -138,6 +138,7 @@ func TestTabHeaderKeepsNormalBackground(t *testing.T) {
 				label += " カタ"
 			}
 			label += "]"
+			require.Contains(t, stripANSI(row), label, "mode %d tab %d", mode, tab)
 			expected := strings.Replace(stripANSI(row), label, want.Render(label), 1)
 			require.Equal(t, expected, row, "mode %d tab %d", mode, tab)
 		}
