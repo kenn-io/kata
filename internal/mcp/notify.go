@@ -12,11 +12,13 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // NotifyInput sends or clears a replaceable inbox signal, not work.attention.
 type NotifyInput struct {
+	TranscriptInput
 	Ref       string  `json:"ref"`
 	To        string  `json:"to,omitempty" jsonschema:"Exact recipient actor or actor/teammate; required except for broadcast"`
 	Message   *string `json:"message,omitempty" jsonschema:"Nonblank request text, at most 1024 UTF-8 bytes; omit when clearing"`
@@ -69,6 +71,7 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, NotifyOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.Clear {
 		if input.IfFrom != nil {
 			return h.clearNotificationIfFrom(ctx, project, ref, to, *input.IfFrom)

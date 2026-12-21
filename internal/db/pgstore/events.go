@@ -414,14 +414,6 @@ func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 }
 
 func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, input.Type, input.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		input.Payload = payload
-	}
 	eventUID := input.UID
 	var err error
 	if eventUID == "" {
@@ -460,7 +452,12 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 			return db.Event{}, err
 		}
 	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
 	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
+		input.Payload, err = db.StampEventTeammate(ctx, input.Type, input.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
 		input.Payload, err = db.StampEventTranscript(ctx, input.Type, input.ProjectName, input.Payload)
 		if err != nil {
 			return db.Event{}, err

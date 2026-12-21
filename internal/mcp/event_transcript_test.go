@@ -47,3 +47,40 @@ func TestMCPEventTranscriptProjectPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPNotifyEventTranscript(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "disabled"}[enabled], func(t *testing.T) {
+			f := newCronFixture(t)
+			first, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "First", Author: "worker"})
+			require.NoError(t, err)
+			second, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Second", Author: "worker"})
+			require.NoError(t, err)
+			mode := config.CloseTranscriptOff
+			if enabled {
+				mode = config.CloseTranscriptOn
+			}
+			cfg := config.CloseTranscriptConfig{Project: map[string]config.CloseTranscriptTarget{f.project.Name: {Mode: &mode}}}
+			session := connectTestServerWithOptions(t, Options{Client: f.client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "worker", Version: "test", TranscriptConfig: cfg, TranscriptDefault: &transcript.Transcript{Agent: "worker", SessionID: "fallback"}})
+			callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": first.ShortID, "to": "reviewer", "message": "Review", "transcript": map[string]any{"agent": "worker", "session_id": "explicit"}})
+			callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": first.ShortID, "to": "reviewer", "clear": true})
+			callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": second.ShortID, "to": "reviewer", "message": "Review"})
+			callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": second.ShortID, "to": "reviewer", "clear": true, "if_from": "worker", "transcript": map[string]any{"agent": "worker", "session_id": "guarded"}})
+			for _, tc := range []struct {
+				issue db.Issue
+				want  []string
+			}{{first, []string{"explicit", "fallback"}}, {second, []string{"fallback", "guarded"}}} {
+				events, err := f.store.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: tc.issue.UID, Types: []string{"issue.metadata_updated"}, Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, events, len(tc.want))
+				for i, event := range events {
+					if enabled {
+						require.Contains(t, event.Payload, `"session_id":"`+tc.want[i]+`"`)
+					} else {
+						require.NotContains(t, event.Payload, "transcript")
+					}
+				}
+			}
+		})
+	}
+}

@@ -284,8 +284,8 @@ contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
 
 `kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
-`kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`, and
-`kata_restore` accept an optional `transcript: {agent, session_id}` that
+`kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
+`kata_restore`, and `kata_notify` accept an optional `transcript: {agent, session_id}` that
 records the calling session on the events they write, under the
 [close transcript settings](configuration.md#sessions-on-other-issue-events).
 A per-call value wins. Without one, a stdio server uses the session in its own
