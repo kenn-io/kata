@@ -121,13 +121,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		}
 	}
 	if issueCount == largeStoreThreshold {
-		// With a body, overlap there can make up for a lower title score.
-		tokenize, minimum := similarity.Tokenize, similarity.MinTitleJaccard
-		if r.params.TitleOnly {
-			tokenize, minimum = similarity.TitleWords, similarity.Threshold
-		}
-		titleTokens := tokenize(r.params.TitleQuery)
-		titleMatch, common, err := d.lookalikeMatch(ctx, slices.Clone(titleTokens))
+		titleMatch, common, err := d.lookalikeMatch(ctx, r.params, colPhrase)
 		if err != nil {
 			return nil, err
 		}
@@ -150,6 +144,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 				return nil, fmt.Errorf("search titles: %w", err)
 			}
 			var ids []int64
+			titleTokens := similarity.Tokenize(r.params.TitleQuery)
 			for rows.Next() {
 				var id int64
 				var title string
@@ -157,13 +152,13 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					_ = rows.Close()
 					return nil, err
 				}
-				var titleScore float64
+				var eligible bool
 				if r.params.TitleOnly {
-					titleScore = similarity.TitleScore(r.params.TitleQuery, title)
+					eligible = similarity.TitleScore(r.params.TitleQuery, title) >= similarity.Threshold
 				} else {
-					titleScore = similarity.Jaccard(titleTokens, tokenize(similarity.TitlePrefix(title)))
+					eligible = similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title))) >= similarity.MinTitleJaccard
 				}
-				if titleScore >= minimum {
+				if eligible {
 					ids = append(ids, id)
 					if len(ids) > 200 {
 						break
@@ -555,28 +550,23 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 	return counts, rows.Err()
 }
 
-// lookalikeMatch returns a title query built from the rarer half of the
-// title's words, plus one: an issue sharing none of them shares under half of
-// the words and cannot reach the look-alike threshold. A word the index
-// splits differently from the scorer, such as "x²", is missed here as it is
-// by ordinary retrieval. It reports common instead when even the rarest word
-// is too frequent to walk, or when the title has no word to filter on.
-func (d *Store) lookalikeMatch(ctx context.Context, titles []string) (string, bool, error) {
-	slices.Sort(titles)
-	titles = slices.Compact(titles)
-	for i, token := range titles {
-		titles[i] = `{title} : "` + token + `"`
-		// This lookup runs only on ASCII. Single letters and digits are
-		// whole words, while stemmed tokens also match their endings.
-		if len(token) > 1 {
-			titles[i] += "*"
+// lookalikeMatch bounds the title scan before scoring. Weighted Jaccard
+// needs at least half the distinct title tokens. Title-only overlap counts
+// repeated words and stop words, so use the entire title query as one probe.
+func (d *Store) lookalikeMatch(ctx context.Context, p db.SearchFTSParams, colPhrase string) (string, bool, error) {
+	var titles []string
+	if p.TitleOnly {
+		titles = []string{"{title} : (" + colPhrase + ")"}
+	} else {
+		titles = similarity.Tokenize(p.TitleQuery)
+		slices.Sort(titles)
+		titles = slices.Compact(titles)
+		if len(titles) == 0 {
+			return "", true, nil
 		}
-	}
-	if len(titles) == 0 {
-		// Stop words and, with a body, one-letter words leave no title words
-		// to filter on, but full-text search still indexes them, so use
-		// ordinary retrieval.
-		return "", true, nil
+		for i, token := range titles {
+			titles[i] = `{title} : "` + token + `"*`
+		}
 	}
 	words, err := json.Marshal(titles)
 	if err != nil {

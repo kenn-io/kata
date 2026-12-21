@@ -47,24 +47,13 @@ var stopWords = map[string]struct{}{
 // stop-words and tokens shorter than 2 runes, and applies a simple
 // suffix-stripper (ing → "", ed → "", es → "", s → "").
 func Tokenize(s string) []string {
-	return tokenize(s, false)
-}
-
-// TitleWords includes single letters and digits when comparing titles alone.
-func TitleWords(title string) []string {
-	return tokenize(TitlePrefix(title), true)
-}
-
-func tokenize(s string, keepSingles bool) []string {
 	s = strings.ToLower(norm.NFC.String(s))
 	var out []string
 	for word := range strings.FieldsFuncSeq(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if _, stop := stopWords[word]; stop {
 			continue
 		}
-		if keepSingles && utf8.RuneCountInString(word) == 1 {
-			out = append(out, word)
-		} else if tok := stem(word); utf8.RuneCountInString(tok) >= 2 {
+		if tok := stem(word); utf8.RuneCountInString(tok) >= 2 {
 			out = append(out, tok)
 		}
 	}

@@ -486,6 +486,8 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	create("migrate table 1 2", "")
 	require.Empty(t, search("migrate table", "", true, 20))
 	lettered := create("x y z", "")
+	// Repeated common words count toward title-only overlap.
+	repeated := create("is it on or is it on", "")
 	// The title lookup must keep the backlog issue even when 21 shorter
 	// partial matches would fill the relevance-ranked page.
 	for n := range 21 {
@@ -499,6 +501,7 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	}{
 		{title, sameTitle, 1},
 		{"x y z coordinates", lettered, 0.75},
+		{"is it on or is it off", repeated, 0.75},
 		{"Phase 2 rollout plan", backlog, 1},
 	} {
 		hits := search(tc.query, "", true, 20)
