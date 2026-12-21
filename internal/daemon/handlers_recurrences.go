@@ -364,16 +364,7 @@ func validatePortableTemplate(raw, previous []byte) error {
 		}
 	}
 	for key, value := range values {
-		if prior, ok := old[key]; ok {
-			equal, err := equalJSONValues(value, prior)
-			if err != nil {
-				return err
-			}
-			if equal {
-				continue
-			}
-		}
-		if err := metadata.ValidatePortableWrite(key, value); err != nil {
+		if err := metadata.ValidatePortableWrite(key, value); err != nil && !equalJSONStrings(value, old[key]) {
 			return api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
 		}
 	}

@@ -901,3 +901,13 @@ func TestRecurrenceLegacyTimezoneAndTemplate(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
 	}
 }
+
+func TestRecurrenceOpaqueLargeNumber(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "example-project")
+	rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-08-03", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Example", Metadata: []byte(`{"big":1e400}`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
+	resp := doPatch(t, env, url, `{"actor":"tester","template":{"metadata":{"big":1}}}`, `"rev-1"`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+}

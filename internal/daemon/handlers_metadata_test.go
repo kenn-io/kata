@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -648,4 +649,45 @@ func TestPatchIssueMetadataLegacyTimezone(t *testing.T) {
 	current, err = env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.NotContains(t, string(current.Metadata), `"timezone"`)
+}
+
+// updateBeforeMetadataPatch simulates another writer after the handler reads the issue.
+type updateBeforeMetadataPatch struct{ db.Storage }
+
+func (s updateBeforeMetadataPatch) PatchIssueMetadata(ctx context.Context, in db.PatchIssueMetadataIn) (db.PatchIssueMetadataOut, error) {
+	_, err := s.Storage.PatchIssueMetadata(db.WithMetadataPatchHook(ctx, nil), db.PatchIssueMetadataIn{
+		IssueID: in.IssueID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"UTC"`)},
+	})
+	if err != nil {
+		return db.PatchIssueMetadataOut{}, err
+	}
+	return s.Storage.PatchIssueMetadata(ctx, in)
+}
+
+func TestPatchMetadataLiveLegacyValue(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.DB = updateBeforeMetadataPatch{cfg.DB} })
+	p, issue := seedProjectAndIssue(t, env)
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"timezone":"EST"}}`, "")
+	body := readClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "invalid_metadata_value")
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"timezone":"UTC"}`, string(current.Metadata))
+}
+
+func TestPatchMetadataOpaqueLargeNumber(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, issue := seedProjectAndIssue(t, env)
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"big": jsontext.Value(`1e400`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"big":1}}`, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"big":1}`, string(current.Metadata))
 }

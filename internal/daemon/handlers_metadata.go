@@ -2,12 +2,12 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -97,24 +97,18 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
-		var old map[string]jsontext.Value
-		if err := json.Unmarshal([]byte(iss.Metadata), &old); err != nil {
-			return nil, internalAPIError(err)
-		}
-		for key, raw := range in.Body.Patch {
-			if previous, ok := old[key]; ok {
-				equal, err := equalJSONValues(raw, previous)
-				if err != nil {
-					return nil, internalAPIError(err)
-				}
-				if equal {
-					continue
+		ctx = db.WithMetadataPatchHook(ctx, func(_ context.Context, _ *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
+			var old map[string]jsontext.Value
+			if err := json.Unmarshal([]byte(current.Metadata), &old); err != nil {
+				return nil, err
+			}
+			for key, raw := range in.Body.Patch {
+				if err := metadata.ValidatePortableWrite(key, raw); err != nil && !equalJSONStrings(raw, old[key]) {
+					return nil, err
 				}
 			}
-			if err := metadata.ValidatePortableWrite(key, raw); err != nil {
-				return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
-			}
-		}
+			return in.Body.Patch, nil
+		})
 		res, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 			IssueID:    iss.ID,
 			IfMatchRev: rev,
@@ -295,13 +289,7 @@ func inboxDesignationPatch(patch map[string]jsontext.Value) bool {
 	return json.Unmarshal(role, &value) == nil && value == "inbox"
 }
 
-func equalJSONValues(a, b []byte) (bool, error) {
-	var x, y any
-	if err := json.Unmarshal(a, &x); err != nil {
-		return false, err
-	}
-	if err := json.Unmarshal(b, &y); err != nil {
-		return false, err
-	}
-	return reflect.DeepEqual(x, y), nil
+func equalJSONStrings(a, b []byte) bool {
+	var x, y string
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && x == y
 }
