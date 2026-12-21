@@ -11,10 +11,7 @@ import (
 )
 
 // iconPNG is the canonical website favicon rendered at 256x256.
-// Regenerate from the repository root with:
-//
-//	rsvg-convert -w 256 -h 256 docs/website/favicon.svg -o /tmp/kata-mcp-icon.png
-//	magick /tmp/kata-mcp-icon.png -strip -define png:exclude-chunks=date,time internal/mcpicon/assets/icon.png
+// Regenerate from the repository root with scripts/generate-icons.sh.
 //
 //go:embed assets/icon.png
 var iconPNG []byte
