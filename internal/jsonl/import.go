@@ -34,8 +34,9 @@ type ImportOptions struct {
 	NewInstance bool
 
 	// AsStandalone creates a fresh, independently owned copy. It preserves
-	// content and history but drops federation state, claims, and replayable
-	// API-token events. Ordinary restore retains those records.
+	// content, including timed assignments, and history. It drops federation
+	// state (including write leases) and replayable API-token events.
+	// Ordinary restore retains those records.
 	AsStandalone bool
 
 	// PreserveIssueSyncBindingEnabled is for trusted local schema cutover.

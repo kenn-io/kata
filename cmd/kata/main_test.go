@@ -40,6 +40,9 @@ func TestDaemonHelpDoesNotMentionFederation(t *testing.T) {
 
 func TestImportHelpDoesNotMentionFederationInternals(t *testing.T) {
 	out := string(executeRoot(t, newRootCmd(), "import", "--help"))
+	assert.Contains(t, out, "write leases")
+	assert.Contains(t, out, "issue owners")
+	assert.Contains(t, out, "--ttl deadlines")
 	assertNoFederationInternals(t, out)
 }
 
