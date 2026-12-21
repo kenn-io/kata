@@ -2,8 +2,11 @@ package daemon_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -335,5 +338,53 @@ func TestFederationSigningTransfersDoNotBlockIngest(t *testing.T) {
 			<-done
 		}
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+}
+
+type signingAuthorizationFaultStore struct {
+	db.Storage
+	calls int
+}
+
+func (s *signingAuthorizationFaultStore) AuthorizeFederationToken(ctx context.Context, token string, projectID int64, capability string) (db.FederationEnrollment, error) {
+	s.calls++
+	if s.calls == 2 {
+		return db.FederationEnrollment{}, errors.New("synthetic authorization failure")
+	}
+	return s.Storage.AuthorizeFederationToken(ctx, token, projectID, capability)
+}
+
+func TestFederationSigningAuthorizationFailureIsLogged(t *testing.T) {
+	t.Setenv("TEST_AUTH_LOG_KEY", strings.Repeat("k", 64))
+	source := signingpolicy.Source{KeyID: "key-a", KeyEnv: "TEST_AUTH_LOG_KEY"}
+	env := testenv.New(t)
+	project := createFederatedHubProject(t, env, "hub-project")
+	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "example-actor"})
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		state := filepath.Join(t.TempDir(), "replay.state")
+		require.NoError(t, federationsigning.InitializeReplayState(state))
+		verifier, err := federationsigning.NewVerifier("https://hub.example", []signingpolicy.Key{{Source: source, EnrollmentID: enrollment.Enrollment.ID}}, state)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, verifier.Close()) }()
+		time.Sleep(federationsigning.Quarantine)
+		var logs bytes.Buffer
+		srv := daemon.NewServer(daemon.ServerConfig{DB: &signingAuthorizationFaultStore{Storage: env.DB}, FederationSigning: verifier, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		t.Cleanup(func() { _ = srv.Close() })
+		ingress, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		require.NoError(t, err)
+		path := projectPath(project.ID) + "/federation/metadata"
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example"+path+"?secret=hidden", nil)
+		req.Header.Set("Authorization", "Bearer "+enrollment.Token)
+		require.NoError(t, federationsigning.Sign(req, source))
+		w := httptest.NewRecorder()
+		ingress.ServeHTTP(w, req)
+		assertAPIError(t, w.Code, w.Body.Bytes(), http.StatusInternalServerError, "internal")
+		require.Contains(t, w.Body.String(), `"message":"internal error"`)
+		require.Contains(t, logs.String(), "authorize federation token")
+		require.Contains(t, logs.String(), "synthetic authorization failure")
+		require.Contains(t, logs.String(), "GET")
+		require.Contains(t, logs.String(), path)
+		require.NotContains(t, logs.String(), "secret=hidden")
 	})
 }

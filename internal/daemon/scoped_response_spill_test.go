@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,7 +89,7 @@ func serveSpilledProjectRead(t *testing.T, store *changingProjectAccessRevisionS
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close() })
 	payload := strings.Repeat(spilledResponseCanary, (1<<20)/len(spilledResponseCanary)+1)
-	handler := withProjectAuthorization(store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := withProjectAuthorization(slog.Default(), store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(payload))
 	}))
 	response := httptest.NewRecorder()

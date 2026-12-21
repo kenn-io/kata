@@ -515,7 +515,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 	if policy.Kind == ListenerFederation {
 		base := s.withFederationSigning(s.baseHandler, true)
-		base = withProjectAuthorization(s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication,
+		base = withProjectAuthorization(s.cfg.logger(), s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication,
 			s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
 		return withRequestBudget(s.cfg, base), nil
 	}
@@ -528,9 +528,9 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 		// Signed uploads read their body during verification, so the
 		// foreground lease must already cover that work.
 		base = withIdleAdmission(s.cfg.IdleAdmission, base)
-		base = withProjectAuthorization(s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication, s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
+		base = withProjectAuthorization(s.cfg.logger(), s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication, s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
 		base = withTrustedProxyActor(s.cfg)(base)
-		base = withScopedPrincipalRevalidation(s.cfg.DB, base)
+		base = withScopedPrincipalRevalidation(s.cfg.logger(), s.cfg.DB, base)
 		base = requireBearer(s.authPolicy, s.cfg.DB)(base)
 		base = withGzip(base)
 		base = withOwnerLocalTransport(base)
