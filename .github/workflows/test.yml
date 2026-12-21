@@ -77,12 +77,12 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
       - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
+        uses: step-security/setup-bun@v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -138,18 +138,18 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
       - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
+        uses: step-security/setup-bun@v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -263,23 +263,23 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
       - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
+        uses: step-security/setup-bun@v2.2.0
         with:
           bun-version: 1.4.4
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.2
+        uses: astral-sh/setup-uv@v10.4.2
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
@@ -339,7 +339,7 @@ jobs:
       # Go tests is the only writer of the per-commit Linux cache; PostgreSQL jobs restore it.
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -375,12 +375,12 @@ jobs:
           touch "$RUNNER_TEMP/go-cache-used-after"
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
       - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
+        uses: step-security/setup-bun@v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -506,13 +506,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
@@ -566,7 +566,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -599,7 +599,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -638,7 +638,7 @@ jobs:
 
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -649,12 +649,12 @@ jobs:
         with: *linux-go-cache
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26.12.1
 
       - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
+        uses: step-security/setup-bun@v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -789,7 +789,7 @@ jobs:
 
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: ${{ !matrix.cli }}
@@ -891,7 +891,7 @@ jobs:
       # mise-action does not retry a failed tool download, so install in a separate step.
       - &set-up-mise
         name: Set up mise
-        uses: jdx/mise-action@v5.2.4
+        uses: jdx/mise-action@v5.6.1
         with:
           cache: false
           install: false
@@ -1074,7 +1074,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -1106,7 +1106,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
