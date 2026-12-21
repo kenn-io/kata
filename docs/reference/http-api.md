@@ -479,6 +479,24 @@ the committed event's attribution. Older daemons ignore the header with no
 version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
 for client flags and tool inputs.
 
+### Request session provenance
+
+Issue mutations other than close accept an optional `X-Kata-Transcript`
+header holding a JSON transcript of at most 1 KiB, for example
+`{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","project":"example-project"}`,
+with an optional `url`. The daemon adds it as `transcript` to the
+[listed content events](configuration.md#sessions-on-other-issue-events) before
+hashing, when the payload has none. When the value names a `project`, the
+daemon skips events in any other project; the project name is never stored. A
+missing, malformed, oversized, or repeated header records nothing and the
+request proceeds. The header is not part of idempotency, so a keyed retry keeps
+the first committed session. Older daemons ignore it.
+
+Responses to issue mutations other than close omit `transcript` from every
+returned event (`event`, `original_event`, `events`, `replay_events`) and clear
+the `content_hash` of each event they change. The stored event and its hash are
+unchanged; read the field from the events API.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
