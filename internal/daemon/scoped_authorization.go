@@ -78,7 +78,14 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 				api.WriteClientClosed(w)
 				return
 			}
-			writeScopedAuthorizationError(logger, w, r, "revalidate scoped principal", err, true)
+			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(logger, r, "revalidate scoped principal", err)
+				}
+				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+			} else {
+				writeAuthorizationInternalError(logger, w, r, "revalidate scoped principal", err)
+			}
 			return
 		}
 		principal, ok := PrincipalFromContext(r.Context())
@@ -125,30 +132,27 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 				if response.status < http.StatusInternalServerError {
 					api.WriteClientClosed(w)
 				} else {
-					writeScopedAuthorizationError(logger, w, r, "revalidate scoped response", err, false)
+					// Client cancellation is expected and doesn't need an error log.
+					if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+						api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+					} else {
+						api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+					}
 				}
 				return
 			}
-			writeScopedAuthorizationError(logger, w, r, "revalidate scoped response", err, true)
+			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(logger, r, "revalidate scoped response", err)
+				}
+				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+			} else {
+				writeAuthorizationInternalError(logger, w, r, "revalidate scoped response", err)
+			}
 			return
 		}
 		response.writeTo(w)
 	})
-}
-
-func writeScopedAuthorizationError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, operation string, err error, logFailure bool) {
-	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
-		if apiErr.Status >= 500 && logFailure {
-			logAuthorizationError(logger, r, operation, err)
-		}
-		api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
-		return
-	}
-	if !logFailure {
-		api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
-	writeAuthorizationInternalError(logger, w, r, operation, err)
 }
 
 var issueScopedAllActions = []string{
