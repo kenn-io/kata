@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank"
-	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/version"
 )
 
@@ -47,9 +46,7 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.OK = true
 		out.Body.SchemaVersion = schema
 		out.Body.APISchemaVersion = APISchemaVersion
-		if zone := cfg.defaultTimezone(); metadata.PortableTimezone(zone) {
-			out.Body.DefaultTimezone = zone
-		}
+		out.Body.DefaultTimezone = cfg.defaultTimezone()
 		out.Body.Version = version.Version
 		out.Body.StartedAt = cfg.StartedAt
 		out.Body.Uptime = time.Since(cfg.StartedAt).Round(time.Second).String()

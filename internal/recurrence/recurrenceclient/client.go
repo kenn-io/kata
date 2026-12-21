@@ -133,8 +133,8 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 	}
 	zone, source := issueZone, "issue"
 	if zone == "" {
-		if zone = strings.TrimSpace(daemonZone); metadata.PortableTimezone(zone) {
-			return zone, nil
+		if zone = strings.TrimSpace(daemonZone); zone != "" {
+			return portableZone(zone, "daemon")
 		}
 		zone, source = localZone(), "local"
 	}

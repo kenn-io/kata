@@ -463,7 +463,8 @@ func TestDocbankProbeIsHiddenFromCallersWithoutHealthDocbankDiagnostics(t *testi
 func TestHealthDefaultTimezone(t *testing.T) {
 	for _, tc := range []struct{ zone, want string }{
 		{"America/New_York", "America/New_York"},
-		{"Example/Office", ""},
+		{"Example/Office", "Example/Office"},
+		{"EST", "EST"},
 	} {
 		t.Run(tc.zone, func(t *testing.T) {
 			d := openTestDB(t)

@@ -94,7 +94,6 @@ func TestResolveZoneDaemonDefault(t *testing.T) {
 	for _, tc := range []struct{ daemon, local, want string }{
 		{"Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
 		{"", "Asia/Tokyo", "Asia/Tokyo"},
-		{"Local", "Asia/Tokyo", "Asia/Tokyo"},
 		{"", "", "UTC"},
 	} {
 		t.Run(tc.daemon+"/"+tc.local, func(t *testing.T) {
@@ -110,13 +109,23 @@ func TestResolveZoneLegacyDefaults(t *testing.T) {
 	require.ErrorContains(t, err, "Japan")
 	require.ErrorContains(t, err, "portable IANA timezone")
 	for _, tc := range []struct{ explicit, recurrence, issue, daemon, local, want string }{
-		{"", "", "", "Japan", "Asia/Tokyo", "Asia/Tokyo"},
+		{"UTC", "", "", "Japan", "Asia/Tokyo", "UTC"},
+		{"", "UTC", "", "Japan", "Asia/Tokyo", "UTC"},
+		{"", "", "Europe/Paris", "Japan", "Asia/Tokyo", "Europe/Paris"},
 		{"EST", "", "", "", "", "EST"},
 		{"", "EST", "", "", "", "EST"},
 	} {
 		zone, err := ResolveZone(tc.explicit, tc.recurrence, tc.issue, tc.daemon, func() string { return tc.local })
 		require.NoError(t, err)
 		require.Equal(t, tc.want, zone)
+	}
+	for _, daemon := range []string{"Japan", "EST", "Example/Office", "Local"} {
+		_, err := ResolveZone("", "", "", daemon, func() string {
+			t.Fatal("local zone should not be called when a daemon zone is configured")
+			return "Asia/Tokyo"
+		})
+		require.ErrorContains(t, err, daemon)
+		require.ErrorContains(t, err, "portable IANA timezone")
 	}
 	for _, legacy := range []string{"EST", "Local"} {
 		_, err := ResolveZone("", "", legacy, "Europe/Paris", func() string { return "UTC" })

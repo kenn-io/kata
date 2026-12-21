@@ -5446,7 +5446,8 @@ describe('App', () => {
       'EST',
       'EST',
     ],
-    ['create when a non-portable daemon timezone is omitted', 'create', '', false, '', ''],
+    ['create with Japan daemon timezone', 'create', 'Japan', false, '', 'Japan'],
+    ['create with host-only daemon timezone', 'create', 'Example/Office', false, '', 'Example/Office'],
     [
       'create with portable task timezone',
       'create',
