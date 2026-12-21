@@ -625,9 +625,19 @@ func TestIssueTimezoneWriteValidation(t *testing.T) {
 func TestPatchIssueMetadataLegacyTimezone(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p, issue := seedProjectAndIssue(t, env)
-	seeded, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	seeded, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`), "scheduled_on": jsontext.Value(`"2026-08-20[EST]"`)}})
 	require.NoError(t, err)
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	for _, patch := range []string{`{"timezone":"EST","scheduled_on":"2026-08-20[EST]"}`, `{"timezone":"\u0045ST","scheduled_on":"2026-08-20[EST]"}`} {
+		resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":`+patch+`}`, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	}
+	for _, patch := range []string{`{"timezone":"Japan"}`, `{"scheduled_on":"2026-08-27[EST]"}`} {
+		resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":`+patch+`}`, "")
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(readClose(t, resp)))
+	}
+	seeded.Issue, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
 	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"custom":"value"}}`, fmt.Sprintf(`"rev-%d"`, seeded.Issue.Revision))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
 	current, err := env.DB.IssueByID(t.Context(), issue.ID)

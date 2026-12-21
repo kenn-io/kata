@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -96,7 +97,20 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
+		var old map[string]jsontext.Value
+		if err := json.Unmarshal([]byte(iss.Metadata), &old); err != nil {
+			return nil, internalAPIError(err)
+		}
 		for key, raw := range in.Body.Patch {
+			if previous, ok := old[key]; ok {
+				equal, err := equalJSONValues(raw, previous)
+				if err != nil {
+					return nil, internalAPIError(err)
+				}
+				if equal {
+					continue
+				}
+			}
 			if err := metadata.ValidatePortableWrite(key, raw); err != nil {
 				return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
 			}
@@ -279,4 +293,15 @@ func inboxDesignationPatch(patch map[string]jsontext.Value) bool {
 	}
 	var value string
 	return json.Unmarshal(role, &value) == nil && value == "inbox"
+}
+
+func equalJSONValues(a, b []byte) (bool, error) {
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(x, y), nil
 }

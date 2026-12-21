@@ -355,13 +355,23 @@ func validatePortableTemplate(raw, previous []byte) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	if json.Unmarshal(raw, &values) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
 	}
-	_ = json.Unmarshal(previous, &old)
+	if len(previous) > 0 {
+		if err := json.Unmarshal(previous, &old); err != nil {
+			return err
+		}
+	}
 	for key, value := range values {
-		if string(value) == string(old[key]) {
-			continue
+		if prior, ok := old[key]; ok {
+			equal, err := equalJSONValues(value, prior)
+			if err != nil {
+				return err
+			}
+			if equal {
+				continue
+			}
 		}
 		if err := metadata.ValidatePortableWrite(key, value); err != nil {
 			return api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)

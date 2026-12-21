@@ -210,10 +210,9 @@ func TestScheduleRepeatLegacyIssueTimezone(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
 	require.NoError(t, err)
-	runCLI(t, env, dir, "schedule", issue.ShortID, "2026-11-02", "--repeat", "FREQ=DAILY")
-	recs := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recs, 1)
-	assert.Equal(t, "America/New_York", recs[0].Timezone)
+	_, _, err = runCLIWithErr(t, env, dir, "schedule", issue.ShortID, "2026-11-02", "--repeat", "FREQ=DAILY")
+	require.ErrorContains(t, err, "EST")
+	require.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }
 
 func setIssueTimezoneMeta(t *testing.T, env *testenv.Env, dir, ref, zone string) {

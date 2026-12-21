@@ -894,7 +894,7 @@ func TestRecurrenceLegacyTimezoneAndTemplate(t *testing.T) {
 		require.NoError(t, err)
 		body := `{"actor":"tester","template":{"metadata":{"deadline_on":"2026-08-20[EST]","custom":"new"}}}`
 		if echo {
-			body = `{"actor":"tester","timezone":"EST","template":{"metadata":{"deadline_on":"2026-08-20[EST]","custom":"new"}}}`
+			body = `{"actor":"tester","timezone":"EST","template":{"metadata":{"deadline_on":"2026-08-20[\u0045ST]","custom":"new"}}}`
 		}
 		url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 		resp := doPatch(t, env, url, body, `"rev-1"`)

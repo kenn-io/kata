@@ -1036,8 +1036,8 @@
       dtstart: input.dtstart,
       timezone:
         input.timezone ??
-        (typeof issueZone === 'string' && isPortableZoneName(issueZone.trim())
-          ? issueZone.trim()
+        (typeof issueZone === 'string' && issueZone !== ''
+          ? issueZone
           : await resolveRecurrenceTimezone(input.fallbackTimezone)),
       template: recurrenceTemplate(input.template),
     }

@@ -524,8 +524,8 @@ func TestSaveRecurrenceLegacyIssueTimezone(t *testing.T) {
 	})}
 	client := newConnectedUndoClient(t, NewClient(h.env.URL, hc))
 	_, err = client.SaveRecurrence(t.Context(), h.issue.ProjectID, h.issue.UID, RecurrenceInput{Rule: "FREQ=DAILY", Start: "2026-11-09", Actor: "alice", IssueRevision: updated.Issue.Revision})
-	require.NoError(t, err)
-	require.Equal(t, "America/New_York", h.rows()[0].Timezone)
+	require.ErrorContains(t, err, "EST")
+	require.Empty(t, h.rows())
 }
 
 func TestRecurrenceIncomingMutationRefreshesDetail(t *testing.T) {

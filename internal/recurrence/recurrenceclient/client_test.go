@@ -100,8 +100,6 @@ func TestResolveZoneDaemonDefault(t *testing.T) {
 
 func TestResolveZoneLegacyDefaults(t *testing.T) {
 	for _, tc := range []struct{ explicit, recurrence, issue, daemon, local, want string }{
-		{"", "", "EST", "Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
-		{"", "", "Local", "Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
 		{"", "", "", "Japan", "Asia/Tokyo", "Asia/Tokyo"},
 		{"EST", "", "", "", "", "EST"},
 		{"", "EST", "", "", "", "EST"},
@@ -109,6 +107,10 @@ func TestResolveZoneLegacyDefaults(t *testing.T) {
 		zone, err := ResolveZone(tc.explicit, tc.recurrence, tc.issue, tc.daemon, func() string { return tc.local })
 		require.NoError(t, err)
 		require.Equal(t, tc.want, zone)
+	}
+	for _, legacy := range []string{"EST", "Local"} {
+		_, err := ResolveZone("", "", legacy, "Europe/Paris", func() string { return "UTC" })
+		require.ErrorContains(t, err, legacy)
 	}
 	_, err := ResolveZone("Local", "", "", "", func() string { return "UTC" })
 	require.ErrorIs(t, err, ErrLocalZone)

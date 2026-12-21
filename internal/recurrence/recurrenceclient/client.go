@@ -131,7 +131,10 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 		}
 		return zone, nil
 	}
-	if metadata.PortableTimezone(issueZone) {
+	if issueZone != "" {
+		if !metadata.PortableTimezone(issueZone) {
+			return "", fmt.Errorf("issue timezone %q is not portable; specify a portable IANA timezone such as America/New_York or UTC", issueZone)
+		}
 		return issueZone, nil
 	}
 	if zone := strings.TrimSpace(daemonZone); metadata.PortableTimezone(zone) {

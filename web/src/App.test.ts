@@ -5443,7 +5443,7 @@ describe('App', () => {
       'America/New_York',
       false,
       'EST',
-      'America/New_York',
+      'EST',
     ],
     ['create with legacy daemon timezone', 'create', 'Japan', false, '', ''],
     [

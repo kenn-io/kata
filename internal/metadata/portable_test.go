@@ -6,6 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -79,5 +82,26 @@ func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {
 	cmd.Env = append(os.Environ(), "ZONEINFO="+dir, "KATA_ZONE_CHILD=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestPortableTimezoneMatchesZoneinfo(t *testing.T) {
+	z, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip"))
+	if os.IsNotExist(err) {
+		t.Skip("zoneinfo.zip unavailable")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var names []string
+	for _, f := range z.File {
+		if f.Name == "UTC" || strings.Contains(f.Name, "/") {
+			names = append(names, f.Name)
+		}
+	}
+	sort.Strings(names)
+	if !reflect.DeepEqual(names, strings.Fields(portableZoneNames)) {
+		t.Fatal("portable timezone list differs from zoneinfo.zip")
 	}
 }
