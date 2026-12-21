@@ -12,7 +12,7 @@ import (
 
 var portableZones = strings.Fields(portableZoneNames)
 
-// PortableTimezone reports whether the name is present in Go's embedded tzdata.
+// PortableTimezone reports whether name is UTC or a slash-containing zone in Go's embedded tzdata.
 func PortableTimezone(name string) bool {
 	_, found := slices.BinarySearch(portableZones, name)
 	return found
@@ -35,7 +35,11 @@ func ValidatePortableWrite(key string, raw jsontext.Value) error {
 		}
 	}
 	if !PortableTimezone(zone) {
-		return fmt.Errorf("%w: %s timezone %q depends on the daemon host; use an IANA time zone such as America/New_York or UTC", ErrInvalidValue, key, zone)
+		label := key
+		if key != "timezone" {
+			label = key + " timezone"
+		}
+		return fmt.Errorf("%w: %s %q is not a portable IANA time zone; use UTC or an Area/Location name such as America/New_York", ErrInvalidValue, label, zone)
 	}
 	return nil
 }
