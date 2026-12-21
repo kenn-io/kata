@@ -459,3 +459,20 @@ func TestDocbankProbeIsHiddenFromCallersWithoutHealthDocbankDiagnostics(t *testi
 	}
 	assert.Empty(t, fake.Requests())
 }
+
+func TestHealthDefaultTimezone(t *testing.T) {
+	for _, tc := range []struct{ zone, want string }{
+		{"America/New_York", "America/New_York"},
+		{"Example/Office", ""},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			d := openTestDB(t)
+			ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, DefaultTimezone: tc.zone})
+			var body struct {
+				DefaultTimezone string `json:"default_timezone"`
+			}
+			getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+			assert.Equal(t, tc.want, body.DefaultTimezone)
+		})
+	}
+}
