@@ -60,6 +60,9 @@ func TestDoctorLocalConfiguration(t *testing.T) {
 			r := collectDoctor(t.Context())
 			finding := doctorFinding(t, r, tc.id)
 			require.EqualValues(t, tc.status, finding.Status)
+			if tc.name == "no signing" {
+				require.Equal(t, "Optional hub-side federation request signing is off", finding.Summary)
+			}
 			if tc.detail == "daemon error" {
 				_, err := config.ReadDaemonConfig()
 				require.Error(t, err)
