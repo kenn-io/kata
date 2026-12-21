@@ -186,56 +186,6 @@ func TestMatchLookalikesSortsByScoreThenUpdated(t *testing.T) {
 	assert.Equal(t, []string{"same-text", "same-title-newer", "same-title-older"}, uids)
 }
 
-func closedLookalike(title, body, uid string) db.SearchCandidate {
-	done := "done"
-	return db.SearchCandidate{
-		Issue: db.Issue{
-			UID:          uid,
-			ShortID:      uid[:4],
-			Title:        title,
-			Body:         body,
-			Status:       "closed",
-			ClosedReason: &done,
-		},
-	}
-}
-
-func TestMatchLookalikesConflictMessageCountsClosedCandidates(t *testing.T) {
-	title := "printer jams on tray two"
-	body := "paper path sensor reports a jam after pickup"
-	in := &api.CreateIssueRequest{ProjectID: 3}
-	in.Body.Title = title
-	in.Body.Body = body
-
-	t.Run("single closed candidate", func(t *testing.T) {
-		store := &lookalikeCandidateStore{candidates: []db.SearchCandidate{
-			closedLookalike(title, body, "01J5EXAMPLE000000000000EXA"),
-		}}
-
-		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
-		require.NoError(t, err)
-		apiErr := duplicateCandidatesError(make([]api.LookalikeCandidate, len(matches)))
-
-		assert.Equal(t, 409, apiErr.Status)
-		assert.Equal(t, "duplicate_candidates", apiErr.Code)
-		assert.Equal(t, "1 existing issue matches this title", apiErr.Message)
-	})
-
-	t.Run("multiple closed candidates", func(t *testing.T) {
-		store := &lookalikeCandidateStore{candidates: []db.SearchCandidate{
-			closedLookalike(title, body, "01J5EXAMPLE000000000000EXA"),
-			closedLookalike(title, body, "01J5EXAMPLE000000000000EXB"),
-		}}
-
-		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
-		require.NoError(t, err)
-		apiErr := duplicateCandidatesError(make([]api.LookalikeCandidate, len(matches)))
-
-		assert.Equal(t, 409, apiErr.Status)
-		assert.Equal(t, "2 existing issues match this title", apiErr.Message)
-	})
-}
-
 type lookalikeReadCountingStore struct {
 	db.Storage
 	labels, claims, closeMessages int
@@ -260,40 +210,33 @@ func (s *lookalikeReadCountingStore) EffectiveCloseMessages(ctx context.Context,
 func TestLookalikeCandidatesBatchesReads(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
-	closedMatches := func(projectName string, federated bool) (db.Project, []lookalikeMatch) {
-		project, err := store.CreateProject(ctx, projectName)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	matches := make([]lookalikeMatch, 20)
+	for i := range matches {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("closed work %d", i), Author: "tester"})
 		require.NoError(t, err)
-		if federated {
-			_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
-			require.NoError(t, err)
-		}
-		matches := make([]lookalikeMatch, 20)
-		for i := range matches {
-			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("closed work %d", i), Author: "tester"})
-			require.NoError(t, err)
-			closed, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
-			require.NoError(t, err)
-			matches[i] = lookalikeMatch{issue: closed, score: 1}
-		}
-		return project, matches
+		closed, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
+		require.NoError(t, err)
+		matches[i] = lookalikeMatch{issue: closed, score: 1}
 	}
-	hub, hubMatches := closedMatches("hub-project", true)
+	local := &lookalikeReadCountingStore{Storage: store}
+	_, err = lookalikeCandidates(ctx, ServerConfig{DB: local}, project.ID, project.Name, matches)
+	require.NoError(t, err)
+	assert.Zero(t, local.claims, "a project without leases needs no lease read")
+
+	_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
 	for _, n := range []int{1, 20} {
 		counting := &lookalikeReadCountingStore{Storage: store}
 
-		candidates, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, hub.ID, hub.Name, hubMatches[:n])
+		candidates, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, project.ID, project.Name, matches[:n])
 
 		require.NoError(t, err)
 		require.Len(t, candidates, n)
 		assert.Equal(t, "finished", candidates[n-1].CloseMessage)
 		assert.Equal(t, lookalikeReadCountingStore{Storage: store, labels: 1, claims: 1, closeMessages: 1}, *counting, "%d candidates", n)
 	}
-
-	local, localMatches := closedMatches("example-project", false)
-	counting := &lookalikeReadCountingStore{Storage: store}
-	_, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, local.ID, local.Name, localMatches)
-	require.NoError(t, err)
-	assert.Zero(t, counting.claims, "a project without leases needs no lease read")
 }
 
 // A caller whose reads are narrower than the project gets less of a candidate:
@@ -319,35 +262,18 @@ func TestLookalikeCandidatesFollowCallerAccess(t *testing.T) {
 	withFields.ClosedReason, withFields.Owner = new("done"), new("agent-2")
 	withFields.Metadata, withFields.Labels = db.JSONBlob(`{"work.branch":"login-race"}`), []string{"bug"}
 
-	for _, tc := range []struct {
-		name  string
-		ctx   context.Context
-		want  api.LookalikeCandidate
-		reads lookalikeReadCountingStore
-	}{
-		{
-			name: "project-restricted token", want: withFields,
-			ctx:   db.WithAuthorizedProjects(t.Context(), []string{project.UID}),
-			reads: lookalikeReadCountingStore{labels: 1},
-		},
-		{
-			name: "embedded host", want: reference,
-			ctx: context.WithValue(t.Context(), hostAccessStateContextKey{},
-				&hostAccessState{controller: denyProjectHost{}, request: HostAccessRequest{Operation: HostOperation{ID: "createIssue"}}}),
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			counting := &lookalikeReadCountingStore{Storage: store}
+	restricted := db.WithAuthorizedProjects(t.Context(), []string{project.UID})
+	counting := &lookalikeReadCountingStore{Storage: store}
+	candidates, err := lookalikeCandidates(restricted, ServerConfig{DB: counting}, project.ID, project.Name, matches)
+	require.NoError(t, err)
+	assert.Equal(t, []api.LookalikeCandidate{withFields}, candidates)
+	assert.Equal(t, lookalikeReadCountingStore{Storage: store, labels: 1}, *counting)
 
-			candidates, err := lookalikeCandidates(tc.ctx, ServerConfig{DB: counting}, project.ID, project.Name, matches)
-
-			require.NoError(t, err)
-			require.Len(t, candidates, 1)
-			assert.JSONEq(t, string(candidates[0].Metadata), string(tc.want.Metadata))
-			tc.want.Metadata = candidates[0].Metadata
-			assert.Equal(t, tc.want, candidates[0])
-			tc.reads.Storage = store
-			assert.Equal(t, tc.reads, *counting)
-		})
-	}
+	host := context.WithValue(t.Context(), hostAccessStateContextKey{},
+		&hostAccessState{controller: denyProjectHost{}, request: HostAccessRequest{Operation: HostOperation{ID: "createIssue"}}})
+	counting = &lookalikeReadCountingStore{Storage: store}
+	candidates, err = lookalikeCandidates(host, ServerConfig{DB: counting}, project.ID, project.Name, matches)
+	require.NoError(t, err)
+	assert.Equal(t, []api.LookalikeCandidate{reference}, candidates)
+	assert.Equal(t, lookalikeReadCountingStore{Storage: store}, *counting)
 }

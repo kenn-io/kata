@@ -225,9 +225,7 @@ stays unset.
 		if boilerplateBody {
 			req.LookalikeBody = new(generated.Ignore)
 		}
-		if len(lookalikeExcludeLabels) > 0 {
-			req.LookalikeExcludeLabels = lookalikeExcludeLabels
-		}
+		req.LookalikeExcludeLabels = lookalikeExcludeLabels
 		if lookalikes != "" {
 			req.Lookalikes = new(generated.Report)
 		}

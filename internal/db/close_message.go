@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 )
@@ -23,39 +22,19 @@ func NormalizeCloseMessage(message string) string {
 // effective close. The events of FoldStatusEventTypes are enough: their order
 // alone decides which close a status rests on, and a move snapshot, the one
 // other place a status is read from, only seeds a baseline before them.
-func EffectiveCloseMessages(events []Event) map[string]string {
-	fold := make([]FoldEvent, 0, len(events))
-	closePayloads := map[string]string{}
-	for _, event := range events {
-		issueUID := EventIssueUID(event.IssueUID)
-		if issueUID == "" {
-			continue
-		}
-		fold = append(fold, FoldEvent{
-			UID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
-			ProjectUID: event.ProjectUID, IssueUID: issueUID,
-			Type: event.Type, Actor: event.Actor,
-			HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
-			CreatedAt: event.CreatedAt.UTC().Format(EventTimestampFormat),
-			Payload:   jsontext.Value(event.Payload),
-		})
-		if event.Type == "issue.closed" {
-			closePayloads[event.UID] = event.Payload
-		}
-	}
+func EffectiveCloseMessages(events []FoldEvent) map[string]string {
+	issues := FoldEvents(events).Issues
 	messages := map[string]string{}
-	for issueUID, issue := range FoldEvents(fold).Issues {
-		payload, ok := closePayloads[issue.StatusIntentUID]
-		if issue.Status != "closed" || !ok {
+	for _, event := range events {
+		if event.Type != "issue.closed" || issues[event.IssueUID].StatusIntentUID != event.UID {
 			continue
 		}
 		var decoded struct {
 			Message string `json:"message"`
 		}
-		if err := json.Unmarshal([]byte(payload), &decoded); err != nil || decoded.Message == "" {
-			continue
+		if err := json.Unmarshal(event.Payload, &decoded); err == nil && decoded.Message != "" {
+			messages[event.IssueUID] = decoded.Message
 		}
-		messages[issueUID] = decoded.Message
 	}
 	return messages
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -2168,100 +2169,33 @@ func TestCreate_LookalikeSoftBlock(t *testing.T) {
 	assert.Contains(t, string(second.body), `"candidates"`)
 }
 
-func TestCreate_LookalikeMissingBody(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
-	path := issuesURL(pid)
-	body := map[string]any{"actor": "agent-1", "title": "!!!"}
-	first := postWithHeader(t, ts, path, nil, body)
-	requireOK(t, first)
-	firstShortID := issueShortIDFromCreate(t, first.body)
-
-	second := postWithHeader(t, ts, path, nil, body)
-	require.Equal(t, http.StatusConflict, second.status, string(second.body))
-	var conflict struct {
-		Error struct {
-			Code string `json:"code"`
-			Data struct {
-				Candidates []struct {
-					ShortID    string  `json:"short_id"`
-					Score      float64 `json:"score"`
-					ExactTitle bool    `json:"exact_title"`
-				} `json:"candidates"`
-			} `json:"data"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(second.body, &conflict))
-	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
-	require.Len(t, conflict.Error.Data.Candidates, 1)
-	assert.Equal(t, firstShortID, conflict.Error.Data.Candidates[0].ShortID)
-	// A title without words matches on identical text, not as a same-title match.
-	assert.InDelta(t, 1.0, conflict.Error.Data.Candidates[0].Score, 1e-9)
-	assert.False(t, conflict.Error.Data.Candidates[0].ExactTitle)
-}
-
-func TestCreate_LookalikeSameTitleOtherCase(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
-	path := issuesURL(pid)
-	first := postWithHeader(t, ts, path, nil,
-		map[string]any{"actor": "agent-1", "title": "Fix login race", "body": "Safari double-submits the callback"})
-	requireOK(t, first)
-
-	second := postWithHeader(t, ts, path, nil,
-		map[string]any{"actor": "agent-1", "title": "fix login race", "body": "token refresh loses cookies"})
-
-	require.Equal(t, http.StatusConflict, second.status, string(second.body))
-	var conflict struct {
-		Error struct {
-			Code string `json:"code"`
-			Data struct {
-				Candidates []struct {
-					ShortID    string  `json:"short_id"`
-					ExactTitle bool    `json:"exact_title"`
-					Score      float64 `json:"score"`
-				} `json:"candidates"`
-			} `json:"data"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(second.body, &conflict))
-	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
-	require.Len(t, conflict.Error.Data.Candidates, 1)
-	assert.Equal(t, issueShortIDFromCreate(t, first.body), conflict.Error.Data.Candidates[0].ShortID)
-	assert.True(t, conflict.Error.Data.Candidates[0].ExactTitle)
-	assert.InDelta(t, 0.6, conflict.Error.Data.Candidates[0].Score, 1e-9)
-}
-
-// With lookalike_body=ignore the score is the title overlap alone: the body
-// the create sends, shared with the existing issue or not, does not change it.
-func TestCreate_LookalikeBodyIgnore(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
-	path := issuesURL(pid)
-	first := postWithHeader(t, ts, path, nil,
-		map[string]any{"actor": "agent-1", "title": "fix login crash now", "body": "Safari double-submits the callback"})
-	requireOK(t, first)
-
-	for _, body := range []string{"Part of the login plan. Todo task.", "Safari double-submits the callback"} {
-		second := postWithHeader(t, ts, path, nil, map[string]any{
-			"actor": "agent-1", "title": "fix login crash", "body": body, "lookalike_body": "ignore",
+func TestCreate_LookalikeScoring(t *testing.T) {
+	const originalBody = "Safari double-submits the callback"
+	for _, tc := range []struct {
+		name, original, title, body, mode string
+		score                             float64
+		exact                             bool
+	}{
+		{"no words", "!!!", "!!!", "", "", 1, false},
+		{"case only", "Fix login race", "fix login race", "token refresh loses cookies", "", 0.6, true},
+		{"ignore different body", "fix login crash now", "fix login crash", "Part of the login plan. Todo task.", "ignore", 0.75, false},
+		{"ignore identical body", "fix login crash now", "fix login crash", originalBody, "ignore", 0.75, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			pid := mkProject(t, env, "", "example-project")
+			var first api.MutationResponse
+			envPostJSON(t, env, issuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": originalBody}, &first.Body)
+			request := map[string]any{"actor": "agent-1", "title": tc.title, "body": tc.body}
+			if tc.mode != "" {
+				request["lookalike_body"] = tc.mode
+			}
+			matches := lookalikeConflict(t, env, pid, request)
+			require.Len(t, matches, 1)
+			assert.Equal(t, first.Body.Issue.ShortID, matches[0]["short_id"])
+			assert.Equal(t, tc.exact, matches[0]["exact_title"])
+			assert.InDelta(t, tc.score, matches[0]["score"], 1e-9)
 		})
-
-		require.Equal(t, http.StatusConflict, second.status, string(second.body))
-		var conflict struct {
-			Error struct {
-				Data struct {
-					Candidates []struct {
-						ShortID string  `json:"short_id"`
-						Score   float64 `json:"score"`
-					} `json:"candidates"`
-				} `json:"data"`
-			} `json:"error"`
-		}
-		require.NoError(t, json.Unmarshal(second.body, &conflict))
-		require.Len(t, conflict.Error.Data.Candidates, 1)
-		assert.Equal(t, issueShortIDFromCreate(t, first.body), conflict.Error.Data.Candidates[0].ShortID)
-		assert.InDelta(t, 0.75, conflict.Error.Data.Candidates[0].Score, 1e-9)
 	}
 }
 
@@ -2285,33 +2219,21 @@ func TestCreate_LookalikeExcludeLabels(t *testing.T) {
 	requireOK(t, backlog)
 	backlogShortID := issueShortIDFromCreate(t, backlog.body)
 	request := map[string]any{"actor": "agent-1", "title": "Fix login race", "body": planBody}
-	type candidate struct {
-		ShortID    string `json:"short_id"`
-		ExactTitle bool   `json:"exact_title"`
-	}
-	candidates := func(resp httpResp) []candidate {
+	candidates := func() []map[string]any {
 		t.Helper()
-		require.Equal(t, http.StatusConflict, resp.status, string(resp.body))
-		var conflict struct {
-			Error struct {
-				Data struct {
-					Candidates []candidate `json:"candidates"`
-				} `json:"data"`
-			} `json:"error"`
-		}
-		require.NoError(t, json.Unmarshal(resp.body, &conflict))
-		return conflict.Error.Data.Candidates
+		resp := postWithHeader(t, ts, path, nil, request)
+		return conflictCandidates(t, resp.status, resp.body)
 	}
-
-	crowded := candidates(postWithHeader(t, ts, path, nil, request))
+	crowded := candidates()
 	require.Len(t, crowded, 20)
 	for _, c := range crowded {
-		require.NotEqual(t, backlogShortID, c.ShortID, "plan items must fill the page for this test to mean anything")
+		require.NotEqual(t, backlogShortID, c["short_id"], "plan items must fill the page for this test to mean anything")
 	}
-
 	request["lookalike_exclude_labels"] = []string{"kata-plan"}
-	assert.Equal(t, []candidate{{ShortID: backlogShortID, ExactTitle: true}},
-		candidates(postWithHeader(t, ts, path, nil, request)))
+	filtered := candidates()
+	require.Len(t, filtered, 1)
+	assert.Equal(t, backlogShortID, filtered[0]["short_id"])
+	assert.Equal(t, true, filtered[0]["exact_title"])
 }
 
 // TestCreate_ForceNewBypassesLookalike verifies that force_new=true on a body

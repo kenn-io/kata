@@ -314,35 +314,30 @@ func TestCreateSendsSchedulingSomedayAndForceNew(t *testing.T) {
 }
 
 func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
-	for _, tc := range []struct {
-		version string
-		sent    bool
-	}{{"0.149.0", false}, {"0.150.0", true}} {
-		t.Run(tc.version, func(t *testing.T) {
-			var creates [][]byte
-			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				writer.Header().Set("Content-Type", "application/json")
-				if request.URL.Path == "/api/v1/health" {
-					writeJSON(writer, map[string]any{"ok": true, "api_schema_version": tc.version})
+	for _, version := range []string{"0.149.0", "0.150.0"} {
+		t.Run(version, func(t *testing.T) {
+			daemon, client := newRecordingDaemon(t)
+			daemon.reply = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": version})
 					return
 				}
-				if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/issues") {
-					body, _ := io.ReadAll(request.Body)
-					creates = append(creates, body)
-				}
-				_, _ = writer.Write(daemonResponse(request))
-			}))
-			t.Cleanup(daemon.Close)
-			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-			require.NoError(t, err)
+				_, _ = w.Write(daemonResponse(r))
+			}
 			session := connectTestServerWithClient(t, client)
-
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 				"title": "Plan item", "lookalike_body": "ignore", "idempotency_key": "plan-item",
 			}})
 
 			require.NoError(t, err)
-			if !tc.sent {
+			var creates []map[string]any
+			for _, call := range daemon.calls() {
+				if call.Method == http.MethodPost && strings.HasSuffix(call.Path, "/issues") {
+					creates = append(creates, call.Body)
+				}
+			}
+			if version == "0.149.0" {
 				require.True(t, result.IsError)
 				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.150.0 or newer")
 				require.Empty(t, creates)
@@ -350,9 +345,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 			}
 			require.False(t, result.IsError, "%s", mustJSON(t, result))
 			require.Len(t, creates, 1)
-			var body map[string]any
-			require.NoError(t, json.Unmarshal(creates[0], &body))
-			require.Equal(t, "ignore", body["lookalike_body"])
+			require.Equal(t, "ignore", creates[0]["lookalike_body"])
 		})
 	}
 }

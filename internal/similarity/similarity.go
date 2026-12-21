@@ -6,7 +6,6 @@ package similarity
 
 import (
 	"maps"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -49,41 +48,27 @@ var stopWords = map[string]struct{}{
 // stop-words and tokens shorter than 2 runes, and applies a simple
 // suffix-stripper (ing → "", ed → "", es → "", s → "").
 func Tokenize(s string) []string {
-	s = norm.NFC.String(s)
-	s = strings.ToLower(s)
+	return tokenize(s, false)
+}
 
+// TitleWords includes single letters and digits when comparing titles alone.
+func TitleWords(title string) []string {
+	return tokenize(TitlePrefix(title), true)
+}
+
+func tokenize(s string, keepSingles bool) []string {
+	s = strings.ToLower(norm.NFC.String(s))
 	var out []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() == 0 {
-			return
-		}
-		// snapshot before Reset — strings.Builder.String() returns a view that
-		// would be invalidated otherwise.
-		tok := cur.String()
-		cur.Reset()
-		// Filter by rune count, not byte length, so a single non-ASCII rune
-		// (e.g. "é") is treated as a one-rune token and dropped.
-		if utf8.RuneCountInString(tok) < 2 {
-			return
-		}
-		if _, isStop := stopWords[tok]; isStop {
-			return
-		}
-		tok = stem(tok)
-		if utf8.RuneCountInString(tok) < 2 {
-			return
-		}
-		out = append(out, tok)
-	}
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			cur.WriteRune(r)
+	for word := range strings.FieldsFuncSeq(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if _, stop := stopWords[word]; stop {
 			continue
 		}
-		flush()
+		if keepSingles && utf8.RuneCountInString(word) == 1 {
+			out = append(out, word)
+		} else if tok := stem(word); utf8.RuneCountInString(tok) >= 2 {
+			out = append(out, tok)
+		}
 	}
-	flush()
 	return out
 }
 
@@ -113,9 +98,6 @@ func Jaccard(a, b []string) float64 {
 		}
 	}
 	union := len(setA) + len(setB) - intersect
-	if union == 0 {
-		return 0
-	}
 	return float64(intersect) / float64(union)
 }
 
@@ -144,46 +126,14 @@ const (
 // "migrate table 1" and "migrate table 2" with equal token sets, so those
 // words, the stop word "a" aside, must be the same in both titles too.
 func SameTitle(a, b string) bool {
-	a, b = TitlePrefix(a), TitlePrefix(b)
-	setA := tokenSet(Tokenize(a))
-	return len(setA) >= 2 && sameSet(setA, tokenSet(Tokenize(b))) &&
-		sameSet(oneRuneWords(a), oneRuneWords(b))
-}
-
-func sameSet(a, b map[string]struct{}) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for t := range a {
-		if _, ok := b[t]; !ok {
-			return false
+	words := tokenSet(TitleWords(a))
+	long := 0
+	for word := range words {
+		if utf8.RuneCountInString(word) >= 2 {
+			long++
 		}
 	}
-	return true
-}
-
-// oneRuneWords returns the lowercased letter-or-digit runs of s that are one
-// rune long and no stop word: the words Tokenize drops for their length alone.
-func oneRuneWords(s string) map[string]struct{} {
-	words := map[string]struct{}{}
-	var word []rune
-	flush := func() {
-		if len(word) == 1 {
-			if _, isStop := stopWords[string(word)]; !isStop {
-				words[string(word)] = struct{}{}
-			}
-		}
-		word = word[:0]
-	}
-	for _, r := range strings.ToLower(norm.NFC.String(s)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			word = append(word, r)
-			continue
-		}
-		flush()
-	}
-	flush()
-	return words
+	return long >= 2 && maps.Equal(words, tokenSet(TitleWords(b)))
 }
 
 // TitleScore returns the Jaccard overlap of the words in the first 500 code
@@ -192,26 +142,11 @@ func oneRuneWords(s string) map[string]struct{} {
 // of four. A title with no words scores 1 against identical title text and 0
 // otherwise.
 func TitleScore(a, b string) float64 {
-	wordsA := titleWords(a)
+	wordsA := TitleWords(a)
 	if len(wordsA) == 0 && a == b {
 		return 1
 	}
-	return Jaccard(wordsA, titleWords(b))
-}
-
-// OneRuneTitleWords returns, sorted, the one-character words in the first 500
-// code points of title that TitleScore counts and Tokenize drops.
-func OneRuneTitleWords(title string) []string {
-	return slices.Sorted(maps.Keys(oneRuneWords(TitlePrefix(title))))
-}
-
-func titleWords(title string) []string {
-	title = TitlePrefix(title)
-	words := Tokenize(title)
-	for word := range oneRuneWords(title) {
-		words = append(words, word)
-	}
-	return words
+	return Jaccard(wordsA, TitleWords(b))
 }
 
 // Score returns the weighted similarity between two issues:
@@ -237,10 +172,11 @@ func Score(titleA, bodyA, titleB, bodyB string) float64 {
 
 const lookalikePrefixRunes = 500
 
-func fieldPrefix(value string) string {
+// RunePrefix returns at most the first limit Unicode code points of value.
+func RunePrefix(value string, limit int) string {
 	count := 0
 	for i := range value {
-		if count == lookalikePrefixRunes {
+		if count == limit {
 			return value[:i]
 		}
 		count++
@@ -251,13 +187,13 @@ func fieldPrefix(value string) string {
 // BodyPrefix returns the first 500 runes of body. If body has fewer than 500
 // runes, it is returned unchanged.
 func BodyPrefix(body string) string {
-	return fieldPrefix(body)
+	return RunePrefix(body, lookalikePrefixRunes)
 }
 
 // TitlePrefix returns the first 500 runes of title. If title has fewer than
 // 500 runes, it is returned unchanged.
 func TitlePrefix(title string) string {
-	return fieldPrefix(title)
+	return RunePrefix(title, lookalikePrefixRunes)
 }
 
 // LookalikeQuery returns the issue text used to retrieve look-alike

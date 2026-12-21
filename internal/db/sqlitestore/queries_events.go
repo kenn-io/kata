@@ -427,24 +427,19 @@ func (d *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 	for _, eventType := range eventTypes {
 		args = append(args, eventType)
 	}
-	rows, err := d.QueryContext(ctx, eventSelect+`
+	rows, err := d.QueryContext(ctx, `
+ SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
+        e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+ FROM events e JOIN projects p ON p.id = e.project_id
  WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
                         WHERE candidate.project_id = ? AND candidate.uid IN (SELECT value FROM json_each(?)))
    AND e.type IN (?`+strings.Repeat(",?", len(eventTypes)-1)+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("effective close messages: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var events []db.Event
-	for rows.Next() {
-		event, err := scanEvent(rows)
-		if err != nil {
-			return nil, fmt.Errorf("effective close messages: %w", err)
-		}
-		events = append(events, event)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("effective close messages: %w", err)
+	events, err := scanFederationFoldEvents(rows)
+	if err != nil {
+		return nil, err
 	}
 	return db.EffectiveCloseMessages(events), nil
 }

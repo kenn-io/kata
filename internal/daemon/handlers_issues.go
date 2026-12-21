@@ -242,7 +242,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return nil, err
 				}
 				if !reportLookalikes {
-					return nil, duplicateCandidatesError(lookalikes)
+					return nil, api.NewError(409, "duplicate_candidates",
+						formatDuplicateMessage(len(lookalikes)),
+						"comment on an existing issue, or pass --force-new to create anyway",
+						map[string]any{"candidates": lookalikes})
 				}
 			}
 		}
@@ -1827,7 +1830,8 @@ const lookalikeCloseMessageRunes = 160
 
 // lookalikeCandidates builds the candidate list a create returns for its
 // look-alike matches. Labels, lease holders and close messages are read once
-// for the whole list, so the cost does not grow with the number of matches.
+// for the whole list. For restricted callers, the shared notification filter
+// can still check access to each distinct issue referenced by reply metadata.
 func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
 	candidates := make([]api.LookalikeCandidate, len(matches))
 	ids := make([]int64, len(matches))
@@ -1878,32 +1882,13 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
 			candidate.Labels = issueLabels
 		}
-		candidate.CloseMessage = runePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
+		candidate.CloseMessage = similarity.RunePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
 		// The read does not expire timed leases; one past its expiry is not held.
 		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
 			candidate.Holder = claim.Holder
 		}
 	}
 	return candidates, nil
-}
-
-// runePrefix returns the first n runes of s.
-func runePrefix(s string, n int) string {
-	for i := range s {
-		if n == 0 {
-			return s[:i]
-		}
-		n--
-	}
-	return s
-}
-
-// duplicateCandidatesError is the 409 a create gets when look-alikes exist.
-func duplicateCandidatesError(candidates []api.LookalikeCandidate) *api.APIError {
-	return api.NewError(409, "duplicate_candidates",
-		formatDuplicateMessage(len(candidates)),
-		"comment on an existing issue, or pass --force-new to create anyway",
-		map[string]any{"candidates": candidates})
 }
 
 // titleHasPortableToken accepts ASCII letters, digits, and spaces, with at

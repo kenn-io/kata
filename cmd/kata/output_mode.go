@@ -386,9 +386,9 @@ func emitAgentError(w io.Writer, command string, err error) {
 
 // lookalikeForCLI is the part of a look-alike candidate the CLI prints.
 type lookalikeForCLI struct {
-	QualifiedID  string  `json:"qualified_id"`
-	Status       string  `json:"status"`
-	ClosedReason *string `json:"closed_reason"`
+	QualifiedID  string `json:"qualified_id"`
+	Status       string `json:"status"`
+	ClosedReason string `json:"closed_reason"`
 }
 
 // String renders the candidate as "ref (status)", or "ref (closed: reason)"
@@ -399,10 +399,8 @@ func (c lookalikeForCLI) String() string {
 	if status == "" {
 		return ref
 	}
-	if status == "closed" && c.ClosedReason != nil {
-		if reason := textsafe.Line(*c.ClosedReason); reason != "" {
-			return ref + " (closed: " + reason + ")"
-		}
+	if reason := textsafe.Line(c.ClosedReason); status == "closed" && reason != "" {
+		status += ": " + reason
 	}
 	return ref + " (" + status + ")"
 }

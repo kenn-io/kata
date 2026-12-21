@@ -830,20 +830,14 @@ with no words, such as punctuation, an emoji, a single letter, or only common
 words, matches only an issue with identical title text, and only when one of
 the two bodies has no words.
 
-With `--boilerplate-body` the bodies are left out of both rules, and the score
-counts single letters and digits as words; the same-title rule does not
-change. A title that consists of a single word then matches an issue whose
-title consists of that word, and a title made only of punctuation, emoji, or
-common words still needs identical title text.
-
 Three flags tune the check for clients that create issues in code. Each needs
-daemon API `0.150.0` or newer; an older daemon gets an upgrade message and no
-issue is created.
+daemon API `0.150.0` or newer. With an older daemon the CLI asks you to
+upgrade and creates no issue.
 
-- `--boilerplate-body` says the body is fixed text that the client writes into
-  every issue. The score is then the title word overlap alone, with single
-  letters and digits counted as words, and the body takes no part in finding
-  candidates.
+- `--boilerplate-body` leaves the submitted body out of the search query
+  and scores titles alone. The score counts single letters and digits as
+  words. A single shared word can now suffice. Punctuation, emoji, and
+  common words alone still need identical title text.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue
   with the same title. Repeat the flag for several labels.
@@ -855,15 +849,16 @@ issue is created.
   idempotency key, which returns the original issue. You cannot combine
   `--lookalikes report` with `--force-new`.
 
-The check returns at most 20 look-alikes. An issue with identical title text
-is always found among the first 20 issues that carry the title, shortest
-bodies first. A title that differs in case or punctuation is found through a
-full-text search page of 20 issues, so 20 issues that rank higher in that
-search can hide it. `--boilerplate-body` and `--lookalike-exclude-label` keep
-a client's own issues from filling that page. The search does not remove
-word endings everywhere: when two titles share words only after an ending is
-removed, such as `Load test` and `loading tests`, the existing issue can be
-missed unless the texts share another word.
+Kata scores a search page of up to 20 issues and returns at most 20 matches.
+Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
+A title that differs only in case or punctuation can fall off that page.
+Search can also miss titles like `Load test` and `loading tests` that share
+words only after removing endings.
+
+If fewer than 20 issues match, Kata also checks up to 20 byte-identical titles,
+shortest bodies first, when the search page is full or the title contains
+punctuation, non-ASCII text, no searchable words, or more than 500 characters.
+Label exclusions apply before both limits.
 
 Pass `--force-new` to skip the look-alike check; a matching idempotency key
 still wins. If creation times out, the request is canceled or the connection
