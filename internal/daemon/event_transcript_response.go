@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -52,22 +51,19 @@ func redactEventJSON(raw jsontext.Value) jsontext.Value {
 	if !ok {
 		return raw
 	}
-	payloadRaw := raw[start:end]
-	var payloadString string
-	isString := json.Unmarshal(payloadRaw, &payloadString) == nil
-	if isString {
-		payloadRaw = jsontext.Value(payloadString)
+	// db.Event.Payload is a string, and this encoder wrote it, so re-encoding
+	// the shortened text keeps the spelling of every byte it does not remove.
+	var payload string
+	if json.Unmarshal(raw[start:end], &payload) != nil {
+		return raw
 	}
-	_, _, removeStart, removeEnd, ok := objectMember(payloadRaw, "transcript")
+	_, _, removeStart, removeEnd, ok := objectMember([]byte(payload), "transcript")
 	if !ok {
 		return raw
 	}
-	encoded := append(append([]byte{}, payloadRaw[:removeStart]...), payloadRaw[removeEnd:]...)
-	if isString {
-		encoded = removeJSONStringSpan(raw[start:end], removeStart, removeEnd)
-		if encoded == nil {
-			return raw
-		}
+	encoded, err := json.Marshal(payload[:removeStart] + payload[removeEnd:])
+	if err != nil {
+		return raw
 	}
 	result := append(append([]byte{}, raw[:start]...), encoded...)
 	return append(result, raw[end:]...)
@@ -110,52 +106,6 @@ func objectMember(raw []byte, key string) (start, end, removeStart, removeEnd in
 		previousEnd = valueEnd
 	}
 	return 0, 0, 0, 0, false
-}
-
-// removeJSONStringSpan maps decoded byte offsets to their original JSON spelling.
-func removeJSONStringSpan(raw []byte, start, end int) []byte {
-	decoded, from, to := 0, -1, -1
-	for i := 1; i < len(raw)-1; {
-		if decoded == start {
-			from = i
-		}
-		if decoded == end {
-			to = i
-			break
-		}
-		n, size := 0, 0
-		if raw[i] == '\\' {
-			size = 2
-			if i+1 < len(raw) && raw[i+1] == 'u' {
-				size = 6
-				if i+12 <= len(raw)-1 && raw[i+6] == '\\' && raw[i+7] == 'u' {
-					size = 12
-				}
-			}
-			if i+size > len(raw)-1 {
-				return nil
-			}
-			var part string
-			fragment := append(append([]byte{'"'}, raw[i:i+size]...), '"')
-			if json.Unmarshal(fragment, &part) != nil {
-				return nil
-			}
-			n = len(part)
-		} else {
-			_, size = utf8.DecodeRune(raw[i : len(raw)-1])
-			n = size
-		}
-		decoded += n
-		i += size
-		if decoded == end {
-			to = i
-			break
-		}
-	}
-	if from < 0 || to < from {
-		return nil
-	}
-	return append(append([]byte{}, raw[:from]...), raw[to:]...)
 }
 
 func redactEventList(raw jsontext.Value) jsontext.Value {

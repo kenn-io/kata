@@ -51,24 +51,16 @@ func TestOmitEventTranscriptsRoutes(t *testing.T) {
 }
 
 func TestRedactEventPreservesOtherBytes(t *testing.T) {
-	input := `{"z":1, "payload":{"x": 2, "transcript":{"agent":"a"}, "y":3}, "a":4}`
-	want := `{"z":1, "payload":{"x": 2, "y":3}, "a":4}`
-	if got := string(redactEventJSON([]byte(input))); got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
-
-func TestRedactEventPreservesStringEscapes(t *testing.T) {
-	input := `{"payload":"{\"x\":\"\u0061\",\"transcript\":{},\"y\":1}", "z":2}`
-	want := `{"payload":"{\"x\":\"\u0061\",\"y\":1}", "z":2}`
+	input := `{"z":1, "payload":"{\"x\":2,\"transcript\":{\"agent\":\"a\"},\"y\":\"<\\n>\"}", "a":4}`
+	want := `{"z":1, "payload":"{\"x\":2,\"y\":\"<\\n>\"}", "a":4}`
 	if got := string(redactEventJSON([]byte(input))); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
 
 func TestRedactEventArrayPreservesOtherBytes(t *testing.T) {
-	input := `[ {"z": 1, "payload":{"transcript":{}, "x":2}} , {"x":3} ]`
-	want := `[ {"z": 1, "payload":{ "x":2}} , {"x":3} ]`
+	input := `[ {"z": 1, "payload":"{\"transcript\":{},\"x\":2}"} , {"x":3} ]`
+	want := `[ {"z": 1, "payload":"{\"x\":2}"} , {"x":3} ]`
 	if got := string(redactEventJSON([]byte(input))); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
