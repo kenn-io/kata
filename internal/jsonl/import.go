@@ -141,6 +141,7 @@ func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID strin
 					strings.HasPrefix(record.Key, db.RootKeyTransitionMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) ||
+					strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix) {
