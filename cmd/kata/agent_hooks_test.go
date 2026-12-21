@@ -67,6 +67,30 @@ func executeAgentHook(t *testing.T, input io.Reader, args ...string) (stdout, st
 	return executeAgentHookRoot(t, newRootCmd(), input, args...)
 }
 
+func TestAgentHookStatusOwnerFollowsEntry(t *testing.T) {
+	for _, mode := range []outputMode{outputHuman, outputAgent} {
+		t.Run(string(mode), func(t *testing.T) {
+			resetFlags(t)
+			flags.Mode = mode
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			status := agentHookUserStatus{Entries: []agentHookStatusEntry{
+				{Kind: "contract", Event: "first"},
+				{Kind: "attention", Event: "second", ManagedBy: "other"},
+			}}
+			require.NoError(t, printAgentHookScope(cmd, "workspace", "claude", status))
+			lines := strings.Split(out.String(), "\n")
+			if mode == outputAgent {
+				assert.Contains(t, lines[2], "event=second")
+				assert.Contains(t, lines[2], "managed_by=other")
+			} else {
+				assert.Greater(t, strings.Index(out.String(), "managed by other"), strings.Index(out.String(), "attention on second"))
+			}
+		})
+	}
+}
+
 func executeAgentHookRoot(t *testing.T, cmd *cobra.Command, input io.Reader, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, diagnostic bytes.Buffer
@@ -384,4 +408,13 @@ func TestAgentHookReinstallReplacesPluralCommands(t *testing.T) {
 	require.NotEqual(t, string(fresh), string(plural))
 	require.NoError(t, os.WriteFile(path, plural, 0o600))
 	assert.Equal(t, string(fresh), string(install()))
+}
+
+func TestForeignContractIsPresentInStatus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook contract claude", "_managedBy": "other:hook"}}}}}})
+	status, err := readAgentHookStatus(agenthook.AgentClaude, path, t.TempDir())
+	require.NoError(t, err)
+	require.True(t, status.Present)
+	require.Equal(t, "other", status.Entries[0].ManagedBy)
 }

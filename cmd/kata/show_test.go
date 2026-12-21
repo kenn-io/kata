@@ -113,7 +113,7 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
     }`), &response))
 	renderer := &recordingShowMarkdownRenderer{}
 
-	_, err := renderShowFields(t.Context(), response, renderer, 80)
+	_, err := renderShowFields(t.Context(), response, renderer, 80, showView{})
 	require.NoError(t, err)
 	require.Len(t, renderer.calls, 3)
 	assert.Equal(t, markdownDescription, renderer.calls[0].kind)
@@ -124,6 +124,26 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
 	assert.Equal(t, "## Second", renderer.calls[2].body)
 	assert.Less(t, renderer.calls[1].width, 80)
 	assert.Less(t, renderer.calls[2].width, 80)
+
+	// Fields the view leaves out are never rendered, so a slow or failing
+	// renderer on them cannot hold up or fail the read.
+	for _, tc := range []struct {
+		view  showView
+		kinds []markdownFieldKind
+	}{
+		{showView{comments: "index"}, []markdownFieldKind{markdownDescription}},
+		{showView{comments: "none"}, []markdownFieldKind{markdownDescription}},
+		{showView{oneComment: true}, []markdownFieldKind{markdownComment, markdownComment}},
+	} {
+		renderer := &recordingShowMarkdownRenderer{}
+		_, err := renderShowFields(t.Context(), response, renderer, 80, tc.view)
+		require.NoError(t, err)
+		var kinds []markdownFieldKind
+		for _, call := range renderer.calls {
+			kinds = append(kinds, call.kind)
+		}
+		assert.Equal(t, tc.kinds, kinds, "view %+v", tc.view)
+	}
 }
 
 func TestPrintShowHumanIndentsRenderedCommentWithANSIWidth(t *testing.T) {
@@ -137,7 +157,7 @@ func TestPrintShowHumanIndentsRenderedCommentWithANSIWidth(t *testing.T) {
 	}
 	var out bytes.Buffer
 
-	require.NoError(t, printShowHuman(&out, response, "example-workspace", fields))
+	require.NoError(t, printShowHuman(&out, response, "example-workspace", fields, showView{}))
 	plain := textsafe.StripANSI(out.String())
 	prefix := "01COMMENT user-b: "
 	assert.Contains(t, plain, prefix+"first\n"+strings.Repeat(" ", ansi.StringWidth(prefix))+"second\n")
@@ -156,12 +176,12 @@ func TestShowCommentTeammatesRemainSeparateAndVisible(t *testing.T) {
     }`), &response))
 
 	var human bytes.Buffer
-	require.NoError(t, printShowHuman(&human, response, "example-workspace", nil))
+	require.NoError(t, printShowHuman(&human, response, "example-workspace", nil, showView{}))
 	assert.Contains(t, human.String(), "01COMMENT1 coordinator / teammate-1: first")
 	assert.Contains(t, human.String(), "01COMMENT2 coordinator / teammate-2: second")
 
 	var agent bytes.Buffer
-	require.NoError(t, printShowAgent(&agent, response, "example-workspace", "show"))
+	require.NoError(t, printShowAgent(&agent, response, "example-workspace", "show", showView{}))
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-1 created_at=2026-09-13T12:00:00Z")
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-2 created_at=2026-09-13T12:01:00Z")
 }
@@ -176,7 +196,7 @@ func TestRenderAndPrintShowHumanDoesNotPrintPartialRecord(t *testing.T) {
 	var out bytes.Buffer
 
 	err := renderAndPrintShowHuman(
-		t.Context(), &out, response, "example-workspace", renderer, 80,
+		t.Context(), &out, response, "example-workspace", renderer, 80, showView{},
 	)
 	require.Error(t, err)
 	assert.Empty(t, out.String())
@@ -629,4 +649,101 @@ func TestShow_JSONIssueCarriesLabelStrings(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &shown))
 	assert.Equal(t, []string{"needs-review"}, shown.Issue.Labels)
+}
+func TestBriefReusesShowAgentPacket(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "brief task")
+	runCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
+
+	out := runCLI(t, env, dir, "--agent", "brief", ref)
+
+	assert.Contains(t, out, "OK brief "+ref+"\n")
+	assert.Contains(t, out, "Issue: "+ref+" \"brief task\"\n")
+	assert.Contains(t, out, "work.attention")
+}
+
+func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	created := postJSON[struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+	}](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues", map[string]any{"actor": "tester", "title": "parent task", "body": "parent specification"})
+	parent := created.Issue.ShortID
+	child := createIssue(t, env, pid, "child task")
+	blocker := createIssue(t, env, pid, "blocking task")
+	createLinkViaHTTP(t, env, pid, child, "parent", parent)
+	createLinkViaHTTP(t, env, pid, blocker, "blocks", child)
+
+	out := runCLI(t, env, dir, "--agent", "brief", child)
+
+	assert.Contains(t, out, "Parent body:")
+	assert.Contains(t, out, "parent specification")
+	assert.Contains(t, out, "kind=blocked-by")
+	assert.Contains(t, out, "status=open")
+}
+
+func TestBriefAgentWrapsParentBodyAndCountsItTowardTheCommentIndex(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AGENT_LINE_WIDTH", "80")
+	t.Setenv("KATA_AGENT_INDEX_THRESHOLD", "8192")
+	parentBody := strings.TrimSpace(strings.Repeat("alpha beta gamma ", 420)) // 7,139 bytes on one line
+	parent, _ := createShowFlagsIssue(t, env, pid, parentBody)
+	child, _ := createShowFlagsIssue(t, env, pid, "short child body", "first child comment", "last child comment")
+	createLinkViaHTTP(t, env, pid, child.ShortID, "parent", parent.ShortID)
+
+	out := runCLI(t, env, dir, "--agent", "brief", child.ShortID)
+
+	// The child's own record is far below the threshold; only the brief
+	// section pushes the output over it.
+	index := strings.Index(out, "Comment-Index:\n")
+	require.GreaterOrEqual(t, index, 0, "brief output past the threshold lists its comments:\n%s", out)
+	assert.Less(t, index, strings.Index(out, "\nBrief context:\n"))
+	assert.Contains(t, out, "Hint: ")
+	assert.Contains(t, out, "\nParent body:\nBody-Wrapped: true\n```text\n")
+}
+
+func TestBriefReadingListAndFindings(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "work item")
+	runCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.paths", `[".kata.toml","missing.md","../other"]`)
+	runCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.urls", `["https://example.com/spec"]`)
+	runCLI(t, env, dir, "comment", ref, "--body", "inspect this")
+	var result struct {
+		Context struct {
+			Paths []struct {
+				Path   string
+				Exists *bool
+			}
+			URLs     []string
+			Findings []string
+		}
+		Comments []struct{ UID string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "brief", ref, "--json")), &result))
+	require.Len(t, result.Context.Paths, 3)
+	assert.Equal(t, filepath.Join(dir, ".kata.toml"), result.Context.Paths[0].Path)
+	assert.Equal(t, new(true), result.Context.Paths[0].Exists)
+	assert.Equal(t, new(false), result.Context.Paths[1].Exists)
+	assert.Nil(t, result.Context.Paths[2].Exists)
+	assert.Equal(t, []string{"https://example.com/spec"}, result.Context.URLs)
+	assert.Contains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "reading_url=https://example.com/spec")
+	require.Len(t, result.Comments, 1)
+	assert.Equal(t, []string{result.Comments[0].UID}, result.Context.Findings)
+	runCLI(t, env, dir, "comment", ref, "--confirm", result.Comments[0].UID, "--body", "Confirmed the described behavior using the supplied fixture.")
+	assert.NotContains(t, runCLI(t, env, dir, "brief", ref, "--agent"), "open_finding=")
+	assert.NotContains(t, runCLI(t, env, dir, "show", ref, "--agent"), "Brief context:")
+}
+
+func TestBriefPathsRequireMatchingProject(t *testing.T) {
+	_, dir, _ := setupCLIWorkspace(t)
+	flags.Workspace = dir
+	paths := briefPaths([]string{".kata.toml", "missing"}, "other-project")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
+	require.Nil(t, paths[1].Exists)
+	paths = briefPaths([]string{".kata.toml"}, "")
+	require.Equal(t, ".kata.toml", paths[0].Path)
+	require.Nil(t, paths[0].Exists)
 }

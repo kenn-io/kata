@@ -288,11 +288,11 @@ func TestEmbeddingProducerStatusHeadline(t *testing.T) {
 				if _, ok := store.(*pgstore.Store); ok {
 					wideIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Wide embedding", Author: "member"})
 					require.NoError(t, err)
-					wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
+					wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 16_001})
 					require.NoError(t, err)
 					wideIdentity, err := wideClient.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
 					require.NoError(t, err)
-					wide, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{make([]float32, 4001)})
+					wide, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{make([]float32, wideIdentity.Dimensions)})
 					require.NoError(t, err)
 					durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, wide)
 					require.NoError(t, err)

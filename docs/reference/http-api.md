@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-16
 ---
 
 # HTTP API schema
@@ -103,13 +103,15 @@ present, states when to retry.
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
 ```
 
-`project_not_initialized` includes the looked-up name in `data`, only when the
-message names it:
+`project_not_initialized` includes the looked-up name in `data` when the
+message names it. For an unregistered Git alias, `data` also carries `project`:
+the project the hint names.
 
 | Request | `data` |
 | --- | --- |
 | An alias that points at an archived project | `alias` |
-| Only an alias, not registered (the CLI in a git workspace without `.kata.toml`) | `alias` |
+| Only a Git alias, not registered (the CLI in a git workspace with a remote, without `.kata.toml`) | `alias`, `project` |
+| Only a local alias, not registered | `alias` |
 | A project name that is not registered, from `--project`, `.kata.toml`, or a `name:` project selector, with or without an alias | `project` |
 | A `start_path` whose `.kata.toml` names an unregistered project | `project` |
 | A `start_path` in a git workspace whose alias is not registered | none |
@@ -119,7 +121,7 @@ An unregistered Git alias whose derived project name is invalid returns HTTP
 400 with error code `validation`.
 
 ```json
-{"error":{"code":"project_not_initialized","message":"alias github.com/example/spoke-project is not registered","hint":"run \"kata init\": it attaches this workspace to the active project \"spoke-project\", or creates it if none exists","data":{"alias":"github.com/example/spoke-project"}}}
+{"error":{"code":"project_not_initialized","message":"alias github.com/example/spoke-project is not registered","hint":"run \"kata init\": it attaches this workspace to the active project \"spoke-project\", or creates it if none exists","data":{"alias":"github.com/example/spoke-project","project":"spoke-project"}}}
 ```
 
 The CLI keeps the hint in human, agent, and JSON errors. See
@@ -354,6 +356,26 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.27.0 includes API `0.130.0` (the changes from `0.109.0` through
+  `0.130.0` below; `0.111.0` was skipped). Cross-project cron fleet reads and
+  run filters require `0.109.0`, link server and relay refusal codes require
+  `0.110.0`, `kata cron export --all` requires `0.112.0`, cron run pruning
+  requires `0.114.0`, local cron runtime heartbeats require `0.115.0`, cron job
+  latest-run filtering requires `0.117.0`, native recurring dispatch
+  explanations require `0.118.0`, opt-in delivery status requires `0.119.0`,
+  `kata notify --follow-up` requires `0.120.0`, closed-issue `successor` fields
+  require `0.121.0`, streaming attachment SHA-256 verification requires
+  `0.122.0`, upstream issue publishing requires `0.123.0`, web per-person token
+  switching requires `0.124.0`, web Docbank setup requires `0.125.0`, close
+  claim verification and local file evidence require `0.127.0`, separate cron
+  `define` and `observe` grants require `0.128.0`, remote-derived project naming
+  requires `0.129.0`, and web search-by-meaning snapshot reporting requires
+  `0.130.0`.
+- Kata 0.26.0 includes API `0.108.0` (the changes from `0.102.0` through
+  `0.108.0` below). Structured cron run summaries (`cron_run_summary_v2`)
+  require `0.102.0`, cron definition `updated_by` requires `0.106.0`, literal
+  `argv` workflow steps (`cron_workflow_argv_v1`) require `0.107.0`, and
+  reaping abandoned cron runs requires `0.108.0`.
 - Kata 0.25.0 includes API `0.101.0` (the changes from `0.72.0` through
   `0.101.0` below). `If-Match` write guards require `0.75.0`,
   `kata notify --no-replace` requires `0.78.0`, replica cron execution policy
@@ -452,7 +474,13 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
+| `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
+| `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
+| `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
+| `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
+| `0.130.0` | `GET /api/v1/ui/snapshot` reports `search_by_meaning` when its text search also lists meaning matches from every project. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
 | `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |
@@ -585,12 +613,14 @@ reject them on strict request objects.
 
 An unauthenticated `GET /api/v1/health` returns liveness and version fields.
 `db_path`, `embeddings`, `docbank`, `federation_config`, and `root_signing` are
-optional diagnostics that the daemon includes when configured, only for
-daemon-owner credentials and genuine owner-local transport. Public remote
-probes and scoped credentials do not receive them. An explicit scoped bearer
-stays scoped even over loopback, and an invalid bearer returns an
-authentication error. Your client must handle the public response without those
-fields. `idle_shutdown` keeps its availability rules from above.
+optional diagnostics that the daemon includes when configured. From API
+0.146.0, `docbank_config` is always included, even when Docbank is unconfigured.
+These diagnostics are only available to daemon-owner credentials and genuine
+owner-local transport. Public remote probes and scoped credentials do not
+receive them. An explicit scoped bearer stays scoped even over loopback, and an
+invalid bearer returns an authentication error. Your client must handle the
+public response without those fields. `idle_shutdown` keeps its availability
+rules from above.
 
 `root_signing` appears only when the daemon cannot sign root receipts for a hub
 project it roots:
@@ -601,6 +631,12 @@ project it roots:
 | `key_loaded` | Whether the daemon holds a usable signing key. |
 | `key_problem` | Why no key is loaded, such as `key file is missing`. |
 | `projects` | Hub projects whose pin the loaded key cannot satisfy. Signed writes to them return `409 root_signing_key_unavailable`. |
+
+From API 0.146.0, `docbank_config` reports the daemon's configuration without
+starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
+`local` (runtime discovery) or `remote` (a configured URL). Both configured
+modes report `configured: true` even when Docbank is unreachable. An absent
+block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the

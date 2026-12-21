@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-17
 ---
 
 # Data model and durability
@@ -344,7 +344,9 @@ back. Without it, SQLite's busy handler leaves blocked writers sleeping and
 polling, so a long transaction that restarts immediately, such as federation
 materialization, can starve paced local writes, and the reverse.
 
-- Read-only transactions and autocommit reads never wait for the queue.
+- Read-only transactions, export snapshots and autocommit reads use a separate
+  read-only pool so queued writers cannot take every connection a reader needs.
+  Each pool opens up to four SQLite connections on demand and retains them for reuse.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.
@@ -378,8 +380,9 @@ one with `--force` without exposing partial restored state.
 `kata import --as-standalone` uses the same replay transaction for an independent
 copy. JSONL normalization removes federation bindings, sync status, quarantine,
 enrollments, root pins, signed provenance, root-key transition metadata, relay
-delivery and reset metadata, pending attribution state, claims, pending claim
-requests, and `token.created` / `token.revoked` events before replay. It keeps
+delivery and reset metadata, pending attribution state, federation write leases,
+pending lease requests, and `token.created` / `token.revoked` events before replay.
+Issue records retain their `owner` and `assignment_expires_on` fields. The copy keeps
 the fresh target's instance identity, preserves content and historical event
 identities, and requires a fresh target even when called through the library.
 Removing token events prevents a later ordinary restore of the copy from

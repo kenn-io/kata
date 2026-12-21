@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	mcpserver "go.kenn.io/kata/internal/mcp"
+	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/version"
@@ -76,7 +78,7 @@ func newMCPServeCmd() *cobra.Command {
 			ctx := command.Context()
 			var storage *storageadmin.Admin
 			if strings.TrimSpace(storageRoot) != "" {
-				if err := requireHostLocalExport(ctx); err != nil {
+				if _, err := inspectHostLocalStorage(ctx, false); err != nil {
 					return fmt.Errorf("enable MCP storage: %w", err)
 				}
 				targets, err := parseMCPStorageTargets(storageTargets)
@@ -147,6 +149,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
+			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -170,6 +173,8 @@ func newMCPServeCmd() *cobra.Command {
 					Version:           version.Version,
 					StorageAdmin:      storage,
 					EnableTokenAdmin:  enableTokenAdmin,
+
+					ResolveCreateProject: resolveCreate,
 				})
 			}
 			server, err := newServer(true)
@@ -380,6 +385,31 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 		return readCloser
 	}
 	return io.NopCloser(reader)
+}
+
+// mcpCreateProjectHook resolves the startup workspace for local stdio creates.
+func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAPI) func(context.Context) (int64, error) {
+	start, err := resolveStartPath("")
+	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
+		return nil
+	}
+	return func(ctx context.Context) (int64, error) {
+		var headers map[string]string
+		if scope.Mode() == mcpserver.ScopeAllowlist {
+			uids, err := scope.ProjectUIDs()
+			if err != nil {
+				return 0, err
+			}
+			value, err := json.Marshal(uids)
+			if err != nil {
+				return 0, err
+			}
+			headers = map[string]string{projectscope.Header: string(value)}
+		}
+		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
+		id, _, err := resolveProjectIDAndNameWithDaemonHeaders(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, headers)
+		return id, err
+	}
 }
 
 // resolveMCPRuntime lets an embedding client pin the daemon it has already

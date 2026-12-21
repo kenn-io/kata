@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -856,17 +857,7 @@ func agentEvidenceSummaries(m agentIssueMutation) []string {
 		return nil
 	}
 	var payload struct {
-		Evidence []struct {
-			Type         string   `json:"type"`
-			AttachmentID string   `json:"attachment_id,omitempty"`
-			SHA          string   `json:"sha,omitempty"`
-			URL          string   `json:"url,omitempty"`
-			Command      string   `json:"command,omitempty"`
-			Paths        []string `json:"paths,omitempty"`
-			Account      string   `json:"account,omitempty"`
-			Rationale    string   `json:"rationale,omitempty"`
-			IssueRef     string   `json:"issue_ref,omitempty"`
-		} `json:"evidence,omitempty"`
+		Evidence []db.Evidence `json:"evidence,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(m.Event.Payload), &payload); err != nil {
 		return nil
@@ -874,6 +865,14 @@ func agentEvidenceSummaries(m agentIssueMutation) []string {
 	out := make([]string, 0, len(payload.Evidence))
 	for _, ev := range payload.Evidence {
 		switch ev.Type {
+		case "confirmed", "refuted":
+			if ev.Comment != "" {
+				out = append(out, ev.Type+":"+ev.Comment)
+			}
+		case "file":
+			if ev.File != nil && ev.File.Source != "" && ev.File.Path != "" {
+				out = append(out, "file:"+ev.File.Source+":"+ev.File.Path)
+			}
 		case "attachment":
 			out = append(out, "attachment:"+ev.AttachmentID)
 		case "commit":

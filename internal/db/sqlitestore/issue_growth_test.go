@@ -26,9 +26,7 @@ func TestCreateIssueHistoryGrowth(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, raw.Close()) })
 		raw.SetMaxOpenConns(1)
 		current = raw
-		measured := *store
-		measured.DB = raw
-		return &measured
+		return store.WithSinglePoolForTest(raw)
 	}, func(t *testing.T, storage db.Storage, project db.Project, historyIssue db.Issue, size int) {
 		store := storage.(*sqlitestore.Store)
 		_, err := store.ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (

@@ -33,7 +33,7 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && grant.RelayResetEpoch-1 != epoch) || epoch <= 0 || through < 0 {
+		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !db.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64
@@ -74,7 +74,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 			return err
 		}
 		requested := db.RelayRequestedEpoch(ctx)
-		if grant.ID == 0 && stream == db.RelayStreamEvent && requested > 0 && requested == grant.RelayResetEpoch-1 {
+		if db.RelayUpstreamEarlierEpoch(grant, stream, requested) {
 			grant.RelayResetEpoch = requested
 		}
 		var projectUID string
@@ -182,7 +182,7 @@ func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch
 		if err != nil {
 			return err
 		}
-		previousEpoch := grant.ID == 0 && stream == db.RelayStreamEvent && epoch > 0 && epoch == grant.RelayResetEpoch-1
+		previousEpoch := db.RelayUpstreamEarlierEpoch(grant, stream, epoch)
 		if (epoch != grant.RelayResetEpoch && !previousEpoch) || through <= 0 {
 			return fmt.Errorf("%w: invalid relay ack epoch or endpoint", db.ErrFederationIngestValidation)
 		}

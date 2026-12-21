@@ -149,7 +149,7 @@ func newNativeAgentHooksMutationCmd(remove bool) *cobra.Command {
 }
 
 func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal func(io.Reader) bool) *cobra.Command {
-	var all, contract, attention, managed, local, contractOnly, shareInbox, dryRun bool
+	var all, contract, attention, managed, local, contractOnly, shareInbox, dryRun, replace bool
 	var scope, config, executable, source, api string
 	verb := "install"
 	short := "Install contract and available attention hooks for configured or named agents"
@@ -266,7 +266,11 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				results = append(results, result)
 				continue
 			}
+			if replace && !agentHookUsesKit(target.capability.Name) {
+				result.Warnings = append(result.Warnings, "--replace has no effect for this agent")
+			}
 			opts := target.options
+			opts.Replace = replace
 			opts.Executable = executable
 			opts.Contract = contract && target.capability.Contract
 			opts.RemoveContract = !remove && !contract && target.capability.Contract
@@ -337,6 +341,9 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			if err != nil {
 				return fmt.Errorf("plan %s (%s) config %q: %w", opts.Agent, scope, target.path, err)
 			}
+			if len(plan.Foreign) > 0 && !replace {
+				result.Reason = foreignAgentHookReason(plan.Foreign, "--replace")
+			}
 			result.ConfigPath = plan.Path
 			if dryRun {
 				result.Before = &agentHookConfigured{Contract: plan.CurrentContract, AttentionStart: plan.CurrentAttentionStart, AttentionEnd: plan.CurrentAttentionEnd}
@@ -380,7 +387,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			} else if result.Changed {
 				result.State = "installed"
 			}
-			if !remove && result.Reason != "" {
+			if result.Reason != "" && (!remove || len(plan.Foreign) > 0 && !replace) {
 				result.State = "partial"
 			}
 			if !remove && agentHookUsesKit(opts.Agent) {
@@ -417,7 +424,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			if remove && result.Changed && opts.Agent == "codex" {
 				result.Warnings = append(result.Warnings, "workspaces initialized while the user hook existed may have no contract hook; run kata init --with-codex-hooks there to restore it")
 			}
-			if !remove && scope == "user" && config == "" && target.capability.Contract && (opts.Contract || opts.Attention) {
+			if !remove && (replace || len(plan.Foreign) == 0) && scope == "user" && config == "" && target.capability.Contract && (opts.Contract || opts.Attention) {
 				prefUpdates[target.capability.Name] = contract
 			}
 			combined.Changes = append(combined.Changes, plan.Changes...)
@@ -457,7 +464,8 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		}
 		return printAgentHookMutations(cmd, verb, dryRun, results)
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry", false, "preview without writing; install may probe opencode --version")
+	cmd.Flags().BoolVar(&replace, "replace", false, "take over selected foreign hooks for Kit-backed agents")
+	registerDryRunFlags(cmd, &dryRun, "preview without writing; install may probe opencode --version")
 	cmd.Flags().BoolVar(&all, "all", false, "discover configured harnesses")
 	cmd.Flags().BoolVar(&local, "local", false, "use project scope in the selected workspace")
 	cmd.Flags().BoolVar(&contractOnly, "contract-only", false, "select only contract hooks; preserve existing attention on install")

@@ -103,22 +103,20 @@ func TestPostgresSemanticSearchReportsUnavailableWithoutPgvector(t *testing.T) {
 	require.ErrorContains(t, err, "pgvector is not installed; semantic search is unavailable")
 }
 
-func TestPostgresPgvectorRejectsDimensionsAboveHalfvecLimit(t *testing.T) {
+func TestPostgresPgvectorHalfvecDimensions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
-	t.Cleanup(cleanup)
-	store, err := pgstore.Open(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-	idx, err := vector.OpenPostgres(ctx, store.DB)
-	require.NoError(t, err)
-
-	err = idx.EnsureBuilding(ctx, "oversized", kitvec.Generation{Model: "example", Dimensions: 4001})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "4,000")
+	_, idx := openVectorBackend(t, "postgres")
+	for _, dims := range []int{4096, 16_000} {
+		gen := kitvec.Generation{Model: "example", Dimensions: dims}
+		assert.True(t, idx.ArtifactDimensionsSupported(dims), "dimensions %d", dims)
+		assert.NoError(t, idx.EnsureBuilding(ctx, gen.Fingerprint(), gen))
+	}
+	assert.False(t, idx.ArtifactDimensionsSupported(16_001))
+	err := idx.EnsureBuilding(ctx, "oversized", kitvec.Generation{Model: "example", Dimensions: 16_001})
+	require.ErrorContains(t, err, "16000")
 }
 
 func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {

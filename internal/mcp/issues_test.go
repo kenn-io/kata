@@ -51,6 +51,27 @@ func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 	require.Empty(t, *requests)
 }
 
+func TestCreateRefCanBeClaimed(t *testing.T) {
+	f := newCronFixture(t)
+	allowlist, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		session *sdkmcp.ClientSession
+	}{
+		{"allowlist", connectTestServerWithOptions(t, Options{Client: f.client, Scope: allowlist, Actor: "example-agent", Version: "test"})},
+		{"bound", f.session},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created := cronOK(t, tc.session, "create", map[string]any{"project": f.project.Name, "title": tc.name, "idempotency_key": tc.name})
+			issue := created["issue"].(map[string]any)
+			ref := issue["ref"].(string)
+			claimed := cronOK(t, tc.session, "claim", map[string]any{"ref": ref})
+			require.Equal(t, "example-agent", claimed["issue"].(map[string]any)["owner"])
+		})
+	}
+}
+
 func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
 	session, requests := connectMultiProjectServer(t, nil)
 
@@ -225,6 +246,17 @@ func TestSchedulingMetadataAcceptsCivilTimeFormatsAndSomeday(t *testing.T) {
 	require.Contains(t, patch, "someday")
 	require.Nil(t, patch["someday"])
 	require.Nil(t, patch["scheduled_on"])
+}
+
+func TestPRStateMetadata(t *testing.T) {
+	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.pr_state": "approved"}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
+	_, err = editMetadata(EditInput{Metadata: map[string]any{"work.pr_state": true}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
+	patch, err := editMetadata(EditInput{Metadata: map[string]any{"work.pr_state": nil}})
+	require.NoError(t, err)
+	require.Contains(t, patch, "work.pr_state")
+	require.Nil(t, patch["work.pr_state"])
 }
 
 func TestEditSchedulingRejectsSetClearAndMetadataCollisions(t *testing.T) {

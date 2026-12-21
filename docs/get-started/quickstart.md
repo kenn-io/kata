@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-16
 ---
 
 # Quickstart
@@ -147,8 +147,10 @@ with a regular file before using `--with-agents`.
 Consumer Muse can use a standing instruction block, a skill, and a recurring
 poll specification. Preview the bundle before installing it:
 
+The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
+
 ```sh
-kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry --json
+kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
 ```
 
 This setup relies on instruction-following and has no native attention hooks.
@@ -411,8 +413,7 @@ Closing asserts completion. An open, unmerged PR is unfinished. If work is incom
 kata label add abc4 needs-review
 ```
 
-Record an open issue's PR with `kata meta set abc4 work.pr_url <url>`. When
-the work is done, pass the PR as evidence with `--pr <url>`.
+Record an open issue's PR with `kata meta set abc4 work.pr_url <url>`. When replacing the URL, clear `work.pr_state` first. Have the tool with forge access record the new state as `open`, including for drafts and queued PRs. When the work is done, pass the PR as evidence with `--pr <url>`.
 
 When work is done, close the issue with a reason, a substantive message, and
 evidence:

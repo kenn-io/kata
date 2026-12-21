@@ -7,5 +7,6 @@ export interface LocalEmbeddingsJob {
   error?: string
   state: string
   total: number
+  turning_off?: boolean
   [key: string]: unknown
 }

@@ -1,0 +1,1 @@
+Adds DELETE /api/v1/embeddings/local to turn off search by meaning.

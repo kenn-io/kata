@@ -34,7 +34,7 @@ jobs:
             go:
               - '!{*.md,docs/**,web/**,packages/**}'
               - '**/*.go'
-              - 'docs/screenshots/*.sh'
+              - 'docs/screenshots/**'
             embedded-docs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
@@ -86,7 +86,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -153,7 +153,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -281,7 +281,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -314,7 +314,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@38d8cc63f9e5bb94b5f25d89ebf0b2ec9470e273  # main
+        uses: kenn-io/actions/first-paint@92c1a4a35becdddd448d255a7144172e356b1666  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -384,7 +384,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -395,11 +395,37 @@ jobs:
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
+      - name: Install Freeze for docs TUI screenshot tests
+        run: |
+          case "${{ runner.arch }}" in
+            ARM64)
+              freeze_arch=arm64
+              freeze_sha256=ba1164c2e6d573af32df13ddc5868f7cdfc8b9992f26f53695787ca5f4274023
+              ;;
+            *)
+              freeze_arch=x86_64
+              freeze_sha256=012fdbdd16c0c19570f9052aac34d16d93d7d0d3b565b05374cc59492f53539b
+              ;;
+          esac
+          archive="$RUNNER_TEMP/freeze.tar.gz"
+          kit-download \
+            "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Linux_${freeze_arch}.tar.gz" \
+            "$archive" "$freeze_sha256"
+          mkdir -p "$RUNNER_TEMP/freeze-unpack" "$RUNNER_TEMP/freeze-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/freeze-unpack"
+          mv "$RUNNER_TEMP"/freeze-unpack/freeze_*/freeze "$RUNNER_TEMP/freeze-bin/freeze"
+          printf '%s\n' "$RUNNER_TEMP/freeze-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/freeze-bin/freeze" --version
+
+      - name: Test ANSI screenshot normalizer
+        run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
+
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
+          KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
@@ -490,7 +516,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -548,7 +574,16 @@ jobs:
       - name: Check for breaking API contract changes
         env:
           BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
-        run: make api-breaking BASE_REF="$BASE_REF"
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify "$BASE_REF^{commit}")
+          # Approval delays and reruns can leave GitHub's test merge behind the fetched base.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$(git rev-parse HEAD^1)" != "$base_sha" ]]; then
+            git switch --detach "$base_sha"
+            git -c user.name=github-actions -c user.email=github-actions@github.com \
+              merge --no-commit --no-ff "$PR_HEAD"
+          fi
+          make api-breaking BASE_REF="$base_sha"
 
   api-check:
     needs: changes
@@ -569,7 +604,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Fetch OpenAPI client generator
         run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
@@ -594,24 +629,6 @@ jobs:
             image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
           - postgres: pg18
             image: pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
-
-    services:
-      postgres:
-        image: ${{ matrix.image }}
-        env:
-          POSTGRES_DB: kata_test
-          POSTGRES_USER: kata
-          POSTGRES_PASSWORD: kata
-          # Test databases are disposable, so keep the data directory in memory.
-          PGDATA: /pgdata/data
-        ports:
-          - 5432:5432
-        options: >-
-          --tmpfs /pgdata
-          --health-cmd "pg_isready -U kata -d kata_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
 
     steps:
       - name: Check out repository
@@ -641,23 +658,32 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
 
-      # Service containers cannot take server flags, so turn off durability
-      # with ALTER SYSTEM; all three settings apply on reload. TCP skips the
-      # socket-only server the image runs during initialization.
-      - name: Turn off PostgreSQL durability
+      - name: Configure Docker Hub mirror
+        uses: ./.github/actions/configure-docker-mirror
+
+      - name: Start PostgreSQL
         env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: >-
-          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U kata -d kata_test
-          -c "ALTER SYSTEM SET fsync = off"
-          -c "ALTER SYSTEM SET synchronous_commit = off"
-          -c "ALTER SYSTEM SET full_page_writes = off"
-          -c "SELECT pg_reload_conf()"
+          POSTGRES_IMAGE: ${{ matrix.image }}
+        run: |
+          kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
+          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+            -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
+            -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          # TCP skips the socket-only server used during image initialization.
+          for attempt in {1..60}; do
+            if docker exec kata-postgres pg_isready -h 127.0.0.1 -U kata -d kata_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs kata-postgres
+          exit 1
 
       - name: Run PostgreSQL backend and operator tests
         env: &postgres-test-env
@@ -872,7 +898,7 @@ jobs:
           env: false
 
       - &kit-retry
-        uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+        uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - &install-mise-tools
         name: Install mise tools
@@ -1084,6 +1110,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Configure Docker Hub mirror
+        uses: ./.github/actions/configure-docker-mirror
 
       - name: Run federation Docker tests
         run: env -u KATA_AUTH_TOKEN make test-federation-docker
