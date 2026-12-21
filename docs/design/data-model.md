@@ -260,7 +260,8 @@ claims at upgrade, and schema 59 rebuilds `cron_runs` without its status check
 constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
 partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
-and schema 62 adds the partial index `idx_events_close_idempotency`.
+schema 62 adds the partial index `idx_events_close_idempotency`, and schema 63
+adds the partial index `idx_events_claim_violated`.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
@@ -389,8 +390,9 @@ one with `--force` without exposing partial restored state.
 `kata import --as-standalone` uses the same replay transaction for an independent
 copy. JSONL normalization removes federation bindings, sync status, quarantine,
 enrollments, root pins, signed provenance, root-key transition metadata, relay
-delivery and reset metadata, pending attribution state, claims, pending claim
-requests, and `token.created` / `token.revoked` events before replay. It keeps
+delivery and reset metadata, pending attribution state, federation write leases,
+pending lease requests, and `token.created` / `token.revoked` events before replay.
+Issue records retain their `owner` and `assignment_expires_on` fields. The copy keeps
 the fresh target's instance identity, preserves content and historical event
 identities, and requires a fresh target even when called through the library.
 Removing token events prevents a later ordinary restore of the copy from

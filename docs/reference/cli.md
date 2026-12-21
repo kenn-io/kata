@@ -109,7 +109,8 @@ gives its restore command. With an explicit `--project`, the hint gives a create
 or restore command for that project.
 
 When you pass `--json`, a `project_not_initialized` error names the alias or
-project Kata looked up in `error.data`. For details, see
+project Kata looked up in `error.data`. For an unattached Git remote,
+`error.data.project` is the project the hint names. For details, see
 [HTTP API errors](http-api.md#errors).
 
 ## Workspace initialization
@@ -927,6 +928,8 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--comments all|index|none]
+kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
@@ -964,6 +967,17 @@ You cannot combine `--render` with `--json` or `--agent`. Redirected output and
 pipelines, including `kata show <issue-ref> --render | less -R`, intentionally
 stay plain text. This version has no force-render option for non-terminal
 output.
+
+`--comments index` lists the comments one row each (handle, author, time, size
+and the start of the text) instead of printing them, and `--comments none`
+leaves them out. `--comment` prints only the named comment, or the newest with
+`last`, without the description; it cannot be combined with `--thread`,
+`--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
+`--json` rejects them because it always returns every comment. In agent output,
+long issues also get a comment index and, under omp, wrapped lines; the same
+holds for `kata next --full --agent` and `kata brief --agent` (which has no
+`--comments` or `--comment` flag); see
+[Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
 of `.issues[].labels` from `kata list --json`. On `show`, the key is always
@@ -3221,9 +3235,10 @@ explicitly upgrade the existing target before retrying. If a destination appears
 during import, `kata import` does not overwrite it.
 
 Pass `--as-standalone` to create an independent copy with a new instance
-identity and no source federation or API-token authority. It keeps content and
-cross-project links from a full export, requires a fresh target, and cannot be
-combined with `--force` or `--merge`. An ordinary restore, including
+identity and no source federation or API-token authority. It drops federation
+write leases but keeps issue owners, `kata claim --ttl` deadlines, content,
+and cross-project links from a full export. It requires a fresh target and
+cannot be combined with `--force` or `--merge`. An ordinary restore, including
 `--new-instance`, retains source authority. See
 [Make an independent copy](../operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub)
 for the exact retained and omitted data and an isolated-home example.

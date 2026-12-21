@@ -396,6 +396,75 @@ Safari can double-submit the callback.
   If the content itself contains a triple-backtick sequence, Kata picks a
   longer fence so the block stays valid Markdown.
 
+### Wrapped text
+
+Some agent harnesses cut long output lines, so `kata show --agent`,
+`kata next --full --agent` and `kata brief --agent` can wrap description and
+comment text to a line width. In `kata brief --agent` the `Parent body:` block
+is wrapped the same way and can carry `Body-Wrapped: true`. Wrapping is on under omp and off elsewhere unless you set it; see
+[Agent output layout](configuration.md#agent-output-layout). Header fields and
+`- key=value` rows are never wrapped.
+
+A block whose text was wrapped has a `Body-Wrapped: true` line directly before
+its fence:
+
+````text
+Body:
+Body-Wrapped: true
+```text
+The callback can submit twice after the auth redirect when the session
+cookie is refreshed in the same request.
+```
+````
+
+- Paragraph lines, including those in list items and blockquotes, wrap at
+  single spaces. A list item's continuation is indented to its text and a
+  quote's repeats `> `, so the Markdown renders the same.
+- A wrapped line never starts with text that would begin a new block (a list
+  marker, `>`, `#`, a fence) and never ends in a backslash or a space. If the
+  wrapped text would still render differently, Kata splits the long lines as
+  below instead of wrapping them.
+- Other lines that are too long (code, table rows, headings, HTML) and words
+  longer than the width are split, and each piece ends with ` ⏎`. Joining the
+  next line onto a line that ends in ` ⏎` restores it. A soft wrap never ends a
+  line that way, but text that already ends a line in ` ⏎` is printed as it is.
+- Use `kata show <ref> --json` for the exact stored text, for example before
+  editing a description.
+
+### Comment index
+
+When the whole output would exceed the index threshold (16 KiB by default), a
+`Comment-Index:` section follows the description and comes before `Comments:`.
+For `kata brief --agent` the output includes the brief context that follows the
+comments. `kata brief` has no `--comments` or `--comment` flag, and its index
+hint still points to `kata show --comment …`.
+It has one row per comment and ends with a hint whose command keeps the daemon,
+project and workspace of the read that printed it and names the issue so the
+command finds it from any directory:
+
+```text
+Comment-Index:
+- handle=c:7k2m9q uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=5222 excerpt="Repro: the callback fires twice"
+- handle=c:x81bd4 uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T11:30:00Z bytes=120 reply_kind=reply reply_to=c:7k2m9q excerpt="Fixed in a1b2c3d"
+Hint: kata show --comment last --agent -- example-project#abc4 prints the issue's newest comment; put a handle from this index in place of last to read another
+```
+
+`bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
+add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
+a long output keeps the index at the start, unless the description alone fills
+that part, and the newest comments at the end (in `kata brief --agent` the
+brief context follows them, so the index is what lists them). Read a comment it dropped with
+`kata show <ref> --comment <handle> --agent`; every `handle=` in the index works
+there, including replies from other issues in a `--thread` read.
+
+`--comments index` prints this section instead of the comments whatever the
+size, and `--comments none` prints neither. `--comment <handle|last>` prints the
+issue's fields and that one comment, without `Body:`.
+
+When `--thread` returns its 50-comment maximum, `Comments truncated: true` is
+followed by `Next:` with the command that continues the thread after the last
+reply shown.
+
 ## Guarantees
 
 - `--json` is never weakened or removed; it stays the complete structured API.

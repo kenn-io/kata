@@ -61,7 +61,7 @@ func newImportCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&merge, "merge", false,
 		"merge one project snapshot into an existing target database")
 	cmd.Flags().BoolVar(&asStandalone, "as-standalone", false,
-		"create an independent copy without source connections, credentials, or claims")
+		"create an independent copy without source connections, credentials, or write leases. The copy keeps issue owners and their --ttl deadlines")
 	return cmd
 }
 

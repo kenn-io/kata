@@ -39,6 +39,9 @@ func TestDoctorLocalConfiguration(t *testing.T) {
 		{"invalid search default_status", "config.toml", "[search]\ndefault_status='bogus'", "config.daemon", "fail", ""},
 		{"valid agent_hooks config", "config.toml", "[agent_hooks.claude]\ncontract=false", "config.daemon", "ok", ""},
 		{"invalid agent_hooks config", "config.toml", "[agent_hooks.claud]\ncontract=false", "config.daemon", "fail", ""},
+		{"valid agent_output config", "config.toml", "[agent_output]\nline_width=0\nindex_threshold=4096", "config.daemon", "ok", ""},
+		{"agent_output width below minimum", "config.toml", "[agent_output]\nline_width=79", "config.daemon", "fail", ""},
+		{"unknown agent_output key", "config.toml", "[agent_output]\nline_wdth=100", "config.daemon", "fail", ""},
 		{"unknown hook key", "hooks.toml", "[hooks]\npol_size=2", "config.hooks", "fail", ""},
 		{"missing hooks", "", "", "config.hooks", "info", ""},
 		{"invalid AgentsView browser URL", "config.toml", "[agentsview]\nurl='https://agentsview.example'\nbrowser_url='not-a-url'", "config.daemon", "fail", ""},
@@ -57,6 +60,9 @@ func TestDoctorLocalConfiguration(t *testing.T) {
 			r := collectDoctor(t.Context())
 			finding := doctorFinding(t, r, tc.id)
 			require.EqualValues(t, tc.status, finding.Status)
+			if tc.name == "no signing" {
+				require.Equal(t, "Optional hub-side federation request signing is off", finding.Summary)
+			}
 			if tc.detail == "daemon error" {
 				_, err := config.ReadDaemonConfig()
 				require.Error(t, err)

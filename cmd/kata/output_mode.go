@@ -445,13 +445,20 @@ func writeAgentField(w io.Writer, name, value string) error {
 	return err
 }
 
-func agentFencedText(s string) string {
-	clean := textsafe.Block(s)
+// agentFencedText fences sanitized text for agent output, wrapped to width
+// bytes per line (0 leaves lines whole). Wrapped text is preceded by a
+// "Body-Wrapped: true" line.
+func agentFencedText(s string, width int) string {
+	clean, wrapped := wrapAgentText(textsafe.Block(s), width)
 	fence := "```"
 	for strings.Contains(clean, fence) {
 		fence += "`"
 	}
-	return fence + "text\n" + clean + "\n" + fence + "\n"
+	block := fence + "text\n" + clean + "\n" + fence + "\n"
+	if wrapped {
+		return "Body-Wrapped: true\n" + block
+	}
+	return block
 }
 
 func firstLine(s string) string {

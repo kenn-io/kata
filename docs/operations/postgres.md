@@ -231,9 +231,12 @@ Schema 61 adds the `cron_access_policies` and `cron_access_teams` tables; see th
 Schema 62 adds the partial index `idx_events_close_idempotency` so a keyed
 close checks its key without reading the project's event history; see the
 [schema 62 migration requirements](../development/postgres-migrations.md#schema-62-close-idempotency-index).
+Schema 63 adds the partial index `idx_events_claim_violated` for project claim
+violation lookups; see the
+[schema 63 migration requirements](../development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schema 62 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62 and 63 add no new tables,
 sequences, or functions.
 
 Once the schema is prepared, grant the runtime role DML access and set default
