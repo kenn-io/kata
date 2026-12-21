@@ -2357,13 +2357,24 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 	}
 }
 
+func TestFederationLeaveHubErrorWrapped(t *testing.T) {
+	cli := &cliError{Message: "hub error", Hint: "existing guidance"}
+	wrapped := fmt.Errorf("outer: %w", cli)
+	got := federationLeaveHubError(wrapped)
+	require.ErrorIs(t, got, wrapped)
+	assert.Contains(t, cli.Hint, "existing guidance")
+	assert.Equal(t, 1, strings.Count(cli.Hint, "--local-only"))
+	federationLeaveHubError(got)
+	assert.Equal(t, 1, strings.Count(cli.Hint, "--local-only"))
+}
+
 func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 	resetFlags(t)
 	env := testenv.New(t)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/federation/enrollments" {
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found"}}`))
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found","hint":"\n hub diagnostic\nmore detail"}}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -2391,9 +2402,33 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 		got := parseErrorEnvelope(t, buf.Bytes())
 		assert.Equal(t, "not_found", got.Error.Kind)
 		assert.Equal(t, "resource not found", got.Error.Message)
+		assert.Contains(t, got.Error.Hint, "hub diagnostic\nmore detail")
+		for _, mode := range []outputMode{outputHuman, outputAgent} {
+			var output bytes.Buffer
+			emitErrorForMode(&output, err, mode, true)
+			prefix := "hint:"
+			if mode == outputAgent {
+				prefix = "Hint:"
+			}
+			var hintLine string
+			for _, line := range strings.Split(output.String(), "\n") {
+				if strings.HasPrefix(line, prefix) {
+					hintLine = line
+				}
+			}
+			assert.Contains(t, hintLine, "enrollment list")
+			assert.Contains(t, hintLine, "administrator token")
+			assert.Contains(t, hintLine, "--local-only")
+			if !tc.explicit {
+				assert.Contains(t, hintLine, "--hub-token-env")
+			}
+			if mode == outputHuman {
+				assert.Contains(t, output.String(), "hub diagnostic\nmore detail")
+			}
+		}
 		assert.Contains(t, got.Error.Hint, "enrollment list")
 		assert.Contains(t, got.Error.Hint, "administrator token")
-		assert.Contains(t, got.Error.Hint, "--local-only")
+		assert.Equal(t, 1, strings.Count(got.Error.Hint, "--local-only"))
 		if tc.explicit {
 			assert.NotContains(t, got.Error.Hint, "pass --hub-token-env")
 		} else {
@@ -2420,6 +2455,7 @@ func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
 			var buf bytes.Buffer
 			emitErrorForMode(&buf, err, outputJSON, true)
 			got := parseErrorEnvelope(t, buf.Bytes())
+			assert.Equal(t, 1, strings.Count(got.Error.Hint, "--local-only"))
 			if status == http.StatusInternalServerError {
 				assert.NotContains(t, got.Error.Hint, "administrator token")
 			} else {
