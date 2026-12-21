@@ -2409,7 +2409,7 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 				prefix = "Hint:"
 			}
 			var hintLine string
-			for _, line := range strings.Split(output.String(), "\n") {
+			for line := range strings.SplitSeq(output.String(), "\n") {
 				if strings.HasPrefix(line, prefix) {
 					hintLine = line
 				}
