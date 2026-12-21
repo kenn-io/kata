@@ -216,7 +216,11 @@ runs in a named agent session found by the rules above. Each project's
 `enabled` and `agentsview_url` apply, along with
 `KATA_CLOSE_TRANSCRIPT_ENABLED`. A move is judged by its destination project,
 and each row of a batch by its own project. When the file has project entries
-and Kata cannot tell the project, it records nothing. The web UI, a person in
+and Kata cannot tell the project, it records nothing. With project entries, the
+client picks the setting by the project name it knows when it sends the write.
+A workspace still bound to a project's former name after a rename or merge
+records no session on that write, and the write repairs the binding so later
+writes are recorded. The web UI, a person in
 the TUI or a shell with no session, the daemon's own writes, assignment and
 claim events, and imported or replicated history get no session.
 
