@@ -2,18 +2,23 @@ package metadata
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
 )
+
+func goRoot(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "go", "env", "GOROOT").Output()
+	return strings.TrimSpace(string(out)), err
+}
 
 func TestPortableTimezone(t *testing.T) {
 	for _, name := range []string{"UTC", "America/New_York", "US/Eastern", "Etc/GMT+5"} {
@@ -39,15 +44,15 @@ func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {
 		return
 	}
 
-	root, err := exec.Command("go", "env", "GOROOT").Output()
+	root, err := goRoot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	z, err := zip.OpenReader(filepath.Join(strings.TrimSpace(string(root)), "lib", "time", "zoneinfo.zip"))
+	z, err := zip.OpenReader(filepath.Join(root, "lib", "time", "zoneinfo.zip"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer z.Close()
+	defer func() { _ = z.Close() }()
 	var data []byte
 	for _, f := range z.File {
 		if f.Name == "America/New_York" {
@@ -56,7 +61,7 @@ func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {
 				t.Fatal(err)
 			}
 			data, err = io.ReadAll(r)
-			r.Close()
+			_ = r.Close()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,13 +72,13 @@ func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {
 		t.Fatal("zone missing")
 	}
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "Example"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "Example"), 0750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Example", "Office"), data, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Example", "Office"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestPortableTimezoneRejectsHostOnlyZone$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPortableTimezoneRejectsHostOnlyZone$") //nolint:gosec // Re-executes this test binary.
 	cmd.Env = append(os.Environ(), "ZONEINFO="+dir, "KATA_ZONE_CHILD=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -81,14 +86,18 @@ func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {
 }
 
 func TestPortableTimezoneMatchesZoneinfo(t *testing.T) {
-	z, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip"))
+	root, err := goRoot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.OpenReader(filepath.Join(root, "lib", "time", "zoneinfo.zip"))
 	if os.IsNotExist(err) {
 		t.Skip("zoneinfo.zip unavailable")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer z.Close()
+	defer func() { _ = z.Close() }()
 	var names []string
 	for _, f := range z.File {
 		if f.Name == "UTC" || strings.Contains(f.Name, "/") {
