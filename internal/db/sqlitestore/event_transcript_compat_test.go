@@ -63,8 +63,17 @@ func TestEventTranscriptOldReader(t *testing.T) {
 			require.NoError(t, err)
 			prior, err := old.IssueByUID(t.Context(), *event.IssueUID, db.IncludeDeletedYes)
 			require.NoError(t, err)
-			require.Equal(t, current.Title, prior.Title)
-			require.Equal(t, current.Status, prior.Status)
+			require.Equal(t, current, prior, event.Type)
+			currentLabels, err := store.LabelsForIssue(t.Context(), current.ID)
+			require.NoError(t, err)
+			priorLabels, err := old.LabelsForIssue(t.Context(), prior.ID)
+			require.NoError(t, err)
+			require.ElementsMatch(t, currentLabels, priorLabels, event.Type)
+			currentLinks, err := store.LinksByIssue(t.Context(), current.ID)
+			require.NoError(t, err)
+			priorLinks, err := old.LinksByIssue(t.Context(), prior.ID)
+			require.NoError(t, err)
+			require.ElementsMatch(t, currentLinks, priorLinks, event.Type)
 		}
 	}
 	for _, kind := range []string{"issue.updated", "issue.metadata_updated", "issue.labeled", "issue.unlabeled", "issue.priority_set", "issue.priority_cleared", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved"} {
