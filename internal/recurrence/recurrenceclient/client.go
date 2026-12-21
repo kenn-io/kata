@@ -131,19 +131,24 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 		}
 		return zone, nil
 	}
-	if issueZone != "" {
-		if !metadata.PortableTimezone(issueZone) {
-			return "", fmt.Errorf("issue timezone %q is not portable; specify a portable IANA timezone such as America/New_York or UTC", issueZone)
+	zone, source := issueZone, "issue"
+	if zone == "" {
+		if zone = strings.TrimSpace(daemonZone); metadata.PortableTimezone(zone) {
+			return zone, nil
 		}
-		return issueZone, nil
+		zone, source = localZone(), "local"
 	}
-	if zone := strings.TrimSpace(daemonZone); metadata.PortableTimezone(zone) {
-		return zone, nil
+	return portableZone(zone, source)
+}
+
+func portableZone(zone, source string) (string, error) {
+	if zone != "" && !metadata.PortableTimezone(zone) {
+		return "", fmt.Errorf("%s timezone %q is not portable; specify a portable IANA timezone such as America/New_York or UTC", source, zone)
 	}
-	if zone := localZone(); zone != "" {
-		return zone, nil
+	if zone == "" {
+		return "UTC", nil
 	}
-	return "UTC", nil
+	return zone, nil
 }
 
 // DefaultLocaltimePath is the system zone link.
@@ -178,9 +183,14 @@ func ResolveLocalZone(tz string, tzSet bool, localtimePath string) string {
 	return ""
 }
 
-// isIANAZone reports whether name is portable across daemon hosts.
+// isIANAZone reports whether name loads as a zone. "Local" is excluded: it
+// means the daemon's zone, not the caller's.
 func isIANAZone(name string) bool {
-	return metadata.PortableTimezone(name)
+	if name == "" || name == "Local" {
+		return false
+	}
+	_, err := time.LoadLocation(name)
+	return err == nil
 }
 
 // StatusError is a daemon answer with a status of 400 or more.

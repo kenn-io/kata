@@ -64,7 +64,8 @@ func TestResolveLocalZone(t *testing.T) {
 		"a TZ that is not an IANA name falls back to the link")
 	assert.Equal(t, "Asia/Tokyo", ResolveLocalZone("Local", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")),
 		"Local names no zone")
-	assert.Equal(t, "Asia/Tokyo", ResolveLocalZone("EST", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")))
+	assert.Equal(t, "Japan", ResolveLocalZone("Japan", true, missing))
+	assert.Equal(t, "EST", ResolveLocalZone("EST", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")))
 	assert.Equal(t, "UTC", ResolveLocalZone("", true, link(t, "/usr/share/zoneinfo/Asia/Tokyo")),
 		"TZ set but empty means UTC")
 	assert.Empty(t, ResolveLocalZone("", false, missing), "no zone known: the daemon decides")
@@ -84,6 +85,12 @@ func TestLocalZoneUsesEnvironmentAndLocaltimeLink(t *testing.T) {
 }
 
 func TestResolveZoneDaemonDefault(t *testing.T) {
+	zone, err := ResolveZone("", "", "", "America/New_York", func() string {
+		t.Fatal("local zone should not be called when the daemon zone is portable")
+		return ""
+	})
+	require.NoError(t, err)
+	require.Equal(t, "America/New_York", zone)
 	for _, tc := range []struct{ daemon, local, want string }{
 		{"Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
 		{"", "Asia/Tokyo", "Asia/Tokyo"},
@@ -99,6 +106,9 @@ func TestResolveZoneDaemonDefault(t *testing.T) {
 }
 
 func TestResolveZoneLegacyDefaults(t *testing.T) {
+	_, err := ResolveZone("", "", "", "", func() string { return "Japan" })
+	require.ErrorContains(t, err, "Japan")
+	require.ErrorContains(t, err, "portable IANA timezone")
 	for _, tc := range []struct{ explicit, recurrence, issue, daemon, local, want string }{
 		{"", "", "", "Japan", "Asia/Tokyo", "Asia/Tokyo"},
 		{"EST", "", "", "", "", "EST"},
@@ -112,6 +122,6 @@ func TestResolveZoneLegacyDefaults(t *testing.T) {
 		_, err := ResolveZone("", "", legacy, "Europe/Paris", func() string { return "UTC" })
 		require.ErrorContains(t, err, legacy)
 	}
-	_, err := ResolveZone("Local", "", "", "", func() string { return "UTC" })
+	_, err = ResolveZone("Local", "", "", "", func() string { return "UTC" })
 	require.ErrorIs(t, err, ErrLocalZone)
 }
