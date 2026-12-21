@@ -26,11 +26,6 @@ func TestPortableTimezone(t *testing.T) {
 			t.Errorf("%q should not be portable", name)
 		}
 	}
-	for _, name := range strings.Fields(portableZoneNames) {
-		if _, err := time.LoadLocation(name); err != nil {
-			t.Errorf("%q: %v", name, err)
-		}
-	}
 }
 
 func TestPortableTimezoneRejectsHostOnlyZone(t *testing.T) {

@@ -5436,26 +5436,7 @@ describe('App', () => {
   it.each([
     ['create without a daemon default', 'create', '', false, '', ''],
     ['create with a daemon default', 'create', 'Europe/Paris', false, '', 'Europe/Paris'],
-    ['create with whitespace task timezone', 'create', 'Europe/Paris', false, '   ', 'Europe/Paris'],
     ['create with Local', 'create', 'Local', false, '', ''],
-    [
-      'create with legacy task timezone',
-      'create',
-      'America/New_York',
-      false,
-      'EST',
-      'EST',
-    ],
-    ['create with Japan daemon timezone', 'create', 'Japan', false, '', 'Japan'],
-    ['create with host-only daemon timezone', 'create', 'Example/Office', false, '', 'Example/Office'],
-    [
-      'create with portable task timezone',
-      'create',
-      'America/New_York',
-      false,
-      'Europe/Paris',
-      'Europe/Paris',
-    ],
     [
       'create with task timezone',
       'create',

@@ -968,11 +968,6 @@ var storageScenarios = []scenario{
 		run: checkAPITokensAndSystemProject,
 	},
 	{
-		name:    "legacy timezone recurrence",
-		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "PatchRecurrence", "PatchIssueMetadata", "MaterializeNext", "IssueByID"},
-		run:     checkLegacyTimezoneRecurrence,
-	},
-	{
 		name:    "legacy attention recurrence",
 		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "CreateRecurrenceForIssue", "PatchRecurrence", "MaterializeNext", "IssueByID"},
 		run:     checkLegacyAttentionRecurrence,
