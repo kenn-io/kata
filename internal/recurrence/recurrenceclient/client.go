@@ -133,7 +133,7 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 	}
 	zone, source := issueZone, "issue"
 	if zone == "" {
-		if zone = strings.TrimSpace(daemonZone); zone != "" {
+		if zone = strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
 			return portableZone(zone, "daemon")
 		}
 		zone, source = localZone(), "local"
