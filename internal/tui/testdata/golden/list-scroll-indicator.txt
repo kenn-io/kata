@@ -1,4 +1,4 @@
- [kata] カタ jobs runs workflows                                                                 Project: kata · v0.1.0
+ [kata カタ] jobs runs workflows                                                                 Project: kata · v0.1.0
  / search                                                                                open: 50 · closed: 0 · all: 50
     #     prio status    title                                                           kids    owner         updated
     #s003 —    open      issue s003                                                                            3h ago

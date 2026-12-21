@@ -72,7 +72,7 @@ func TestActiveConnectionHeaderDoesNotRepeatVisibleTitleContext(t *testing.T) {
 	m.sseStatus = sseReconnecting
 	rows := strings.Split(stripANSI(m.viewContent()), "\n")
 	first, status := rows[0], rows[1]
-	for _, visible := range []string{"Project: example-project", "Daemon: shared-hub", "[kata] カタ", kataVersion} {
+	for _, visible := range []string{"Project: example-project", "Daemon: shared-hub", "[kata カタ]", kataVersion} {
 		require.Contains(t, first, visible)
 		require.NotContains(t, status, visible)
 	}
@@ -97,8 +97,7 @@ func TestActiveConnectionHeaderKeepsTruncatedTitleContext(t *testing.T) {
 	m.sseStatus = sseDisconnected
 	rows := strings.Split(stripANSI(m.viewContent()), "\n")
 	first, status := rows[0], rows[1]
-	brandVisible := strings.Contains(first, "kata カタ") || strings.Contains(first, "[kata] カタ")
-	if brandVisible {
+	if strings.Contains(first, "kata カタ") {
 		require.NotContains(t, status, "kata カタ")
 	} else {
 		require.Contains(t, status, "kata カタ")
