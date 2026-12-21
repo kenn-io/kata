@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func assertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 	require.NoError(t, err)
 	require.Equal(t, 256, img.Bounds().Dx())
 	require.Equal(t, 256, img.Bounds().Dy())
-	for _, path := range []string{"/icon.png", "/favicon.ico"} {
+	for _, path := range []string{"/icon.png"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			t.Run(method+path, func(t *testing.T) {
 				request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+path, nil)
@@ -70,6 +71,25 @@ func assertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 					require.Equal(t, data, body)
 				}
 			})
+		}
+	}
+	iconICO, err := os.ReadFile("../../assets/icons/favicon.ico")
+	require.NoError(t, err)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+"/favicon.ico", nil)
+		require.NoError(t, err)
+		request.Host = host
+		response, err := client.Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.Equal(t, "image/x-icon", response.Header.Get("Content-Type"))
+		if method == http.MethodHead {
+			require.Empty(t, body)
+		} else {
+			require.Equal(t, iconICO, body)
 		}
 	}
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, nil)

@@ -1,10 +1,13 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"embed"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 )
 
 //go:embed all:dist
@@ -52,5 +55,32 @@ func ValidateEmbeddedRelease() error {
 	if err != nil {
 		return err
 	}
-	return validateReleaseDistribution(files)
+	if err := validateReleaseDistribution(files); err != nil {
+		return err
+	}
+	return validateReleaseResponses(files)
+}
+
+func validateReleaseResponses(files fs.FS) error {
+	handler, err := NewHandler(files)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"favicon.ico", "icon.svg", "apple-touch-icon.png"} {
+		want, err := fs.ReadFile(files, name)
+		if err != nil {
+			return fmt.Errorf("read release icon %s: %w", name, err)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequestWithContext(context.Background(), method, "/"+name, nil))
+			if response.Code != http.StatusOK || response.Header().Get("Content-Type") != contentTypeFor(name) || response.Header().Get("X-Content-Type-Options") != "nosniff" {
+				return fmt.Errorf("invalid release icon response for %s %s", method, name)
+			}
+			if method == http.MethodGet && !bytes.Equal(response.Body.Bytes(), want) || method == http.MethodHead && response.Body.Len() != 0 {
+				return fmt.Errorf("invalid release icon body for %s %s", method, name)
+			}
+		}
+	}
+	return nil
 }

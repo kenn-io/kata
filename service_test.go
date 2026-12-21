@@ -8,18 +8,89 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
+	"go.kenn.io/kata/internal/web"
 	"go.kenn.io/kata/webui"
+	"golang.org/x/net/html"
 )
+
+func TestServiceMountedIconLinks(t *testing.T) {
+	files := fstest.MapFS{"index.html": {Data: []byte(`<link rel="icon" href="./favicon.ico"><link rel="icon" href="./icon.svg"><link rel="apple-touch-icon" href="./apple-touch-icon.png">`)}}
+	for name, source := range map[string]string{"favicon.ico": "assets/icons/favicon.ico", "icon.svg": "docs/website/favicon.svg", "apple-touch-icon.png": "assets/icons/apple-touch-icon.png"} {
+		data, err := os.ReadFile(source) //nolint:gosec // Paths are fixed repository fixtures.
+		require.NoError(t, err)
+		files[name] = &fstest.MapFile{Data: data}
+	}
+	ui, err := web.NewHandler(files)
+	require.NoError(t, err)
+	service, err := kata.New(t.Context(), kata.Config{DSN: filepath.Join(t.TempDir(), "service.db"), Auth: kata.AuthConfig{TrustCallerAuthentication: true}, WebHandler: ui})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	handler, err := service.HandlerAt("/tools/tasks")
+	require.NoError(t, err)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	page, err := url.Parse(server.URL + "/tools/tasks/")
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, page.String(), nil)
+	require.NoError(t, err)
+	request.Header.Set("Accept", "text/html")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	document, err := html.Parse(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	var links []string
+	var visit func(*html.Node)
+	visit = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "link" {
+			for _, attribute := range node.Attr {
+				if attribute.Key == "href" {
+					links = append(links, attribute.Val)
+				}
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(document)
+	require.Len(t, links, 3)
+	for _, link := range links {
+		reference, err := url.Parse(link)
+		require.NoError(t, err)
+		file, ok := files[strings.TrimPrefix(reference.Path, "./")]
+		require.True(t, ok)
+		target := page.ResolveReference(reference)
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			req, err := http.NewRequestWithContext(t.Context(), method, target.String(), nil)
+			require.NoError(t, err)
+			response, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			if method == http.MethodGet {
+				require.Equal(t, file.Data, body)
+			} else {
+				require.Empty(t, body)
+			}
+		}
+	}
+}
 
 func TestServiceDocbankAttachments(t *testing.T) {
 	vault := docbanktest.New(t)

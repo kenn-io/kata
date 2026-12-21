@@ -470,7 +470,7 @@ func NewServer(cfg ServerConfig) *Server {
 	registerOpenAPIYAML(mux, cfg.HostAccess)
 	registerPprofHandlers(mux)
 	if cfg.MCPHandler != nil {
-		mcpicon.RegisterRoutes(mux)
+		mcpicon.Register(mux, cfg.WebHandler == nil)
 		mux.Handle(mcpPath, cfg.MCPHandler)
 	}
 	if cfg.WebHandler != nil {

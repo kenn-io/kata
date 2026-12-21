@@ -52,6 +52,15 @@ async function writeFixture(overrides: Record<string, string | null> = {}): Prom
 }
 
 describe('validateAssetGraph', () => {
+  test('validates linked root icon files', async () => {
+    const html = `<!doctype html><link rel="icon" href="./favicon.ico"><link rel="icon" href="./icon.svg"><link rel="apple-touch-icon" href="./apple-touch-icon.png"><link rel="stylesheet" href="/assets/app-a1b2c3d4.css"><script type="module" src="/assets/app-a1b2c3d4.js"></script>`
+    const icons = { 'favicon.ico': 'ico', 'icon.svg': 'svg', 'apple-touch-icon.png': 'png' }
+    const root = await writeFixture({ 'index.html': html, ...icons })
+    expect((await validateAssetGraph(root)).reachable).toContain('favicon.ico')
+    const missing = await writeFixture({ 'index.html': html, ...icons, 'favicon.ico': null })
+    await expect(validateAssetGraph(missing)).rejects.toThrow('favicon.ico')
+  })
+
   test('accepts a complete self-contained Vite asset graph', async () => {
     const root = await writeFixture()
 
