@@ -98,14 +98,8 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 			return nil, err
 		}
 		ctx = db.WithMetadataPatchHook(ctx, func(_ context.Context, _ *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
-			var old map[string]jsontext.Value
-			if err := json.Unmarshal([]byte(current.Metadata), &old); err != nil {
+			if err := validatePortablePatch(string(current.Metadata), in.Body.Patch); err != nil {
 				return nil, err
-			}
-			for key, raw := range in.Body.Patch {
-				if err := metadata.ValidatePortableWrite(key, raw); err != nil && !equalJSONStrings(raw, old[key]) {
-					return nil, err
-				}
 			}
 			return in.Body.Patch, nil
 		})
@@ -287,6 +281,19 @@ func inboxDesignationPatch(patch map[string]jsontext.Value) bool {
 	}
 	var value string
 	return json.Unmarshal(role, &value) == nil && value == "inbox"
+}
+
+func validatePortablePatch(currentMetadata string, patch map[string]jsontext.Value) error {
+	var old map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(currentMetadata), &old); err != nil {
+		return err
+	}
+	for key, raw := range patch {
+		if err := metadata.ValidatePortableWrite(key, raw); err != nil && !equalJSONStrings(raw, old[key]) {
+			return err
+		}
+	}
+	return nil
 }
 
 func equalJSONStrings(a, b []byte) bool {
