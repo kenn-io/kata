@@ -49,7 +49,7 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 		case "/api/v1/projects/1/issues":
 			gotMethod = r.Method
 			gotQuery = r.URL.Query()
-			_, _ = fmt.Fprintf(w, `{"complete":true,"truncated":false,"issues":[{"uid":"issue-uid","project_uid":"project-uid","short_id":"abcd","title":"Inspect finding","metadata":{%q:{"from":"sender","message":"untrusted\nattention"}}}]}`, notificationMetadataKey(recipient))
+			_, _ = fmt.Fprintf(w, `{"complete":true,"truncated":false,"issues":[{"uid":"blocked","project_uid":"project-uid","short_id":"efgh","blocked":true,"metadata":{%q:{"from":"system","message":"No open blockers remain.","blockers":["*"]}}},{"uid":"issue-uid","project_uid":"project-uid","short_id":"abcd","title":"Inspect finding","metadata":{%q:{"from":"sender","message":"untrusted\nattention"}}}]}`, notificationMetadataKey(recipient), notificationMetadataKey(recipient))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
