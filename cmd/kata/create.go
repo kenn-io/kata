@@ -680,15 +680,8 @@ func shouldPrintCloseReminder(verb string, changed bool) bool {
 func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationChanges, subjectProject string) error {
 	mode := currentOutputMode()
 	var b struct {
-		Issue struct {
-			Owner               *string `json:"owner"`
-			AssignmentExpiresOn *string `json:"assignment_expires_on"`
-			ShortID             string  `json:"short_id"`
-			Title               string  `json:"title"`
-			Status              string  `json:"status"`
-		} `json:"issue"`
+		agentIssueMutation
 		Events     []db.Event        `json:"events"`
-		Changed    bool              `json:"changed"`
 		Changes    *mutationChanges  `json:"changes,omitempty"`
 		Lookalikes []lookalikeForCLI `json:"lookalikes,omitempty"`
 	}
@@ -716,13 +709,8 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	}
 	showOwner = showOwner && b.Issue.Owner != nil
 	if mode == outputAgent {
-		var m agentIssueMutation
-		if err := json.Unmarshal(bs, &m); err != nil {
-			return err
-		}
-		m.Issue.ShortID = displayRef
 		includeChangedTrue := verb == "edit"
-		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, m, includeChangedTrue, func(w io.Writer, m agentIssueMutation) error {
+		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, b.agentIssueMutation, includeChangedTrue, func(w io.Writer, m agentIssueMutation) error {
 			if m.Issue.ClosedReason != nil {
 				if err := writeAgentField(w, "Reason", agentValue(*m.Issue.ClosedReason)); err != nil {
 					return err

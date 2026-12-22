@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -521,4 +523,25 @@ func TestEditAgentActualChanges(t *testing.T) {
 	out = runCLI(t, env, dir, "reopen", ref)
 	t.Log(out)
 	assert.Contains(t, out, "[open] assigned to builder-test (no expiry)")
+}
+
+func TestEditAgentScopedOwner(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Scoped edit", Author: "worker"})
+	require.NoError(t, err)
+	expiry := time.Now().UTC().Add(time.Hour)
+	scope := &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID}
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor, Scope: scope, ExpiresAt: &expiry})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
+	run := func(args ...string) string {
+		out, _, err := executeRootCaptureWithInput(contextWithBaseURL(t.Context(), env.URL), t, "", append([]string{"--project", project.Name}, args...)...)
+		require.NoError(t, err, out)
+		return out
+	}
+	run("claim", issue.ShortID, "--ttl", "30m")
+	assert.Contains(t, run("edit", issue.ShortID, "--owner", "worker", "--agent"), "Changes: expiry\n")
+	assert.Contains(t, run("edit", issue.ShortID, "--owner", "other", "--agent"), "Changes: owner\n")
 }

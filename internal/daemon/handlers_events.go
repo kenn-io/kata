@@ -564,7 +564,7 @@ func issueScopedEventInScope(event db.Event, allowed map[int64]struct{}, project
 func scopedEventPayload(event db.Event) (string, bool) {
 	allowedKeys := map[string]map[string]struct{}{
 		"issue.created":            keySet("title", "body", "owner", "priority", "labels", "metadata", "created_at"),
-		"issue.updated":            keySet("title", "body", "owner", "changes", "updated_at"),
+		"issue.updated":            keySet("title", "body", "owner", "old_owner", "changes", "updated_at"),
 		db.RepeatedImportEventType: keySet("title", "body", "owner", "updated_at"),
 		"issue.commented":          keySet("comment_uid", "author", "teammate", "body", "created_at"),
 		"issue.comment_edited":     keySet("comment_uid", "body", "edited_at"),
