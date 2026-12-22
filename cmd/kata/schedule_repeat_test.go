@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -632,7 +633,11 @@ func TestStoppedSeries(t *testing.T) {
 			}
 			assert.ElementsMatch(t, []string{"parent_ready", "recurrence_stopped"}, codes)
 			assert.Contains(t, out, "no next task was created for 2027-01-11")
-			assert.Regexp(t, "`kata reopen [^`]*"+regexp.QuoteMeta(ref)+"`, then", out)
+			reopen := "`kata reopen [^`]*" + regexp.QuoteMeta(ref) + "`, then"
+			if runtime.GOOS == "windows" {
+				reopen = "`& 'kata' 'reopen' [^`]*'" + regexp.QuoteMeta(ref) + "'`, then"
+			}
+			assert.Regexp(t, reopen, out)
 			assert.Contains(t, out, "--done and evidence (such as --commit, --pr, or --reviewed)")
 			show := runCLI(t, env, dir, "show", ref)
 			assert.Contains(t, show, "stopped: closed as wontfix")
