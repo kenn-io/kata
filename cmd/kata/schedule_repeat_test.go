@@ -642,13 +642,23 @@ func TestStoppedSeries(t *testing.T) {
 			show := runCLI(t, env, dir, "show", ref)
 			assert.Contains(t, show, "stopped: closed as wontfix")
 			assert.NotContains(t, show, "next 2027-01-11")
-			var body struct {
-				Recurrence map[string]any `json:"recurrence"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "--json", "show", ref)), &body))
-			require.Contains(t, body.Recurrence, "next_occurrence_key")
-			assert.Nil(t, body.Recurrence["next_occurrence_key"])
 			assert.Contains(t, runCLI(t, env, dir, schedule...), "stopped: closed as wontfix")
+			reads := [][]string{{"--json", "show", ref}, append([]string{"--json"}, schedule...)}
+			nextDate := func(args []string) any {
+				var body struct {
+					Recurrence map[string]any `json:"recurrence"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, args...)), &body))
+				require.Contains(t, body.Recurrence, "next_occurrence_key")
+				return body.Recurrence["next_occurrence_key"]
+			}
+			for _, args := range reads {
+				assert.Nil(t, nextDate(args), "%v", args)
+			}
+			runCLI(t, env, dir, "reopen", ref)
+			for _, args := range reads {
+				assert.Equal(t, "2027-01-11", nextDate(args), "%v", args)
+			}
 		})
 	}
 }
