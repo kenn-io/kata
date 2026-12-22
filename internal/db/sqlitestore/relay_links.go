@@ -149,9 +149,6 @@ func loadRelayOriginClassifier(ctx context.Context, tx *sql.Tx, projectIDs []int
 				keys = append(keys, [2]string{event.ProjectUID, event.UID})
 			}
 		}
-		if len(keys) == 0 {
-			return c, nil
-		}
 		raw, errEncode := json.Marshal(keys)
 		if errEncode != nil {
 			return c, errEncode
@@ -215,8 +212,6 @@ func filterRelayCrossProjectLinkEvents(
 	candidates := events
 	if fullHistory {
 		candidates = nil
-	} else if len(events) == 0 {
-		return events, relayOriginClassifier{}, nil
 	}
 	classifier, err := loadRelayOriginClassifier(ctx, tx, projectIDs, candidates)
 	if err != nil {

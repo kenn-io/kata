@@ -138,9 +138,6 @@ func loadRelayOriginClassifier(ctx context.Context, tx *sql.Tx, projectIDs []int
 			uids = append(uids, event.UID)
 		}
 	}
-	if len(uids) == 0 {
-		return c, nil
-	}
 	receiptRows, err := tx.QueryContext(ctx, `
 		SELECT r.project_uid, r.event_uid
 		FROM unnest($1::text[], $2::text[]) AS k(project_uid, event_uid)

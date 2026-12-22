@@ -2267,27 +2267,8 @@ const linkHistoryPayload = `CASE
     AND NOT (COALESCE(json_type(d.payload,'$.links'),'null') = 'null'
       OR (json_type(d.payload,'$.links') = 'array' AND json_array_length(d.payload,'$.links') = 0))
    ) IS NULL THEN '{}'
-   ELSE (SELECT CASE
-     WHEN type = 'issue.moved' AND json_type(payload,'$.snapshot') = 'object'
-       AND (COALESCE(json_type(payload,'$.snapshot.links'),'null') = 'null'
-         OR (json_type(payload,'$.snapshot.links') = 'array' AND json_array_length(payload,'$.snapshot.links') = 0))
-       THEN json_set(payload,'$.snapshot',json('{}'))
-     ELSE payload END FROM events WHERE id = e.id)
+   ELSE (SELECT payload FROM events WHERE id = e.id)
  END`
-
-func federationEventTypeFilter(eventTypes []string, args []any) (string, []any) {
-	typeFilter := ""
-	if len(eventTypes) > 0 {
-		placeholders := make([]string, 0, len(eventTypes))
-		for _, eventType := range eventTypes {
-			placeholders = append(placeholders, fmt.Sprintf("?%d", len(args)+1))
-			args = append(args, eventType)
-		}
-		//nolint:gosec // G202: generated ? placeholders only; values are bound separately.
-		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
-	}
-	return typeFilter, args
-}
 
 // federationFoldEventsForProjectsQuery reads own history for the target
 // projects through idx_events_project and external moved/relocated issue
@@ -2304,6 +2285,15 @@ func federationEventTypeFilter(eventTypes []string, args []any) (string, []any) 
 func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string, linksOnly bool) (string, []any) {
 	args := []any{encodeFederationProjectIDArray(projectIDs)}
 	typeFilter := ""
+	if len(eventTypes) > 0 {
+		placeholders := make([]string, 0, len(eventTypes))
+		for _, eventType := range eventTypes {
+			placeholders = append(placeholders, fmt.Sprintf("?%d", len(args)+1))
+			args = append(args, eventType)
+		}
+		//nolint:gosec // G202: generated ? placeholders only; values are bound separately.
+		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
+	}
 	payload, order := "e.payload", " ORDER BY id ASC"
 	external := "events e ON e.issue_uid = u.uid"
 	relocation := "events m ON m.uid = json_extract(reset.payload,'$.move_event_uid')"
@@ -2315,8 +2305,6 @@ func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []strin
 		// Seek by issue or event UID, then read clocks past payload from the covering index.
 		external = "events h ON h.issue_uid = u.uid CROSS JOIN events e INDEXED BY idx_events_link_history ON e.project_id = h.project_id AND e.id = h.id"
 		relocation = "events h ON h.uid = json_extract(reset.payload,'$.move_event_uid') CROSS JOIN events m INDEXED BY idx_events_link_history ON m.project_id = h.project_id AND m.id = h.id AND m.type" + types
-	} else if len(eventTypes) > 0 {
-		typeFilter, args = federationEventTypeFilter(eventTypes, args)
 	}
 	//nolint:gosec // G202: only fixed SQL clauses and bound placeholder indices are concatenated.
 	query := `
@@ -2395,7 +2383,16 @@ func federationFoldEventsScopedQuery(projectID int64, eventTypes []string, scope
 		args = append(args, encodeFederationUIDArray(scope.extraMovedUIDs))
 		extraMovedClause = fmt.Sprintf("h.uid IN (SELECT value FROM json_each(?%d)) OR ", len(args))
 	}
-	typeFilter, args := federationEventTypeFilter(eventTypes, args)
+	typeFilter := ""
+	if len(eventTypes) > 0 {
+		placeholders := make([]string, 0, len(eventTypes))
+		for _, eventType := range eventTypes {
+			placeholders = append(placeholders, fmt.Sprintf("?%d", len(args)+1))
+			args = append(args, eventType)
+		}
+		//nolint:gosec // G202: generated ? placeholders only; values are bound separately.
+		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
+	}
 	//nolint:gosec // G202: only fixed SQL clauses and bound placeholder indices are concatenated.
 	query := `
 WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?2)),

@@ -487,9 +487,6 @@ const linkHistoryPayload = `CASE
      WHERE d.id = e.id AND d.type IN ('issue.created','issue.snapshot')
     AND COALESCE(d.payload::jsonb->'links','null'::jsonb) NOT IN ('null'::jsonb,'[]'::jsonb)
    ) IS NULL THEN '{}'
-   WHEN e.type = 'issue.moved' AND jsonb_typeof(e.payload::jsonb->'snapshot') = 'object'
-     AND COALESCE(e.payload::jsonb->'snapshot'->'links','null'::jsonb) IN ('null'::jsonb,'[]'::jsonb)
-     THEN jsonb_set(e.payload::jsonb,'{snapshot}','{}'::jsonb)::text
    ELSE e.payload
  END`
 

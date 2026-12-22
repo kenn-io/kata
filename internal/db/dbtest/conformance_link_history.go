@@ -56,9 +56,8 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	create(parent, fmt.Sprintf(`[{"type":"parent","incoming":true,"to_issue_uid":%q,"author":"writer"}]`, child))
 	create(other, "null")
 	blocks := fmt.Sprintf(`[{"type":"blocks","to_issue_uid":%q,"author":"original"}]`, late)
-	seeded, empty, known, returned := mustUID(t), mustUID(t), mustUID(t), mustUID(t)
+	seeded, known, returned := mustUID(t), mustUID(t), mustUID(t)
 	move(seeded, outside, hub, blocks)
-	move(empty, outside, hub, "[]")
 	create(known, "[]")
 	move(known, hub, outside, "")
 	move(known, outside, hub, blocks)
@@ -117,7 +116,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 		}
 		check(child, "", "", "")
 		check(seeded, late, "blocks", "original")
-		for _, u := range []string{empty, known, returned} {
+		for _, u := range []string{known, returned} {
 			check(u, "", "", "")
 		}
 	}
