@@ -133,8 +133,10 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && state.sourceNewer && state.issue.DeletedAt == nil {
-			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
+		if state.mapped && state.sourceNewer {
+			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
+			refresh := state.issue.DeletedAt == nil
+			if err := requireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
 				return err
 			}
 		}

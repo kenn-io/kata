@@ -804,11 +804,7 @@ func claimImportIssue(t *testing.T, env *testenv.Env, pid, id int64) {
 	t.Helper()
 	issue, err := env.DB.IssueByID(t.Context(), id)
 	require.NoError(t, err)
-	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
-		ProjectID: pid, IssueRef: issue.ShortID, ClaimKind: "hard", Now: time.Now().UTC(),
-		Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"},
-	})
-	require.NoError(t, err)
+	acquireClaimGateIssue(t, env, db.Project{ID: pid}, issue, "other")
 }
 
 func postFederatedImport(t *testing.T, env *testenv.Env, pid int64, items ...map[string]any) {
@@ -833,7 +829,17 @@ func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
 	require.NoError(t, err)
 	parent["title"] = "Edited"
 	parent["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
-	postFederatedImport(t, env, pid, parent)
+	edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
+	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), edit, nil)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	stored, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	assert.Equal(t, "Parent", stored.Title)
+	edit["actor"] = "other"
+	envPostJSON(t, env, importEndpointPath(pid), edit, &struct{}{})
+	stored, err = env.DB.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	assert.Equal(t, "Edited", stored.Title)
 	postFederatedImport(t, env, pid, importEndpointItem(map[string]any{
 		"external_id": "child", "title": "Child",
 		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},
