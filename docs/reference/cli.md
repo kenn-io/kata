@@ -2450,8 +2450,6 @@ The same rules apply to the project you pass to:
 - `kata federation enable <project>`, `kata federation enroll <project>`, and
   `kata federation leave`, as an argument or with `--project`
 
-For `federation enable` and `enroll`, `--project` accepts only a name.
-
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
 projects that are not tied one-to-one with a repository workspace. If the same

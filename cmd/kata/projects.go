@@ -521,9 +521,6 @@ func projectsShowCmd() *cobra.Command {
 }
 
 func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error) {
-	if _, err := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); err == nil {
-		return resolveProjectSelectorIncludingArchived(a, selector)
-	}
 	project, err := resolveProjectSelector(a, selector)
 	var cliErr *cliError
 	if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
