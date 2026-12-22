@@ -1,0 +1,27 @@
+package tui
+
+import "testing"
+
+func TestVisibleRowsAcrossNavigationAndEdits(t *testing.T) {
+	a, b := testIssue("a"), testIssue("b")
+	lm := listModel{}.applyFetched(initialFetchMsg{issues: []Issue{a, b}})
+	rows := lm.visibleRows()
+	lm.cursor++
+	if &lm.visibleRows()[0] != &rows[0] {
+		t.Error("moving the cursor rebuilt the queue")
+	}
+	lm.filter.Labels = []string{"urgent"}
+	if len(lm.visibleRows()) != 0 {
+		t.Fatal("label filter still shows unlabelled issues")
+	}
+	lm.filter.Labels = nil
+	lm = lm.droppingIssues(a.UID, []string{a.UID})
+	if got := lm.visibleRows(); len(got) != 1 || got[0].issue.UID != b.UID {
+		t.Fatal("deleted issue still in queue")
+	}
+	b.DeadlineOnDate = "2030-01-01"
+	lm = lm.withCurrentIssue(b)
+	if lm.visibleRows()[0].issue.DeadlineOnDate != b.DeadlineOnDate {
+		t.Fatal("queue still shows old deadline")
+	}
+}
