@@ -353,6 +353,9 @@ jobs:
             '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
             "$RUNNER_TEMP/version.json"
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
 
