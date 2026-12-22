@@ -23,7 +23,7 @@ type Evaluator struct {
 }
 
 // Eval reports whether an issue satisfies a wait condition.
-func (e *Evaluator) Eval(mode, status, attention string, reply, answer jsontext.Value) (bool, string, *Change) {
+func (e *Evaluator) Eval(mode, status, attention, key string, reply, answer jsontext.Value) (bool, string, *Change) {
 	var slot jsontext.Value
 	if mode == "reply" {
 		slot = normalizedSlot(reply)
@@ -49,11 +49,13 @@ func (e *Evaluator) Eval(mode, status, attention string, reply, answer jsontext.
 	case "reply":
 		if len(answer) > 0 && !bytes.Equal(answer, e.answer) {
 			slot = answer
+			key = notification.AnswerKey(key)
 		} else if bytes.Equal(slot, e.baseline) {
 			return false, "", nil
 		}
 		v, _, _ := notification.DecodeValue(slot)
-		return true, "reply", &Change{Cleared: len(slot) == 0, From: v.From, Teammate: v.Teammate, Kind: v.Kind, Re: v.Re}
+		automatic, _ := notification.ParseAutomatic(key, slot)
+		return true, "reply", &Change{Automatic: string(automatic.Kind), Cleared: len(slot) == 0, From: v.From, Teammate: v.Teammate, Kind: v.Kind, Re: v.Re}
 	}
 	return false, "", nil
 }
@@ -68,9 +70,10 @@ func normalizedSlot(raw jsontext.Value) jsontext.Value {
 
 // Change describes the notification or answer that woke a reply wait.
 type Change struct {
-	Cleared  bool   `json:"cleared,omitzero"`
-	From     string `json:"from,omitempty"`
-	Teammate string `json:"teammate,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Re       string `json:"re,omitempty"`
+	Automatic string `json:"automatic,omitempty"`
+	Cleared   bool   `json:"cleared,omitzero"`
+	From      string `json:"from,omitempty"`
+	Teammate  string `json:"teammate,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Re        string `json:"re,omitempty"`
 }

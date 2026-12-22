@@ -218,8 +218,9 @@ The --json output is a single object:
 
 reason is "closed", "attention", or "reply"; attention/attention_msg are present only for
 attention completions. For reply, from and teammate name the sender, kind marks
-a comment reply, and re is the linked comment's UID. from is "system" for Kata's
-own notices, and cleared is true if your slot was emptied. --agent prints the
+a comment reply, and re is the linked comment's UID. automatic identifies notices
+(scheduled_on, deadline_on, or unblocked), and cleared is true if your slot
+was emptied. --agent prints the
 same fields. pending lists refs still unmet on timeout. abandoned
 (present only when non-empty) lists refs dropped from an --any join after a
 permanent daemon error such as a deleted issue; in --all a permanent error
@@ -637,7 +638,7 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 		return false
 	}
 
-	satisfied, reason, change := t.evaluator.Eval(string(run.mode), st.status, st.attention, st.reply, st.answer)
+	satisfied, reason, change := t.evaluator.Eval(string(run.mode), st.status, st.attention, t.replyKey, st.reply, st.answer)
 
 	if !satisfied {
 		return false
@@ -866,7 +867,7 @@ func (r *waitReporter) reportAgent(t *waitTarget) error {
 	if t.result.Cleared {
 		b.WriteString(" cleared=true")
 	}
-	for _, field := range []struct{ name, value string }{{"from", t.result.From}, {"teammate", t.result.Teammate}, {"kind", t.result.Kind}, {"re", t.result.Re}} {
+	for _, field := range []struct{ name, value string }{{"from", t.result.From}, {"automatic", t.result.Automatic}, {"teammate", t.result.Teammate}, {"kind", t.result.Kind}, {"re", t.result.Re}} {
 		if field.value != "" {
 			fmt.Fprintf(&b, " %s=%s", field.name, agentValue(textsafe.Line(field.value)))
 		}

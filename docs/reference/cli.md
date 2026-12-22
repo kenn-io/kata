@@ -2124,7 +2124,7 @@ When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
 | --- | --- |
 | Someone replied to a comment | `from`, `kind` (`reply`, `confirm`, `refute`, or `supersede`), and `re`, the UID of their reply |
 | Someone sent you a request | `from`, plus `re` if the request names a comment |
-| A scheduled date or deadline arrived, or an issue with `notify_on_unblock` set has no open blockers left | `from` is `system` |
+| A scheduled date or deadline arrived, or an issue with `notify_on_unblock` set has no open blockers left | `automatic` is `scheduled_on`, `deadline_on`, or `unblocked`, respectively |
 | Your slot was cleared | `cleared` is `true` |
 
 `teammate` appears when the sender has one. An answer saved before the wait's

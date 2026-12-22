@@ -40,7 +40,7 @@ func TestWaitEvalCondition(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var evaluator Evaluator
-			sat, reason, _ := evaluator.Eval(c.mode, c.st.status, c.st.attention, nil, nil)
+			sat, reason, _ := evaluator.Eval(c.mode, c.st.status, c.st.attention, "", nil, nil)
 			assert.Equal(t, c.wantSat, sat)
 			assert.Equal(t, c.wantReason, reason)
 		})
@@ -49,18 +49,18 @@ func TestWaitEvalCondition(t *testing.T) {
 
 func TestWaitReplySlotTransition(t *testing.T) {
 	var evaluator Evaluator
-	matched, _, _ := evaluator.Eval("reply", "open", "", jsontext.Value(`{"message":"old","re":"finding"}`), nil)
+	matched, _, _ := evaluator.Eval("reply", "open", "", "", jsontext.Value(`{"message":"old","re":"finding"}`), nil)
 	require.False(t, matched)
-	matched, _, _ = evaluator.Eval("reply", "open", "", jsontext.Value(`{ "re": "finding", "message": "old" }`), nil)
+	matched, _, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`{ "re": "finding", "message": "old" }`), nil)
 	require.False(t, matched)
-	matched, reason, change := evaluator.Eval("reply", "open", "", nil, nil)
+	matched, reason, change := evaluator.Eval("reply", "open", "", "", nil, nil)
 	require.True(t, matched)
 	require.Equal(t, "reply", reason)
 	require.True(t, change.Cleared)
 	evaluator = Evaluator{}
-	matched, _, _ = evaluator.Eval("reply", "open", "", nil, nil)
+	matched, _, _ = evaluator.Eval("reply", "open", "", "", nil, nil)
 	require.False(t, matched)
-	matched, _, _ = evaluator.Eval("reply", "open", "", jsontext.Value(`"new"`), nil)
+	matched, _, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`"new"`), nil)
 	require.True(t, matched)
 
 	evaluator = Evaluator{}
@@ -87,9 +87,9 @@ func FuzzWaitReplyFirstPollBaseline(f *testing.F) {
 		if e != nil {
 			return
 		}
-		matched, _, _ := evaluator.Eval("reply", "open", "", rawOld, nil)
+		matched, _, _ := evaluator.Eval("reply", "open", "", "", rawOld, nil)
 		require.False(t, matched)
-		matched, _, _ = evaluator.Eval("reply", "open", "", rawNew, nil)
+		matched, _, _ = evaluator.Eval("reply", "open", "", "", rawNew, nil)
 		require.Equal(t, old != next, matched)
 	})
 }
@@ -100,16 +100,16 @@ func TestWaitReplyAnswer(t *testing.T) {
 	for _, slot := range []jsontext.Value{nil, request} {
 		var e Evaluator
 		for range 2 {
-			matched, _, _ := e.Eval("reply", "open", "", nil, old)
+			matched, _, _ := e.Eval("reply", "open", "", "", nil, old)
 			require.False(t, matched)
 		}
-		matched, reason, change := e.Eval("reply", "open", "", slot, jsontext.Value(`{"from":"worker","message":"answer","kind":"reply","re":"new"}`))
+		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","message":"answer","kind":"reply","re":"new"}`))
 		require.True(t, matched)
 		require.Equal(t, "reply", reason)
 		require.Equal(t, &Change{From: "worker", Kind: "reply", Re: "new"}, change)
 	}
 	var e Evaluator
-	e.Eval("reply", "open", "", nil, old)
-	_, _, change := e.Eval("reply", "open", "", request, nil)
+	e.Eval("reply", "open", "", "", nil, old)
+	_, _, change := e.Eval("reply", "open", "", "", request, nil)
 	require.Equal(t, &Change{From: "reader"}, change)
 }

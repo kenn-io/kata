@@ -852,7 +852,8 @@ issue with `re` while another request fills the slot. `kata_inbox` doesn't list
 that answer. Upgrade the daemon that saves the reply too; an older one doesn't
 record the answer for the wait. In each state, `from` and `teammate` name the
 sender, `kind` marks a comment reply, and `re` is the linked comment's UID.
-`from: "system"` marks a date reminder or a notice that no open blockers remain.
+`automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
+notice that no open blockers remain (`unblocked`).
 `cleared: true` means the slot was emptied.
 
 The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers

@@ -250,3 +250,24 @@ func TestWaitReplyHumanComment(t *testing.T) {
 	require.NoError(t, reporter.reportHuman(&target))
 	require.Equal(t, "abc1 reply\nabc1 reply comment\\nuid\n", out.String())
 }
+
+func TestWaitReplyAutomatic(t *testing.T) {
+	deadline, err := notification.MarshalSystem(notification.Deadline, "2026-09-16")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		slot jsontext.Value
+		want string
+	}{
+		{jsontext.Value(`{"from":"system","message":"Please review"}`), "OK wait abc1 reason=reply from=system\n"},
+		{deadline, "OK wait abc1 reason=reply from=system automatic=deadline_on\n"},
+	} {
+		target := &waitTarget{arg: "abc1", replyKey: notification.MetadataKey("reader")}
+		run := waitRun{mode: waitReply, start: time.Now()}
+		require.False(t, evalTarget(run, target, issueState{}, ""))
+		require.True(t, evalTarget(run, target, issueState{reply: tc.slot}, ""))
+		var out strings.Builder
+		reporter := waitReporter{w: &out}
+		require.NoError(t, reporter.reportAgent(target))
+		require.Equal(t, tc.want, out.String())
+	}
+}

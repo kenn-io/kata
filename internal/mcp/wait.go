@@ -387,6 +387,7 @@ func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target wai
 	} else {
 		attention, _ := shown.Issue.Metadata["work.attention"].(string)
 		var reply, answer []byte
+		var key string
 		if until == "reply" && shown.Issue.Status != "closed" {
 			recipient := explicitRecipient
 			if recipient == "" {
@@ -410,7 +411,7 @@ func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target wai
 				}
 			}
 			target.recipient = recipient
-			key := notification.MetadataKey(recipient)
+			key = notification.MetadataKey(recipient)
 			answer, err = json.Marshal(shown.Issue.Metadata[notification.AnswerKey(key)])
 			if err != nil {
 				return target, err
@@ -421,7 +422,7 @@ func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target wai
 			}
 		}
 		var change *wait.Change
-		state.Matched, state.Reason, change = target.evaluator.Eval(until, shown.Issue.Status, attention, reply, answer)
+		state.Matched, state.Reason, change = target.evaluator.Eval(until, shown.Issue.Status, attention, key, reply, answer)
 		if change != nil {
 			state.Change = *change
 		}
