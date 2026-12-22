@@ -388,7 +388,10 @@ describe('IssueProperties', () => {
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: null })
   })
 
-  async function pressOutside(picker: string | RegExp, target: Element = document.body): Promise<void> {
+  async function pressOutside(
+    picker: string | RegExp,
+    target: Element = document.body,
+  ): Promise<void> {
     for (const press of [fireEvent.pointerDown, fireEvent.mouseDown]) {
       await press(target)
       expect(screen.getByRole('button', { name: picker })).toBeTruthy()
