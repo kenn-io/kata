@@ -468,19 +468,13 @@ func initializedSearchProbe(ctx context.Context) (*sql.DB, error) {
 	return probe, nil
 }
 
-// searchablePhrases deduplicates words and drops those unicode61 leaves empty.
-// Its Unicode 6.1 categories differ from Go's Unicode tables.
+// Keep CJK substrings even when unicode61 produces no tokens for them.
 func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, map[string]string, error) {
 	var words []string
 	phrases := make([]string, 0)
-	seen := make(map[string]bool)
 	analyzer := lexical.Literal()
 	substrings := make(map[string]string)
 	for _, word := range append(fields, runs...) {
-		if seen[word] {
-			continue
-		}
-		seen[word] = true
 		term, err := analyzer.PrepareLiteral(word)
 		if err != nil {
 			return nil, nil, err
@@ -504,27 +498,29 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 	if _, err := tx.ExecContext(ctx, `INSERT INTO query_fts(rowid,text) SELECT CAST(key AS INTEGER)+1,value FROM json_each(?)`, string(input)); err != nil {
 		return nil, nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT doc, group_concat(term, ' ')
- FROM (SELECT doc, term FROM query_vocab ORDER BY doc, offset)
- GROUP BY doc ORDER BY doc`)
+	rows, err := tx.QueryContext(ctx, `WITH tokens AS (
+ SELECT doc, group_concat(term, ' ' ORDER BY offset) AS phrase FROM query_vocab GROUP BY doc
+ )
+ SELECT q.rowid, lower(q.text), coalesce(tokens.phrase, '')
+ FROM query_fts q LEFT JOIN tokens ON tokens.doc = q.rowid ORDER BY q.rowid`)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var searchable []string
-	clear(seen)
+	seen := make(map[string]bool)
 	for rows.Next() {
 		var doc int
-		var normalized string
-		if err := rows.Scan(&doc, &normalized); err != nil {
+		var folded, normalized string
+		if err := rows.Scan(&doc, &folded, &normalized); err != nil {
 			return nil, nil, err
 		}
 		phrase, word := phrases[doc-1], words[doc-1]
 		isRun := slices.Contains(runs, word)
 		if isRun {
-			normalized += "\x00" + strings.ToLower(word)
+			normalized += "\x00" + folded
 		}
-		if seen[normalized] {
+		if normalized == "" || seen[normalized] {
 			continue
 		}
 		seen[normalized] = true

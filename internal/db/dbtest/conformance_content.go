@@ -1636,7 +1636,15 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 	mixed := create(project.ID, "接口API超时", "")
 	check("API超时", mixed, "title")
 	check("API", 0)
-	create(project.ID, "価格は㌔単位", "")
+	price := create(project.ID, "価格は㌔単位", "")
+	create(project.ID, "login", "")
+	check("login ㌔", 0)
+	if backend.Name == "sqlite" {
+		create(project.ID, "前É登录後", "")
+		check("É登录 é登录", 0)
+		check("é登录 É登录", 0)
+	}
+	check("㌔", price, "title")
 	check("missingword ㌔", 0)
 	create(project.ID, "API登录", "")
 	single, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "API登录"})
