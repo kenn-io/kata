@@ -88,8 +88,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			var project db.Project
 			var err error
-			if in.Body.Alias != nil {
-				alias, lookupErr := cfg.DB.AliasByIdentity(ctx, in.Body.Alias.Identity)
+			if input := in.Body.Alias; input != nil {
+				if err := config.ValidateAliasInfo(config.AliasInfo{Identity: input.Identity, Kind: input.Kind}); err != nil {
+					return nil, api.NewError(400, "validation", err.Error(), "", nil)
+				}
+				alias, lookupErr := cfg.DB.AliasByIdentity(ctx, input.Identity)
 				if lookupErr == nil {
 					project, err = cfg.DB.ProjectByID(ctx, alias.ProjectID)
 				} else if !errors.Is(lookupErr, db.ErrNotFound) {

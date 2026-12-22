@@ -45,6 +45,12 @@ func TestScopedProjectResolvePrefersRegisteredAlias(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), project.UID)
 	require.NotContains(t, string(body), alias)
+
+	resp, body = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"name": project.Name, "alias": map[string]string{"identity": alias, "kind": "bogus"}},
+		map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "alias.kind must be")
 }
 
 func TestScopedLinkDeletionHidesOutsideParent(t *testing.T) {

@@ -250,6 +250,16 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	require.NoError(t, err)
 	fresh := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(fresh, "example-project"))
+	checkout := t.TempDir()
+	runGit(t, checkout, "init")
+	runGit(t, checkout, "remote", "add", "origin", "https://git.example/team/repo.git")
+	require.NoError(t, config.WriteProjectConfig(checkout, "example-project"))
+	for _, name := range []string{"repo", "team-repo", "git.example-team-repo"} {
+		taken, err := env.DB.CreateProject(t.Context(), name)
+		require.NoError(t, err)
+		_, err = env.DB.AttachAlias(t.Context(), taken.ID, "other.example/"+name, "git")
+		require.NoError(t, err)
+	}
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -257,7 +267,7 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 		dir       string
 		projectID int64
 		lookups   int
-	}{{workspace, id, 1}, {fresh, other.ID, 2}} {
+	}{{workspace, id, 1}, {fresh, other.ID, 2}, {checkout, other.ID, 2}} {
 		t.Run(itoa(tc.projectID), func(t *testing.T) {
 			var calls int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -163,7 +163,14 @@ func resolveUIProject(a daemonAPI, start, name string, workspaceBound bool, head
 		if alias := body["alias"]; alias != nil {
 			id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
 			var ce *cliError
-			if name == "" || !errors.As(err, &ce) || ce.HTTPStatus != http.StatusNotFound || ce.Code != "project_not_initialized" {
+			if name == "" || !errors.As(err, &ce) {
+				return id, err
+			}
+			// An unknown Git alias can exhaust the daemon's suggested init names.
+			missing := ce.HTTPStatus == http.StatusNotFound && ce.Code == "project_not_initialized"
+			exhausted := ce.HTTPStatus == http.StatusBadRequest && ce.Code == "validation" &&
+				strings.HasPrefix(ce.Message, "every project name derived from ") && strings.HasSuffix(ce.Message, " is taken")
+			if !missing && !exhausted {
 				return id, err
 			}
 			var data struct {
