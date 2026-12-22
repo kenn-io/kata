@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,28 @@ func CheckEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 	moved, err := store.MoveIssueProject(moveCtx, db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: project.ID, ToProjectID: destination.ID, IfMatchRev: latest.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	check(*moved.Event)
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{Limit: 1000})
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	var stamped, plain []db.FoldEvent
+	for _, e := range events {
+		fold := db.FoldEvent{
+			UID: e.UID, OriginInstanceUID: e.OriginInstanceUID, ProjectUID: e.ProjectUID,
+			IssueUID: db.EventIssueUID(e.IssueUID), RelatedIssueUID: db.EventIssueUID(e.RelatedIssueUID),
+			Type: e.Type, Actor: e.Actor, HLCPhysicalMS: e.HLCPhysicalMS, HLCCounter: e.HLCCounter,
+			CreatedAt: e.CreatedAt.UTC().Format(db.EventTimestampFormat), Payload: jsontext.Value(e.Payload),
+		}
+		stamped = append(stamped, fold)
+		payload := db.PayloadMap(fold.Payload)
+		if _, ok := payload["transcript"]; ok {
+			delete(payload, "transcript")
+			fold.Payload, err = json.Marshal(payload)
+			require.NoError(t, err)
+		}
+		plain = append(plain, fold)
+		require.Equal(t, db.FoldEvents(plain), db.FoldEvents(stamped), "after %s (%s)", e.Type, e.UID)
+	}
+
 	records, err := CollectImportRecords(t.Context(), store, db.ExportFilter{})
 	require.NoError(t, err)
 	target := backend.Open(t)

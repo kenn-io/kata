@@ -61,23 +61,6 @@ func TestEventTranscriptOldReader(t *testing.T) {
 		require.True(t, ok, event.Type)
 		require.Equal(t, event.Payload, copied.Payload, event.Type)
 		require.Equal(t, event.ContentHash, copied.ContentHash, event.Type)
-		if event.IssueUID != nil {
-			current, err := store.IssueByUID(t.Context(), *event.IssueUID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			prior, err := old.IssueByUID(t.Context(), *event.IssueUID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			require.Equal(t, current, prior, event.Type)
-			currentLabels, err := store.LabelsForIssue(t.Context(), current.ID)
-			require.NoError(t, err)
-			priorLabels, err := old.LabelsForIssue(t.Context(), prior.ID)
-			require.NoError(t, err)
-			require.ElementsMatch(t, currentLabels, priorLabels, event.Type)
-			currentLinks, err := store.LinksByIssue(t.Context(), current.ID)
-			require.NoError(t, err)
-			priorLinks, err := old.LinksByIssue(t.Context(), prior.ID)
-			require.NoError(t, err)
-			require.ElementsMatch(t, currentLinks, priorLinks, event.Type)
-		}
 	}
 	require.Positive(t, stamped, "fixture must contain stamped events")
 }
