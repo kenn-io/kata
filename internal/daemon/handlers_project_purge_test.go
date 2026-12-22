@@ -65,13 +65,14 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 	})
 
 	t.Run("active project with correct confirm returns 409", func(t *testing.T) {
-		h, pid := bootstrapProject(t)
+		h, pid := newServerWithLocalWorkspace(t, "review notes")
 		ts := h.ts.(*httptest.Server)
 
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
-			map[string]string{"X-Kata-Confirm": "PURGE kata"},
+			map[string]string{"X-Kata-Confirm": "PURGE review notes"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		envelope := assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata projects remove %d`", pid))
 	})
 
 	t.Run("missing confirm header returns 412", func(t *testing.T) {
@@ -93,6 +94,23 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 			map[string]string{"X-Kata-Confirm": "PURGE wrong-name"},
 			map[string]any{"actor": "tester"})
 		assertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
+	})
+
+	t.Run("spoke project suggests leaving by ID", func(t *testing.T) {
+		h, pid := newServerWithLocalWorkspace(t, "review notes")
+		ts := h.ts.(*httptest.Server)
+
+		archiveProject(t, h, pid, false)
+		// A federation binding blocks purge with a role-aware error.
+		_, err := h.DB().ExecContext(t.Context(),
+			`INSERT INTO federation_bindings(project_id, role, hub_url, hub_project_id, hub_project_uid, enabled, push_enabled)
+			 VALUES(?, 'spoke', 'https://hub.example', 1, '0000000000000000000000000A', 1, 0)`, pid)
+		require.NoError(t, err)
+		resp := postWithHeader(t, ts, purgeProjectPath(pid),
+			map[string]string{"X-Kata-Confirm": "PURGE review notes"},
+			map[string]any{"actor": "tester"})
+		envelope := assertAPIError(t, resp.status, resp.body, 409, "project_federated")
+		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata federation leave %d`", pid))
 	})
 
 	t.Run("federated project returns 409 with role detail", func(t *testing.T) {
