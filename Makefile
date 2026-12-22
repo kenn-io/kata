@@ -104,10 +104,10 @@ web-build:
 web-dev:
 	cd web && bun run scripts/dev.ts
 
-web-assets-check:
+web-assets-check: web-build
 	cd web && bun run scripts/validate-assets.ts dist
 
-web-embed: web-build web-assets-check
+web-embed: web-assets-check
 	cd web && bun run scripts/embed-assets.ts dist
 
 web-release-check: web-embed
