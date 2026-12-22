@@ -1,15 +1,24 @@
-// Package shellquote renders arguments for POSIX shells.
+// Package shellquote renders arguments for suggested commands.
 package shellquote
 
 import "strings"
 
-// Quote returns s as one POSIX shell argument, quoting it only when it
-// holds characters outside the plain command-line set.
+// Quote prefers double quotes that also work in Command Prompt and PowerShell.
+// For shell metacharacters it falls back to POSIX single quoting.
 func Quote(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_./:=,", r)
-	}) == -1 {
-		return s
+	needsQuotes := s == ""
+	for _, r := range s {
+		switch {
+		case r == ' ' || r == '\'':
+			needsQuotes = true
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("-_./:=,", r):
+			continue
+		default:
+			return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+		}
 	}
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+	if needsQuotes {
+		return `"` + s + `"`
+	}
+	return s
 }

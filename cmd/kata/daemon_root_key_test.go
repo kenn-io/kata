@@ -123,5 +123,5 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 
 func TestRootKeyRepinQuotesProject(t *testing.T) {
 	status := api.FederationProjectStatus{ProjectName: "review notes", RootSigningKey: "unavailable"}
-	require.Contains(t, formatRootSigningKeyStatus(status), "kata federation root-key repin --project 'review notes'")
+	require.Contains(t, formatRootSigningKeyStatus(status), `kata federation root-key repin --project "review notes"`)
 }

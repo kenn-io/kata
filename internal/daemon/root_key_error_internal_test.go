@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"crypto/ed25519"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,7 +13,32 @@ func TestRootKeyRepinQuotesProject(t *testing.T) {
 	err := rootSigningKeyAPIError(&db.RootSigningKeyError{Project: "review notes"})
 	var got *api.APIError
 	require.ErrorAs(t, err, &got)
-	const command = "kata federation root-key repin --project 'review notes'"
+	const command = `kata federation root-key repin --project "review notes"`
 	require.Contains(t, got.Message, command)
 	require.Equal(t, command, got.Hint)
+}
+
+func TestRelayHandshakeRepinQuotesProject(t *testing.T) {
+	ctx := t.Context()
+	store := openAuthTestDB(t)
+	project, err := store.CreateProject(ctx, "Sam's notes")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	require.NoError(t, err)
+	_, oldKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, store.PinRootAuthority(ctx, signerRootPin(project.UID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: oldKey})))
+	_, newKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	for message, key := range map[string]ed25519.PrivateKey{
+		"root signing key is unavailable":              nil,
+		"root pin differs from the loaded signing key": newKey,
+	} {
+		signing := NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})
+		_, err := relayHandshake(ctx, store, signing, project.ID, "peer", false)
+		var got *api.APIError
+		require.ErrorAs(t, err, &got)
+		require.Equal(t, message, got.Message)
+		require.Contains(t, got.Hint, `kata federation root-key repin --project "Sam's notes"`)
+	}
 }
