@@ -286,9 +286,25 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			result.Digest = envelope.Digest
 		}
 		if len(result.InsertedEventUIDs) > 0 {
+			var closes db.PushedCloses
+			if grant.ID > 0 {
+				for _, event := range result.InsertedEvents {
+					if err := closes.Observe(ctx, tx, projectID, event.Type, event.IssueUID, event.Actor); err != nil {
+						return err
+					}
+				}
+			}
 			if err := d.materializeRelayAcceptedEventsTx(ctx, tx, projectID, result.InsertedEvents, result.InsertedEventUIDs, linksAffected, cronValidator); err != nil {
 				return err
 			}
+			generated, err := closes.Materialize(ctx, tx, d.materializeNextTx, eventsAfterTx)
+			if err != nil {
+				return err
+			}
+			for _, event := range generated {
+				result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+			}
+			result.InsertedEvents = append(result.InsertedEvents, generated...)
 			// Relayed rows are stored by issue UID; name the local issues the
 			// materialization created so published events and hooks resolve them.
 			if err := resolveEventIssueIDsTx(ctx, tx, result.InsertedEvents); err != nil {

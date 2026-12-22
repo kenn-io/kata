@@ -483,7 +483,7 @@ func (s *Store) SoftDeleteRecurrence(ctx context.Context, input db.SoftDeleteRec
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, recurrence.ProjectID); err != nil {
+		if err := ensureProjectWritableTx(ctx, tx, recurrence.ProjectID); err != nil {
 			return err
 		}
 		if input.IfMatchRev != recurrence.Revision {
@@ -551,7 +551,11 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
+		return db.MaterializeNextOut{}, err
+	}
+	actor, err = effectiveLocalMutationActorTx(ctx, tx, current.ProjectID, actor)
+	if err != nil {
 		return db.MaterializeNextOut{}, err
 	}
 	next, err := recurrence.Walk(current.RRule, current.DTStart, current.Timezone, afterKey)

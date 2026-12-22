@@ -299,6 +299,7 @@ func (s *Store) IngestFederationEvents(
 			})
 		}
 		cronValidator := db.NewCronReplayValidator(tx, true)
+		var closes db.PushedCloses
 		freshEvents := make([]db.RemoteEvent, 0, len(prepared))
 		for _, input := range prepared {
 			if !input.duplicate {
@@ -401,6 +402,9 @@ func (s *Store) IngestFederationEvents(
 			if !inserted {
 				result.Duplicates++
 				continue
+			}
+			if err := closes.Observe(ctx, tx, params.ProjectID, input.event.Type, input.event.IssueUID, input.event.Actor); err != nil {
+				return err
 			}
 			result.Accepted++
 			if db.FederationEventAffectsLinks(input.event.Type) {
@@ -510,6 +514,14 @@ func (s *Store) IngestFederationEvents(
 				return err
 			}
 		}
+		generated, err := closes.Materialize(ctx, tx, s.materializeNextTx, eventsAfterTx)
+		if err != nil {
+			return err
+		}
+		for _, event := range generated {
+			result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+		}
+		result.Events = append(result.Events, generated...)
 		result.InsertedEventUIDs, result.Events, err = db.RetainFederationEvents(ctx, result.InsertedEventUIDs, result.Events, func(ctx context.Context, ids []string) ([]db.Event, error) {
 			return eventsByUIDs(ctx, tx, params.ProjectID, ids)
 		})
