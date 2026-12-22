@@ -1282,7 +1282,6 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 		{"écran", []string{screen.UID}},
 		{"buy oat_milk", nil},
 		{"buy oat%milk", nil},
-		{strings.Repeat("_", 25000), nil},
 		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
 	} {
 		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: tc.query})

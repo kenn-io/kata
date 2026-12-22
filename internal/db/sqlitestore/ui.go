@@ -756,15 +756,12 @@ func readUIIssues(
 		words = slices.Compact(words)
 		var patterns, literals []string
 		for _, word := range words {
-			// LIKE ignores ASCII case and limits patterns to 50,000 bytes.
+			// LIKE only ignores ASCII case.
 			if len(word) == utf8.RuneCountInString(word) {
-				pattern := "%" + escapeLike.Replace(word) + "%"
-				if len(pattern) <= 50000 {
-					patterns = append(patterns, pattern)
-					continue
-				}
+				patterns = append(patterns, "%"+escapeLike.Replace(word)+"%")
+			} else {
+				literals = append(literals, word)
 			}
-			literals = append(literals, word)
 		}
 		var checks []string
 		if len(patterns) > 0 {
