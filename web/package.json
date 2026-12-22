@@ -44,7 +44,7 @@
     "globals": "16.5.0",
     "jsdom": "29.1.1",
     "orval": "8.26.0",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "postcss": "8.5.25",
     "postcss-value-parser": "4.2.0",
     "prettier": "3.8.3",
