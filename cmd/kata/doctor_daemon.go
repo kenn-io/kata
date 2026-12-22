@@ -175,7 +175,7 @@ func newDoctorAPIClient(base string, hc *http.Client) (*kataapi.Client, error) {
 		next = http.DefaultTransport
 	}
 	hc.Transport = doctorResponseLimitTransport{next: next}
-	return kataapi.NewWithHTTPClient(base, hc)
+	return newDiagnosticAPIClient(base, hc)
 }
 
 func doctorHTTPStatus(status int) []string {

@@ -391,9 +391,6 @@ type slowInstanceStore struct {
 func (s slowInstanceStore) InstanceUID() string { return "01ARZ3NDEKTSV4RRFFQ69G5FAV" }
 
 func (s slowInstanceStore) ResolveAPIToken(context.Context, string) (db.APIToken, error) {
-	if s.slowLeg == "token_identity" {
-		time.Sleep(time.Second)
-	}
 	return db.APIToken{Actor: "tester"}, nil
 }
 
@@ -412,22 +409,45 @@ func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.Federat
 }
 
 func TestInstanceBudgetLogsSlowRead(t *testing.T) {
-	for _, leg := range []string{"token_identity", "schema_version", "federation_bindings"} {
-		t.Run(leg, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, leg   string
+		cancelEarly bool
+	}{
+		{"token_identity", "token_identity", false},
+		{"schema_version", "schema_version", false},
+		{"federation_bindings", "federation_bindings", false},
+		{"early cancel", "token_identity", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
-				cfg := ServerConfig{DB: slowInstanceStore{slowLeg: leg}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+				var store db.Storage = slowInstanceStore{slowLeg: tc.leg}
+				if tc.leg == "token_identity" {
+					store = &slowAuthTokenStore{Storage: store, delay: time.Second}
+				}
+				cfg := ServerConfig{DB: store, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
 				mux := http.NewServeMux()
 				registerInstanceHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
 				req.Header.Set(api.RequestTimeoutHeader, "500")
 				rec := httptest.NewRecorder()
 				req.Header.Set("Authorization", "Bearer test-token")
+				if tc.cancelEarly {
+					ctx, cancel := context.WithCancel(req.Context())
+					defer cancel()
+					time.AfterFunc(200*time.Millisecond, cancel)
+					req = req.WithContext(ctx)
+				}
 				handler := requireBearer(authPolicy{RequireTokenIdentity: true}, cfg.DB)(mux)
 				withRequestBudget(cfg, handler).ServeHTTP(rec, req)
-				require.Equal(t, http.StatusOK, rec.Code)
-				require.Contains(t, logs.String(), "request exceeded client budget")
-				require.Contains(t, logs.String(), "leg="+leg)
+				if tc.cancelEarly {
+					require.Equal(t, api.StatusClientClosedRequest, rec.Code)
+					require.Contains(t, logs.String(), "request canceled before response")
+				} else {
+					require.Equal(t, http.StatusOK, rec.Code)
+					require.Contains(t, logs.String(), "request exceeded client budget")
+				}
+				require.Contains(t, logs.String(), "leg="+tc.leg)
 			})
 		})
 	}

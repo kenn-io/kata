@@ -19,6 +19,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -1201,4 +1202,27 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
+}
+
+func TestDiagnosticProbeBudgets(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NotEmpty(t, r.Header.Get(api.RequestTimeoutHeader), r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true,"service":"kata","version":"test"}`)
+	}))
+	t.Cleanup(server.Close)
+	resolved := client.ResolvedDaemon{BaseURL: server.URL}
+	result, _, err := probeDaemonSelection(t.Context(), daemonDiagnosis{Kind: "remote"}, client.DaemonSelection{Resolved: resolved})
+	require.NoError(t, err)
+	require.Equal(t, "ready", result.State)
+	liveDaemonCapabilities(t.Context(), resolved)
+
+	hc := server.Client()
+	hc.Timeout = doctorRequestTimeout
+	doctor, err := newDoctorAPIClient(server.URL, hc)
+	require.NoError(t, err)
+	_, err = doctor.PingWithResponse(t.Context())
+	require.NoError(t, err)
+	_, err = doctor.InstanceWithResponse(t.Context())
+	require.NoError(t, err)
 }
