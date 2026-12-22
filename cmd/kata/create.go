@@ -681,10 +681,13 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	mode := currentOutputMode()
 	var b struct {
 		Issue struct {
-			ShortID string `json:"short_id"`
-			Title   string `json:"title"`
-			Status  string `json:"status"`
+			Owner               *string `json:"owner"`
+			AssignmentExpiresOn *string `json:"assignment_expires_on"`
+			ShortID             string  `json:"short_id"`
+			Title               string  `json:"title"`
+			Status              string  `json:"status"`
 		} `json:"issue"`
+		Events     []db.Event        `json:"events"`
 		Changed    bool              `json:"changed"`
 		Changes    *mutationChanges  `json:"changes,omitempty"`
 		Lookalikes []lookalikeForCLI `json:"lookalikes,omitempty"`
@@ -706,6 +709,20 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 		return err
 	}
 	b.Issue.ShortID = displayRef
+	var names []string
+	showOwner := verb == "reopen"
+	if verb == "edit" && b.Changed {
+		names, showOwner = editChangeNames(b.Events)
+	}
+	var assignment string
+	if showOwner && b.Issue.Owner != nil {
+		assignment = textsafe.Line(*b.Issue.Owner)
+		if b.Issue.AssignmentExpiresOn == nil {
+			assignment += " (no expiry)"
+		} else {
+			assignment += assignmentExpirySuffix(b.Issue.AssignmentExpiresOn)
+		}
+	}
 	if mode == outputAgent {
 		var m agentIssueMutation
 		if err := json.Unmarshal(bs, &m); err != nil {
@@ -731,11 +748,14 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 					}
 				}
 			}
-			if verb == "edit" && m.Changed {
-				if changes := agentEditChangeNames(cmd, b.Changes); len(changes) > 0 {
-					if err := writeAgentField(w, "Changes", strings.Join(changes, ", ")); err != nil {
-						return err
-					}
+			if len(names) > 0 {
+				if err := writeAgentField(w, "Changes", strings.Join(names, ", ")); err != nil {
+					return err
+				}
+			}
+			if assignment != "" {
+				if err := writeAgentField(w, "Owner", agentValue(assignment)); err != nil {
+					return err
 				}
 			}
 			for _, lookalike := range b.Lookalikes {
@@ -753,6 +773,11 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s]",
 		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
 		return err
+	}
+	if assignment != "" {
+		if _, err := fmt.Fprint(cmd.OutOrStdout(), " owner: "+assignment); err != nil {
+			return err
+		}
 	}
 	changes := b.Changes
 	changed := b.Changed
@@ -854,43 +879,38 @@ func summarizeChanges(c *mutationChanges, changed bool, subjectProject string) s
 	return "links: " + strings.Join(parts, ", ")
 }
 
-func agentEditChangeNames(cmd *cobra.Command, changes *mutationChanges) []string {
-	names := make([]string, 0, 5)
-	for _, item := range []struct {
-		flag string
-		name string
-	}{
-		{"title", "title"},
-		{"body", "body"},
-		{"owner", "owner"},
-		{"priority", "priority"},
-	} {
-		if cmd.Flags().Changed(item.flag) {
-			names = append(names, item.name)
+// Edit events arrive in field, priority, then link order. The singular
+// event in the response only describes the last of these.
+func editChangeNames(events []db.Event) ([]string, bool) {
+	var names []string
+	var ownerChanged bool
+	for _, event := range events {
+		switch event.Type {
+		case "issue.updated":
+			var fields map[string]jsontext.Value
+			if json.Unmarshal([]byte(event.Payload), &fields) != nil {
+				continue
+			}
+			for _, name := range []string{"title", "body", "owner"} {
+				if _, ok := fields[name]; !ok {
+					continue
+				}
+				if name == "owner" {
+					ownerChanged = true
+					// An equal owner is emitted only when the edit cleared a timed claim.
+					if bytes.Equal(fields["owner"], fields["old_owner"]) {
+						name = "assignment_expires_on"
+					}
+				}
+				names = append(names, name)
+			}
+		case "issue.priority_set", "issue.priority_cleared":
+			names = append(names, "priority")
+		case "issue.links_changed":
+			names = append(names, "links")
 		}
 	}
-	if agentHasLinkChanges(cmd, changes) {
-		names = append(names, "links")
-	}
-	return names
-}
-
-func agentHasLinkChanges(cmd *cobra.Command, changes *mutationChanges) bool {
-	if changes != nil {
-		return changes.ParentSet != nil || changes.ParentRemoved != nil ||
-			len(changes.BlocksAdded) > 0 || len(changes.BlocksRemoved) > 0 ||
-			len(changes.BlockedByAdded) > 0 || len(changes.BlockedByRemoved) > 0 ||
-			len(changes.RelatedAdded) > 0 || len(changes.RelatedRemoved) > 0
-	}
-	for _, flag := range []string{
-		"parent", "blocks", "blocked-by", "related",
-		"remove-parent", "remove-blocks", "remove-blocked-by", "remove-related",
-	} {
-		if cmd.Flags().Changed(flag) {
-			return true
-		}
-	}
-	return false
+	return names, ownerChanged
 }
 
 func agentEvidenceSummaries(m agentIssueMutation) []string {

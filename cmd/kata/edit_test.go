@@ -486,3 +486,32 @@ func TestEditContentPreconditionOldDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "requires daemon API 0.53.0")
 	assert.Zero(t, patches.Load())
 }
+
+func TestEditAgentActualChanges(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	ref := createIssue(t, env, resolvePIDViaHTTP(t, env.URL, dir), "Fixture topic")
+	path := filepath.Join(t.TempDir(), "report.txt")
+	writeStringFile(t, path, "New from file")
+	for _, args := range [][]string{
+		{"--body-file", path},
+		{"--body", "From literal", "--title", "Fixture topic"},
+		{"--body-file", path, "--title", "Fixture topic"},
+		{"--body-stdin"},
+	} {
+		out, _, err := executeRootCaptureWithInput(contextWithBaseURL(t.Context(), env.URL), t, "stdin", append([]string{"--workspace", dir, "edit", ref, "--agent"}, args...)...)
+		require.NoError(t, err)
+		t.Log(out)
+		assert.Regexp(t, "(?m)^Changes: body$", out)
+	}
+	claim := func() { runCLI(t, env, dir, "claim", ref, "--as", "builder-test", "--ttl", "2h") }
+	claim()
+	out := runCLI(t, env, dir, "edit", ref, "--owner", "builder-test", "--agent")
+	t.Log(out)
+	assert.Contains(t, out, "Changes: assignment_expires_on")
+	assert.Contains(t, out, "builder-test (no expiry)")
+	claim()
+	runCLI(t, env, dir, "close", ref, "--done", "--message", "Completed the sample review with the fixture and recorded the observed output.", "--test", "test -d .")
+	out = runCLI(t, env, dir, "reopen", ref, "--agent")
+	t.Log(out)
+	assert.Contains(t, out, "builder-test (no expiry)")
+}
