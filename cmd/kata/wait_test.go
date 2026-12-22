@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -722,37 +724,46 @@ func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T)
 	_ = requireCLIError(t, err, ExitNotFound)
 }
 
-// deleteAfterWaitRead forwards to the real daemon, deleting ref only after
-// its first successful GET has captured the open issue. Once the wait observes
-// the 404, it closes closeRef, if supplied. This orders mutations by reads rather
-// than assuming the CLI starts and polls within waitMutDelay.
-func deleteAfterWaitRead(t *testing.T, env *testenv.Env, pid int64, ref, closeRef string) string {
+func waitReadProxy(t *testing.T, env *testenv.Env, afterRead func(*http.Response) error) string {
 	t.Helper()
 	backend, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend) },
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.Request.Method != http.MethodGet || resp.Request.URL.Path !=
-				fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, ref) {
-				return nil
+			if resp.Request.Method == http.MethodGet {
+				assert.NoError(t, afterRead(resp), "mutate issue after wait read")
 			}
-			var err error
-			switch resp.StatusCode {
-			case http.StatusOK:
-				err = deleteIssueHTTP(resp.Request.Context(), env, pid, ref)
-			case http.StatusNotFound:
-				if closeRef != "" {
-					err = closeIssueHTTP(resp.Request.Context(), env, pid, closeRef)
-				}
-			}
-			assert.NoError(t, err, "mutate issue after wait read")
-			return err
+			return nil
 		},
 	}
 	srv := httptest.NewServer(proxy)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// deleteAfterWaitRead forwards to the real daemon, deleting ref only after
+// its first successful GET has captured the open issue. Once the wait observes
+// the 404, it closes closeRef, if supplied. This orders mutations by reads rather
+// than assuming the CLI starts and polls within waitMutDelay.
+func deleteAfterWaitRead(t *testing.T, env *testenv.Env, pid int64, ref, closeRef string) string {
+	t.Helper()
+	return waitReadProxy(t, env, func(resp *http.Response) error {
+		if resp.Request.URL.Path !=
+			fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, ref) {
+			return nil
+		}
+		var err error
+		switch resp.StatusCode {
+		case http.StatusOK:
+			err = deleteIssueHTTP(resp.Request.Context(), env, pid, ref)
+		case http.StatusNotFound:
+			if closeRef != "" {
+				err = closeIssueHTTP(resp.Request.Context(), env, pid, closeRef)
+			}
+		}
+		return err
+	})
 }
 
 // TestWaitAllAbortsOnDeletedRefMidWait: a ref deleted while --all is polling
@@ -1059,50 +1070,48 @@ func TestWaitRecheck(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir, pid := setupCLIWorkspace(t)
-			a := createIssue(t, env, pid, "first")
+			first, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "first", Author: "tester"})
+			require.NoError(t, err)
+			a := first.ShortID
 			b := createIssue(t, env, pid, "second")
 			require.NoError(t, closeIssueHTTP(t.Context(), env, pid, a))
-			backend, err := url.Parse(env.URL)
-			require.NoError(t, err)
 			path := fmt.Sprintf("/api/v1/projects/%d/issues/", pid)
 			var readsA, readsB atomic.Int32
-			proxy := &httputil.ReverseProxy{
-				Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend) },
-				ModifyResponse: func(resp *http.Response) error {
-					if resp.Request.Method != http.MethodGet || resp.StatusCode != http.StatusOK {
-						return nil
-					}
-					ctx := resp.Request.Context()
-					switch resp.Request.URL.Path {
-					case path + b:
-						if readsB.Add(1) == 1 {
-							return closeIssueHTTP(ctx, env, pid, b)
-						}
-					case path + a:
-						switch readsA.Add(1) {
-						case 1:
-							if tc.transient {
-								return nil
-							}
-							err := postJSONExpectOK(ctx, env.URL+path+a+"/actions/reopen", map[string]any{"actor": "tester", "source": "tui"}, "")
-							if err != nil || !tc.reply {
-								return err
-							}
-							_, err = env.DB.ExecContext(ctx, `UPDATE issues SET metadata='{"notify.cmVhZGVy":{"from":"worker","message":"new","re":"reply"}}' WHERE short_id=?`, a)
-							return err
-						case 2:
-							if tc.transient {
-								resp.StatusCode = http.StatusServiceUnavailable
-							} else if !tc.timeout && !tc.reply {
-								return closeIssueHTTP(ctx, env, pid, a)
-							}
-						}
-					}
+			waitURL := waitReadProxy(t, env, func(resp *http.Response) error {
+				if resp.StatusCode != http.StatusOK {
 					return nil
-				},
-			}
-			srv := httptest.NewServer(proxy)
-			t.Cleanup(srv.Close)
+				}
+				ctx := resp.Request.Context()
+				switch resp.Request.URL.Path {
+				case path + b:
+					if readsB.Add(1) == 1 {
+						return closeIssueHTTP(ctx, env, pid, b)
+					}
+				case path + a:
+					switch readsA.Add(1) {
+					case 1:
+						if tc.transient {
+							return nil
+						}
+						err := postJSONExpectOK(ctx, env.URL+path+a+"/actions/reopen", map[string]any{"actor": "tester", "source": "tui"}, "")
+						if err != nil || !tc.reply {
+							return err
+						}
+						_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+							IssueID: first.ID, Actor: "worker",
+							Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(`{"from":"worker","message":"new","re":"reply"}`)},
+						})
+						return err
+					case 2:
+						if tc.transient {
+							resp.StatusCode = http.StatusServiceUnavailable
+						} else if !tc.timeout && !tc.reply {
+							return closeIssueHTTP(ctx, env, pid, a)
+						}
+					}
+				}
+				return nil
+			})
 			args := []string{"--workspace", dir, "wait", a, b, "--all"}
 			if !tc.remember {
 				args = append(args, "--recheck")
@@ -1116,7 +1125,7 @@ func TestWaitRecheck(t *testing.T) {
 			} else {
 				args = append(args, "--agent", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 			}
-			stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL), args...)
+			stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), args...)
 			if tc.timeout {
 				_ = requireCLIError(t, err, ExitWaitTimeout)
 				out := parseWaitJSON(t, stdout)
@@ -1130,8 +1139,8 @@ func TestWaitRecheck(t *testing.T) {
 				reason = "reply"
 			}
 			assert.Equal(t, fmt.Sprintf("OK wait %s reason=%s\nOK wait %s reason=closed\n", a, reason, b), stdout)
-			if tc.transient {
-				assert.GreaterOrEqual(t, readsA.Load(), int32(3))
+			if !tc.remember && !tc.reply {
+				require.GreaterOrEqual(t, readsA.Load(), int32(3))
 			}
 		})
 	}
