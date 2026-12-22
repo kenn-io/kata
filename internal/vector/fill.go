@@ -3,6 +3,7 @@ package vector
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kit/embedclient"
@@ -33,7 +34,7 @@ func (ix *Index) Fill(ctx context.Context, key string, enc kitvec.EncodeFunc, sc
 
 // A non-nil deferDocument leaves a document pending, rather than stamping it,
 // when the encoder declines its batch before dispatch.
-func fill(ctx context.Context, backing kitvec.Store[string, string], key string, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, onDocument func(bool), prepare func(context.Context, kitvec.Pending[string]) ([]kitvec.PreparedChunk, error), deferDocument func(string, error) bool) (kitvec.FillStats, error) {
+func fill(ctx context.Context, backing kitvec.Store[string, string], key string, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, onDocument func(bool), prepare func(context.Context, kitvec.Pending[string]) ([]kitvec.PreparedChunk, error), deferDocument func(string, error) bool, extra ...kitvec.FillOption[string]) (kitvec.FillStats, error) {
 	split := kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap}
 	store := progressStore{Store: backing, onDocument: onDocument}
 	options := []kitvec.FillOption[string]{
@@ -50,7 +51,7 @@ func fill(ctx context.Context, backing kitvec.Store[string, string], key string,
 	if prepare != nil {
 		options = append(options, kitvec.WithFillPrepared[string](prepare))
 	}
-	return kitvec.Fill(ctx, store, key, enc, options...)
+	return kitvec.Fill(ctx, store, key, enc, append(options, extra...)...)
 }
 
 func isInputRejected(err error) bool {
@@ -71,4 +72,93 @@ func (s progressStore) SaveVectors(ctx context.Context, gen, doc string, revisio
 		s.onDocument(len(vectors) > 0)
 	}
 	return nil
+}
+
+// errDispatchDeferred leaves a document pending without aborting the fill.
+// Kit isolates it to the deferred document; the other documents proceed.
+var errDispatchDeferred = errors.New("document deferred before paid dispatch")
+
+type preparedDocument struct {
+	kitvec.Pending[string]
+	texts []string
+}
+
+// Kit prepares a page before dispatching batches of chunk texts. Keep
+// only that page's origins and deferrals, including for isolated retries.
+type dispatchPage struct {
+	dispatchMu sync.Mutex
+	prepared   map[string]preparedDocument
+	deferred   map[string]bool
+}
+
+func (s *dispatchPage) resetPage(size int) {
+	s.prepared = make(map[string]preparedDocument, size)
+	s.deferred = make(map[string]bool)
+}
+
+// beforeDispatch checks each encoder call, including isolated document
+// retries. Retries and splits inside the provider client reuse that check.
+func beforeDispatch(enc kitvec.EncodeFunc, check func(context.Context, []string) error) kitvec.EncodeFunc {
+	if enc == nil {
+		return nil
+	}
+	return func(ctx context.Context, texts []string) ([][]float32, error) {
+		if err := check(ctx, texts); err != nil {
+			return nil, err
+		}
+		return enc(ctx, texts)
+	}
+}
+
+// batchDocuments includes every possible owner of duplicate text and
+// reports whether all inputs could be attributed to the prepared page.
+// The caller holds dispatchMu across attribution and its live checks.
+func (s *dispatchPage) batchDocuments(texts []string) ([]string, bool) {
+	batch := make(map[string]bool, len(texts))
+	for _, text := range texts {
+		batch[text] = true
+	}
+	var ids []string
+	for uid, doc := range s.prepared {
+		matched := false
+		for _, text := range doc.texts {
+			if _, found := batch[text]; found {
+				matched = true
+				batch[text] = false
+			}
+		}
+		if matched {
+			ids = append(ids, uid)
+		}
+	}
+	for _, unknown := range batch {
+		if unknown {
+			return ids, false
+		}
+	}
+	return ids, true
+}
+
+// Kit reports a deferred batch against each document it isolates. A document
+// that only shares chunk text with a deferred one also waits for the next fill.
+func (s *dispatchPage) deferEncodedDocument(doc string, err error) bool {
+	if !errors.Is(err, errDispatchDeferred) {
+		return false
+	}
+	s.dispatchMu.Lock()
+	defer s.dispatchMu.Unlock()
+	s.deferred[doc] = true
+	return true
+}
+
+func (s *dispatchPage) prepare(_ context.Context, doc kitvec.Pending[string]) ([]kitvec.PreparedChunk, error) {
+	chunks := kitvec.Split(doc.Content, kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap})
+	prepared := make([]kitvec.PreparedChunk, len(chunks))
+	texts := make([]string, len(chunks))
+	for i, chunk := range chunks {
+		prepared[i] = kitvec.PreparedChunk{Index: chunk.Index, Text: chunk.Text}
+		texts[i] = chunk.Text
+	}
+	s.prepared[doc.Doc] = preparedDocument{Pending: doc, texts: texts}
+	return prepared, nil
 }

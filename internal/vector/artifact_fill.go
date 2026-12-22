@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
-	"sync"
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
@@ -35,21 +33,12 @@ func (ix *Index) FillWithArtifactsDetailed(ctx context.Context, key string, sour
 	if len(eligibility) > 0 {
 		backing.eligible = eligibility[0]
 	}
-	stats, err := fill(ctx, backing, key, backing.beforeDispatch(enc), scanBatch, batchOptions, onDocument, backing.prepare, backing.deferEncodedDocument)
+	stats, err := fill(ctx, backing, key, beforeDispatch(enc, backing.admitDispatch), scanBatch, batchOptions, onDocument, backing.prepare, backing.deferEncodedDocument)
 	deferred, deferredErr := backing.ineligiblePendingCount(ctx, key)
 	if err == nil {
 		err = deferredErr
 	}
 	return stats, deferred, err
-}
-
-// errDispatchDeferred leaves a document pending without aborting the fill.
-// Kit isolates it to the deferred document; the other documents proceed.
-var errDispatchDeferred = errors.New("document deferred before paid dispatch")
-
-type preparedDocument struct {
-	kitvec.Pending[string]
-	texts []string
 }
 
 type artifactPending struct {
@@ -59,6 +48,7 @@ type artifactPending struct {
 
 type artifactCaptureStore struct {
 	kitvec.Store[string, string]
+	dispatchPage
 	index       *Index
 	source      db.Storage
 	artifacts   db.EmbeddingArtifactStorage
@@ -67,17 +57,14 @@ type artifactCaptureStore struct {
 	generation  string
 	pending     map[string]artifactPending
 	pageOrder   []string
-	prepared    map[string]preparedDocument
 	eligible    func(context.Context, string) (bool, error)
 	allowed     func(context.Context, string) (bool, error)
 	pageAllowed map[string]bool
 	pageChecked map[string]bool
-	deferred    map[string]bool
 	ineligible  map[string]struct{}
 	// stale mirrors kit's per-Fill set: a document whose save reported
 	// ErrStale is not prepared again during this Fill.
 	stale       map[string]struct{}
-	dispatchMu  sync.Mutex
 	dispatchErr error
 }
 
@@ -111,18 +98,6 @@ func (s *artifactCaptureStore) ineligiblePendingCount(ctx context.Context, key s
 // Recheck the documents in each encoder batch at the actual encoder boundary,
 // authorizing each project once per dispatch. Changed documents remain
 // unstamped for the existing worker's next normal retry.
-func (s *artifactCaptureStore) beforeDispatch(enc kitvec.EncodeFunc) kitvec.EncodeFunc {
-	if enc == nil {
-		return nil
-	}
-	return func(ctx context.Context, texts []string) ([][]float32, error) {
-		if err := s.admitDispatch(ctx, texts); err != nil {
-			return nil, err
-		}
-		return enc(ctx, texts)
-	}
-}
-
 func (s *artifactCaptureStore) admitDispatch(ctx context.Context, texts []string) (err error) {
 	// Batch options may permit parallel encoder calls. Serialize these
 	// checks and their artifact reconciliation, preserving HTTP parallelism.
@@ -136,18 +111,12 @@ func (s *artifactCaptureStore) admitDispatch(ctx context.Context, texts []string
 	if s.dispatchErr != nil {
 		return s.dispatchErr
 	}
-	inBatch := make(map[string]bool, len(texts))
-	for _, text := range texts {
-		inBatch[text] = true
-	}
 	allowed := make(map[string]bool)
 	deferred := false
 	var admitted []string
-	for _, doc := range s.prepared {
-		if !slices.ContainsFunc(doc.texts, func(text string) bool { return inBatch[text] }) {
-			continue
-		}
-		ok, err := s.admitPending(ctx, doc.Doc, allowed)
+	ids, _ := s.batchDocuments(texts)
+	for _, id := range ids {
+		ok, err := s.admitPending(ctx, id, allowed)
 		if err != nil {
 			return err
 		}
@@ -155,7 +124,7 @@ func (s *artifactCaptureStore) admitDispatch(ctx context.Context, texts []string
 			deferred = true
 			continue
 		}
-		admitted = append(admitted, doc.Doc)
+		admitted = append(admitted, id)
 	}
 	// Every project in this batch is authorized before any content is read,
 	// so bytes an eligibility check pulled are visible to the recheck.
@@ -169,18 +138,6 @@ func (s *artifactCaptureStore) admitDispatch(ctx context.Context, texts []string
 		return errDispatchDeferred
 	}
 	return nil
-}
-
-// Kit reports a deferred batch against each document it isolates. A document
-// that only shares chunk text with a deferred one also waits for the next fill.
-func (s *artifactCaptureStore) deferEncodedDocument(doc string, err error) bool {
-	if !errors.Is(err, errDispatchDeferred) {
-		return false
-	}
-	s.dispatchMu.Lock()
-	defer s.dispatchMu.Unlock()
-	s.deferred[doc] = true
-	return true
 }
 
 // Recheck portable bytes after the pending read, immediately before handing
@@ -280,10 +237,9 @@ func (s *artifactCaptureStore) scanPending(ctx context.Context, key string, afte
 	}
 	s.pending = make(map[string]artifactPending, len(pending))
 	s.pageOrder = make([]string, 0, len(pending))
-	s.prepared = make(map[string]preparedDocument, len(pending))
+	s.resetPage(len(pending))
 	s.pageAllowed = make(map[string]bool)
 	s.pageChecked = make(map[string]bool)
-	s.deferred = make(map[string]bool)
 	for _, doc := range pending {
 		s.pageOrder = append(s.pageOrder, doc.Doc)
 		var projectUID string
@@ -440,15 +396,7 @@ func (s *artifactCaptureStore) prepare(ctx context.Context, doc kitvec.Pending[s
 	if s.deferred[doc.Doc] {
 		return nil, nil
 	}
-	chunks := kitvec.Split(doc.Content, kitvec.SplitOptions{MaxRunes: splitMaxRunes, Overlap: splitOverlap})
-	prepared := make([]kitvec.PreparedChunk, len(chunks))
-	texts := make([]string, len(chunks))
-	for i, chunk := range chunks {
-		prepared[i] = kitvec.PreparedChunk{Index: chunk.Index, Text: chunk.Text}
-		texts[i] = chunk.Text
-	}
-	s.prepared[doc.Doc] = preparedDocument{Pending: doc, texts: texts}
-	return prepared, nil
+	return s.dispatchPage.prepare(ctx, doc)
 }
 
 func (s *artifactCaptureStore) SaveVectors(ctx context.Context, key, doc string, revision any, vectors []kitvec.ChunkVector) (err error) {

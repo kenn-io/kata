@@ -361,26 +361,38 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 // projects ctx admits, then hydrates and filters them by p.
 func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p HybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	window, err := idx.QueryWithProbe(ctx, key, query, FetchCap)
+	read := func(depth int, probe bool) ([]kitvec.Hit[string], bool, error) {
+		var issues vector.QueryWindow
+		var err error
+		if probe {
+			issues, err = idx.QueryWithProbe(ctx, key, query, depth)
+		} else {
+			issues.Hits, err = idx.Query(ctx, key, query, depth)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		relevant := issues.HasProbe && issues.ProbeScore >= cosineFloor
+		if !idx.CommentEmbeddingsEnabled() {
+			return issues.Hits, relevant, nil
+		}
+		comments, err := idx.QueryCommentsWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return nil, false, err
+		}
+		return append(issues.Hits, comments.Hits...), relevant || comments.HasProbe && comments.ProbeScore >= cosineFloor, nil
+	}
+	hits, relevant, err := read(FetchCap, true)
 	if err != nil {
 		return nil, false, err
 	}
-	hits := window.Hits
 	out, err := hydrateVectorHits(ctx, store, hits, p, fetch, labels)
 	if err != nil {
 		return nil, false, err
 	}
-	// Retry deeper only if the next hit clears the score cutoff.
-	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
-		var boundedRelevant bool
-		if p.Status == "" && labels.empty() {
-			hits, err = idx.Query(ctx, key, query, KnnDeepLimit)
-		} else {
-			var deepWindow vector.QueryWindow
-			deepWindow, err = idx.QueryWithProbe(ctx, key, query, KnnDeepLimit)
-			hits = deepWindow.Hits
-			boundedRelevant = deepWindow.HasProbe && deepWindow.ProbeScore >= cosineFloor
-		}
+	if len(out) < fetch && relevant {
+		filtered := p.Status != "" || !labels.empty()
+		hits, boundedRelevant, err := read(KnnDeepLimit, filtered)
 		if err != nil {
 			return nil, false, err
 		}
@@ -392,7 +404,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		// completely and its extra probe remained relevant: matching
 		// issues may sit past KnnDeepLimit. A missing or below-floor probe makes
 		// the short result exact instead.
-		if boundedRelevant && len(out) < p.retrievalLimit() {
+		if filtered && boundedRelevant && len(out) < p.retrievalLimit() {
 			return out, true, nil
 		}
 	}

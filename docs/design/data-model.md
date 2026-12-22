@@ -279,6 +279,11 @@ after a reopen.
 
 Schema 70 adds `idx_events_link_history` to SQLite for federation link replay.
 
+SQLite and PostgreSQL share one schema version. Schema 71 adds the optional
+PostgreSQL comment vector tables and advances only the version in the main
+SQLite database. Older binaries refuse to open that database after the
+upgrade. The SQLite vector sidecar adds its comment tables in place.
+
 Changes to existing tables, triggers, or FTS indexes use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

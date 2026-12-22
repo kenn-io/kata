@@ -973,6 +973,11 @@ var storageScenarios = []scenario{
 		run:     checkReadyAssignmentExpiry,
 	},
 	{
+		name:    "comment embedding content",
+		methods: []string{"ListCommentContent", "CommentContentByUIDs"},
+		run:     checkCommentEmbeddingContent,
+	},
+	{
 		name: "ready queues and discovery",
 		methods: []string{
 			"AddLabel", "CloseIssue", "CreateComment", "CreateIssue", "CreateLink", "CreateProject", "EditIssue",

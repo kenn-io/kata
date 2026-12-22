@@ -777,3 +777,16 @@ pre-upgrade backup and matching older binary. SQLite upgrades
 ## Schema 70: SQLite link history
 
 Schema 70 advances the version without changing the PostgreSQL schema or data.
+
+## Schema 71: comment vectors
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+for creating four empty `comment_vector_*` tables, their indexes and the
+generation sequence when the issue vector catalog exists. Existing issue
+vectors stay intact. Without pgvector the migration advances the version
+alone. Preparing the schema after installing pgvector creates both catalogs.
+
+Apply the [runtime role grants](../operations/postgres.md) to the new tables
+and sequence before restarting. Older binaries cannot open schema 71.
+Rollback requires the pre-upgrade backup and matching older binary.

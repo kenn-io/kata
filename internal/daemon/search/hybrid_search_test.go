@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
@@ -862,7 +863,13 @@ func TestSemanticSearchLabelANDAndExclusion(t *testing.T) {
 
 type labelsByIssuesCountingStore struct {
 	db.Storage
-	calls int
+	calls        int
+	issueBatches [][]string
+}
+
+func (s *labelsByIssuesCountingStore) IssuesByUIDs(ctx context.Context, uids []string, include db.IncludeDeleted) (map[string]db.Issue, error) {
+	s.issueBatches = append(s.issueBatches, slices.Clone(uids))
+	return s.Storage.IssuesByUIDs(ctx, uids, include)
 }
 
 func (s *labelsByIssuesCountingStore) LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error) {
@@ -1328,4 +1335,59 @@ func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, target.UID, got[0].Issue.UID)
 	require.Equal(t, []int{1}, store.batchSizes)
+}
+
+func TestCommentEmbeddingSearch(t *testing.T) {
+	ctx := t.Context()
+	store := newReconcilerTestStore(t)
+	idx := daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	create := func(id int64, title string, comments ...string) db.Issue {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: id, Title: title, Author: "tester"})
+		require.NoError(t, err)
+		for _, body := range comments {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: body})
+			require.NoError(t, err)
+		}
+		return issue
+	}
+	issue := create(project.ID, "network behavior", "use exponential backoff", "retry later")
+	otherIssue := create(other.ID, "elsewhere", "use exponential backoff")
+	emb := daemontest.MappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		switch text {
+		case "reconnect storm":
+			return []float32{1, 0, 0, 0}
+		case "use exponential backoff":
+			return []float32{.8, .6, 0, 0}
+		case "retry later":
+			return []float32{.6, .8, 0, 0}
+		}
+		return []float32{0, 1, 0, 0}
+	})
+	cfg := config.EmbeddingsConfig{Comments: true}
+	r := NewConfiguredEmbeddingReconciler(store, idx, emb, cfg, httpd.EventPublisher{}, nil, nil, nil, nil, nil)
+	require.NoError(t, r.ReconcileOnce(ctx))
+	p := HybridParams{ProjectID: project.ID, Query: "reconnect storm", Limit: 10}
+	for _, mode := range []string{"semantic", "hybrid"} {
+		p.Requested = mode
+		counting := &labelsByIssuesCountingStore{Storage: store}
+		res, err := Hybrid(ctx, counting, idx, emb, p)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{issue.UID}}, counting.issueBatches)
+		require.Len(t, res.Hits, 1)
+		require.Equal(t, issue.UID, res.Hits[0].Issue.UID)
+		require.Equal(t, []string{"semantic"}, res.Hits[0].MatchedIn)
+		if mode == "semantic" {
+			require.InDelta(t, .8, res.Hits[0].Score, .001)
+		}
+	}
+	// UI meaning search passes its candidate IDs directly to the vector leg.
+	p.AllowedIssueIDs = []int64{otherIssue.ID}
+	hits, _, err := QueryIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits)
 }

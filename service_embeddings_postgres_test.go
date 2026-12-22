@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestServicePostgresEmbeddingSearch(t *testing.T) {
@@ -151,4 +152,63 @@ func searchTitles(ctx context.Context, server *httptest.Server, projectID int64,
 		titles[i] = r.Issue.Title
 	}
 	return resp.StatusCode, titles, string(body)
+}
+
+func TestServicePostgresCommentSearch(t *testing.T) {
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	t.Cleanup(cleanup)
+	endpoint := testenv.NewEmbeddingServer(t, func(text string) []float32 {
+		if text == "avoid overload" || text == "use bounded concurrency" {
+			return []float32{1, 0}
+		}
+		return []float32{0, 1}
+	})
+	service, err := kata.New(ctx, kata.Config{DSN: dsn, Auth: kata.AuthConfig{TrustCallerAuthentication: true},
+		Embeddings: kata.EmbeddingsConfig{Comments: true, BaseURL: endpoint.URL, Model: "test-model", Dims: 2, TrustPrivateNetwork: true}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	server := httptest.NewServer(service.Handler())
+	t.Cleanup(server.Close)
+	projectID := createProject(t, server.URL, "example").Project.ID
+	issue := createAccessIssue(t, server, projectID, "worker pool")
+	postJSON(t, server.Client(), fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", server.URL, projectID, issue.Issue.UID),
+		`{"actor":"tester","body":"use bounded concurrency"}`, nil)
+	client, err := generated.NewDefaultClient(server.URL)
+	require.NoError(t, err)
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = service.RunSemanticIndex(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		require.NoError(t, runErr)
+	})
+
+	// Only a completed cycle guarantees the comment vectors are visible.
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			t.Fatalf("indexer exited before the first cycle completed: %v", runErr)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-tick.C:
+		}
+		health, err := client.Health(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, health.Embeddings)
+		require.False(t, health.Embeddings.ErrorPresent != nil && *health.Embeddings.ErrorPresent, "indexing failed: %+v", health.Embeddings)
+		if health.Embeddings.LastSuccessAt != nil {
+			break
+		}
+	}
+	status, titles, bodyText := searchTitles(ctx, server, projectID, "avoid overload", "semantic")
+	require.Equal(t, http.StatusOK, status, bodyText)
+	require.Equal(t, []string{"worker pool"}, titles)
 }

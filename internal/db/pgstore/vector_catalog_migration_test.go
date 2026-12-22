@@ -141,3 +141,78 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, hits, after)
 }
+
+// A 70 database can have the issue catalog or acquire pgvector after upgrade.
+func TestCommentVectorCatalogMigration(t *testing.T) {
+	for _, installed := range []bool{true, false} {
+		name := "late"
+		if installed {
+			name = "installed"
+		}
+		t.Run(name, func(t *testing.T) {
+			pgstore.ParallelTestSlot(t)
+			ctx := t.Context()
+			dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+			t.Cleanup(cleanup)
+			admin, err := sql.Open("pgx", dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, admin.Close()) })
+			install := func() {
+				_, err := admin.ExecContext(ctx, "CREATE EXTENSION vector WITH SCHEMA public")
+				require.NoError(t, err)
+			}
+			if installed {
+				install()
+			}
+			cfg := pgstore.Config{Schema: "comment_upgrade", SchemaMode: pgstore.SchemaModeBootstrap}
+			open := func() *pgstore.Store {
+				store, err := pgstore.OpenWithConfig(ctx, dsn, cfg)
+				require.NoError(t, err)
+				return store
+			}
+			store := open()
+			if installed {
+				_, err = store.ExecContext(ctx, "INSERT INTO issue_vector_mirror VALUES ('issue','project','text',1)")
+				require.NoError(t, err)
+			}
+			require.NoError(t, store.Close())
+			stampSchemaVersion(ctx, t, admin, cfg.Schema, "70")
+			store = open()
+			var version int
+			require.NoError(t, store.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='schema_version'").Scan(&version))
+			require.Equal(t, db.CurrentSchemaVersion(), version)
+			if !installed {
+				var absent bool
+				require.NoError(t, store.QueryRowContext(ctx, "SELECT to_regclass('comment_vector_mirror') IS NULL").Scan(&absent))
+				require.True(t, absent)
+				require.NoError(t, store.Close())
+				install()
+				store = open()
+			}
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			if installed {
+				var content string
+				require.NoError(t, store.QueryRowContext(ctx, "SELECT content FROM issue_vector_mirror").Scan(&content))
+				require.Equal(t, "text", content)
+			}
+			for _, table := range []string{"comment_vector_stamps", "comment_vector_chunks"} {
+				var indexed bool
+				require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS (
+					SELECT FROM pg_index i JOIN pg_attribute a
+					  ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+					WHERE i.indrelid = $1::regclass AND a.attname = 'doc_key'
+				)`, table).Scan(&indexed))
+				require.True(t, indexed, "%s needs a leading doc_key index for cascades", table)
+			}
+			_, err = store.ExecContext(ctx, `INSERT INTO comment_vector_mirror VALUES ('comment','issue','project','text',1);
+INSERT INTO comment_vector_generations (gen_key, fingerprint,dimension,state) VALUES ('key','key',2,'active');
+INSERT INTO comment_vector_stamps SELECT id,'comment',1 FROM comment_vector_generations;
+INSERT INTO comment_vector_chunks SELECT id,'comment',0,'[1,0]'::public.halfvec FROM comment_vector_generations;
+DELETE FROM comment_vector_mirror`)
+			require.NoError(t, err)
+			var remaining int
+			require.NoError(t, store.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM comment_vector_stamps) + (SELECT count(*) FROM comment_vector_chunks)").Scan(&remaining))
+			require.Zero(t, remaining)
+		})
+	}
+}
