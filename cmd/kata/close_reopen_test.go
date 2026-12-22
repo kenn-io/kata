@@ -65,7 +65,7 @@ func TestClose_AgentOpenChildren(t *testing.T) {
 	stdout, stderr, err := executeRootCapture(t, ctx, append(args, "--agent")...)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
-	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: \"kata#"+open+"\"\n", stderr)
+	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: 'kata#"+open+"'\n", stderr)
 
 	_, stderr, err = executeRootCapture(t, ctx, args...)
 	require.Error(t, err)

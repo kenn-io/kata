@@ -2023,7 +2023,7 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	assert.Equal(t, created.ID, bound.ProjectID)
 }
 
-func TestMergeProject_CronRepairHintQuotesSourceName(t *testing.T) {
+func TestMergeProject_CronRepairHintUsesSourceID(t *testing.T) {
 	env, source, job, _ := deliveryHTTPFixture(t)
 	_, err := env.DB.RenameProject(t.Context(), source.ID, "review notes")
 	require.NoError(t, err)
@@ -2038,6 +2038,6 @@ func TestMergeProject_CronRepairHintQuotesSourceName(t *testing.T) {
 			"source_project_id": source.ID, "actor": "tester",
 		})
 		envelope := assertAPIError(t, status, body, 409, "project_merge_cron_passover")
-		assert.Contains(t, envelope.Error.Hint, command+` --discard-missed --project "review notes",`)
+		assert.Contains(t, envelope.Error.Hint, fmt.Sprintf("%s --discard-missed --project %d,", command, source.ID))
 	}
 }

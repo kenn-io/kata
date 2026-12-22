@@ -387,11 +387,11 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *RootSigning,
 	if signing != nil && binding.Role == db.FederationRoleHub {
 		signer := signing.Signer()
 		if signer.AuthorityUID != store.InstanceUID() || len(signer.PrivateKey) != ed25519.PrivateKeySize {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key is unavailable", "restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project "+shellquote.Quote(project.Name), nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key is unavailable", "restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project "+shellquote.RepinProject(project.Name), nil)
 		}
 		expected := signerRootPin(project.UID, signer)
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project "+shellquote.Quote(project.Name), nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project "+shellquote.RepinProject(project.Name), nil)
 		}
 		if _, _, attributed := db.RootAttributionFromContext(ctx); attributed && errors.Is(err, db.ErrNotFound) && binding.Enabled {
 			// An authorized first enrollment may precede the project's first signed

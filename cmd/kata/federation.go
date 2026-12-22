@@ -1417,8 +1417,8 @@ func printFederationLeave(cmd *cobra.Command, bs []byte) error {
 	}
 	if body.Archived {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"left federation and archived %s (restore with `kata projects restore %s`)\n",
-			textsafe.Line(body.Project.Name), shellquote.Operand(textsafe.Line(body.Project.Name)))
+			"left federation and archived %s (restore with `kata projects restore %d`)\n",
+			textsafe.Line(body.Project.Name), body.Project.ID)
 		return err
 	}
 	if !body.Detached {
@@ -2570,7 +2570,7 @@ func formatRootSigningKeyStatus(status api.FederationProjectStatus) string {
 	if status.RootSigningKey != "unavailable" {
 		return textsafe.Line(status.RootSigningKey)
 	}
-	return "unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project " + shellquote.Quote(textsafe.Line(status.ProjectName))
+	return "unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project " + shellquote.RepinProject(textsafe.Line(status.ProjectName))
 }
 
 // federationRelayCapacityLines reports how close a root hub project is to the

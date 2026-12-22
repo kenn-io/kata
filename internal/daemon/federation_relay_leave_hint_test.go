@@ -20,5 +20,5 @@ func TestFederationRelayLeaveHintQuotesProjectName(t *testing.T) {
 	var apiErr *api.APIError
 	require.True(t, errors.As(err, &apiErr))
 	require.Equal(t, "federation_lifecycle_blocked", apiErr.Code)
-	require.Contains(t, apiErr.Hint, `kata federation bridge disconnect --project "spoke project 'two'" --local-only`)
+	require.Contains(t, apiErr.Hint, `kata federation bridge disconnect --project 'spoke project '"'"'two'"'"'' --local-only`)
 }

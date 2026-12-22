@@ -471,7 +471,7 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	envErr := assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
 	parentRef := refForIssue(t, env, parent)
 	assert.Contains(t, envErr.Error.Message, "open children")
-	show := `kata show --json -- "-example project#` + parentRef + `"`
+	show := "kata show --json -- '-example project#" + parentRef + "'"
 	assert.Contains(t, envErr.Error.Message, show)
 	refs, suffix, ok := strings.Cut(envErr.Error.Hint, " (")
 	require.True(t, ok)

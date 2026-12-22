@@ -4537,7 +4537,7 @@ func TestFederationEnrollmentJoinInstructions(t *testing.T) {
 				command, ok := join["join_command"].(string)
 				require.True(t, ok)
 				assert.Contains(t, command, "kata federation join --project hub-project --hub-url "+tc.wantHubURL)
-				assert.Contains(t, command, `--actor "Example User"`)
+				assert.Contains(t, command, "--actor 'Example User'")
 				assert.Equal(t, tc.insecure, strings.Contains(command, "--allow-insecure"))
 				assert.Equal(t, tc.adopt, strings.Contains(command, "--adopt-existing"))
 			}

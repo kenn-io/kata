@@ -439,7 +439,7 @@ func rootSigningKeyAPIError(err error) error {
 		return nil
 	}
 	return api.NewError(http.StatusConflict, "root_signing_key_unavailable", keyErr.Error(),
-		"kata federation root-key repin --project "+shellquote.Quote(keyErr.Project), nil)
+		"kata federation root-key repin --project "+shellquote.RepinProject(keyErr.Project), nil)
 }
 
 func externalRootConflictError(err error) error {

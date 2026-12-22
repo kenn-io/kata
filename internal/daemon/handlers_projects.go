@@ -408,9 +408,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"give the target the same teams-only access policy as the source, then merge", nil)
 		}
 		if passover, ok := errors.AsType[*db.CronPassoverMergeError](err); ok {
-			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project %s, then merge; this also resumes the job if it is paused", passover.JobUID, shellquote.Quote(passover.SourceProject))
+			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project %d, then merge; this also resumes the job if it is paused", passover.JobUID, in.Body.SourceProjectID)
 			if passover.ProjectWide {
-				hint = fmt.Sprintf("repair it with kata cron resume --discard-missed --project %s, then merge; this resumes the project if it is paused and discards missed runs for every job in it", shellquote.Quote(passover.SourceProject))
+				hint = fmt.Sprintf("repair it with kata cron resume --discard-missed --project %d, then merge; this resumes the project if it is paused and discards missed runs for every job in it", in.Body.SourceProjectID)
 			}
 			return nil, api.NewError(409, "project_merge_cron_passover", err.Error(), hint, nil)
 		}
@@ -516,14 +516,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		case errors.Is(err, db.ErrProjectNotArchived):
 			return nil, api.NewError(409, "project_not_archived",
 				"project is not archived",
-				fmt.Sprintf("run `kata projects remove %s` first", shellquote.Operand(project.Name)), nil)
+				fmt.Sprintf("run `kata projects remove %d` first", project.ID), nil)
 		}
 		if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
 			return nil, api.NewError(409, "federation_project_identity_required", err.Error(),
 				"leave the joined projects that still expose this move history before purging or merging the former project", nil)
 		}
 		if fedErr, ok := errors.AsType[*db.ProjectFederatedError](err); ok {
-			hint := fmt.Sprintf("run `kata federation leave %s` first", shellquote.Operand(project.Name))
+			hint := fmt.Sprintf("run `kata federation leave %d` first", project.ID)
 			if fedErr.Role == db.FederationRoleHub {
 				hint = "remove federation before purging (hub teardown is not yet supported)"
 			}

@@ -2603,7 +2603,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		archived, err := env.DB.ProjectByNameIncludingArchived(ctx, project.Name)
 		require.NoError(t, err)
 		require.NotNil(t, archived.DeletedAt, "project should be archived")
-		assert.Contains(t, out, `kata projects restore "spoke project"`)
+		assert.Contains(t, out, fmt.Sprintf("kata projects restore %d", project.ID))
 	})
 
 	t.Run("open issue without force returns error", func(t *testing.T) {

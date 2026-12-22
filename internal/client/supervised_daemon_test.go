@@ -151,7 +151,7 @@ func TestDaemonRecoveryAdvice(t *testing.T) {
 	})
 	t.Run("profile with quote", func(t *testing.T) {
 		err := &LocalDaemonUnreachableError{PID: 123, VerifiedProcess: true, Profile: "team's profile", ProfileAutostart: true}
-		command := `kata --daemon "team's profile" daemon recover`
+		command := `kata --daemon 'team'"'"'s profile' daemon recover`
 		if runtime.GOOS == "windows" {
 			command = `kata --daemon 'team''s profile' daemon recover`
 		}
