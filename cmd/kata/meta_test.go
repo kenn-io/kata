@@ -32,6 +32,13 @@ func TestMetaGetProjectOverride(t *testing.T) {
 	ref := createIssue(t, env, pid, "metadata")
 	out := runCLI(t, env, dir, "--project", "alpha", "meta", "get", ref, "--agent")
 	assert.Contains(t, out, "OK meta get alpha#"+ref+" ")
+
+	issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	resetFlags(t)
+	fullID := strings.ToLower(issue.UID)
+	out = runCLI(t, env, dir, "--project", "alpha", "meta", "get", fullID, "--agent")
+	assert.Contains(t, out, "OK meta get "+fullID+" ")
 }
 
 func TestMetaGetUsesMetadataEndpoint(t *testing.T) {
