@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -1099,7 +1100,7 @@ func TestWaitRecheck(t *testing.T) {
 						}
 						_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 							IssueID: first.ID, Actor: "worker",
-							Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(`{"from":"worker","message":"new","re":"reply"}`)},
+							Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"worker","message":"new","re":"reply"}`)},
 						})
 						return err
 					case 2:
@@ -1121,7 +1122,8 @@ func TestWaitRecheck(t *testing.T) {
 				args = append(args, "--until", "reply")
 			}
 			if tc.timeout {
-				args = append(args, "--json", "--poll-interval", "2s", "--timeout", "3s")
+				// Leave four seconds for setup and reads, but no time for a third pass to clear matches.
+				args = append(args, "--json", "--poll-interval", "5s", "--timeout", "9s")
 			} else {
 				args = append(args, "--agent", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 			}
