@@ -18,18 +18,10 @@ func ParseValue(raw any) (Value, bool) {
 }
 
 // StaleUnblock hides an automatic notice until the sweeper catches up with a new or reopened blocker.
-func StaleUnblock(blocked bool, key string, raw any) bool {
+func StaleUnblock(blocked bool, key string, raw jsontext.Value) bool {
 	if !blocked {
 		return false
 	}
-	value, ok := raw.(jsontext.Value)
-	if !ok {
-		encoded, err := json.Marshal(raw)
-		if err != nil {
-			return false
-		}
-		value = encoded
-	}
-	notice, ok := ParseAutomatic(key, value)
+	notice, ok := ParseAutomatic(key, raw)
 	return ok && notice.Kind == Unblocked
 }

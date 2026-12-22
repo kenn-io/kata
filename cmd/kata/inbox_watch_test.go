@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	daemonclient "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // loadInboxWatchSnapshot accepts a complete scan or nothing. It deliberately
@@ -37,6 +38,8 @@ func loadInboxWatchSnapshot(ctx context.Context, cmd *cobra.Command, recipient s
 // batch. Reading it must not claim or acknowledge the pending request.
 func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 	const recipient = "coordinator/worker"
+	notice, err := notification.MarshalSystem(notification.Unblocked, notification.OtherProjectBlocker)
+	require.NoError(t, err)
 	var gotMethod string
 	var gotQuery url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +52,7 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 		case "/api/v1/projects/1/issues":
 			gotMethod = r.Method
 			gotQuery = r.URL.Query()
-			_, _ = fmt.Fprintf(w, `{"complete":true,"truncated":false,"issues":[{"uid":"blocked","project_uid":"project-uid","short_id":"efgh","blocked":true,"metadata":{%q:{"from":"system","message":"No open blockers remain.","blockers":["*"]}}},{"uid":"issue-uid","project_uid":"project-uid","short_id":"abcd","title":"Inspect finding","metadata":{%q:{"from":"sender","message":"untrusted\nattention"}}}]}`, notificationMetadataKey(recipient), notificationMetadataKey(recipient))
+			_, _ = fmt.Fprintf(w, `{"complete":true,"truncated":false,"issues":[{"uid":"blocked","project_uid":"project-uid","short_id":"efgh","blocked":true,"metadata":{%q:%s}},{"uid":"issue-uid","project_uid":"project-uid","short_id":"abcd","title":"Inspect finding","metadata":{%q:{"from":"sender","message":"untrusted\nattention"}}}]}`, notificationMetadataKey(recipient), notice, notificationMetadataKey(recipient))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
