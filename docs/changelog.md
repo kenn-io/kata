@@ -8,8 +8,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
-- Federation hubs skip unrelated issue text when rebuilding links. Schema 66
-  builds indexes during upgrade. Writes wait while the indexes build.
+- Push links to a federation hub faster. It skips the text of creation and
+  snapshot events without links. Writes wait while schema 66 builds indexes.
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in

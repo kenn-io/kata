@@ -728,7 +728,7 @@ matching schema 65 binary after migration. Older binaries cannot open schema
 ## Schema 66: link documents
 
 The 65→66 migration adds `idx_events_link_documents` on event IDs. It scans
-creation and snapshot payloads so link replay can skip unrelated issue text.
+creation and snapshot payloads so link replay can skip those without links.
 The migration role must own `events` or have equivalent privileges. Schedule
 the build during a quiet period because writes to `events` wait for it.
 Back up the database first. To roll back, restore that backup with the
