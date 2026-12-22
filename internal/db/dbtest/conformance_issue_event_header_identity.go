@@ -75,26 +75,40 @@ func relayOffers(t *testing.T, store db.Storage, name string) (db.Project, strin
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
 	require.NoError(t, err)
+	peer, offer := relayChildOffers(t, store, project, store.InstanceUID(), "")
+	return project, peer, offer
+}
+
+func relayChildOffers(t *testing.T, store db.Storage, project db.Project, authority, upstreamBinding string) (string, func(int64, db.RemoteEvent) (db.RelayAcceptance, error)) {
+	t.Helper()
+	ctx := t.Context()
+	name := project.Name
 	public, private, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: authority, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	parent, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: name + "-parent-test-token", Actor: "relay-member", AdminActor: "admin"})
 	require.NoError(t, err)
+	writeCtx := ctx
+	if authority == store.InstanceUID() {
+		writeCtx = db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: authority, PrivateKey: private}, "relay-member")
+	} else {
+		_, err = store.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: upstreamBinding, UpstreamInstanceUID: authority, AuthorityUID: authority, HubPath: []string{authority, store.InstanceUID()}, LocalActor: parent.Actor, ServeDownstream: true, ResetEpoch: 1})
+		require.NoError(t, err)
+	}
 	peer, err := uid.New()
 	require.NoError(t, err)
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: name + "-relay-test-token"})
 	require.NoError(t, err)
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
 	offer := func(sequence int64, event db.RemoteEvent) (db.RelayAcceptance, error) {
 		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: authority, SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		return store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, After: sequence - 1, Envelopes: []db.RelayEnvelope{envelope}})
 	}
-	return project, peer, offer
+	return peer, offer
 }
 
 // RunRelayRejectsHeaderlessIssueEvents proves relay acceptance applies the

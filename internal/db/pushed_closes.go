@@ -16,23 +16,13 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 	if len(closes) == 0 {
 		return nil, nil
 	}
+	type occurrence struct {
+		id  int64
+		key string
+	}
+	eligible := make(map[string]occurrence)
 	scope := make([]string, 0, len(closes))
 	for _, close := range closes {
-		scope = append(scope, close.IssueUID)
-	}
-	events, err := load(ctx, tx, projectID, scope)
-	if err != nil {
-		return nil, err
-	}
-	issues := FoldEvents(events).Issues
-	var cursor int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&cursor); err != nil {
-		return nil, err
-	}
-	for _, close := range closes {
-		if issues[close.IssueUID].StatusIntentUID != close.UID {
-			continue
-		}
 		var id int64
 		var key string
 		err := tx.QueryRowContext(ctx, `
@@ -47,7 +37,27 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 		if err != nil {
 			return nil, err
 		}
-		if _, err := next(WithoutEventTeammate(ctx), tx, id, key, close.Actor); err != nil {
+		eligible[close.IssueUID] = occurrence{id, key}
+		scope = append(scope, close.IssueUID)
+	}
+	if len(scope) == 0 {
+		return nil, nil
+	}
+	events, err := load(ctx, tx, projectID, scope)
+	if err != nil {
+		return nil, err
+	}
+	issues := FoldEvents(events).Issues
+	var cursor int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&cursor); err != nil {
+		return nil, err
+	}
+	for _, close := range closes {
+		task, ok := eligible[close.IssueUID]
+		if !ok || issues[close.IssueUID].StatusIntentUID != close.UID {
+			continue
+		}
+		if _, err := next(WithoutEventTeammate(ctx), tx, task.id, task.key, close.Actor); err != nil {
 			return nil, err
 		}
 	}
