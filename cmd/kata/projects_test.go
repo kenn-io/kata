@@ -320,7 +320,7 @@ func TestProjectsPrefixCollision(t *testing.T) {
 		})
 	}
 	_, err := resolveProjectSelectorFromRefs("id:999999", projects)
-	requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, ExitNotFound)
 }
 
 func TestProjectsLiteralPrefixes(t *testing.T) {
@@ -342,7 +342,7 @@ func TestProjectsLiteralPrefixes(t *testing.T) {
 	} {
 		got, err := resolveProjectSelectorFromRefs(tc.selector, projects)
 		if tc.want == nil {
-			requireCLIError(t, err, ExitNotFound)
+			_ = requireCLIError(t, err, ExitNotFound)
 			continue
 		}
 		require.NoError(t, err, tc.selector)
