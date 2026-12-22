@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json/v2"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -26,20 +25,15 @@ func issueOutputFallback(issue IssueIdentityForOutput, err error) (string, error
 	return "", err
 }
 
-// A qualified input can select a different project than a bare follow-up.
+// A follow-up from the same directory may omit --project and --workspace.
 func currentIssueOutputRef(project, shortID string) string {
-	defaultProject := strings.TrimSpace(flags.Project)
-	if defaultProject == "" {
-		if start, err := resolveStartPath(flags.Workspace); err == nil {
-			defaultProject = workspaceProjectName(start)
-		}
+	if start, err := resolveStartPath(""); err == nil && project == workspaceProjectName(start) {
+		return textsafe.Line(shortID)
 	}
-	if project != defaultProject {
-		return textsafe.Line(qualifiedIssueRef(shortID, project))
-	}
-	return textsafe.Line(shortID)
+	return textsafe.Line(qualifiedIssueRef(shortID, project))
 }
 
+// issueRefForOutput keeps references usable from the current directory.
 // Display lookup failures after a committed write fall back to stable identity.
 func IssueRefForOutput(a DaemonAPI, requestedID int64, requestedName string, issue IssueIdentityForOutput) (string, error) {
 	ref, _, err := IssueRefAndProjectForOutput(a, requestedID, requestedName, issue)
