@@ -43,8 +43,7 @@ recurrence creates its next occurrence:
 - If the hub holds it, closing the current occurrence as done on a push-enabled
   spoke makes the hub create the next one when the close arrives, directly or
   through a relay. Only a new close that determines the final status of the
-  latest occurrence advances the rule. Retrying a push, closing an older
-  occurrence again, or reopening the issue in the same push won't advance it.
+  latest occurrence advances the rule.
 - If a spoke held it before joining with `--adopt-existing`, closing the current
   occurrence as done on that spoke creates the next one there and pushes it to
   the hub. Closing it elsewhere won't advance the spoke's rule. A relay

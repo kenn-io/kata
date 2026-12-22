@@ -13,9 +13,6 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 	next func(context.Context, *sql.Tx, int64, string, string) (MaterializeNextOut, error),
 	after func(context.Context, *sql.Tx, int64) ([]Event, error),
 ) ([]Event, error) {
-	if len(closes) == 0 {
-		return nil, nil
-	}
 	type occurrence struct {
 		id  int64
 		key string

@@ -403,8 +403,8 @@ func (s *Store) IngestFederationEvents(
 				result.Duplicates++
 				continue
 			}
-			if input.event.Type == "issue.closed" && input.event.IssueUID != nil {
-				closes = append(closes, db.FoldEvent{UID: input.event.EventUID, IssueUID: *input.event.IssueUID, Actor: input.event.Actor})
+			if input.event.Type == "issue.closed" {
+				closes = append(closes, db.FoldEvent{UID: input.event.EventUID, IssueUID: db.EventIssueUID(input.event.IssueUID), Actor: input.event.Actor})
 			}
 			result.Accepted++
 			if db.FederationEventAffectsLinks(input.event.Type) {

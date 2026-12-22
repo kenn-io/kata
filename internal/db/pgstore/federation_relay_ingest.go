@@ -300,8 +300,8 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			// Only the root advances pushed closes. A relay forwards the same close upstream.
 			if pin.AuthorityUID == d.instanceUID {
 				for _, event := range result.InsertedEvents {
-					if event.Type == "issue.closed" && event.IssueUID != nil {
-						closes = append(closes, db.FoldEvent{UID: event.UID, IssueUID: *event.IssueUID, Actor: event.Actor})
+					if event.Type == "issue.closed" {
+						closes = append(closes, db.FoldEvent{UID: event.UID, IssueUID: db.EventIssueUID(event.IssueUID), Actor: event.Actor})
 					}
 				}
 			}

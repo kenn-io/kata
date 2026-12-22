@@ -451,8 +451,8 @@ func (d *Store) ingestFederationEventsOnce(
 		if err != nil {
 			return db.FederationIngestResult{}, err
 		}
-		if ev.Type == "issue.closed" && ev.IssueUID != nil {
-			closes = append(closes, db.FoldEvent{UID: ev.EventUID, IssueUID: *ev.IssueUID, Actor: ev.Actor})
+		if ev.Type == "issue.closed" {
+			closes = append(closes, db.FoldEvent{UID: ev.EventUID, IssueUID: db.EventIssueUID(ev.IssueUID), Actor: ev.Actor})
 		}
 		result.Accepted++
 		result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.EventUID)

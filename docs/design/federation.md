@@ -591,12 +591,9 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrence rules stay local. Their occurrences synchronize as ordinary issues.
-See [federation operations](../operations/federation.md) for which daemon
-creates the next occurrence.
-
-Project merge refuses projects with federation bindings because local integer
-identities, remote UIDs, and federation cursors would otherwise become ambiguous.
+[Recurrence rules stay local](../operations/federation.md). Project merge refuses
+projects with federation bindings because local integer identities, remote UIDs,
+and federation cursors would otherwise become ambiguous.
 
 Federation does not add a global user registry. Actor strings remain audit
 metadata. Origin instance UIDs disambiguate daemon identity.

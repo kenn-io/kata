@@ -18,9 +18,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   arrives. A spoke that joined with `--adopt-existing` can again close its
   repeating issues, which creates the next occurrence there and pushes it to the
   hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
-  Previously the hub's series stopped, and the joined spoke refused both with
-  `federated spoke project is read-only`. See
-  [federation](operations/federation.md).
+  See [federation](operations/federation.md).
 
 - Record a PR as `open`, `merged`, or `closed` in
   `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
