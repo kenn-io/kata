@@ -133,7 +133,7 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && state.sourceNewer {
+		if state.mapped && state.sourceNewer && state.issue.DeletedAt == nil {
 			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
 				return err
 			}
@@ -190,7 +190,7 @@ func importItemFederatedClaimState(
 	return importClaimItemState{
 		issue:       issue,
 		mapped:      true,
-		sourceNewer: issue.DeletedAt == nil && item.UpdatedAt.After(issue.UpdatedAt),
+		sourceNewer: item.UpdatedAt.After(issue.UpdatedAt),
 	}, nil
 }
 
