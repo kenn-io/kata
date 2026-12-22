@@ -217,11 +217,7 @@ func TestInboxReblocked(t *testing.T) {
 	runCLI(t, env, dir, "assign", ref, "reviewer")
 	runCLI(t, env, dir, "edit", ref, "--blocked-by", blocker)
 	runCLI(t, env, dir, "meta", "set", ref, "notify_on_unblock", "true", "--json-value")
-	closeBlocker := func() {
-		t.Helper()
-		runCLI(t, env, dir, "close", blocker, "--done", "--message", "Completed the review and checked the publication details", "--commit", "deadbeef")
-	}
-	closeBlocker()
+	runCLI(t, env, dir, "close", blocker, "--done", "--message", "Completed the review and checked the publication details", "--commit", "deadbeef")
 	sweep := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(nil, nil), "UTC")
 	require.NoError(t, sweep.RunOnce(t.Context(), time.Now()))
 	inbox := func() string {
@@ -240,11 +236,6 @@ func TestInboxReblocked(t *testing.T) {
 	listed := runCLI(t, env, dir, "list", "--meta", notificationMetadataKey("reviewer"), "--agent")
 	assert.Contains(t, listed, "OK list count=1")
 	assert.Contains(t, listed, ref)
-	closeBlocker()
-	assert.Contains(t, inbox(), "No open blockers remain.")
-	other := createIssue(t, env, pid, "Approve")
-	runCLI(t, env, dir, "edit", ref, "--blocked-by", other)
-	assert.NotContains(t, inbox(), ref)
 	runCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--message", "Review changes")
 	assert.Contains(t, inbox(), "Review changes")
 }

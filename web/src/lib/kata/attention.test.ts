@@ -30,10 +30,11 @@ const coordinatorKey = 'notify.Y29vcmRpbmF0b3I'
 const reviewerKey = 'notify.bGVhZC9yZXZpZXdlci0x'
 
 describe('attentionReasons', () => {
-  it('keeps a hand-stored unblock request with a short blocker ID visible', () => {
+  it('distinguishes a short blocker ID from an automatic unblock request', () => {
     const issue = task('a', {
       metadata: {
         [coordinatorKey]: { from: 'system', message: 'No open blockers remain.', blockers: ['abcd'] },
+        [reviewerKey]: { from: 'system', message: 'No open blockers remain.', blockers: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'] },
       },
       open_blocked_by: [{ uid: 'b', short_id: 'b', qualified_id: 'example-project#b' }],
     })
