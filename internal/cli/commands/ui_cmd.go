@@ -160,14 +160,13 @@ func resolveUIProject(a daemonAPI, start, name string, workspaceBound, direct bo
 		if err != nil {
 			return 0, err
 		}
-		if direct {
-			body = full
-		} else {
+		body = full
+		if !direct {
 			name, _ = full["name"].(string)
 			body = map[string]any{"name": name}
 			if alias := full["alias"]; alias != nil {
 				id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
-				if err == nil || name == "" {
+				if ce, ok := errors.AsType[*cliError](err); !ok || ce.Code != "project_not_initialized" || name == "" {
 					return id, err
 				}
 			}

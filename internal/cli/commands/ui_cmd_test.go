@@ -262,6 +262,23 @@ func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 	assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
 }
 
+func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, "old-name"))
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"alias lookup unavailable"}}`)
+	}))
+	t.Cleanup(server.Close)
+	a := daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}
+	_, err := resolveUIProject(a, dir, "old-name", true, false, nil)
+	require.ErrorContains(t, err, "alias lookup unavailable")
+	assert.Equal(t, 1, calls)
+}
+
 func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	env := testenv.New(t)
 	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
