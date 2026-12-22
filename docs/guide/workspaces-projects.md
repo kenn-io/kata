@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-11-20
+last_edited: 2026-12-22
 ---
 
 # Workspaces and projects
@@ -103,6 +103,14 @@ Rename a project:
 
 ```sh
 kata projects rename product platform
+```
+
+If a number is one project's ID and another project's name, commands that take a
+project stop and list both. Use `id:` or `name:` to pick one:
+
+```sh
+kata projects rename id:2 garden
+kata projects rename name:2 grove
 ```
 
 Merge accidental duplicates:
