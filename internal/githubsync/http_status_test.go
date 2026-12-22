@@ -204,7 +204,7 @@ func TestGitHubStatusRejectsRedirectsAndSanitizesFailures(t *testing.T) {
 			require.Equal(t, code >= 500, delivery.Ambiguous)
 			require.Equal(t, code == http.StatusForbidden, delivery.RateLimited)
 			if code == http.StatusNotFound {
-				require.Contains(t, err.Error(), "GitHub issue #7: close pending (HTTP 404)")
+				require.Contains(t, err.Error(), "GitHub issue #7 was not closed because GitHub refused the change (HTTP 404).")
 			}
 			require.NotContains(t, err.Error(), "test-secret")
 			require.NotContains(t, err.Error(), foreign.URL)
