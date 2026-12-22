@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -320,8 +321,14 @@ func TestResolveInitialIssue_RequiresProjectScope(t *testing.T) {
 }
 
 func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
+	var captured atomic.Bool
 	srv := mockDaemon(t, map[string]http.HandlerFunc{
+		"/api/v1/events": func(w http.ResponseWriter, r *http.Request) {
+			captured.Store(r.URL.Query().Get("after_id") != "")
+			respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": 42, "next_after_id": 42})
+		},
 		"/api/v1/projects/7/issues/abc4": func(w http.ResponseWriter, _ *http.Request) {
+			assert.True(t, captured.Load(), "capture the stream cursor before reading the issue so concurrent edits are replayed")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"issue": map[string]any{
 					"id": 1, "project_id": 7,
@@ -350,6 +357,7 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 	_, _, bi, _, _, err := bootClient(t.Context(), Options{InitialIssueRef: "abc4"})
 
 	require.NoError(t, err)
+	assert.Equal(t, int64(42), bi.eventID)
 	require.NotNil(t, bi.initialIssue)
 	assert.Equal(t, "abc4", bi.initialIssue.ShortID)
 }

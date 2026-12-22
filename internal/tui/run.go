@@ -119,14 +119,14 @@ func Run(ctx context.Context, opts Options) error {
 	m := buildRunModel(opts, c, bi, conn)
 	sseCtx, cancelSSE := context.WithCancel(ctx)
 	startSSE := func(ctx context.Context, hc *http.Client, endpoint string, projectID *int64, ch chan tea.Msg, gen uint64) {
-		go startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen)
+		go startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen, 0)
 	}
 	sseRestart := newSSERestartState(ctx, cancelSSE, startSSE)
 	defer sseRestart.cancelCurrent()
 	m.connGen = 1
 	m.sseRestart = sseRestart.restart
 	if !bi.scope.empty && sseHC != nil {
-		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
+		go startSSEForConnection(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen, bi.eventID)
 	}
 	started := time.Now()
 	err = runProgram(ctx, m, programOpts(ctx, opts)...)
@@ -233,6 +233,11 @@ func bootClient(ctx context.Context, opts Options) (*Client, *http.Client, bootI
 	conn.init, err = applyInitialScopeSelectors(ctx, conn.api, conn.init, opts)
 	if err != nil {
 		return nil, nil, bootInit{}, "", daemonConnection{}, err
+	}
+	// Capture the cursor before any issue reads so edits during startup
+	// reach the stream even if they land before the first subscription.
+	if !conn.init.scope.empty && conn.sseHC != nil {
+		conn.init.eventID = conn.api.currentEventID(ctx)
 	}
 	conn.init, err = resolveInitialIssue(ctx, conn.api, conn.init, opts.InitialIssueRef)
 	if err != nil {
@@ -381,6 +386,7 @@ type scope struct {
 // the first frame can render with stats — no second roundtrip. For
 // viewList and viewEmpty, projects is nil.
 type bootInit struct {
+	eventID      int64
 	scope        scope
 	view         viewID
 	projects     []ProjectSummaryWithStats

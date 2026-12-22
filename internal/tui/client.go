@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -1274,6 +1275,22 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 		}
 		afterID = resp.NextAfterID
 	}
+}
+
+// A poll beyond the event head returns the daemon's durable reset cursor
+// without reading history. If the probe fails, replay from zero as usual.
+func (c *Client) currentEventID(ctx context.Context) int64 {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return 0
+	}
+	resp, err := apiClient.PollEventsWithResponse(ctx, &generated.PollEventsRequestOptions{
+		Query: &generated.PollEventsQuery{AfterID: new(int64(math.MaxInt64))},
+	})
+	if err != nil || resp.JSON200 == nil || !resp.JSON200.ResetRequired {
+		return 0
+	}
+	return resp.JSON200.NextAfterID
 }
 
 type eventsPageResp struct {
