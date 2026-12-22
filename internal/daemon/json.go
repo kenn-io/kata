@@ -3,67 +3,136 @@ package daemon
 import (
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
-func newAPISchemaRegistry() huma.Registry {
-	return &apiSchemaRegistry{
-		Registry: huma.NewMapRegistry("#/components/schemas/", huma.DefaultSchemaNamer),
-		walked:   map[*huma.Schema]bool{},
-	}
+// apiSchemaSource generates each API schema once per process. Building a schema
+// by reflection is most of the cost of creating a server, and tests create
+// thousands of servers. Registries copy what they need, so changing one
+// server's schemas never reaches another.
+var apiSchemaSource = struct {
+	sync.Mutex
+	registry huma.Registry
+	memo     map[apiSchemaKey]*huma.Schema
+}{
+	registry: huma.NewMapRegistry(apiSchemaPrefix, huma.DefaultSchemaNamer),
+	memo:     map[apiSchemaKey]*huma.Schema{},
 }
 
+const apiSchemaPrefix = "#/components/schemas/"
+
+type apiSchemaKey struct {
+	t    reflect.Type
+	hint string
+}
+
+func newAPISchemaRegistry() huma.Registry {
+	return &apiSchemaRegistry{schemas: map[string]*huma.Schema{}}
+}
+
+// apiSchemaRegistry holds one server's copies of the schemas it registered.
 type apiSchemaRegistry struct {
-	huma.Registry
-	walked map[*huma.Schema]bool
+	schemas map[string]*huma.Schema
 }
 
 func (r *apiSchemaRegistry) MarshalJSON() ([]byte, error) {
-	return json.Marshal(r.Registry)
+	return json.Marshal(r.schemas, json.Deterministic(true))
 }
 
 func (r *apiSchemaRegistry) MarshalYAML() (any, error) {
-	return r.Map(), nil
+	return r.schemas, nil
+}
+
+func (r *apiSchemaRegistry) Map() map[string]*huma.Schema {
+	return r.schemas
+}
+
+func (r *apiSchemaRegistry) SchemaFromRef(ref string) *huma.Schema {
+	name, ok := strings.CutPrefix(ref, apiSchemaPrefix)
+	if !ok {
+		return nil
+	}
+	return r.schemas[name]
+}
+
+func (r *apiSchemaRegistry) TypeFromRef(ref string) reflect.Type {
+	apiSchemaSource.Lock()
+	defer apiSchemaSource.Unlock()
+	return apiSchemaSource.registry.TypeFromRef(ref)
+}
+
+// RegisterTypeAlias is unsupported because schemas are shared by every server.
+func (r *apiSchemaRegistry) RegisterTypeAlias(t, alias reflect.Type) {
+	panic(fmt.Sprintf("API schema alias from %s to %s is not supported", t, alias))
 }
 
 func (r *apiSchemaRegistry) Schema(t reflect.Type, allowRef bool, hint string) *huma.Schema {
-	schema := r.Registry.Schema(t, allowRef, hint)
-	// Registered schemas are final once built, so rewalking them on every call only made registration quadratic.
-	for _, registered := range r.Map() {
-		makeArraysNonNullable(registered, r.walked)
+	apiSchemaSource.Lock()
+	defer apiSchemaSource.Unlock()
+	key := apiSchemaKey{t: t, hint: hint}
+	source, ok := apiSchemaSource.memo[key]
+	if !ok {
+		source = apiSchemaSource.registry.Schema(t, true, hint)
+		apiSchemaSource.memo[key] = source
 	}
-	makeArraysNonNullable(schema, map[*huma.Schema]bool{})
+	schema := r.copySchema(source)
+	if !allowRef && schema != nil && schema.Ref != "" {
+		return r.SchemaFromRef(schema.Ref)
+	}
 	return schema
 }
 
-func makeArraysNonNullable(schema *huma.Schema, seen map[*huma.Schema]bool) {
-	if schema == nil || seen[schema] {
-		return
+// copySchema copies source, and every registered schema it refers to, into r.
+// Arrays are never null in the API. The caller holds apiSchemaSource.
+func (r *apiSchemaRegistry) copySchema(source *huma.Schema) *huma.Schema {
+	if source == nil {
+		return nil
 	}
-	seen[schema] = true
+	if name, ok := strings.CutPrefix(source.Ref, apiSchemaPrefix); ok && r.schemas[name] == nil {
+		// Register before copying, because schemas can refer to themselves.
+		registered := &huma.Schema{}
+		r.schemas[name] = registered
+		*registered = *r.copySchema(apiSchemaSource.registry.SchemaFromRef(source.Ref))
+	}
+	schema := *source
 	if schema.Type == huma.TypeArray {
 		schema.Nullable = false
 	}
-	makeArraysNonNullable(schema.Items, seen)
-	makeArraysNonNullable(schema.Not, seen)
-	for _, property := range schema.Properties {
-		makeArraysNonNullable(property, seen)
+	schema.Items = r.copySchema(source.Items)
+	schema.Not = r.copySchema(source.Not)
+	schema.OneOf = r.copySchemas(source.OneOf)
+	schema.AnyOf = r.copySchemas(source.AnyOf)
+	schema.AllOf = r.copySchemas(source.AllOf)
+	schema.Extensions = maps.Clone(source.Extensions)
+	schema.Required = slices.Clone(source.Required)
+	schema.Enum = slices.Clone(source.Enum)
+	if source.Properties != nil {
+		schema.Properties = make(map[string]*huma.Schema, len(source.Properties))
+		for name, property := range source.Properties {
+			schema.Properties[name] = r.copySchema(property)
+		}
 	}
-	for _, alternative := range schema.OneOf {
-		makeArraysNonNullable(alternative, seen)
+	if additional, ok := source.AdditionalProperties.(*huma.Schema); ok {
+		schema.AdditionalProperties = r.copySchema(additional)
 	}
-	for _, alternative := range schema.AnyOf {
-		makeArraysNonNullable(alternative, seen)
+	return &schema
+}
+
+func (r *apiSchemaRegistry) copySchemas(source []*huma.Schema) []*huma.Schema {
+	if source == nil {
+		return nil
 	}
-	for _, alternative := range schema.AllOf {
-		makeArraysNonNullable(alternative, seen)
+	schemas := make([]*huma.Schema, len(source))
+	for i, schema := range source {
+		schemas[i] = r.copySchema(schema)
 	}
-	if additional, ok := schema.AdditionalProperties.(*huma.Schema); ok {
-		makeArraysNonNullable(additional, seen)
-	}
+	return schemas
 }
 
 func unmarshalAPIJSON(data []byte, value any) error {
