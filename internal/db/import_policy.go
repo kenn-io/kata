@@ -242,21 +242,11 @@ func SnapshotImport(item ImportItem) *SourceSnapshot {
 
 // ImportPresentationTitle refreshes a prefix only while the local title still matches the source.
 func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) (bool, *SourceSnapshot) {
-	if incoming == nil {
+	if incoming == nil || mapping.SourceSnapshot == nil || mapping.SourceSnapshot.Title == nil {
 		return ImportOwnsSameSourceVersionTitle(mapping, existing, item), nil
 	}
-	if mapping.SourceSnapshot == nil || mapping.SourceSnapshot.Title == nil {
-		if !ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
-			return false, nil
-		}
-		snapshot := &SourceSnapshot{Title: incoming.Title}
-		if mapping.SourceSnapshot != nil {
-			snapshot.Assignee = mapping.SourceSnapshot.Assignee
-		}
-		return true, snapshot
-	}
 	previous := *mapping.SourceSnapshot
-	if mapping.SourceUpdatedAt == nil || mapping.SourceUpdatedAt.After(item.UpdatedAt) || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || existing.Title != *previous.Title || item.Title == existing.Title {
+	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || existing.Title != *previous.Title || item.Title == existing.Title {
 		return false, nil
 	}
 	previous.Title = incoming.Title
