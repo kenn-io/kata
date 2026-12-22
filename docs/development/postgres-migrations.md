@@ -680,16 +680,32 @@ building the index. Start the matching schema 62 binary after migration. Older
 binaries cannot open schema 62; rollback requires the pre-upgrade backup and
 matching older binary.
 
-## Schema 63: token access level
+## Schema 63: claim violation lookup index
+
+Federation status counts and lists unresolved claim violations per project.
+The 62→63 migration adds the partial `idx_events_claim_violated` index on
+`events(project_id, id)` for `claim.violated` events, then analyzes `events`.
+Fresh PostgreSQL and SQLite databases include the same index; SQLite upgrades
+in place. Event data and violation resolution remain unchanged.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index reads `events` and blocks event writes, so allow an offline window sized
+for the event log. Existing runtime grants remain sufficient; runtime
+credentials cannot migrate. Start the matching schema 63 binary after
+migration. Older binaries cannot open schema 63; rollback requires a
+pre-upgrade backup and matching older binary.
+
+## Schema 64: token access level
 
 Identity tokens gain an access level, so an administrator can mint
-[read-only tokens](../reference/http-api.md#read-only-tokens). The 62→63
+[read-only tokens](../reference/http-api.md#read-only-tokens). The 63→64
 migration adds `api_tokens.access`, defaulting to `write`, so every existing
 token keeps its current access. Stop daemons and imports, back up the database,
 and run `kata storage postgres migrate` with schema-owner credentials. Adding
 the column takes a brief table lock. SQLite upgrades in place. Start the
-matching schema 63 binary after migration. Older binaries cannot open schema
-63; rollback requires the pre-upgrade backup and matching older binary. A
+matching schema 64 binary after migration. Older binaries cannot open schema
+64; rollback requires the pre-upgrade backup and matching older binary. A
 read-only token is stored under the v1 restricted-token digest that an older
 daemon still running during the rollout does not look up, so that daemon
 refuses it instead of granting write access.

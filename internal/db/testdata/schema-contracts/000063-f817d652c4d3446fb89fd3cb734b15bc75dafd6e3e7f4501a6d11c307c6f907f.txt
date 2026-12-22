@@ -1,1 +1,0 @@
-api_tokens.access: read-only identity tokens

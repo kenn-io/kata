@@ -1229,6 +1229,21 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 		return nil, federationLeaveHubError(externalCLITransportError(callResp, callErr))
 	}
 	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		if callResp.StatusCode == http.StatusUnauthorized || callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound {
+			cli, ok := errors.AsType[*cliError](err)
+			if !ok {
+				return nil, federationLeaveHubError(err)
+			}
+			cli.Message = fmt.Sprintf("hub refused the enrollment list (%d): %s", callResp.StatusCode, cli.Message)
+			hint := "the hub may require its administrator token"
+			if strings.TrimSpace(in.hubTokenEnv) == "" {
+				hint += "; pass --hub-token-env with that token"
+			}
+			if existing := strings.TrimSpace(cli.Hint); existing != "" {
+				hint += "; " + existing
+			}
+			cli.Hint = hint
+		}
 		return nil, federationLeaveHubError(err)
 	}
 	if err := json.Unmarshal(callResp.Body, &list); err != nil {
@@ -1316,7 +1331,15 @@ func federationLeaveHubError(err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("hub revoke failed: %w; rerun `kata federation leave --local-only` to tear down locally, then revoke on the hub later", err)
+	if cli, ok := errors.AsType[*cliError](err); ok {
+		hint := "rerun the same command with `--local-only` to tear down locally, then revoke on the hub later"
+		if existing := strings.TrimSpace(cli.Hint); existing != "" {
+			hint += "; " + existing
+		}
+		cli.Hint = hint
+		return err
+	}
+	return fmt.Errorf("hub revoke failed: %w; rerun the same command with `--local-only` to tear down locally, then revoke on the hub later", err)
 }
 
 func confirmFederationLeave(cmd *cobra.Command, target spokeLeaveTarget, disposition string, localOnly, yes bool) error {

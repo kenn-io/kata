@@ -233,7 +233,7 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 						return
 					}
 					if !errors.Is(err, db.ErrNotFound) {
-						api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+						writeAuthorizationInternalError(s.cfg.logger(), w, r, "authorize federation token", err)
 						return
 					}
 					api.WriteEnvelope(w, http.StatusForbidden, "auth_invalid", "federation enrollment revoked")

@@ -18,6 +18,21 @@ All notable changes to kata, grouped by release. Versioned releases start with
   using `kata list --status closed --meta work.pr_state=open`. See
   [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
+- `kata show --agent`, `kata next --full --agent` and `kata brief --agent` fit
+  agent harnesses that cut long output. An output over 16 KiB lists every
+  comment in a `Comment-Index:` after the description. Under omp, which cuts lines at 768
+  bytes, description, comment and brief parent-body lines wrap at 720 bytes with
+  Markdown kept intact; elsewhere lines stay whole unless `[agent_output]` or
+  `KATA_AGENT_LINE_WIDTH` sets a width. `kata show --comment <handle|last>`
+  reads one comment and `--comments index|none` lists or skips them; `--json`
+  is unchanged. A capped `--thread` now prints a `Next:` command in agent
+  output. See [Agent output format](reference/agent-output.md#wrapped-text).
+
+- Index project claim violations in schema 63 (`idx_events_claim_violated`) so
+  federation status avoids scanning a project’s event history. On 120k events
+  with 1.6 KB payloads, status fell from 2.0–3.5 s to under 1 ms without
+  violations, and from 19–40 s to 5–8 ms with 20 violations. See
+  [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 
@@ -27,10 +42,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   can read, except a deleted issue's history view and connector
   administration, and cannot change issues, projects, tokens or settings; the
   TUI and web UI show the connection as read-only. Token listings show each
-  token's access. Existing tokens keep write access (schema `63`, API
+  token's access. Existing tokens keep write access (schema `64`, API
   `0.151.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+
+- When a request names an unregistered Git alias, the `project_not_initialized`
+  error now carries the project its hint names in `error.data.project`.
+  Since 0.27.0 that name can differ from the remote's last segment
+  (`work-co-api` when another remote holds `api`), so clients that named the
+  project from the alias could join another repository's project. See
+  [HTTP API errors](reference/http-api.md#errors).
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's
   filters, so a client can nest a filtered list such as `label=epic` under its
@@ -2413,7 +2435,7 @@ procedure. This release also requires these changes:
   priority. See [exhaustive issue discovery](reference/mcp.md#exhaustive-issue-discovery).
 - Copy a hub backup without its access using `kata import --as-standalone`. The
   copy keeps content and historical authors but drops token authority,
-  federation credentials, connections, and active claims. See
+  federation credentials, connections, and federation leases. See
   [Make an independent copy](operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub).
 - Set separate document and query prefixes for embedding models, with optional
   dimension requests. Changing a prefix rebuilds embeddings while search falls

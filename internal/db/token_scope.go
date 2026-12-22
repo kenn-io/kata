@@ -43,14 +43,14 @@ func NormalizeAPITokenAccess(a APITokenAccess) (APITokenAccess, error) {
 
 // restrictedAPITokenDigestPrefix is the v1 restricted-token format generation
 // label. It separates restricted tokens (currently read-only) from the plain
-// sha256 that releases before schema 63 look up, so older daemons fail closed
+// sha256 that releases before schema 64 look up, so older daemons fail closed
 // and future token restrictions can share the same two-branch lookup.
 const restrictedAPITokenDigestPrefix = "kata:api-token:restricted:v1\x00" //nolint:gosec // Domain-separation label for the stored digest, not a credential.
 
 // APITokenDigest returns the value stored in api_tokens.token_hash. Unrestricted
 // write tokens keep the plain hex sha256 of the plaintext; restricted tokens
 // (currently read-only) store a domain-separated v1 digest, so a daemon from
-// before schema 63, which looks tokens up by the plain digest, cannot find them
+// before schema 64, which looks tokens up by the plain digest, cannot find them
 // and fails closed. The digest depends on access, so a token's access cannot
 // change after creation: that would need the plaintext to store the other digest.
 func APITokenDigest(plaintext string, access APITokenAccess) string {

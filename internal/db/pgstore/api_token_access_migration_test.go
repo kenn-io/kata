@@ -12,9 +12,9 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// Contract: schema 62 upgrades to 63 by adding api_tokens.access, and every
+// Contract: schema 63 upgrades to 64 by adding api_tokens.access, and every
 // token minted before the upgrade keeps write access.
-func TestAPITokenAccessMigrationUpgradesVersion62(t *testing.T) {
+func TestAPITokenAccessMigrationUpgradesVersion63(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -29,7 +29,7 @@ func TestAPITokenAccessMigrationUpgradesVersion62(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	stampSchemaVersion(ctx, t, admin, schema, "62")
+	stampSchemaVersion(ctx, t, admin, schema, "63")
 	_, err = admin.ExecContext(ctx, `INSERT INTO api_token_access_upgrade.api_tokens(token_hash,actor,name)
 VALUES(encode(sha256('legacy-token'::bytea),'hex'),'automation','laptop')`)
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
- [kata] カタ jobs runs workflows                                                                 Project: kata · v0.1.0
+ [kata カタ] jobs runs workflows                                                                 Project: kata · v0.1.0
  /jump target                                                                              open: 4 · closed: 1 · all: 5
     #     prio status    title                                                           kids    owner         updated
 ▶~- #p010 —    open      professional workspace polish                                   1/2     wesm          30m ago

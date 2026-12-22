@@ -71,7 +71,7 @@ func checkReadOnlyTokenDigestIsolation(t *testing.T, store db.Storage, backend B
 	assert.Equal(t, db.APITokenAccessRead, resolved.Access)
 
 	// A row whose digest and access disagree authenticates nowhere: a read
-	// row under the plain digest (what a daemon from before schema 63, or a
+	// row under the plain digest (what a daemon from before schema 64, or a
 	// hand edit, would leave) and a write row under the v1 restricted digest.
 	require.NoError(t, backend.SetAPITokenHash(ctx, store, reader.ID, plainTokenDigest("digest-reader-secret")))
 	_, err = store.ResolveAPIToken(ctx, "digest-reader-secret")

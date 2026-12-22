@@ -38,7 +38,7 @@ func TestDecodeReplayTokenCreatedAccess(t *testing.T) {
 
 func TestAPITokenDigest(t *testing.T) {
 	// Unrestricted write tokens keep the plain sha256 that releases before
-	// schema 63 look up; restricted (read-only) tokens store the v1 restricted
+	// schema 64 look up; restricted (read-only) tokens store the v1 restricted
 	// digest that no plain sha256 lookup can reach.
 	const plain = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
 	const restricted = "3ebc9f92a3e9a2665cc715f07d8b5398ad22793099ffdf03270a12fa72cc6ccb"

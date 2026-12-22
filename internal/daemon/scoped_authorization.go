@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -66,7 +67,7 @@ func revalidateIssueScopedDomain(
 	return nil
 }
 
-func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.Handler {
+func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if issueScopeFromContext(r.Context()) == nil {
 			next.ServeHTTP(w, r)
@@ -78,9 +79,12 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 				return
 			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(logger, r, "revalidate scoped principal", err)
+				}
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				writeAuthorizationInternalError(logger, w, r, "revalidate scoped principal", err)
 			}
 			return
 		}
@@ -116,7 +120,7 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 		defer func() { _ = response.close() }()
 		next.ServeHTTP(response, r)
 		if err := response.prepare(); err != nil {
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			writeAuthorizationInternalError(logger, w, r, "prepare scoped response", err)
 			return
 		}
 		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(r.Context()) {
@@ -124,14 +128,26 @@ func withScopedPrincipalRevalidation(store db.Storage, next http.Handler) http.H
 			return
 		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
-			if api.IsClientCanceled(r.Context(), err) && response.status < http.StatusInternalServerError {
-				api.WriteClientClosed(w)
+			if api.IsClientCanceled(r.Context(), err) {
+				if response.status < http.StatusInternalServerError {
+					api.WriteClientClosed(w)
+				} else {
+					// Client cancellation is expected and doesn't need an error log.
+					if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+						api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+					} else {
+						api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+					}
+				}
 				return
 			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
+				if apiErr.Status >= 500 {
+					logAuthorizationError(logger, r, "revalidate scoped response", err)
+				}
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 			} else {
-				api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				writeAuthorizationInternalError(logger, w, r, "revalidate scoped response", err)
 			}
 			return
 		}
