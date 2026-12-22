@@ -398,8 +398,7 @@ func runActionWithHeaders(
 				next := body.Successor.QualifiedID
 				for _, dep := range body.Unblocked {
 					ref := dep.QualifiedID
-					command := "kata edit " + quoteCloseRef(ref) + " --blocked-by " + quoteCloseRef(next) + moveBatchRecoveryFlags()
-					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker, and the replacement %s is still open: to make %s wait for it, run %s", ref, next, ref, command), Next: command})
+					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker. The replacement %s is still open. Consider making %s wait for it if the dependency still applies and doing so won't create a cycle.", ref, next, ref)})
 				}
 			}
 		}
@@ -467,16 +466,12 @@ func runActionWithHeaders(
 	return finish(commentErr)
 }
 
-func quoteCloseRef(ref string) string {
+func parentReadyHint(ref string) cliHint {
 	quoted := shellQuote(ref)
 	if project, short, ok := strings.Cut(ref, "#"); ok && shellQuote(project) == project && shellQuote(short) == short {
 		quoted = ref
 	}
-	return quoted
-}
-
-func parentReadyHint(ref string) cliHint {
-	command := "kata close " + quoteCloseRef(ref) + moveBatchRecoveryFlags() + " --done …"
+	command := "kata close " + quoted + moveBatchRecoveryFlags() + " --done …"
 	return cliHint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
 }
 

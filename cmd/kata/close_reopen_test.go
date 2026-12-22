@@ -770,11 +770,11 @@ func TestCloseDependentUnblocked(t *testing.T) {
 	dep := createIssue(t, env, pid, "Send release")
 	parent := createIssue(t, env, pid, "Prepare assets")
 	runCLI(t, env, dir, "edit", old, "--parent", parent, "--blocks", dep)
-	command := "kata edit kata#" + dep + " --blocked-by kata#" + next
+	message := "kata#" + dep + " has no other open blocker. The replacement kata#" + next + " is still open. Consider making kata#" + dep + " wait for it if the dependency still applies and doing so won't create a cycle."
 	args := []string{"close", old, "--duplicate-of", next, "--message", "Track the corrected import instead."}
 	_, stderr, err := runCLIWithErr(t, env, dir, append(args, "--dry-run", "--agent")...)
 	require.NoError(t, err, stderr)
-	require.Contains(t, stderr, command)
+	require.Contains(t, stderr, message)
 	require.Equal(t, "open", fetchIssueViaHTTPWithComments(t, env, pid, old).Issue.Status)
 
 	out, stderr, err := runCLIWithErr(t, env, dir, append(args, "--json")...)
@@ -785,8 +785,7 @@ func TestCloseDependentUnblocked(t *testing.T) {
 	require.Len(t, response.Hints, 2)
 	require.Equal(t, "parent_ready", response.Hints[0].Code)
 	require.Equal(t, "dependent_unblocked", response.Hints[1].Code)
-	require.Contains(t, response.Hints[1].Next, command)
+	require.Equal(t, message, response.Hints[1].Message)
+	require.Empty(t, response.Hints[1].Next)
 	require.Contains(t, runCLI(t, env, dir, "ready"), dep)
-	runCLI(t, env, dir, strings.Fields(command)[1:]...)
-	require.NotContains(t, runCLI(t, env, dir, "ready"), dep)
 }

@@ -1494,12 +1494,13 @@ display this hint.
 
 Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
 blocked with no open blocker while the replacement is still open. Kata prints a
-hint on stderr for each one, with the `kata edit` command that makes it wait for
-the replacement. The close does not change any links, so run the command only if
-the issue still depends on that work. `--dry-run` prints the same hints before
-you close. JSON output includes a `dependent_unblocked` entry in `hints` for each
-issue, with the command in `next`; `--quiet` hides the stderr hints. An exact
-retry with the same `--idempotency-key` prints no hint. The web UI, TUI, and MCP don't show this hint.
+hint on stderr that names each one and the replacement. The close does not make
+the issue wait for the replacement. Add that link yourself if the issue still
+depends on the work and the link won't create a cycle. `--dry-run` prints the
+same hints before you close. JSON output includes a `dependent_unblocked` entry
+in `hints` for each issue; `--quiet` hides the stderr hints. An exact retry with
+the same `--idempotency-key` prints no hint. The web UI, TUI, and MCP don't show
+this hint.
 
 Other close reasons and verification flags:
 

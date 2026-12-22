@@ -11,7 +11,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement
-  is still open. It also prints the command that makes the issue wait for the
+  is still open, so you can decide whether the issue should wait for the
   replacement.
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
