@@ -8,39 +8,24 @@ import (
 
 // PushedCloses tracks fresh transitions before federation rebuilds the issue rows.
 type PushedCloses struct {
-	actors   map[string]string
-	order    []string
-	reopened map[string]bool
+	actors map[string]string
+	order  []string
 }
 
 // Observe records only closes that can advance a local rule.
 func (c *PushedCloses) Observe(ctx context.Context, tx *sql.Tx, projectID int64, kind string, issueUID *string, actor string) error {
-	if issueUID == nil {
+	if kind != "issue.closed" || issueUID == nil {
 		return nil
 	}
 	uid := *issueUID
-	switch kind {
-	case "issue.reopened":
-		if c.reopened == nil {
-			c.reopened = make(map[string]bool)
-		}
-		c.reopened[uid] = true
-		return nil
-	case "issue.closed":
-	default:
-		return nil
-	}
 	if _, seen := c.actors[uid]; !seen {
-		var status string
-		err := tx.QueryRowContext(ctx, `SELECT status FROM issues WHERE project_id=$1 AND uid=$2 AND recurrence_id IS NOT NULL`, projectID, uid).Scan(&status)
+		var exists int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE project_id=$1 AND uid=$2 AND recurrence_id IS NOT NULL AND (status<>'closed' OR closed_reason<>'done')`, projectID, uid).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
-		}
-		if status == "closed" && !c.reopened[uid] {
-			return nil
 		}
 		if c.actors == nil {
 			c.actors = make(map[string]string)

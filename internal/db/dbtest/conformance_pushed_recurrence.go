@@ -52,6 +52,7 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 		return result
 	}
 	require.Len(t, push(event(first, "done"), event(first, "open")).Events, 2)
+	staleReopen, staleClose := event(first, "open"), event(first, "done")
 	done := event(first, "done")
 	result := push(done)
 	require.EqualValues(t, 1, result.Accepted)
@@ -69,6 +70,7 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	before, err := store.GetRecurrenceByID(ctx, *first.RecurrenceID)
 	require.NoError(t, err)
+	require.Len(t, push(staleReopen, staleClose).Events, 2)
 	require.Len(t, push(event(first, "done"), event(second, "done"), event(third, "wontfix")).Events, 3)
 	after, err := store.GetRecurrenceByID(ctx, *first.RecurrenceID)
 	require.NoError(t, err)
@@ -100,21 +102,10 @@ func checkAdoptedRecurrence(t *testing.T, store db.Storage) error {
 }
 
 func checkRelayedRecurrence(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	f := newRelayLinkBoundaryFixture(t, store, "relay-weekly")
-	issue := weeklyTask(t, store, f.project)
-	peer, err := uid.New()
-	require.NoError(t, err)
-	//nolint:gosec // Deterministic fixture credential.
-	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: f.project.ID, ParentTokenID: f.parentTokenID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: "weekly-relay-test-token"})
-	require.NoError(t, err)
-	event := newRemoteEvent(t, f.project, &issue.UID, "issue.closed", "relay-member", peer, time.Now().UnixMilli()+1000, jsontext.Value(`{"reason":"done","closed_at":"2026-10-19T12:00:00Z"}`))
-	body, err := db.EncodeRelaySourceEvent(event)
-	require.NoError(t, err)
-	binding := grant.Enrollment.RelayBindingUID
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: f.project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
-	require.NoError(t, err)
-	accepted, err := store.AcceptRelayDeliveries(db.WithRootAttribution(ctx, f.signer, "relay-member"), binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
+	project, peer, offer := relayOffers(t, store, "relay-weekly")
+	issue := weeklyTask(t, store, project)
+	event := newRemoteEvent(t, project, &issue.UID, "issue.closed", "relay-member", peer, time.Now().UnixMilli()+1000, jsontext.Value(`{"reason":"done","closed_at":"2026-10-19T12:00:00Z"}`))
+	accepted, err := offer(1, event)
 	require.NoError(t, err)
 	require.Len(t, accepted.InsertedEvents, 3)
 	require.Equal(t, "recurrence.materialized", accepted.InsertedEvents[2].Type)

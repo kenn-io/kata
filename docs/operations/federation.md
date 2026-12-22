@@ -44,7 +44,8 @@ recurrence creates its next occurrence:
   spoke makes the hub create the next one when the close arrives.
 - If a spoke held it before joining with `--adopt-existing`, closing the current
   occurrence as done on that spoke creates the next one there and pushes it to
-  the hub. A close made on the hub or another spoke creates nothing.
+  the hub. The spoke also creates the next occurrence when it accepts a done
+  close from a downstream peer. A close pulled from the hub creates nothing.
 
 A push-enabled spoke can stop a recurrence it held before joining with
 `kata schedule <ref> --repeat -`. Spokes cannot start or change one.
