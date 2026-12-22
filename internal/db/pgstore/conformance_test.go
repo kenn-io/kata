@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -148,6 +149,21 @@ hlc_physical_ms,hlc_counter,content_hash
 				return nil, err
 			}
 			return &expiry.String, nil
+		},
+		LegacyAPITokenLookup: func(ctx context.Context, store db.Storage, plainDigest string) (int64, bool, error) {
+			var id int64
+			err := store.(*pgstore.Store).QueryRowContext(ctx,
+				`SELECT id FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL
+				AND (expires_at IS NULL OR expires_at > $2)`,
+				plainDigest, time.Now().UTC().Format("2006-01-02T15:04:05.000Z")).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, false, nil
+			}
+			return id, err == nil, err
+		},
+		SetAPITokenHash: func(ctx context.Context, store db.Storage, id int64, hash string) error {
+			_, err := store.(*pgstore.Store).ExecContext(ctx, `UPDATE api_tokens SET token_hash = $1 WHERE id = $2`, hash, id)
+			return err
 		},
 		InstallRelayAckRowCounter:         installRelayAckRowCounter,
 		InstallImportMappingUpdateCounter: installImportMappingUpdateCounter,

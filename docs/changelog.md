@@ -50,10 +50,19 @@ All notable changes to kata, grouped by release. Versioned releases start with
   issues in code can pass `--boilerplate-body` to compare titles only,
   `--lookalike-exclude-label` to leave their own issues out, or
   `--lookalikes report` to create anyway and get the matches back; these need
-  daemon API `0.150.0` or newer. Matches come sorted by score, each with its
+  daemon API `0.152.0` or newer. Matches come sorted by score, each with its
   status, owner, labels, metadata, lease holder, and close message. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the exact rule, what
   counts as a word, and the limits of the search.
+
+- Give viewers on a shared identity-mode daemon a read-only token:
+  `kata tokens create --actor viewer --read-only`, or **Read-only** under
+  **Settings** > **Access** in the web UI. The token reads what its account
+  can read, except a deleted issue's history view and connector
+  administration, and cannot change issues, projects, tokens or settings; the
+  TUI and web UI show the connection as read-only. Token listings show each
+  token's access. Existing tokens keep write access (schema `64`, API
+  `0.151.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
 
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 

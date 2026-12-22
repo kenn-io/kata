@@ -1037,6 +1037,7 @@ type APIToken struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	Access     APITokenAccess
 }
 
 // CreateAPITokenParams carries the inputs for minting an API token.
@@ -1049,6 +1050,7 @@ type CreateAPITokenParams struct {
 	AdminActor     string
 	Scope          *APITokenScope
 	ExpiresAt      *time.Time
+	Access         APITokenAccess
 }
 
 // ClaimViolationSummary is the display-ready shape for unresolved

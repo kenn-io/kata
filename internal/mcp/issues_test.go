@@ -314,7 +314,7 @@ func TestCreateSendsSchedulingSomedayAndForceNew(t *testing.T) {
 }
 
 func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
-	for _, version := range []string{"0.149.0", "0.150.0"} {
+	for _, version := range []string{"0.151.0", "0.152.0"} {
 		t.Run(version, func(t *testing.T) {
 			daemon, client := newRecordingDaemon(t)
 			daemon.reply = func(w http.ResponseWriter, r *http.Request) {
@@ -337,9 +337,9 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 					creates = append(creates, call.Body)
 				}
 			}
-			if version == "0.149.0" {
+			if version == "0.151.0" {
 				require.True(t, result.IsError)
-				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.150.0 or newer")
+				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.152.0 or newer")
 				require.Empty(t, creates)
 				return
 			}

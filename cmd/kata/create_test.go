@@ -864,15 +864,15 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 		})
 		return &fronted
 	}
-	old := daemon("0.149.0")
+	old := daemon("0.151.0")
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
 		cli := requireCLIError(t, err, ExitValidation)
 		assert.Equal(t, "daemon_api_too_old", cli.Code)
-		assert.Contains(t, cli.Message, "requires daemon API 0.150.0")
+		assert.Contains(t, cli.Message, "requires daemon API 0.152.0")
 	}
-	current := daemon("0.150.0")
+	current := daemon("0.152.0")
 	for _, tc := range []struct {
 		message string
 		flags   []string

@@ -836,7 +836,7 @@ byte-identical full titles still score 1 (including unspaced non-ASCII titles
 and punctuation-only or stop-word-only titles), except for a single ASCII word.
 
 Three flags tune the check for clients that create issues in code. Each needs
-daemon API `0.150.0` or newer. With an older daemon the CLI asks you to
+daemon API `0.152.0` or newer. With an older daemon the CLI asks you to
 upgrade and creates no issue.
 
 - `--boilerplate-body` leaves the submitted body out of the search query
@@ -902,7 +902,7 @@ empty `labels` and `metadata`.
 
 With `--agent`, the error line lists each match as `ref (status)`, or
 `ref (closed: reason)` for a closed issue, for example
-`example-project#abc4 (closed: done)`. A daemon older than API `0.150.0` sends
+`example-project#abc4 (closed: done)`. A daemon older than API `0.152.0` sends
 only `uid`, `short_id`, `qualified_id`, `title`, and `score`, and the line
 shows the bare ref.
 
@@ -3286,7 +3286,7 @@ membership and credential rules.
 ## Remote and identity tokens
 
 ```sh
-kata tokens create --actor <actor> [--name <name>] [--expires-in <duration>] [--team <team>]
+kata tokens create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--team <team>]
 kata tokens create --actor <actor> --issue <project#ref> \
   --expires-in <duration> --token-file <new-private-path>
 kata tokens list
@@ -3300,6 +3300,11 @@ restart the daemon in that mode, or
 in the web UI. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
+
+Pass `--read-only` to create a token that reads what its account can read,
+except a deleted issue's history view and connector administration, and cannot
+change issues, projects, tokens or settings. Token listings show each token's
+`access`, `read` or `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its
 current descendants. Creating an issue-scoped token always requires identity

@@ -41,7 +41,15 @@ type Backend struct {
 	// acknowledgement UPDATE matches from installation until remove runs.
 	InstallRelayAckRowCounter         func(ctx context.Context, store db.Storage) (count func(context.Context) (int64, error), remove func() error, err error)
 	InstallImportMappingUpdateCounter func(ctx context.Context, store db.Storage) (count func(context.Context, string) (int64, error), remove func() error, err error)
-	ExpectedFailures                  map[string]error
+	// LegacyAPITokenLookup runs the token lookup of the release before
+	// read-only tokens on the backend's tables: the active row whose
+	// token_hash equals the given plain sha256 hex digest, with no access
+	// check. It reports whether such a row exists.
+	LegacyAPITokenLookup func(ctx context.Context, store db.Storage, plainDigest string) (id int64, found bool, err error)
+	// SetAPITokenHash overwrites a stored token digest, to seed a row whose
+	// digest and access disagree.
+	SetAPITokenHash  func(ctx context.Context, store db.Storage, id int64, hash string) error
+	ExpectedFailures map[string]error
 	// Parallel is how many scenarios may hold a store at once. Zero or one
 	// runs them one at a time. Each scenario uses its own database, so the
 	// limit protects shared resources such as a server's connection slots.
@@ -969,6 +977,11 @@ var storageScenarios = []scenario{
 			"ResolveAPIToken", "RevokeAPIToken", "SystemProject",
 		},
 		run: checkAPITokensAndSystemProject,
+	},
+	{
+		name:           "read-only token digest isolation",
+		methods:        []string{"CreateAPIToken", "ResolveAPIToken"},
+		runWithBackend: checkReadOnlyTokenDigestIsolation,
 	},
 	{
 		name:    "legacy attention recurrence",
