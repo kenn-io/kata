@@ -587,6 +587,34 @@ func resolveProjectSelectorFromRefs(selector string, projects []projectRef) (pro
 	return matchProjectSelector(selector, projects, true)
 }
 
+func resolveProjectByID(a daemonAPI, id int64, includeArchived bool) (projectRef, error) {
+	projects, err := loadProjectRefsWithArchived(a, includeArchived)
+	if err != nil {
+		return projectRef{}, err
+	}
+	for _, project := range projects {
+		if project.ID == id && (includeArchived || project.DeletedAt == nil) {
+			return project, nil
+		}
+	}
+	return projectRef{}, projectIDNotFound(id)
+}
+
+func projectIDNotFound(id int64) error {
+	return &cliError{Message: fmt.Sprintf("project #%d not found", id), Kind: kindNotFound, ExitCode: ExitNotFound}
+}
+
+// Check the literal name only after the prefixed selector found its target.
+func checkLiteralProjectName(selector string, target projectRef, projects []projectRef, includeArchived bool) (projectRef, error) {
+	if !strings.HasPrefix(selector, "id:") && !strings.HasPrefix(selector, "name:") {
+		return target, nil
+	}
+	match, _, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+		return project.ID == target.ID || ((includeArchived || project.DeletedAt == nil) && projectNameExact(project, value))
+	})
+	return match, err
+}
+
 func matchProjectSelector(selector string, projects []projectRef, includeArchived bool) (projectRef, error) {
 	matcher := projectMatchesSelector
 	number, explicitID := strings.CutPrefix(selector, "id:")
@@ -595,24 +623,23 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 			// Count archived collisions for bare numbers before checking availability.
 			return project.ID == id || (!explicitID && projectNameExact(project, value))
 		})
-		if err != nil || (ok && (includeArchived || match.DeletedAt == nil)) {
+		if err != nil {
 			return match, err
 		}
-		return projectRef{}, &cliError{
-			Message:  fmt.Sprintf("project #%d not found", id),
-			Kind:     kindNotFound,
-			ExitCode: ExitNotFound,
+		if !ok || (!includeArchived && match.DeletedAt != nil) {
+			return projectRef{}, projectIDNotFound(id)
 		}
+		return checkLiteralProjectName(selector, match, projects, includeArchived)
 	}
 	if name, ok := strings.CutPrefix(selector, "name:"); ok {
-		matcher = func(project projectRef, _ string) bool {
-			return projectNameExact(project, name)
-		}
+		matcher = func(project projectRef, _ string) bool { return projectNameExact(project, name) }
 	}
 	if match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
 		return (includeArchived || project.DeletedAt == nil) && matcher(project, value)
-	}); ok || err != nil {
+	}); err != nil {
 		return match, err
+	} else if ok {
+		return checkLiteralProjectName(selector, match, projects, includeArchived)
 	}
 	return projectRef{}, &cliError{
 		Message:  fmt.Sprintf("project selector %q did not match any project", selector),

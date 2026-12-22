@@ -309,6 +309,20 @@ func TestProjectsNumericCollision(t *testing.T) {
 	}
 }
 
+func TestProjectsPrefixCollision(t *testing.T) {
+	projects := []projectRef{{ID: 1, Name: "x"}, {ID: 2, Name: "id:1"}, {ID: 3, Name: "name:x"}, {ID: 4, Name: "id:999999"}}
+	for selector, literal := range map[string]string{"id:1": "#2 id:1", "name:x": "#3 name:x"} {
+		t.Run(selector, func(t *testing.T) {
+			_, err := resolveProjectSelectorFromRefs(selector, projects)
+			e := requireCLIError(t, err, ExitValidation)
+			assert.Contains(t, e.Message, "#1 x")
+			assert.Contains(t, e.Message, literal)
+		})
+	}
+	_, err := resolveProjectSelectorFromRefs("id:999999", projects)
+	requireCLIError(t, err, ExitNotFound)
+}
+
 func TestProjectsLiteralPrefixes(t *testing.T) {
 	projects := []projectRef{
 		{ID: 1, Name: "x"},
@@ -320,8 +334,7 @@ func TestProjectsLiteralPrefixes(t *testing.T) {
 		selector string
 		want     *projectRef
 	}{
-		{"id:1", &projects[0]},
-		{"name:x", &projects[0]},
+		{"id:2", &projects[1]},
 		{"name:id:1", &projects[1]},
 		{"name:name:x", &projects[2]},
 		{"999999", &projects[3]},

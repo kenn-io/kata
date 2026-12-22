@@ -2441,6 +2441,10 @@ project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
 
 Archived projects count when Kata checks a bare number for this conflict.
 
+If another project is literally named `id:2`, Kata lists both matches for
+`id:2` too. Use `name:id:2` for the literal name or `name:orchard` for orchard.
+The same check applies to `name:` selectors. A missing ID stays a lookup error.
+
 The same rules apply to the project you pass to:
 
 - `kata move`, including `--refs-from` targets

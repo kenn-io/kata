@@ -123,15 +123,11 @@ func resolveNumericRefProject(cmd *cobra.Command, a daemonAPI, ref string, inclu
 	if selector == "" {
 		return projectRef{}, false, nil
 	}
-	if _, err := strconv.ParseInt(selector, 10, 64); err != nil {
+	id, err := strconv.ParseInt(selector, 10, 64)
+	if err != nil {
 		return projectRef{}, false, nil
 	}
-	selector = "id:" + selector
-	if includeArchived {
-		project, err := resolveProjectSelectorIncludingArchived(a, selector)
-		return project, true, err
-	}
-	project, err := resolveProjectSelector(a, selector)
+	project, err := resolveProjectByID(a, id, includeArchived)
 	return project, true, err
 }
 
