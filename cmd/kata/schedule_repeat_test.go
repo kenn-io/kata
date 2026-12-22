@@ -618,6 +618,7 @@ func TestStoppedSeries(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, stderr, "no next task was created for 2027-01-11")
 			assert.Contains(t, stderr, "kata reopen")
+			assert.Contains(t, stderr, "--done and evidence (such as --commit, --pr, or --reviewed)")
 			show := runCLI(t, env, dir, "show", ref)
 			assert.Contains(t, show, "stopped: closed as")
 			assert.NotContains(t, show, "next 2027-01-11")

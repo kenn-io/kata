@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
@@ -398,8 +399,11 @@ func runActionWithHeaders(
 		if result := response.JSON200; result != nil && result.Changed && extra["dry_run"] != true {
 			closed := result.Issue
 			if closed.RecurrenceID != nil && closed.ClosedReason != nil && *closed.ClosedReason != "done" {
-				if hint, ok := recurrenceStoppedHint(cmd, raw, showRecurrenceFor(ctx, apiClient, bs), closed); ok {
-					hints = append(hints, hint)
+				// Best effort: a token that may not list recurrences still closes the issue.
+				if rec, err := recurrenceclient.Active(ctx, apiClient.Client, closed.ProjectID, closed.RecurrenceID); err == nil {
+					if hint, ok := recurrenceStoppedHint(cmd, raw, rec, closed); ok {
+						hints = append(hints, hint)
+					}
 				}
 			}
 		}
@@ -481,7 +485,7 @@ func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, 
 	if runtime.GOOS == "windows" {
 		command = commands.PowerShell
 	}
-	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run %s, then close the task with --done when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
+	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run %s, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
 func parentReadyHint(ref string) cliHint {

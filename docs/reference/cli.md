@@ -1731,12 +1731,20 @@ reopen command. JSON output includes the hint in `hints` with code
 `recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
 
 To skip one date and keep the series going, close that task as done and say in
-the message that you skipped it. To resume a series that stopped this way,
-reopen its latest task and close it as done:
+the message that you skipped it. Closing as done needs evidence, such as
+`--commit`, `--pr`, or `--reviewed` with a file that shows why you skipped it:
+
+```sh
+kata close abc4 --done --message "Skipped this week's review; the team was away." \
+  --reviewed docs/team-calendar.md
+```
+
+To resume a series that stopped, reopen its latest task and close it as done:
 
 ```sh
 kata reopen abc4
-kata close abc4 --done --message "Skipped this week's review; the team was away."
+kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
+  --reviewed docs/weekly-review.md
 ```
 
 #### End a recurrence
