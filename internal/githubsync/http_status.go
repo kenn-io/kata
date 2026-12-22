@@ -137,6 +137,16 @@ func (s *httpFetcherBindingSession) WriteStatus(ctx context.Context, cfg Config,
 	var wire statusIssue
 	endpoint := repositoryEndpoint(s.binding) + "/issues/" + strconv.Itoa(number)
 	if err := s.statusRequest(ctx, http.MethodPatch, endpoint, map[string]string{"state": desired}, &wire, admission); err != nil {
+		if failure, ok := err.(*issuesync.StatusError); ok && failure.HTTPStatus != 0 && issuesync.IsBlockedStatusWarning(failure) {
+			action := "close"
+			if desired == "open" {
+				action = "reopen"
+			}
+			failure.Message = fmt.Sprintf("GitHub issue #%d: %s pending (HTTP %d)", number, action, failure.HTTPStatus)
+			if failure.HTTPStatus == http.StatusForbidden {
+				failure.Message += ". Check that the token has Issues: write permission."
+			}
+		}
 		return zero, err
 	}
 	if wire.ID != id || wire.Number != number || wire.PullRequest != nil {
