@@ -185,3 +185,22 @@ func TestProjectScopedIssueShowOmitsRestrictedParent(t *testing.T) {
 		require.NotContains(t, string(body), daemontest.ProjectAccessCanary)
 	})
 }
+
+func TestProjectScopedLabelOmitsTranscript(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		status, _, body := f.request(t, "POST", fmt.Sprintf("/api/v1/projects/%d/issues/%s/labels", f.public.ID, f.visible.ShortID), "nonmember",
+			map[string]string{"actor": "nonmember", "label": "example"},
+			map[string]string{"X-Kata-Transcript": `{"agent":"worker","session_id":"session-1"}`})
+		require.Equalf(t, 200, status, "response body: %s", body)
+		require.NotContains(t, string(body), "transcript")
+		var response struct {
+			Event db.Event `json:"event"`
+		}
+		require.NoError(t, json.Unmarshal(body, &response))
+		events, err := store.EventsByUIDs(t.Context(), f.public.ID, []string{response.Event.UID})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Contains(t, events[0].Payload, `"session_id":"session-1"`)
+	})
+}

@@ -34,22 +34,6 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 	return appendEventField(payload, "attributed_teammate", handle)
 }
 
-func contributorEvent(kind string) bool {
-	switch kind {
-	case "issue.created", "issue.updated", "issue.commented", "issue.comment_edited",
-		"issue.assigned", "issue.unassigned", "issue.assignment_renewed",
-		"issue.priority_set", "issue.priority_cleared", "issue.labeled", "issue.unlabeled",
-		"issue.metadata_updated", "issue.linked", "issue.unlinked", "issue.links_changed",
-		"issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved",
-		"issue.external_root_bound", "issue.external_root_unbound", "issue.external_root_paused",
-		"issue.external_root_resumed", "issue.external_field_resolved", "issue.external_field_conflicted", "issue.external_comment_resolved",
-		"claim.acquired", "claim.released", "claim.force_released", "claim.violated":
-		return true
-	default:
-		return false
-	}
-}
-
 type eventTranscriptKey struct{}
 
 // WithEventTranscript sets daemon-local provenance for native event writes.
@@ -92,4 +76,20 @@ func appendEventField(payload, key string, value any) (string, error) {
 	}
 	end := strings.LastIndexByte(payload, '}')
 	return payload[:end] + separator + `"` + key + `":` + string(encoded) + payload[end:], nil
+}
+
+func contributorEvent(kind string) bool {
+	switch kind {
+	case "issue.created", "issue.updated", "issue.commented", "issue.comment_edited",
+		"issue.assigned", "issue.unassigned", "issue.assignment_renewed",
+		"issue.priority_set", "issue.priority_cleared", "issue.labeled", "issue.unlabeled",
+		"issue.metadata_updated", "issue.linked", "issue.unlinked", "issue.links_changed",
+		"issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved",
+		"issue.external_root_bound", "issue.external_root_unbound", "issue.external_root_paused",
+		"issue.external_root_resumed", "issue.external_field_resolved", "issue.external_field_conflicted", "issue.external_comment_resolved",
+		"claim.acquired", "claim.released", "claim.force_released", "claim.violated":
+		return true
+	default:
+		return false
+	}
 }
