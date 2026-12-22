@@ -105,8 +105,9 @@ Rename a project:
 kata projects rename product platform
 ```
 
-If a number is one project's ID and another project's name, commands that take a
-project stop and list both. Use `id:` or `name:` to pick one:
+If a number is one project's ID and another project's name, `kata move` and the
+`kata projects` commands that act on an existing project stop and list both. Use
+`id:` or `name:` to pick one:
 
 ```sh
 kata projects rename id:2 garden

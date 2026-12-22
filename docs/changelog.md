@@ -10,9 +10,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 - Avoid changing the wrong project when a number is one project's ID and
   another's name. `kata projects rename 2 garden` used to rename the project
-  whose ID is 2 even when another project was named `2`. Commands that take
-  `<project>` now stop and list both; pass `id:2` or `name:2` to pick one. A
-  numeric name that is no project's ID now works alone. See
+  whose ID is 2 even when another project was named `2`. `kata move` and
+  the `kata projects` commands that act on an existing project now stop and list
+  both; pass `id:2` or `name:2` to pick one. A numeric name that is no project's
+  ID now works alone. See
   [Projects](reference/cli.md#projects).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.

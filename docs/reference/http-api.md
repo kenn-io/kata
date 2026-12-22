@@ -130,12 +130,12 @@ The CLI keeps the hint in human, agent, and JSON errors. See
 On routes that take `{project_id}` in the path or as a `project_id` query
 parameter, a missing ID returns `404 not_found`. An archived project that the
 caller may read returns `404 project_not_found` with a hint naming
-`kata projects restore <name>`. A `project_not_found` response with a hint means
+`kata projects restore name:<name>`. A `project_not_found` response with a hint means
 the project is archived; check whether a hint is present rather than parsing its
 text.
 
 ```json
-{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore docs' to bring it back"}}
+{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore name:docs' to bring it back"}}
 ```
 
 You also get `project_not_found` without a hint in two cases:

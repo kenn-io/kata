@@ -2430,17 +2430,16 @@ kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
 
-`<project>` is a name, numeric ID, or alias. If a number is one project's ID and
-another project's name, the command stops before changing anything and lists
-both. Pass `id:2` for the project whose ID is 2, or `name:2` for the project
-named `2`:
+In these commands, `<project>`, `<source>`, and `<target>` accept a name, numeric
+ID, or alias. If a number is one project's ID and another project's name, the
+command stops before changing anything and lists both. Pass `id:2` for the
+project whose ID is 2, or `name:2` for the project named `2`:
 
 ```text
 project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
 ```
 
-`projects show`, `meta`, `restore`, and `purge` also count archived projects as
-matches.
+Archived projects count when Kata checks a bare number for this conflict.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
