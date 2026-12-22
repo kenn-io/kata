@@ -363,6 +363,23 @@ func TestMetaValueGuardSupportsRawJSON(t *testing.T) {
 	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
 }
 
+func TestMetaNullValueGuardHintFitsCommand(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "metadata null guard issue")
+
+	_, stderr, err := runCLIWithErr(t, env, dir,
+		"meta", "set", "--json-value", "--if-value", "null", ref, "deck.rank", "1")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, stderr, "use --if-absent to match a missing key")
+
+	_, stderr, err = runCLIWithErr(t, env, dir,
+		"meta", "unset", "--json-value", "--if-value", "null", ref, "deck.rank")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, stderr, "skip the removal if the key was absent")
+	assert.Contains(t, stderr, "pass the non-null value you observed")
+	assert.NotContains(t, stderr, "--if-absent")
+}
+
 func TestMetaSetRejectsConflictingValueGuards(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "metadata conflicting guard issue")
