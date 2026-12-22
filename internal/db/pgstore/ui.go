@@ -1058,7 +1058,7 @@ func enrichUILinks(ctx context.Context, tx *sql.Tx, links []db.Link) ([]db.UILin
 }
 
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {
-	statement := recurrenceSelect + ` JOIN projects p ON p.id = r.project_id
+	statement := recurrenceListSelect + ` JOIN projects p ON p.id = r.project_id
 		WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)

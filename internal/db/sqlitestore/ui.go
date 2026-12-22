@@ -1135,7 +1135,7 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 }
 
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {
-	statement := "SELECT " + recurrenceSelectFieldsAliased +
+	statement := "SELECT " + recurrenceListFields +
 		` FROM recurrences r JOIN projects p ON p.id = r.project_id
 		 WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
 	args := []any{db.SystemProjectName}

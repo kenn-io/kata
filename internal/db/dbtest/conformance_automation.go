@@ -996,6 +996,10 @@ func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, &latest.UID, listed[0].LastMaterializedUID)
+	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: latest.UID})
+	require.NoError(t, err)
+	require.Len(t, snapshot.Recurrences, 1)
+	assert.Equal(t, &latest.UID, snapshot.Recurrences[0].LastMaterializedUID)
 	before = complete(latest.ID)
 	count++
 	assert.Equal(t, count, tasks())
