@@ -159,9 +159,6 @@ func resolveProjectIDAndNameForRef(
 	if !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
 		return 0, "", err
 	}
-	if _, parseErr := strconv.ParseInt(refProjectName, 10, 64); parseErr == nil {
-		refProjectName = "name:" + refProjectName
-	}
 	project, err := resolveProjectSelectorIncludingArchived(a, refProjectName)
 	if err != nil {
 		return 0, "", err

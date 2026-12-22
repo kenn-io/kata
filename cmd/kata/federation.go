@@ -1416,7 +1416,7 @@ func printFederationLeave(cmd *cobra.Command, bs []byte) error {
 	}
 	if body.Archived {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"left federation and archived %s (restore with `kata projects restore name:%s`)\n",
+			"left federation and archived %s (restore with `kata projects restore %s`)\n",
 			textsafe.Line(body.Project.Name), textsafe.Line(body.Project.Name))
 		return err
 	}
