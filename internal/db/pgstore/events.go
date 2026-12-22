@@ -79,6 +79,12 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		}
 		conditions = append(conditions, "e.type IN ("+strings.Join(positions, ",")+")")
 	}
+	if params.TypeFilter.Active() {
+		bind := numberedArg(&args)
+		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
+			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+		}))
+	}
 	args = append(args, params.Limit)
 	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
 		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))

@@ -2,15 +2,18 @@ package storetest
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
@@ -30,9 +33,18 @@ type projectAccessReleaseStore struct {
 	afterClose         func()
 	afterRename        func()
 	afterEventsAfter   func([]db.Event)
+	afterProjectList   func()
 	beforePurge        func(issueID int64)
 	beforeMaxEventID   func(call int)
 	maxEventIDCalls    *int
+}
+
+func (s projectAccessReleaseStore) AccessibleProjectUIDs(ctx context.Context, actor string) ([]string, error) {
+	uids, err := s.Storage.AccessibleProjectUIDs(ctx, actor)
+	if err == nil && s.afterProjectList != nil {
+		s.afterProjectList()
+	}
+	return uids, err
 }
 
 func (s projectAccessReleaseStore) RenameProjectAndEvent(ctx context.Context, id int64, name, actor string) (db.Project, *db.Event, bool, error) {
@@ -823,4 +835,44 @@ func TestProjectAccessReferenceSuggestionsWithheldAfterSourceIssueMoved(t *testi
 		assert.NotContains(t, string(body), owner)
 		assert.NotContains(t, string(body), label)
 	})
+}
+
+func TestPollEvents_DoesNotSkipProjectCreatedAfterAdmission(t *testing.T) {
+	for _, filter := range []string{"", "&type=project."} {
+		t.Run(fmt.Sprintf("filter=%q", filter), func(t *testing.T) {
+			projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+				f := daemontest.NewProjectAccessFixture(t, store)
+				cursor, err := store.MaxEventID(t.Context())
+				require.NoError(t, err)
+				const name = "created-after-admission"
+				f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
+					Storage: store,
+					afterProjectList: sync.OnceFunc(func() {
+						// Only the later, excluded comment belongs to an admitted project.
+						_, err := store.CreateProject(t.Context(), name)
+						assert.NoError(t, err)
+						_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.Visible.ID, Author: "member", Body: "Later"})
+						assert.NoError(t, err)
+					}),
+				})
+				poll := func(after int64) api.PollEventsBody {
+					t.Helper()
+					path := fmt.Sprintf("/api/v1/events?after_id=%d%s", after, filter)
+					status, _, body := f.Request(t, http.MethodGet, path, "member", nil, nil)
+					require.Equal(t, http.StatusOK, status, string(body))
+					var page api.PollEventsBody
+					require.NoError(t, json.Unmarshal(body, &page))
+					require.False(t, page.ResetRequired)
+					return page
+				}
+				page := poll(cursor)
+				require.Empty(t, page.Events)
+				assert.Equal(t, cursor, page.NextAfterID)
+				next := poll(page.NextAfterID)
+				require.NotEmpty(t, next.Events)
+				assert.Equal(t, "project.created", next.Events[0].Type)
+				assert.Equal(t, name, next.Events[0].ProjectName)
+			})
+		})
+	}
 }
