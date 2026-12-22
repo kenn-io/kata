@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # CLI reference
@@ -117,7 +117,7 @@ project Kata looked up in `error.data`. For an unattached Git remote,
 
 ```sh
 kata init [--project <name>] [--with-agents [--agent-mode cli|mcp]] [--with-hooks] [--with-codex-hooks]
-kata init [--replace | --reassign]
+kata init [--replace] [--reassign]
 ```
 
 `kata init` writes a secret-free `.kata.toml` binding for your current
@@ -126,6 +126,19 @@ from the git remote, pass `--project`.
 With `--workspace <dir>`, init refuses when the binding it would change lies
 outside `<dir>`: an enclosing folder's `.kata.toml`, or a `<dir>/.kata.toml`
 symlink to a file elsewhere.
+
+To move a workspace to another project, pass `--project <name>` with the flags
+for what's already bound:
+
+- `--replace` lets init change the project name in `.kata.toml`. On its own, it
+  fails if the workspace's Git remote or local path is attached to another
+  project.
+- `--reassign` moves that Git remote or local path to the named project. On its
+  own, it fails if `.kata.toml` names another project.
+
+If both are bound to the old project, pass both flags. Existing tasks stay in
+the old project. See the
+[split example](../guide/workspaces-projects.md#initialize).
 
 When a command that changes data runs in a folder Kata hasn't linked yet, and
 you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
