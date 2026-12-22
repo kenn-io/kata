@@ -10,11 +10,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 - Avoid changing the wrong project when a number is one project's ID and
   another's name. `kata projects rename 2 garden` used to rename the project
-  whose ID is 2 even when another project was named `2`. `kata move` and
-  the `kata projects` commands that act on an existing project now stop and list
-  both; pass `id:2` or `name:2` to pick one. A numeric name that is no project's
-  ID now works alone. See
-  [Projects](reference/cli.md#projects).
+  whose ID is 2 even when another project was named `2`. These commands now stop
+  and list both; pass `id:2` or `name:2` to pick one:
+    - `kata move`, including `--refs-from` targets
+    - `kata projects show`, `meta`, `rename`, `merge`, `remove`, `restore`,
+      `purge`, `rewrite-author`, and `access`
+    - `kata cron` commands that use `--project`, `kata cron copy --to-project`,
+      and `kata cron access`
+    - `kata federation enable <project>`, `enroll <project>`, and `leave`, with
+      its project given as an argument or by `--project`
+
+    A numeric name that is no project's ID now works alone. In
+    `kata cron import` and `copy` `--map-issue` targets, `kata bridge unbind`, and
+    `kata bridge resolve-comment`, `2#abc4` now means only the project named `2`,
+    never the project whose ID is 2. See [Projects](reference/cli.md#projects).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command

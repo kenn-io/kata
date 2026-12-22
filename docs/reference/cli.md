@@ -57,7 +57,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | Flag | Meaning |
 | --- | --- |
 | `--workspace <path>` | Resolve project context from a specific workspace. |
-| `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
+| `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. `cron`, `federation leave`, and `projects rewrite-author` accept the selectors described in [Projects](#projects). Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
@@ -2440,6 +2440,17 @@ project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
 ```
 
 Archived projects count when Kata checks a bare number for this conflict.
+
+The same rules apply to the project you pass to:
+
+- `kata move`, including `--refs-from` targets
+- `kata projects access`
+- `kata cron access`, `kata cron copy --to-project`, and `kata cron` commands
+  that use `--project`
+- `kata federation enable <project>`, `kata federation enroll <project>`, and
+  `kata federation leave`, as an argument or with `--project`
+
+For `federation enable` and `enroll`, `--project` accepts only a name.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
