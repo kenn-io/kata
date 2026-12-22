@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -301,13 +302,22 @@ func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
 	return previous != nil && (SameImportTimestamp(*previous, updated) || updated.After(*previous))
 }
 
-// ImportLinkCanPrune limits Beads repairs to relationships covered by this export.
-func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, current func(string) bool) bool {
+// ImportLinkCanPrune limits an unchanged Beads issue to replacing the blockers
+// older imports made from other dependency types. The importer can't add every
+// link an unchanged issue gained, so removing more would lose relationships.
+// peer returns a batch item and whether this export is current for it.
+func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, peer func(string) (ImportItem, bool)) bool {
 	if source != "beads" || newer {
 		return true
 	}
-	_, target, ok := strings.Cut(strings.TrimPrefix(linkID, issueID+":"), ":")
-	return ok && current(target)
+	target, ok := strings.CutPrefix(linkID, issueID+":blocks:")
+	if !ok {
+		return false
+	}
+	item, current := peer(target)
+	return current && slices.ContainsFunc(item.Links, func(link ImportLink) bool {
+		return link.Type != "blocks" && link.TargetExternalID == issueID
+	})
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.

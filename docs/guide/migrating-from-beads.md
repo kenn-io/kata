@@ -161,13 +161,13 @@ the content of the rest alone. Issues you edited in Kata after importing are not
 when the Beads copy is older. You can run a staged migration safely: import,
 keep working in Beads, and re-import to catch up.
 
-On unchanged issues, a re-import removes obsolete imported links. It adds a
-parent or related link only when replacing an imported blocker between the same
-issues. Links you removed in Kata stay removed.
-Links you added in Kata stay.
+Links you add or remove in Kata stay that way when the Beads issues haven't
+changed.
 
-If you add a blocker in Beads or change an existing link to `blocks`, Kata
-imports it only after the blocking issue also changes in Beads.
+Beads doesn't update an issue's timestamp when you add, move, or remove a
+dependency, so a re-import can miss it and keep the old link. To apply the
+change, edit an issue's description in Beads before you import again: the old
+and new blocking issues for a blocker, or the dependent issue for other types.
 
 Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,

@@ -294,9 +294,12 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, func(target string) bool {
+		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, func(target string) (db.ImportItem, bool) {
 			peer := states[target]
-			return peer != nil && (peer.sourceCurrent || peer.sourceNewer)
+			if peer == nil {
+				return db.ImportItem{}, false
+			}
+			return peer.item, peer.sourceCurrent || peer.sourceNewer
 		}) {
 			continue
 		}

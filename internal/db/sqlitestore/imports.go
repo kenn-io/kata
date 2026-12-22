@@ -836,9 +836,12 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, func(target string) bool {
+		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
 			peer := states[target]
-			return peer != nil && (peer.sourceCurrent || peer.sourceNewer)
+			if peer == nil {
+				return db.ImportItem{}, false
+			}
+			return peer.item, peer.sourceCurrent || peer.sourceNewer
 		}) {
 			continue
 		}

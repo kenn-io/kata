@@ -83,5 +83,23 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, err = d.LinkByID(ctx, local.ID)
 	assert.NoError(t, err)
+
+	// Without a newer timestamp, a moved dependency or an export from an older
+	// client leaves the imported links alone.
+	batch.Items[1].UpdatedAt = ts.Add(3 * time.Hour)
+	batch.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}, {Type: "blocks", TargetExternalID: "other"}}
+	_, _, err = d.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	other, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "other")
+	require.NoError(t, err)
+	for _, links := range [][]db.ImportLink{{{Type: "parent", TargetExternalID: "other"}}, nil} {
+		batch.Items[1].Links = links
+		_, _, err = d.ImportBatch(ctx, batch)
+		require.NoError(t, err)
+		_, err = d.LinkByEndpoints(ctx, *child.IssueID, *epic.IssueID, "parent")
+		assert.NoError(t, err)
+		_, err = d.LinkByEndpoints(ctx, *child.IssueID, *other.IssueID, "blocks")
+		assert.NoError(t, err)
+	}
 	return nil
 }

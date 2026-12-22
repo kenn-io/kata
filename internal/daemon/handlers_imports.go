@@ -164,6 +164,7 @@ func requireFederatedImportClaims(
 }
 
 type importClaimItemState struct {
+	item          db.ImportItem
 	issue         db.Issue
 	mapped        bool
 	sourceNewer   bool
@@ -198,6 +199,7 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
 	}
 	return importClaimItemState{
+		item:          item,
 		issue:         issue,
 		mapped:        true,
 		sourceNewer:   item.UpdatedAt.After(issue.UpdatedAt),
@@ -221,9 +223,9 @@ func importItemLinkClaimPeers(
 	}
 	var out []db.Issue
 	for _, mapping := range mappings {
-		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, func(target string) bool {
-			peer, ok := states[target]
-			return ok && peer.sourceCurrent
+		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, func(target string) (db.ImportItem, bool) {
+			peer := states[target]
+			return peer.item, peer.sourceCurrent
 		}) {
 			continue
 		}
