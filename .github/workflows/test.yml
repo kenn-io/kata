@@ -446,7 +446,47 @@ jobs:
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
-          KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
+          # The PostgreSQL job runs POSTGRES_PACKAGES and POSTGRES_TESTS, and this job
+          # runs everything else. A test here that needs PostgreSQL fails.
+          KATA_TEST_POSTGRES_AUTO_CONTAINER: fail
+          POSTGRES_PACKAGES: &postgres-packages >-
+            .
+            ./internal/daemon/storetest
+            ./internal/db/pgstore
+            ./internal/db/pgstore/pgstoretest
+            ./internal/db/storeopen
+            ./internal/federation/storetest
+            ./internal/jsonl
+            ./internal/mcpevents
+            ./internal/storageadmin
+            ./internal/testenv
+            ./internal/vector
+          # PostgreSQL tests in packages that are not in POSTGRES_PACKAGES. Prefer a test
+          # package such as internal/daemon/storetest over a new name here.
+          POSTGRES_TESTS: &postgres-tests "\
+            ^(TestEnsureRunningKeepsDaemonWhenPostgresValidateModeCannotOpenSchema|\
+            TestLocalProfilePostgresStorageInspectionRetainsUnsupportedSchema|\
+            TestBroadcastHistoryIncludesFractionalBoundaryPostgres|\
+            TestProjectAccessMCPScopeRefresh|TestExternalRootBridgeEndToEnd|\
+            TestLocalEmbeddingsSetupSavesUntilManualRestart|TestFederationMixedBackendMatrix|\
+            TestDirectSpokePushPendingPublishesAdoptionResetPostgres|\
+            TestEmbeddingSelectedRelayProducer|\
+            TestOnDemandSyncRecoversRevokedUpstreamAcrossTurns|\
+            TestPendingOfferWaitRestartsAfterSyncDrains|\
+            TestPullRecoveryAfterConcurrentHeldAnswer|TestPullStartAfterConcurrentLeave|\
+            TestRunnerCatchUpIgnoresWakesFromItsOwnPulls|\
+            TestRunnerCleansUpClaimsSetAsideAtUpgrade|\
+            TestRunnerDefersRelayOutcomesUntilCatchUpCompletes|\
+            TestRunnerLeavesFailedTurnsOnTheInterval|\
+            TestRunnerRepollsOnlySpokesWithRemainingWork|\
+            TestSyncAfterApprovedMoveReturnsBeforeLeave|\
+            TestSyncFederationHeldEditsAfterDestinationReset|\
+            TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly|\
+            TestSyncFederationPushHeldOlderHubStillPulls|\
+            TestSyncFederationPushHeldQuarantineStillPulls|\
+            TestSyncFederationPushHeldSchemaRefusalAfterHubUpgrade|\
+            TestSyncFederationPushSkippedRunAwaitsHubUpgrade|\
+            TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
         run: |
@@ -461,12 +501,14 @@ jobs:
               --packages "$packages" -- -count=1 "$@"
           }
           cli_package=$(go list ./cmd/kata)
-          packages=$(go list ./... | grep -v '/e2e$' | grep -vx "$cli_package")
+          # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
+          postgres_packages=$(go list $POSTGRES_PACKAGES)
+          packages=$(go list ./... | grep -v '/e2e$' | grep -vxF -e "$cli_package" -e "$postgres_packages")
           shard='^Test[G-S]'
-          run_tests go-cli-1 ./cmd/kata -run "$shard" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
-          run_tests go-cli-2 ./cmd/kata -skip "$shard" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          run_tests go-cli-1 ./cmd/kata -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
+          run_tests go-cli-2 ./cmd/kata -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
           failed=0
-          run_tests go "$packages" || failed=1
+          run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
           wait "$cli_1" || failed=1
           wait "$cli_2" || failed=1
           cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
@@ -492,7 +534,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/go-e2e.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/go-e2e-reruns.txt"
-          --packages ./e2e -- -count=1 -p 1
+          --packages ./e2e -- -count=1 -p 1 -skip "$POSTGRES_TESTS"
 
       - name: Upload e2e test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-e2e-reruns.txt') != ''
@@ -722,14 +764,14 @@ jobs:
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
+          POSTGRES_PACKAGES: *postgres-packages
+          POSTGRES_TESTS: *postgres-tests
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages ". ./internal/testenv ./internal/client ./internal/db/pgstore
-          ./internal/db/storeopen ./internal/daemon ./internal/mcp ./internal/mcpevents
-          ./internal/jsonl ./internal/vector" -- -count=1 -p 4
+          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 4
 
       - name: Upload PostgreSQL test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
@@ -740,15 +782,16 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # cmd/kata PostgreSQL tests carry Postgres in their name.
-      - name: Run PostgreSQL CLI tests
+      # PostgreSQL tests in cmd/kata carry Postgres in their name or are in POSTGRES_TESTS.
+      - name: Run PostgreSQL CLI tests and single tests
         env: *postgres-test-env
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages ./cmd/kata -- -count=1 -run Postgres
+          --packages "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+          ./internal/mcp ./internal/rootbridge" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
@@ -767,7 +810,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-e2e.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-e2e-reruns.txt"
-          --packages ./e2e -- -count=1 -p 1
+          --packages ./e2e -- -count=1 -p 1 -run "$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL e2e test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-e2e-reruns.txt') != ''
