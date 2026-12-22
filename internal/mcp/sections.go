@@ -203,8 +203,8 @@ func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {
 		},
 		{
 			loader: "kata.load_issue_mutation", section: "issue_mutation", title: "Load issue mutation tools",
-			description: "Load typed issue creation, edit, comment, claim, label, metadata, planning-date, and move tools, then refresh the MCP tool list.",
-			tools:       []string{"kata.claim", "kata.comment", "kata.create", "kata.edit", "kata.edit_comment", "kata.move", "kata.set_deadline", "kata.set_label", "kata.set_metadata", "kata.set_schedule"},
+			description: "Load typed issue creation, edit, comment, claim, label, checklist, metadata, planning-date, and move tools, then refresh the MCP tool list.",
+			tools:       []string{"kata.checklist", "kata.claim", "kata.comment", "kata.create", "kata.edit", "kata.edit_comment", "kata.move", "kata.set_deadline", "kata.set_label", "kata.set_metadata", "kata.set_schedule"},
 			available:   true, register: registerIssueMutationTools,
 		},
 		{

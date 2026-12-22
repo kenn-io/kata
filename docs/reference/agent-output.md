@@ -270,6 +270,20 @@ keep their names, positions, and meanings, so `agent_format` stays `1`. A
 daemon without `[search.embeddings]` reports `mode=lexical`, omits
 `degraded=`, and includes the same added issue context.
 
+#### Checklist items
+
+`kata show --agent` and `kata next --full --agent` keep the raw
+`key=checklist` row under `Metadata:`, including an empty array. When the
+checklist has items, both commands also list them in order under `Checklist:`.
+
+```text
+Checklist:
+- id=01ARZ3NDEKTSV4RRFFQ69G5FAV done=false text="Review logs"
+```
+
+`kata checklist` reports the affected ID as `item_id`, along with the issue
+revision and whether the edit changed the issue.
+
 #### Teams, project access, bridges and root keys
 
 The team and project-access commands follow the standard mutation and read

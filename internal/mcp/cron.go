@@ -242,13 +242,19 @@ var cronInputMarshalers = json.WithMarshalers(json.MarshalFunc(func(input genera
 // typed adapter re-marshals a float64 validation copy and rounds opaque options
 // and exact int64 evidence. Validate separately, then decode the original.
 func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out], rawProperties ...string) {
-	inputSchema, outputSchema := inputSchemaFor[In](name), cronOutputSchema[Out](name)
+	outputSchema := cronOutputSchema[Out](name)
 	// Generated response pointers infer a nullable root. MCP requires an
 	// object outputSchema; handler failures return IsError instead.
 	if len(outputSchema.Types) == 2 && slices.Contains(outputSchema.Types, "object") && slices.Contains(outputSchema.Types, "null") {
 		outputSchema.Type = "object"
 		outputSchema.Types = nil
 	}
+	addRawTool(server, name, title, description, hints, handler, outputSchema, rawProperties...)
+}
+
+// addRawTool keeps opaque JSON numbers out of the SDK's float64 output validation.
+func addRawTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out], outputSchema *jsonschema.Schema, rawProperties ...string) {
+	inputSchema := inputSchemaFor[In](name)
 	resolved, err := inputSchema.Resolve(nil)
 	if err != nil {
 		panic(err)

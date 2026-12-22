@@ -23,6 +23,8 @@ import (
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/similarity"
@@ -430,7 +432,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 			return nil, ShowOutput{}, err
 		}
 	}
-	response, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
+	response, err := metadataclient.Show(ctx, h.options.Client, &generated.ShowIssueRequestOptions{
 		PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
 		Query:      &generated.ShowIssueQuery{Thread: optionalString(input.Thread), Inbound: optionalString(input.Inbound), Kind: optionalCommentEnum[generated.ShowIssueQueryKind](input.Kind), Since: optionalString(input.Since)},
 	})
@@ -989,23 +991,20 @@ func (h toolHandlers) setMetadata(ctx context.Context, _ *sdkmcp.CallToolRequest
 }
 
 func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity, ref string, patch map[string]any, revision *int64) (*sdkmcp.CallToolResult, MutationOutput, error) {
-	var headers *generated.PatchIssueMetadataHeaders
+	var etag string
 	if revision != nil {
 		if *revision < 0 {
 			return nil, MutationOutput{}, errors.New("revision must not be negative")
 		}
-		ifMatch := `"rev-` + strconv.FormatInt(*revision, 10) + `"`
-		headers = &generated.PatchIssueMetadataHeaders{IfMatch: &ifMatch}
+		etag = recurrenceclient.ETag(*revision)
 	}
-	response, err := h.options.Client.PatchIssueMetadata(ctx, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: project.ID, Ref: ref},
-		Body:       &generated.PatchIssueMetadataBody{Actor: &h.options.Actor, Patch: patch},
-		Header:     headers,
-	})
+	opts := metadataclient.PatchOptions(project.ID, ref, patch, etag)
+	opts.Body.Actor = &h.options.Actor
+	response, err := metadataclient.Patch(ctx, h.options.Client, opts)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
-	return h.mutationResult(ctx, project, response.Issue, response.Changed, nil, response.Event)
+	return h.mutationResult(ctx, project, response.JSON200.Issue, response.JSON200.Changed, nil, response.JSON200.Event)
 }
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {

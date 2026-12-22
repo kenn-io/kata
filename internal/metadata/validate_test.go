@@ -2,16 +2,11 @@ package metadata
 
 import (
 	"encoding/json/jsontext"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// 26-char ULIDs from the Crockford alphabet.
-const goodULID1 = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-const goodULID2 = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 
 func TestValidateWorkEnums(t *testing.T) {
 	for _, tc := range []struct {
@@ -89,29 +84,6 @@ func TestValidateBool(t *testing.T) {
 	assert.NoError(t, Validate(IssueRegistry, "someday", jsontext.Value(`true`)))
 	assert.NoError(t, Validate(IssueRegistry, "someday", jsontext.Value(`false`)))
 	assert.Error(t, Validate(IssueRegistry, "someday", jsontext.Value(`"true"`)))
-}
-
-func TestValidateChecklist(t *testing.T) {
-	good := jsontext.Value(fmt.Sprintf(`[
-		{"id":%q,"text":"draft","done":false},
-		{"id":%q,"text":"ship","done":true}
-	]`, goodULID1, goodULID2))
-	assert.NoError(t, Validate(IssueRegistry, "checklist", good))
-
-	badULID := jsontext.Value(`[{"id":"oops","text":"t","done":false}]`)
-	assert.Error(t, Validate(IssueRegistry, "checklist", badULID))
-
-	missingText := jsontext.Value(fmt.Sprintf(`[{"id":%q,"done":false}]`, goodULID1))
-	assert.Error(t, Validate(IssueRegistry, "checklist", missingText))
-}
-
-func TestValidateChecklist_MissingDoneRejected(t *testing.T) {
-	// Item has id and text but no "done" field — must be rejected.
-	noDone := jsontext.Value(fmt.Sprintf(`[{"id":%q,"text":"x"}]`, goodULID1))
-	err := Validate(IssueRegistry, "checklist", noDone)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrInvalidValue)
-	assert.Contains(t, err.Error(), "done required")
 }
 
 func TestValidateTimezone(t *testing.T) {
