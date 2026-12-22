@@ -1977,11 +1977,12 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 	t.Run("ignore symlink loop", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "loop")
 		require.NoError(t, os.Symlink(path, path))
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		missing := filepath.Join(filepath.Dir(path), "missing")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		var removed string
-		watchAutostartPaths(ctx, []string{path}, func(p string) { removed = p })
-		require.Empty(t, removed)
+		watchAutostartPaths(ctx, []string{path, missing}, func(p string) { removed = p })
+		require.Equal(t, missing, removed)
 	})
 	for _, target := range []string{"home", "database", "explicit start"} {
 		t.Run(target, func(t *testing.T) {
@@ -2005,7 +2006,7 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 				select {
 				case err := <-done:
 					t.Fatalf("explicitly started daemon exited after database removal: %v", err)
-				case <-time.After(250 * time.Millisecond):
+				case <-time.After(250 * time.Millisecond): //nolint:kennlint // deadlinetest: an explicit daemon must stay running across multiple path checks
 					return
 				}
 			default:
@@ -2029,7 +2030,7 @@ func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, 
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
 	var record daemonRuntimeRecordJSON
-	require.Eventually(t, func() bool {
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon publishes its listen address through the runtime record
 		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
 		return readErr == nil && json.Unmarshal(body, &record) == nil
 	}, startupTimeout, 10*time.Millisecond)
