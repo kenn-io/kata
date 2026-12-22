@@ -33,8 +33,16 @@ describe('attentionReasons', () => {
   it('distinguishes a short blocker ID from an automatic unblock request', () => {
     const issue = task('a', {
       metadata: {
-        [coordinatorKey]: { from: 'system', message: 'No open blockers remain.', blockers: ['abcd'] },
-        [reviewerKey]: { from: 'system', message: 'No open blockers remain.', blockers: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'] },
+        [coordinatorKey]: {
+          from: 'system',
+          message: 'No open blockers remain.',
+          blockers: ['abcd'],
+        },
+        [reviewerKey]: {
+          from: 'system',
+          message: 'No open blockers remain.',
+          blockers: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'],
+        },
       },
       open_blocked_by: [{ uid: 'b', short_id: 'b', qualified_id: 'example-project#b' }],
     })
