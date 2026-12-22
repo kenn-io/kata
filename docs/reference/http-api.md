@@ -146,7 +146,7 @@ the project is archived; check whether a hint is present rather than parsing its
 text.
 
 ```json
-{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore docs' to bring it back"}}
+{"error":{"code":"project_not_found","message":"project not found","hint":"project review notes is archived; run 'kata projects restore \"review notes\"' to bring it back"}}
 ```
 
 You also get `project_not_found` without a hint in two cases:
