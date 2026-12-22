@@ -141,6 +141,16 @@ export function buildAttentionGroups(
     }))
 }
 
+function hasAutomaticBlockers(blockers: unknown): boolean {
+  if (!Array.isArray(blockers) || blockers.length === 0) return false
+  return blockers.every(
+    (uid, i) =>
+      typeof uid === 'string' &&
+      (uid.length === 26 || (i === 0 && uid === '*')) &&
+      (i === 0 || blockers[i - 1] < uid),
+  )
+}
+
 function notifyRequest(
   encodedRecipient: string,
   value: unknown,
@@ -157,8 +167,7 @@ function notifyRequest(
     blocked &&
     fields.from === 'system' &&
     fields.message === 'No open blockers remain.' &&
-    Array.isArray(fields.blockers) &&
-    fields.blockers.length > 0 &&
+    hasAutomaticBlockers(fields.blockers) &&
     Object.keys(fields).length === 3
   ) {
     return undefined
