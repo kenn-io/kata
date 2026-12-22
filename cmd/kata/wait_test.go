@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +19,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -1059,21 +1056,38 @@ func postJSONExpectOK(ctx context.Context, url string, body any, ifMatch string)
 }
 
 func TestWaitRecheck(t *testing.T) {
+	t.Run("reopened stays pending", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			targets := waitStateTargets(targetSatisfied, targetPending)
+			for _, target := range targets {
+				target.refForAPI = target.arg
+			}
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				status := "closed"
+				if strings.HasSuffix(req.URL.Path, "/a") {
+					status = "open"
+				}
+				body := fmt.Sprintf(`{"issue":{"status":%q}}`, status)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			run := waitRun{mode: waitClosed, recheck: true, poll: time.Second, deadline: time.Now().Add(2 * time.Second)}
+			require.NoError(t, waitPollLoop(t.Context(), client, "http://daemon.example", run, targets, &waitReporter{hold: true}))
+			assert.Equal(t, []string{"a"}, pendingRefs(targets))
+			assert.Equal(t, []string{"b"}, waitResultRefs(collectResults(targets)))
+		})
+	})
+
 	for _, tc := range []struct {
-		name                                string
-		remember, timeout, transient, reply bool
+		name                string
+		remember, transient bool
 	}{
 		{name: "remember first match", remember: true},
-		{name: "reopened stays pending", timeout: true},
 		{name: "closed again"},
 		{name: "failed reread", transient: true},
-		{name: "reply after reopen", reply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir, pid := setupCLIWorkspace(t)
-			first, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "first", Author: "tester"})
-			require.NoError(t, err)
-			a := first.ShortID
+			a := createIssue(t, env, pid, "first")
 			b := createIssue(t, env, pid, "second")
 			require.NoError(t, closeIssueHTTP(t.Context(), env, pid, a))
 			path := fmt.Sprintf("/api/v1/projects/%d/issues/", pid)
@@ -1094,19 +1108,11 @@ func TestWaitRecheck(t *testing.T) {
 						if tc.transient {
 							return nil
 						}
-						err := postJSONExpectOK(ctx, env.URL+path+a+"/actions/reopen", map[string]any{"actor": "tester", "source": "tui"}, "")
-						if err != nil || !tc.reply {
-							return err
-						}
-						_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
-							IssueID: first.ID, Actor: "worker",
-							Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"worker","message":"new","re":"reply"}`)},
-						})
-						return err
+						return postJSONExpectOK(ctx, env.URL+path+a+"/actions/reopen", map[string]any{"actor": "tester", "source": "tui"}, "")
 					case 2:
 						if tc.transient {
 							resp.StatusCode = http.StatusServiceUnavailable
-						} else if !tc.timeout && !tc.reply {
+						} else {
 							return closeIssueHTTP(ctx, env, pid, a)
 						}
 					}
@@ -1117,31 +1123,11 @@ func TestWaitRecheck(t *testing.T) {
 			if !tc.remember {
 				args = append(args, "--recheck")
 			}
-			if tc.reply {
-				t.Setenv("KATA_INBOX_USER", "reader")
-				args = append(args, "--until", "reply")
-			}
-			if tc.timeout {
-				// Leave four seconds for setup and reads, but no time for a third pass to clear matches.
-				args = append(args, "--json", "--poll-interval", "5s", "--timeout", "9s")
-			} else {
-				args = append(args, "--agent", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-			}
+			args = append(args, "--agent", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 			stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), args...)
-			if tc.timeout {
-				_ = requireCLIError(t, err, ExitWaitTimeout)
-				out := parseWaitJSON(t, stdout)
-				assert.Equal(t, []string{a}, out.Pending)
-				assert.Equal(t, []string{b}, waitResultRefs(out.Results))
-				return
-			}
 			require.NoError(t, err)
-			reason := "closed"
-			if tc.reply {
-				reason = "reply"
-			}
-			assert.Equal(t, fmt.Sprintf("OK wait %s reason=%s\nOK wait %s reason=closed\n", a, reason, b), stdout)
-			if !tc.remember && !tc.reply {
+			assert.Equal(t, fmt.Sprintf("OK wait %s reason=closed\nOK wait %s reason=closed\n", a, b), stdout)
+			if !tc.remember {
 				require.GreaterOrEqual(t, readsA.Load(), int32(3))
 			}
 		})

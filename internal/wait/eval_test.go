@@ -61,6 +61,14 @@ func TestWaitReplySlotTransition(t *testing.T) {
 	require.False(t, matched)
 	matched, _ = evaluator.Eval("reply", "open", "", jsontext.Value(`"new"`))
 	require.True(t, matched)
+
+	evaluator = Evaluator{}
+	matched, reason = evaluator.Eval("reply", "closed", "", nil)
+	require.True(t, matched)
+	require.Equal(t, "closed", reason)
+	matched, reason = evaluator.Eval("reply", "open", "", jsontext.Value(`"new"`))
+	require.True(t, matched)
+	require.Equal(t, "reply", reason)
 }
 
 func FuzzWaitReplyFirstPollBaseline(f *testing.F) {
