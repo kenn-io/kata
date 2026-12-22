@@ -2022,3 +2022,22 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bound.ProjectID)
 }
+
+func TestMergeProject_CronRepairHintQuotesSourceName(t *testing.T) {
+	env, source, job, _ := deliveryHTTPFixture(t)
+	_, err := env.DB.RenameProject(t.Context(), source.ID, "review notes")
+	require.NoError(t, err)
+	target := seedProject(t, env, "target")
+	for key, command := range map[string]string{
+		"cron.passover":            "kata cron resume",
+		"cron.passover." + job.UID: "kata cron job resume " + job.UID,
+	} {
+		_, err := env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{"%s":{"version":1}}`, key), source.ID)
+		require.NoError(t, err)
+		status, body := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/merge", target.ID), map[string]any{
+			"source_project_id": source.ID, "actor": "tester",
+		})
+		envelope := assertAPIError(t, status, body, 409, "project_merge_cron_passover")
+		assert.Contains(t, envelope.Error.Hint, command+` --discard-missed --project "review notes",`)
+	}
+}
