@@ -165,9 +165,9 @@ Owner: agent-a
 Assignment-Expires-On: never
 ```
 
-An edit that changes the owner or clears its expiry, and a `reopen` of an issue
-that still has an owner, print `Owner:` and `Assignment-Expires-On:`. The second
-line is `never` for a permanent assignment.
+If the issue still has an owner, a `reopen`, or an edit that changes the owner or
+clears its expiry, prints `Owner:` and `Assignment-Expires-On:`. The second line
+is `never` for a permanent assignment. Removing the owner prints neither line.
 
 Kata emits an `Undo:` line only when the follow-up command is factual and
 mechanically correct. Generic `Next:` guidance is intentionally left out of the
