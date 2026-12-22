@@ -307,8 +307,13 @@ func TestResolveUIProjectRetriesNameForOlderScopedDaemon(t *testing.T) {
 		_, _ = io.WriteString(w, `{"project":{"id":7,"name":"example-project"}}`)
 	}))
 	t.Cleanup(server.Close)
-	a := daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}
-	id, err := resolveUIProject(a, dir, "example-project", true, false, nil)
+	gateway := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.WebDaemons = []config.CatalogDaemonConfig{{
+			Name: "example-remote", URL: server.URL, Token: "worker-token", AllowInsecure: true,
+		}}
+	})
+	a := daemonAPI{ctx: t.Context(), baseURL: gateway.URL + "/api/v1/ui/proxy", client: gateway.HTTP}
+	id, err := resolveUIProject(a, dir, "example-project", true, false, map[string]string{"X-Kata-Web-Daemon": "example-remote"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), id)
 	assert.Equal(t, 2, calls)

@@ -175,10 +175,8 @@ func resolveUIProject(a daemonAPI, start, name string, workspaceBound, direct bo
 
 func retryUIProjectByName(err error) bool {
 	ce, ok := errors.AsType[*cliError](err)
-	if !ok {
-		return false
-	}
-	// Older daemons require a project name for issue-scoped tokens.
-	return ce.Code == "project_not_initialized" ||
-		ce.HTTPStatus == http.StatusForbidden && ce.Code == "scoped_operation_forbidden"
+	// Older daemons require a name for scoped tokens. The gateway masks upstream 403s.
+	return ok && (ce.Code == "project_not_initialized" ||
+		ce.HTTPStatus == http.StatusForbidden && ce.Code == "scoped_operation_forbidden" ||
+		ce.HTTPStatus == http.StatusBadGateway && ce.Code == "daemon_auth_required")
 }
