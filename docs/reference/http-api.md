@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-16
+last_edited: 2026-12-21
 ---
 
 # HTTP API schema
@@ -474,6 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.147.0` | Adds outbound Roam Research sync and issue-sync link and unlink operations. |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
@@ -1740,3 +1741,20 @@ accepts `interval` or `interval_seconds`. Tokens and the API origin are
 daemon-owned and rejected in request config. Enable reads the project to
 validate its kind, archive state, and permission before a guarded upsert. See
 [TickTick sync](../operations/ticktick-sync.md).
+
+Roam Research uses provider `roam-research`. Enable accepts only `outbound`
+for top-level `status_sync`, the default. Optional `config` fields `graph`,
+`transport` and `endpoint` must match the daemon configuration.
+
+Use integration management authority for the following Roam-only requests.
+
+| POST under `/api/v1/projects/{project_id}/issue-sync/roam-research/` | Body |
+| --- | --- |
+| `link` | `{"issue_ref":"abc4","external_id":"ab12cDEF9","actor":"operator"}` |
+| `unlink` | `{"issue_ref":"abc4","actor":"operator"}` |
+
+Both return the issue and block identity. The authenticated identity determines
+the actor where available. Repeating a link leaves the original mapping intact.
+Unlink discards any pending change. A live sync run can return 409
+`issue_sync_already_running` for a mapping change. See
+[Roam Research sync](../operations/roam-research-sync.md).

@@ -544,6 +544,9 @@ func (a IssuePublicationSQL) EnsureMappingAllowed(ctx context.Context, tx Transa
 	if params.ObjectType != "issue" {
 		return nil
 	}
+	if err := rejectManualLinkSource(params.Source); err != nil {
+		return err
+	}
 	p, err := a.Pending(ctx, tx, params.ProjectID, true)
 	if err != nil || p == nil {
 		return err

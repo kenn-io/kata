@@ -342,14 +342,15 @@ func (e EmbeddingsHealthCredential) Validate() error {
 type EnableIssueSyncRequestBodyStatusSync string
 
 const (
-	OneWay EnableIssueSyncRequestBodyStatusSync = "one-way"
-	TwoWay EnableIssueSyncRequestBodyStatusSync = "two-way"
+	OneWay   EnableIssueSyncRequestBodyStatusSync = "one-way"
+	Outbound EnableIssueSyncRequestBodyStatusSync = "outbound"
+	TwoWay   EnableIssueSyncRequestBodyStatusSync = "two-way"
 )
 
 // Validate checks if the EnableIssueSyncRequestBodyStatusSync value is valid
 func (e EnableIssueSyncRequestBodyStatusSync) Validate() error {
 	switch e {
-	case OneWay, TwoWay:
+	case OneWay, Outbound, TwoWay:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid EnableIssueSyncRequestBodyStatusSync value, got: %v", e))

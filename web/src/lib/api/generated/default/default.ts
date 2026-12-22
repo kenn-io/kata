@@ -183,6 +183,7 @@ import type {
   IssuePlanningDates,
   IssuePlanningDatesParams,
   IssuePlanningDatesPathParameters,
+  IssueStatusLinkBody,
   IssueSyncBody,
   LabelsListResponseBody,
   LeaveFederationReplicaPathParameters,
@@ -192,6 +193,8 @@ import type {
   LinkAttachmentPathParameters,
   LinkFederatedDocbankParams,
   LinkFederatedDocbankPathParameters,
+  LinkIssueStatusBody,
+  LinkIssueStatusPathParameters,
   ListAllCronJobsParams,
   ListAllCronRunsParams,
   ListAllIssuesParams,
@@ -406,6 +409,8 @@ import type {
   UnassignRequestBody,
   UnbindExternalRootParams,
   UnbindExternalRootPathParameters,
+  UnlinkIssueStatusBody,
+  UnlinkIssueStatusPathParameters,
   UnmapConnectorFieldPathParameters,
   UpdateLabelsPathParameters,
   UpdateLabelsRequestBody,
@@ -6069,6 +6074,50 @@ export const enableIssueSync = async (
   })
 }
 
+export type linkIssueStatusResponse200 = {
+  data: IssueStatusLinkBody
+  status: 200
+}
+
+export type linkIssueStatusResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type linkIssueStatusResponseSuccess = linkIssueStatusResponse200 & {
+  headers: Headers
+}
+export type linkIssueStatusResponseError = linkIssueStatusResponseDefault & {
+  headers: Headers
+}
+
+export type linkIssueStatusResponse = linkIssueStatusResponseSuccess | linkIssueStatusResponseError
+
+export const getLinkIssueStatusUrl = ({ projectId, provider }: LinkIssueStatusPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/link`
+}
+
+export const linkIssueStatus = async (
+  { projectId, provider }: LinkIssueStatusPathParameters,
+  linkIssueStatusBody: LinkIssueStatusBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<linkIssueStatusResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<linkIssueStatusResponse>(getLinkIssueStatusUrl({ projectId, provider }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(linkIssueStatusBody),
+  })
+}
+
 export type runIssueSyncOnceResponse200 = {
   data: RunIssueSyncOnceResponseBody
   status: 200
@@ -6194,6 +6243,55 @@ export const getIssueSyncStatus = async (
   return orvalFetch<getIssueSyncStatusResponse>(getGetIssueSyncStatusUrl({ projectId, provider }), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type unlinkIssueStatusResponse200 = {
+  data: IssueStatusLinkBody
+  status: 200
+}
+
+export type unlinkIssueStatusResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type unlinkIssueStatusResponseSuccess = unlinkIssueStatusResponse200 & {
+  headers: Headers
+}
+export type unlinkIssueStatusResponseError = unlinkIssueStatusResponseDefault & {
+  headers: Headers
+}
+
+export type unlinkIssueStatusResponse =
+  | unlinkIssueStatusResponseSuccess
+  | unlinkIssueStatusResponseError
+
+export const getUnlinkIssueStatusUrl = ({
+  projectId,
+  provider,
+}: UnlinkIssueStatusPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/issue-sync/${encodeURIComponent(String(provider))}/unlink`
+}
+
+export const unlinkIssueStatus = async (
+  { projectId, provider }: UnlinkIssueStatusPathParameters,
+  unlinkIssueStatusBody: UnlinkIssueStatusBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<unlinkIssueStatusResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<unlinkIssueStatusResponse>(getUnlinkIssueStatusUrl({ projectId, provider }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(unlinkIssueStatusBody),
   })
 }
 

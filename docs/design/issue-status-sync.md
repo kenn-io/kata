@@ -277,6 +277,15 @@ native closed reason, evidence, or close time. Imported status is projected
 once; ordinary content updates preserve the status decision and do not write
 it again. Generic non-sync imports keep their existing contract.
 
+## Outbound status only
+
+[Roam Research](../operations/roam-research-sync.md) uses `outbound`. The
+worker delivers pending changes and verifies the exact resulting block
+string. It skips the incoming sweep, locator refresh and content import.
+Operators link existing issues to block UIDs explicitly. A link queues no
+write, and unlink removes the mapping and pending event together. A live
+binding claim prevents reassignment while a write is in flight.
+
 ## Delivery and authority
 
 ```mermaid
@@ -293,7 +302,7 @@ flowchart LR
 
 A native explicit close/reopen records the existing attributed event and its
 pending UID in the same transaction, only for an issue mapping configured for
-two-way sync. This includes paused bindings. The issue changes immediately;
+`two-way` or `outbound` sync. This includes paused bindings. The issue changes immediately;
 an outage does not roll it back. A newer explicit mutation replaces the
 pending UID. No-op mutations, imports, JSONL replay, observations, and
 acknowledgements create no outbound intent. Do not infer provenance from actor

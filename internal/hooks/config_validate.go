@@ -22,6 +22,8 @@ var knownEventTypes = map[string]struct{}{
 	"issue.soft_deleted": {}, "issue.restored": {},
 	"issue.links_changed":             {},
 	"issue.publication_resolved":      {},
+	"issue.sync_linked":               {},
+	"issue.sync_unlinked":             {},
 	"issue.published":                 {},
 	"issue.metadata_updated":          {},
 	"issue.scheduled_reached":         {},

@@ -5400,6 +5400,19 @@ func (i IssueRef) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(i))
 }
 
+type IssueStatusLinkBody struct {
+	ExternalID string `json:"external_id" validate:"required"`
+	IssueRef   string `json:"issue_ref" validate:"required"`
+	IssueUID   string `json:"issue_uid" validate:"required"`
+	Provider   string `json:"provider" validate:"required"`
+	Result     string `json:"result" validate:"required"`
+	SourceKey  string `json:"source_key" validate:"required"`
+}
+
+func (i IssueStatusLinkBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type IssueStruct struct {
 	ProjectUID string `json:"project_uid" validate:"required"`
 	UID        string `json:"uid" validate:"required"`
@@ -5692,6 +5705,16 @@ func (l LinkChanges) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type LinkIssueStatusBody struct {
+	Actor      *string `json:"actor,omitempty"`
+	ExternalID string  `json:"external_id" validate:"required,min=1"`
+	IssueRef   string  `json:"issue_ref" validate:"required,min=1"`
+}
+
+func (l LinkIssueStatusBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type LinkOut struct {
@@ -10530,6 +10553,15 @@ func (u UISnapshotResponseBody) Validate() error {
 type UnassignRequestBody struct {
 	Actor         *string `json:"actor,omitempty"`
 	ExpectedOwner *string `json:"expected_owner,omitempty"`
+}
+
+type UnlinkIssueStatusBody struct {
+	Actor    *string `json:"actor,omitempty"`
+	IssueRef string  `json:"issue_ref" validate:"required,min=1"`
+}
+
+func (u UnlinkIssueStatusBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
 type UpdateLabelsRequestBody struct {

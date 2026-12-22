@@ -179,11 +179,16 @@ func IssueStatusMode(config jsontext.Value) (string, error) {
 	}
 	mode := "one-way"
 	if raw, present := fields["status_sync"]; present {
-		if err := json.Unmarshal(raw, &mode); err != nil || (mode != "one-way" && mode != "two-way") {
+		if err := json.Unmarshal(raw, &mode); err != nil || (mode != "one-way" && !IssueStatusDelivers(mode)) {
 			return "", invalidIssueStatusState()
 		}
 	}
 	return mode, nil
+}
+
+// IssueStatusDelivers reports whether explicit Kata transitions queue provider writes.
+func IssueStatusDelivers(mode string) bool {
+	return mode == "two-way" || mode == "outbound"
 }
 
 // IssueSyncProviderCheckpointKey holds an adapter's private checkpoint inside
