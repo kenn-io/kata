@@ -104,10 +104,6 @@ func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence 
 	if err != nil || next.Status != "open" {
 		return
 	}
-	names := projectNames{store: store}
-	if live, err := names.live(ctx, next.ProjectID); err != nil || !live {
-		return
-	}
 	links, err := store.RelationshipsByIssues(ctx, []int64{old.ID})
 	if err != nil {
 		return
@@ -120,15 +116,13 @@ func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence 
 	if err != nil {
 		return
 	}
-	openIssue := func(id int64) (*db.Issue, error) {
+	names := projectNames{store: store}
+	active := func(id int64) (bool, error) {
 		issue, err := store.IssueByID(ctx, id)
 		if err != nil || issue.Status != "open" {
-			return nil, err
+			return false, err
 		}
-		if live, err := names.live(ctx, issue.ProjectID); err != nil || !live {
-			return nil, err
-		}
-		return &issue, nil
+		return names.live(ctx, issue.ProjectID)
 	}
 
 	var released []api.IssueRef
@@ -141,22 +135,22 @@ dependent:
 			if blocker == old.ID {
 				continue
 			}
-			other, err := openIssue(blocker)
+			open, err := active(blocker)
 			if err != nil {
 				return
 			}
-			if other != nil {
+			if open {
 				continue dependent
 			}
 		}
-		dep, err := openIssue(id)
+		open, err := active(id)
 		if err != nil {
 			return
 		}
-		if dep == nil {
+		if !open {
 			continue
 		}
-		ref, err := scopedIssueRef(ctx, store, *dep)
+		ref, err := loadParentByID(ctx, store, id)
 		if err != nil {
 			return
 		}
@@ -165,7 +159,7 @@ dependent:
 		}
 	}
 	if len(released) > 0 {
-		if ref, err := scopedIssueRef(ctx, store, next); err == nil && ref != nil {
+		if ref, err := loadParentByID(ctx, store, next.ID); err == nil && ref != nil {
 			out.Body.Successor, out.Body.Unblocked = ref, released
 		}
 	}
