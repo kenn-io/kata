@@ -86,7 +86,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'docs-javascript') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web static checks
-    runs-on: ubuntu-latest
+    # Merge queue jobs run on Namespace so a hosted-runner backlog cannot stall the queue.
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:
@@ -147,7 +148,7 @@ jobs:
     needs: changes
     if: &go-frontend-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web browser tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 15
 
     steps:
@@ -347,7 +348,7 @@ jobs:
     needs: changes
     if: *go-frontend-changes
     name: Go tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 24
 
     steps:
@@ -539,7 +540,7 @@ jobs:
     needs: changes
     if: &go-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Native agent plugins
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 18
     steps:
       - name: Check out repository
@@ -597,7 +598,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: API and schema history
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 10
 
     steps:
@@ -631,7 +632,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: OpenAPI artifacts
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 14
 
     steps:
@@ -659,7 +660,7 @@ jobs:
     if: *go-frontend-changes
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
     name: PostgreSQL pg17 conformance
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 20
 
     steps:
@@ -897,7 +898,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: golangci-lint
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 20
 
     steps:
@@ -1039,7 +1040,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: nilaway
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     # Matches golangci-lint: a run without a cache entry also builds custom-gcl.
     timeout-minutes: 20
 
@@ -1129,7 +1130,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: Federation Docker tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 10
 
     steps:

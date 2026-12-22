@@ -83,7 +83,7 @@ The merge queue runs a smaller set, because each pull request has already passed
 
 ### CI runners
 
-CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
+CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Merge queue runs are the exception: every job that runs on `merge_group` uses a Namespace profile, because one job waiting for a hosted runner can hold the queue past its time limit. Give each new queue job the same `runs-on` expression. Pull request checks do not exercise the Namespace path. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
 
 Lightweight coordination jobs (`CI gate` in `test-pr.yml`, `changes` in `test.yml`, and `sibling-pins.yml`) run on the Namespace profile `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue. That profile uses Namespace's [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels), which disables workload access to Namespace features and APIs. GitHub fork approvals, token permissions, and secrets are separate controls.
 
@@ -101,9 +101,11 @@ In particular, `docs-assets` is intentionally mutable generated storage maintain
 
 ### Git hooks
 
-Install the hooks to catch common CI failures before you push:
+Install the hooks to catch common CI failures before you push. The repository
+does not pin prek, so install it once per machine, version 0.6.1 or newer:
 
 ```sh
+mise use --global prek@latest
 prek install
 ```
 
