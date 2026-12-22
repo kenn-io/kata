@@ -202,7 +202,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 
 		ce := requireCLIError(t, err, ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
-		assert.Contains(t, ce.Hint, "kata projects restore retired-project", selector)
+		assert.Contains(t, ce.Hint, "kata projects restore name:retired-project", selector)
 	}
 }
 
@@ -291,12 +291,16 @@ func TestProjectsNumericCollision(t *testing.T) {
 				_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: id, Actor: "tester"})
 				require.NoError(t, err)
 			}
+			check("projects", "rename", n, "garden")
 			check("projects", "show", n)
+			if archived == "id" {
+				_, err := runCmdOutput(t, env, "projects", "meta", "set", "id:"+n, "key", "value")
+				assert.Contains(t, requireCLIError(t, err, ExitNotFound).Hint, "kata projects restore name:orchard")
+			}
 			check("projects", "meta", "set", n, "key", "value")
 			if archived != "neither" {
 				return
 			}
-			check("projects", "rename", n, "garden")
 			for _, project := range []db.Project{orchard, numeric} {
 				got, err := env.DB.ProjectByID(ctx, project.ID)
 				require.NoError(t, err)
@@ -312,6 +316,14 @@ func TestProjectsNumericCollision(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, numeric.ID, grove.ID)
 		})
+	}
+}
+
+func TestProjectsLiteralPrefixes(t *testing.T) {
+	projects := []projectRef{{ID: 1, Name: "x"}, {ID: 2, Name: "id:1"}, {ID: 3, Name: "name:x"}}
+	for _, selector := range []string{"id:1", "name:x"} {
+		_, err := resolveProjectSelectorFromRefs(selector, projects)
+		requireCLIError(t, err, ExitValidation)
 	}
 }
 

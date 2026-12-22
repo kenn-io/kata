@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -182,6 +183,9 @@ func cronResolveMappings(ctx context.Context, a daemonAPI, project projectRef, v
 	}
 	for source, ref := range refs {
 		if prefix, bare, qualified := strings.Cut(ref, "#"); qualified {
+			if _, err := strconv.ParseInt(prefix, 10, 64); err == nil {
+				prefix = "name:" + prefix
+			}
 			selected, err := resolveProjectSelector(a, prefix)
 			if err != nil {
 				return nil, err
