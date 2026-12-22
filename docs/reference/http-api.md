@@ -110,6 +110,10 @@ before the daemon finished answering (for example, disconnecting a held
 federation watch or long poll). Deadlines, custom cancel causes, and real
 server errors keep their own error status instead of returning `499`.
 
+HTTP 503 with code `shutting_down` means Kata ended the request because it is
+shutting down. A write that gets this response may already have been saved, so
+check before you repeat it.
+
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
 ```

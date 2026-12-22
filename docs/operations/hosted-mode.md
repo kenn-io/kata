@@ -110,9 +110,9 @@ The daemon handles `SIGTERM` gracefully. HTTP handlers get up to 10 seconds to
 drain, within a shared 25-second budget for handlers, background workers, and
 hooks before the process exits.
 
-Shutdown cancels requests that are still running. They return `503` with code
-`shutting_down`. A write that gets this response may already have been saved, so
-check before you repeat it.
+As soon as shutdown starts, Kata cancels requests that are still running. They
+return `503` with code `shutting_down`. A write that gets this response may
+already have been saved, so check before you repeat it.
 
 ## Single-instance assumption
 

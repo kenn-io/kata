@@ -124,7 +124,8 @@ var ErrShuttingDown = fmt.Errorf("server is shutting down: %w", context.Canceled
 // the response as a rejection, because a write may already have committed.
 func NewRequestCanceledError(ctx context.Context) *APIError {
 	if context.Cause(ctx) == ErrShuttingDown {
-		return NewError(http.StatusServiceUnavailable, CodeShuttingDown, "server is shutting down", "", nil)
+		return NewError(http.StatusServiceUnavailable, CodeShuttingDown,
+			"server is shutting down; if this request made a change, check whether it was saved before you repeat it", "", nil)
 	}
 	return NewError(StatusClientClosedRequest, CodeClientClosed, "client closed request", "", nil)
 }

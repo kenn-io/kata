@@ -318,7 +318,7 @@ func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
 	}
 }
 
-func TestFederationWatchClientCancelMapsTo499AcrossAuthAndHold(t *testing.T) {
+func TestClientCancelMapsTo499AcrossAuthHoldAndHandlers(t *testing.T) {
 	f := newCancelFixture(t)
 	for _, held := range []struct{ name, method, path, body string }{
 		{"held watch canceled by client", http.MethodPost, f.watchPath + "30", f.watchBody},
@@ -347,19 +347,22 @@ func TestFederationWatchClientCancelMapsTo499AcrossAuthAndHold(t *testing.T) {
 		{name: "watch ReadFederation canceled does not mark ready", op: "ReadFederation", wantStatus: 499, wantCode: api.CodeClientClosed},
 		{name: "withProjectAuthorization pre-handler revision canceled", op: "ProjectAccessRevision#1", wantStatus: 499, wantCode: api.CodeClientClosed},
 		{name: "withProjectAuthorization admitURLProject canceled", op: "AnonymousProjectAccess", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "watch HostFederationAccess canceled", op: "HostFederationAccess", wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "preauthorizeHostFederationBody canceled", op: "HostAccess", principal: daemon.PrincipalHost, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "authorizeHostHTTP canceled", op: "HostAccess", path: "/openapi.yaml", principal: daemon.PrincipalHost, wantStatus: 499, wantCode: api.CodeClientClosed},
+		{name: "ordinary handler store read canceled", op: "ListProjects", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, wantStatus: 499, wantCode: api.CodeClientClosed},
 	})
 }
 
 func TestMiddlewareAndHandlerCancelAndFailClosedInvariant(t *testing.T) {
 	f := newCancelFixture(t)
+	// withProjectAuthorization replaces a buffered response when shutdown cancels
+	// the request. These cases avoid that or test it, so each one checks the code
+	// it names.
 	cases := []cancelScenario{
-		{name: "watch AuthorizeFederationToken canceled", op: "AuthorizeFederationToken"},
-		{name: "watch HostFederationAccess canceled", op: "HostFederationAccess"},
+		{name: "watch AuthorizeFederationToken canceled", op: "AuthorizeFederationToken", principal: daemon.PrincipalStaticToken},
 		{name: "requestProjectScope canceled", op: "ProjectByID", scope: `["id:` + strconv.FormatInt(f.project.ID, 10) + `"]`},
-		{name: "preauthorizeHostFederationBody canceled", op: "HostAccess", principal: daemon.PrincipalHost},
-		{name: "withHostAccess canceled", op: "HostAccess", path: "/api/v1/projects", principal: daemon.PrincipalHost},
-		{name: "authorizeHostHTTP canceled", op: "HostAccess", path: "/openapi.yaml", principal: daemon.PrincipalHost},
-		{name: "ordinary handler store read canceled", op: "ListProjects", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy},
+		{name: "withHostAccess canceled", op: "HostAccess", path: "/api/v1/doctor", principal: daemon.PrincipalHost},
 		{name: "revalidateRelease cancel withholds 200 body fail-closed", op: "ProjectAccessRevision#2", path: "/api/v1/projects", principal: daemon.PrincipalTrustedProxy, forbidBody: f.project.Name},
 		{name: "scoped pre-handler revalidation canceled", op: "APITokenByID#1", path: "/api/v1/projects", principal: daemon.PrincipalDBToken},
 		{name: "scoped release cancel withholds 200 body fail-closed", op: "APITokenByID#2", path: "/api/v1/projects", principal: daemon.PrincipalDBToken, forbidBody: f.project.Name},
