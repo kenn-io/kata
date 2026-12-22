@@ -420,12 +420,9 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 				issueIDs = append(issueIDs, iss.ID)
 			}
 		}
-		var byIssue map[int64][]string
-		if len(issueIDs) > 0 {
-			byIssue, err = store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
-			if err != nil {
-				return nil, err
-			}
+		byIssue, err := store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
+		if err != nil {
+			return nil, err
 		}
 		// Walk the ranked hits, not the map, to preserve score ties.
 		for _, h := range batch {

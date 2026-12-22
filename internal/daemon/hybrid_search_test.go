@@ -1090,22 +1090,12 @@ func TestVectorLegLabelFilterRetriesPastStaleInitialSQLiteWindow(t *testing.T) {
 
 func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 	tests := []struct {
-		name            string
-		irrelevantCount int
-		irrelevantVec   []float32
-		wantSingleRead  bool
+		name                     string
+		strongChunks, weakChunks int
 	}{
-		{
-			name:            "exactly the deep limit",
-			irrelevantCount: knnDeepLimit - ceilingSurvivors,
-			irrelevantVec:   []float32{0.9, 0.43589, 0, 0},
-		},
-		{
-			name:            "probe falls below cosine floor",
-			wantSingleRead:  true,
-			irrelevantCount: fetchCap + 1 - ceilingSurvivors,
-			irrelevantVec:   []float32{0.2, 0.9799, 0, 0},
-		},
+		{"exactly the deep limit", knnDeepLimit - ceilingSurvivors, 0},
+		{"deep probe falls below cosine floor", knnDeepLimit - ceilingSurvivors, 1},
+		{"first probe falls below cosine floor", 0, fetchCap + 1 - ceilingSurvivors},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1126,20 +1116,28 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for i := 0; i < tt.irrelevantCount; i++ {
-				if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-					ProjectID: proj.ID, Title: fmt.Sprintf("irrelevant candidate %d", i), Body: "x", Author: "a",
-				}); err != nil {
-					t.Fatal(err)
+			// Each stride adds one chunk. The short title fits in the overlap.
+			const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
+			for marker, chunks := range map[string]int{"s": tt.strongChunks, "w": tt.weakChunks} {
+				if chunks == 0 {
+					continue
 				}
+				_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: proj.ID, Title: marker, Body: strings.Repeat(marker, chunks*stride), Author: "a",
+				})
+				require.NoError(t, err)
 			}
 
 			idx := openTestVectorIndex(t)
 			fillGeneration(ctx, t, store, idx, mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
-				if strings.HasPrefix(text, "irrelevant") {
-					return tt.irrelevantVec
+				switch text[0] {
+				case 's':
+					return []float32{0.9, 0.43589, 0, 0}
+				case 'w':
+					return []float32{0.2, 0.9799, 0, 0}
+				default:
+					return []float32{1, 0, 0, 0}
 				}
-				return []float32{1, 0, 0, 0}
 			}))
 
 			reads := &vectorReadStore{Storage: store}
@@ -1150,8 +1148,10 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("a deep batch with no relevant unseen candidate must be exact: %v", err)
 			}
-			if tt.wantSingleRead {
+			if tt.strongChunks == 0 {
 				require.Len(t, reads.read, ceilingSurvivors, "a below-floor probe must not trigger a second hydration")
+			} else {
+				require.Len(t, reads.read, 2*(ceilingSurvivors+1), "both windows must hydrate the labeled issues and the strong distractor")
 			}
 			if res.Degraded {
 				t.Fatalf("exact semantic results must not degrade: %q", res.DegradedReason)
