@@ -315,8 +315,7 @@ select **Stop repeating**. Tasks the rule already created stay in the project.
 Kata creates the next task only when you complete the latest one as **Done**.
 If you choose another reason, such as **Won't do**, no next task appears, and
 **Repeats** on that task says the series has stopped. To continue, reopen the
-task and complete it as **Done**. The project list doesn't show that a series has
-stopped; it shows the next date as depending on the latest task being done.
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

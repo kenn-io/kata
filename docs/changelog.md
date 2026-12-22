@@ -16,7 +16,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   reopened task as done again no longer moves the series back or creates a task
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
-  [Skip or resume a repeating issue](reference/cli.md#skip-or-resume-a-repeating-issue).
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command

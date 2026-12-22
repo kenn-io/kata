@@ -64,7 +64,7 @@ type View struct {
 
 // Stopped reports whether this close left the series without a successor.
 func (r *View) Stopped(uid, status string, reason *string) bool {
-	return r != nil && r.NextOccurrenceKey != nil && r.LastMaterializedUID != nil && *r.LastMaterializedUID == uid && uid != "" &&
+	return r != nil && r.NextOccurrenceKey != nil && r.LastMaterializedUID != nil && *r.LastMaterializedUID == uid &&
 		status == "closed" && reason != nil && *reason != "" && *reason != "done"
 }
 

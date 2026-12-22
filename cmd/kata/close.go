@@ -396,7 +396,7 @@ func runActionWithHeaders(
 		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
 			hints = append(hints, parentReadyHint(response.JSON200.ParentReady.QualifiedID))
 		}
-		if result := response.JSON200; result != nil && result.Changed && extra["dry_run"] != true {
+		if result := response.JSON200; result != nil && result.Changed {
 			closed := result.Issue
 			if closed.RecurrenceID != nil && closed.ClosedReason != nil && *closed.ClosedReason != "done" {
 				// Best effort: a token that may not list recurrences still closes the issue.
@@ -474,7 +474,7 @@ func runActionWithHeaders(
 }
 
 func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cliHint, bool) {
-	if rec == nil || !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
+	if !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
 		return cliHint{}, false
 	}
 	commands, err := retryCommandArgs(cmd, "reopen", nil, nil, []string{raw})
