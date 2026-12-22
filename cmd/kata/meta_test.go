@@ -191,6 +191,20 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 	assert.Equal(t, kindNotFound, ce.Kind)
 }
 
+func TestMetaSetBooleanHint(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "boolean metadata")
+	for _, tc := range []struct{ key, value, example string }{
+		{"someday", "true", "true"},
+		{"notify_on_unblock", "false", "false"},
+		{"someday", "yes", "true"},
+	} {
+		_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", ref, tc.key, tc.value)
+		ce := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.Contains(t, stderr, tc.example+" --json-value")
+	}
+}
+
 func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "reserved metadata issue")
