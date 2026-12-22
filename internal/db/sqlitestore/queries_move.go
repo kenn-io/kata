@@ -133,6 +133,9 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	if err := ensureProjectWritableTx(ctx, tx, in.ToProjectID); err != nil {
 		return out, err
 	}
+	if err := db.CheckIssueMoveSync(ctx, tx, in.IssueID, in.FromProjectID); err != nil {
+		return out, err
+	}
 	if err := rejectIssueMoveExternalRootIssueSyncTx(
 		ctx, tx, in.IssueID, in.FromProjectID, in.ToProjectID,
 	); err != nil {

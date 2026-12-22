@@ -32,7 +32,14 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"})
+	move := db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"}
+	_, err = store.MoveIssueProject(ctx, move)
+	require.ErrorContains(t, err, binding.SourceKey)
+
+	// Without a binding, the mapping can move but its sync state must stay behind.
+	_, err = sqlStore.ExecContext(ctx, `DELETE FROM issue_sync_bindings WHERE id=$1`, binding.ID)
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, move)
 	require.NoError(t, err)
 
 	var raw, observedAt, pending, locator *string

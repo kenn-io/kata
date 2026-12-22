@@ -10,6 +10,33 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 )
 
+// IssueMoveSyncError identifies the sync that would lose its issue mapping.
+type IssueMoveSyncError struct {
+	DisplayName string
+	SourceKey   string
+}
+
+func (e *IssueMoveSyncError) Error() string {
+	return fmt.Sprintf("cannot move issue: moving it would break sync with %s (%s)", e.DisplayName, e.SourceKey)
+}
+
+// CheckIssueMoveSync keeps mappings with their source binding, even while sync is disabled.
+func CheckIssueMoveSync(ctx context.Context, tx *sql.Tx, issueID, projectID int64) error {
+	var conflict IssueMoveSyncError
+	err := tx.QueryRowContext(ctx, `SELECT b.display_name, b.source_key
+		FROM import_mappings m
+		JOIN issue_sync_bindings b ON b.project_id=m.project_id AND b.source_key=m.source
+		WHERE m.issue_id=$1 AND m.project_id=$2 AND m.object_type='issue'
+		LIMIT 1`, issueID, projectID).Scan(&conflict.DisplayName, &conflict.SourceKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check issue move sync binding: %w", err)
+	}
+	return &conflict
+}
+
 // ErrIssueMoveDescendantArchived refuses a subtree whose descendant lives in an
 // archived project. Restore the project or detach the descendant first.
 var ErrIssueMoveDescendantArchived = errors.New("descendant is in an archived project")
