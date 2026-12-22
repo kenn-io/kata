@@ -16,14 +16,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
     - `kata projects show`, `meta`, `rename`, `merge`, `remove`, `restore`,
       `purge`, `rewrite-author`, and `access`
     - `kata cron` commands that use `--project`, `kata cron copy --to-project`,
-      and `kata cron access`
+      `kata cron access`, and `--map-issue` targets in `kata cron import` and
+      `copy`
     - `kata federation enable <project>`, `enroll <project>`, and `leave`, with
       its project given as an argument or by `--project`
 
-    A numeric name that is no project's ID now works alone. In
-    `kata cron import` and `copy` `--map-issue` targets, `kata bridge unbind`, and
-    `kata bridge resolve-comment`, `2#abc4` now means only the project named `2`,
-    never the project whose ID is 2. See [Projects](reference/cli.md#projects).
+    A numeric name that is no project's ID now works alone.
+    See [Projects](reference/cli.md#projects).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command

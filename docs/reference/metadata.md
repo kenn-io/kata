@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-22
+last_edited: 2026-12-16
 ---
 
 # Metadata
@@ -186,9 +186,7 @@ kata projects meta get <project> <key> [--json]
 kata projects meta unset <project> <key> [--if-match REV] [--json]
 ```
 
-Name a project by name, numeric ID, or alias. If a number is one project's ID
-and another's name, even an archived one, the command stops and lists both; pass
-`id:<ID>` or `name:<name>` to pick one. These commands use Kata's normal
+Name a project by name, numeric ID, or alias. These commands use Kata's normal
 daemon selection and authentication. They act on one key at a time and leave
 other metadata alone. A value is a string unless you pass `--json-value` to
 store a JSON number, boolean, object, or array. Use `unset` to clear a key.
