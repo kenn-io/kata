@@ -2,6 +2,22 @@ name: Tests (main and manual)
 
 on:
   workflow_call:
+    outputs:
+      queue-results:
+        description: Results of the jobs that must succeed in a merge group.
+        # Add a job here when the merge queue should run it. CI gate rejects
+        # a merge group unless every result is success.
+        value: >-
+          go=${{ jobs.go.result }}
+          lint=${{ jobs.lint.result }}
+          nilaway=${{ jobs.nilaway.result }}
+          postgres=${{ jobs.postgres.result }}
+          web-browser=${{ jobs.web-browser.result }}
+          web-static=${{ jobs.web-static.result }}
+          api-breaking=${{ jobs.api-breaking.result }}
+          api-check=${{ jobs.api-check.result }}
+          native-agent-plugins=${{ jobs.native-agent-plugins.result }}
+          federation-docker=${{ jobs.federation-docker.result }}
   workflow_dispatch:
   push:
     branches:
@@ -16,6 +32,9 @@ env:
   GOFLAGS: -trimpath
   GOTRACEBACK: all
 
+# Pull requests run full CI, so the merge queue only looks for pull requests that
+# pass alone but break together. Jobs that exclude merge_group still run on
+# pull requests and on every push to main.
 jobs:
   changes:
     if: ${{ github.event_name == 'pull_request' }}
@@ -60,7 +79,7 @@ jobs:
 
   release-commands:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
     uses: ./.github/workflows/release-commands.yml
 
   web-static:
@@ -252,6 +271,7 @@ jobs:
           docker rm --force "$CONTAINER_ID"
 
   first-paint:
+    if: github.event_name != 'merge_group'
     name: First paint
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -738,7 +758,7 @@ jobs:
 
   windows:
     needs: changes
-    if: *go-changes
+    if: &go-changes-outside-queue ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: ${{ matrix.name }}
     runs-on: windows-2025
     timeout-minutes: ${{ matrix.timeout }}
@@ -956,7 +976,9 @@ jobs:
       - name: Run golangci-lint
         run: make lint
 
+      # The vet step below still type-checks the Windows build in the merge queue.
       - name: Run golangci-lint for Windows
+        if: github.event_name != 'merge_group'
         env:
           GOOS: windows
         run: make lint
@@ -1051,7 +1073,7 @@ jobs:
 
   federation-stress:
     needs: changes
-    if: *go-changes
+    if: *go-changes-outside-queue
     name: Federation stress tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
