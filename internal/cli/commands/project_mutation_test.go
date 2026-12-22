@@ -7,13 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/kata/internal/cli"
-	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/projectcmd"
-	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -287,6 +284,43 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, issue.UID, got.UID)
 				assert.Equal(t, got.UID == closedUID, got.Status == "closed", issue.UID)
+			}
+		})
+	}
+}
+
+func TestBareWorkspaceRefLookup(t *testing.T) {
+	for _, operation := range []string{"token", "ui", "archived-bridge"} {
+		t.Run(operation, func(t *testing.T) {
+			env := testenv.New(t)
+			dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+			resetFlags(t)
+			flags.Workspace = dir
+			a := daemonAPI{ctx: t.Context(), client: env.HTTP, baseURL: env.URL}
+			cmd := &cobra.Command{Use: "unbind"}
+			cmd.SetContext(t.Context())
+			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Original", Author: "user-a"})
+			require.NoError(t, err)
+			if operation == "archived-bridge" {
+				_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: pid, Actor: "tester", Force: true})
+				require.NoError(t, err)
+				got, _, err := lookupIssueRef(cmd, a, dir, issue.ShortID, true)
+				require.NoError(t, err)
+				assert.Equal(t, pid, got)
+				return
+			}
+			_, err = env.DB.RenameProject(t.Context(), pid, "current-project")
+			require.NoError(t, err)
+			_, err = env.DB.CreateProject(t.Context(), "old-project")
+			require.NoError(t, err)
+			if operation == "token" {
+				got, _, err := lookupScopedTokenIssue(a, dir, issue.ShortID)
+				require.NoError(t, err)
+				assert.Equal(t, pid, got)
+			} else {
+				path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: true}, issue.ShortID)
+				require.NoError(t, err)
+				assert.Contains(t, path, issue.UID)
 			}
 		})
 	}

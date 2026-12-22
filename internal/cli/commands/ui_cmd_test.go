@@ -239,16 +239,17 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/ui/proxy/api/v1/projects/resolve":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
+			assert.Empty(t, r.Header.Get("X-Kata-Web-Daemon"))
 			calls = append(calls, "resolve")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"project": map[string]any{"id": 7, "name": "example-project"},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/ui/proxy/api/v1/ui/issue-reference" &&
 			r.URL.Query().Get("project_id") == "7" && r.URL.Query().Get("ref") == "abc4":
+			assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
 			calls = append(calls, "issue")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"issue": map[string]any{
