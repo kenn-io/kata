@@ -16,8 +16,9 @@ func checkGitHubLocalActivity(t *testing.T, store db.Storage) error {
 	base := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
 	at := base
 	remote := githubsync.Issue{ID: 1, Number: 1, Title: "Initial", State: "open", CreatedAt: &base, UpdatedAt: &at}
+	var config githubsync.Config
 	pull := func() (db.ImportBatchResult, db.Issue) {
-		batch := githubsync.BuildImportBatch("github:example", []githubsync.Issue{remote}, nil, at)
+		batch := githubsync.BuildImportBatchWithConfig("github:example", config, []githubsync.Issue{remote}, nil, githubsync.ParentData{}, at)
 		batch.ProjectID = project.ID
 		result, _, err := store.ImportBatch(ctx, batch)
 		require.NoError(t, err)
@@ -39,6 +40,32 @@ func checkGitHubLocalActivity(t *testing.T, store db.Storage) error {
 	require.Nil(t, issue.ClosedAt)
 	require.Nil(t, issue.ClosedReason)
 	remote.ID, remote.Number, remote.State, remote.ClosedAt = 2, 2, "open", nil
+	remote.Labels = []githubsync.Label{{Name: "bug"}, {Name: "docs"}}
+	_, issue = pull()
+	_, err = store.RemoveLabelAndEvent(ctx, issue.ID, db.LabelEventParams{EventType: "issue.unlabeled", Label: "bug", Actor: "agent"})
+	require.NoError(t, err)
+	_, err = store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "agent", Title: new("Local title")})
+	require.NoError(t, err)
+	config.TitlePrefix = new(false)
+	pull()
+	at = at.Add(time.Second)
+	remote.Labels = []githubsync.Label{{Name: "bug"}, {Name: "ready"}}
+	_, issue = pull()
+	require.Equal(t, "Local title", issue.Title)
+	kept, err := store.LabelsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Len(t, kept, 2, "the locally removed bug label stays removed")
+	require.Equal(t, "github", kept[0].Label)
+	require.Equal(t, "ready", kept[1].Label)
+	// A second edit in the same GitHub second still arrives.
+	remote.Body, remote.State, remote.ClosedAt = "Same second", "closed", new(at)
+	_, issue = pull()
+	require.Contains(t, issue.Body, "Same second")
+	require.Equal(t, "closed", issue.Status)
+	require.Equal(t, "Local title", issue.Title)
+	config.TitlePrefix = nil
+	remote.ID, remote.Number, remote.State, remote.ClosedAt = 3, 3, "open", nil
+	remote.Labels, remote.Body = nil, ""
 	_, issue = pull()
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "local note", Author: "agent"})
 	require.NoError(t, err)

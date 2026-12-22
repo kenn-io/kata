@@ -39,6 +39,7 @@ func BuildImportBatchWithConfig(sourceKey string, config Config, issues []Issue,
 			ExternalID:        issueExternalID(issue),
 			LegacyExternalIDs: issueLegacyExternalIDs(issue),
 			Title:             issueTitle(issue, titlePrefix),
+			TitlePrefix:       issueTitlePrefix(issue),
 			Body:              issueBody(issue),
 			Author:            userLogin(issue.User),
 			Owner:             firstAssignee(issue.Assignees),
@@ -116,13 +117,17 @@ func issueLegacyExternalIDs(issue Issue) []string {
 	return nil
 }
 
+func issueTitlePrefix(issue Issue) string {
+	return fmt.Sprintf("[GitHub #%d] ", issue.Number)
+}
+
 func issueTitle(issue Issue, titlePrefix bool) string {
 	title := strings.TrimSpace(issue.Title)
 	if titlePrefix {
 		if title == "" {
 			title = "(untitled)"
 		}
-		return fmt.Sprintf("[GitHub #%d] %s", issue.Number, title)
+		return issueTitlePrefix(issue) + title
 	}
 	if title == "" {
 		return fmt.Sprintf("(untitled GitHub issue #%d)", issue.Number)

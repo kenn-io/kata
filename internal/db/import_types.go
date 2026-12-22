@@ -166,8 +166,10 @@ type ImportItem struct {
 	// this same object. When no mapping exists under ExternalID, import upsert
 	// adopts a mapping found under one of these and re-keys it onto ExternalID,
 	// so a canonical-key change does not duplicate already-imported issues.
-	LegacyExternalIDs      []string
-	Title                  string
+	LegacyExternalIDs []string
+	Title             string
+	// TitlePrefix is the provider's prefix, whether or not Title shows it.
+	TitlePrefix            string `json:"-"`
 	Body                   string
 	Author                 string
 	Owner                  *string

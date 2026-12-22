@@ -23,6 +23,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	changedLabels       map[string]bool
 }
 
 // ImportBatch imports external issues atomically. Issues and comments are
@@ -123,7 +124,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		}
 		events = append(events, commentEvents...)
 		result.Comments += n
-		if filter, reconcile := db.ImportLabelReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent); reconcile {
+		if filter, reconcile := db.ImportLabelReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent, state.changedLabels); reconcile {
 			labelEvents, err := d.reconcileImportLabels(ctx, tx, p, state.issue, item, projectName, filter)
 			if err != nil {
 				return db.ImportBatchResult{}, nil, err
@@ -326,11 +327,11 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
-// importTarget loads a mapped issue and its last reopen time, zero if it was never reopened.
-func importTarget(ctx context.Context, tx *sql.Tx, issueID int64) (db.Issue, time.Time, error) {
+// importTarget loads a mapped issue and its last reopen time when needed, zero if it was never reopened.
+func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
 	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, issueID))
-	if err != nil {
-		return db.Issue{}, time.Time{}, err
+	if err != nil || !needReopen {
+		return issue, time.Time{}, err
 	}
 	var reopenedAt time.Time
 	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id = ? AND type = 'issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&reopenedAt)
@@ -345,10 +346,10 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if err != nil {
 		return nil, nil, err
 	}
-	_, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
+	presentationLabels, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
 	var incoming *db.SourceSnapshot
 	if p.SourceOwnsContent && observedPresentation {
-		incoming = db.SnapshotImport(item)
+		incoming = db.SnapshotImport(item, presentationLabels)
 	}
 	if !found {
 		issue, evt, err := d.insertImportedIssue(ctx, tx, p, item, projectName, projectUID)
@@ -369,7 +370,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID)
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, incoming != nil && item.Status == "closed")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -431,7 +432,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
 	if db.ImportOwnsNewerSourceVersionOwner(p, mapping, existing, item) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName)
@@ -466,8 +467,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
-	if refreshTitle, snapshot := db.ImportPresentationTitle(mapping, existing, item, incoming); refreshTitle {
-		record = snapshot
+	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
 		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err

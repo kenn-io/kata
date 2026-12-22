@@ -23,6 +23,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	changedLabels       map[string]bool
 }
 
 // ImportBatch atomically reconciles one normalized external issue batch.
@@ -107,7 +108,7 @@ func (s *Store) ImportBatch(
 			}
 			events = append(events, commentEvents...)
 			result.Comments += count
-			if filter, reconcile := db.ImportLabelReconcileFilter(attemptParams, item, state.created, state.sourceNewer, state.sourceCurrent); reconcile {
+			if filter, reconcile := db.ImportLabelReconcileFilter(attemptParams, item, state.created, state.sourceNewer, state.sourceCurrent, state.changedLabels); reconcile {
 				labelEvents, err := s.reconcileImportLabels(ctx, tx, attemptParams, state.issue, item, project, filter)
 				if err != nil {
 					return err
@@ -292,12 +293,12 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
-// importTarget locks a mapped issue and loads its last reopen time, zero if it was never reopened.
-func importTarget(ctx context.Context, tx *sql.Tx, issueID int64) (db.Issue, time.Time, error) {
+// importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
+func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
 	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
 		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, issueID))
-	if err != nil {
-		return db.Issue{}, time.Time{}, err
+	if err != nil || !needReopen {
+		return issue, time.Time{}, err
 	}
 	var stored string
 	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id=$1 AND type='issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&stored)
@@ -324,10 +325,10 @@ func (s *Store) importIssue(
 	if err != nil {
 		return nil, nil, err
 	}
-	_, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
+	presentationLabels, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
 	var incoming *db.SourceSnapshot
 	if params.SourceOwnsContent && observedPresentation {
-		incoming = db.SnapshotImport(item)
+		incoming = db.SnapshotImport(item, presentationLabels)
 	}
 	if !found {
 		issue, event, err := s.insertImportedIssue(ctx, tx, params, item, project)
@@ -359,7 +360,7 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 	}
-	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID)
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, incoming != nil && item.Status == "closed")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -414,7 +415,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
 	}
 	if db.ImportOwnsNewerSourceVersionOwner(params, mapping, existing, item) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedOwnerOnlyItem(existing, item), existing, project)
@@ -446,8 +447,7 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
-	if refreshTitle, snapshot := db.ImportPresentationTitle(mapping, existing, item, incoming); refreshTitle {
-		record = snapshot
+	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
 		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err

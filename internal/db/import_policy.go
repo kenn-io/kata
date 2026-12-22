@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -204,12 +205,14 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 	return string(encoded), nil
 }
 
-// SourceSnapshot records the last observed values, including an empty assignee for unassigned issues.
+// SourceSnapshot records the last observed values, including an empty assignee
+// for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
-	Title    *string `json:"title,omitzero"`
-	Body     *string `json:"body,omitzero"`
-	State    *string `json:"state,omitzero"`
-	Assignee *string `json:"assignee,omitzero"`
+	Title    *string  `json:"title,omitzero"`
+	Body     *string  `json:"body,omitzero"`
+	State    *string  `json:"state,omitzero"`
+	Assignee *string  `json:"assignee,omitzero"`
+	Labels   []string `json:"labels,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -228,7 +231,7 @@ func (s *SourceSnapshot) Scan(value any) error {
 }
 
 // SnapshotImport records source fields for comparison on the next import.
-func SnapshotImport(item ImportItem) *SourceSnapshot {
+func SnapshotImport(item ImportItem, presentationLabels []string) *SourceSnapshot {
 	owner := NormalizeImportOwner(item.Owner)
 	if owner == nil {
 		owner = new(string)
@@ -240,20 +243,47 @@ func SnapshotImport(item ImportItem) *SourceSnapshot {
 	if item.ClosedAt != nil {
 		state += ":" + item.ClosedAt.UTC().Format(time.RFC3339Nano)
 	}
-	return &SourceSnapshot{Title: &item.Title, Body: &item.Body, State: &state, Assignee: owner}
+	labels := slices.DeleteFunc(append([]string{}, item.Labels...), func(label string) bool {
+		return slices.Contains(presentationLabels, label)
+	})
+	slices.Sort(labels)
+	title := sourceTitle(item, item.Title)
+	return &SourceSnapshot{Title: &title, Body: &item.Body, State: &state, Assignee: owner, Labels: slices.Compact(labels)}
 }
 
-// ImportPresentationTitle refreshes a prefix only while the local title still matches the source.
-func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) (bool, *SourceSnapshot) {
-	if incoming == nil || mapping.SourceSnapshot == nil || mapping.SourceSnapshot.Title == nil {
-		return ImportOwnsSameSourceVersionTitle(mapping, existing, item), nil
+// ImportChangedLabels lists the labels the source added or removed since the
+// last snapshot, plus its presentation labels. Nil means every label.
+func ImportChangedLabels(previous, incoming *SourceSnapshot, presentationLabels []string) map[string]bool {
+	if previous == nil || previous.Labels == nil || incoming == nil {
+		return nil
 	}
-	previous := *mapping.SourceSnapshot
-	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || existing.Title != *previous.Title || item.Title == existing.Title {
-		return false, nil
+	changed := map[string]bool{}
+	for _, label := range presentationLabels {
+		changed[label] = true
 	}
-	previous.Title = incoming.Title
-	return true, &previous
+	for _, label := range slices.Concat(previous.Labels, incoming.Labels) {
+		if !slices.Contains(previous.Labels, label) || !slices.Contains(incoming.Labels, label) {
+			changed[label] = true
+		}
+	}
+	return changed
+}
+
+// ImportPresentationTitle reports whether to refresh a title's prefix. A local
+// title keeps its own text.
+func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
+	previous := mapping.SourceSnapshot
+	if incoming == nil || previous == nil || previous.Title == nil {
+		return ImportOwnsSameSourceVersionTitle(mapping, existing, item)
+	}
+	return mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) && item.Title != existing.Title &&
+		equalImportOptionalString(previous.Title, incoming.Title) && sourceTitle(item, existing.Title) == *previous.Title
+}
+
+// sourceTitle strips the provider's prefix so that showing or hiding it is not
+// a title change.
+func sourceTitle(item ImportItem, title string) string {
+	return strings.TrimSpace(strings.TrimPrefix(title, item.TitlePrefix))
 }
 
 // ImportedContent merges source changes with local edits and reports whether to apply the update.
@@ -261,14 +291,22 @@ func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, inc
 	if incoming == nil {
 		return item, item.UpdatedAt.After(existing.UpdatedAt)
 	}
-	if mapping.SourceUpdatedAt != nil && (!item.UpdatedAt.After(*mapping.SourceUpdatedAt) || SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt)) {
-		return item, false
-	}
 	previous := mapping.SourceSnapshot
 	if previous == nil {
 		previous = &SourceSnapshot{}
 	}
-	if equalImportOptionalString(previous.Title, incoming.Title) {
+	if mapping.SourceUpdatedAt != nil {
+		if SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
+			// GitHub timestamps have one-second precision, so two edits can share one.
+			if previous.Title == nil || (*previous.Title == *incoming.Title && equalImportOptionalString(previous.Body, incoming.Body) &&
+				equalImportOptionalString(previous.State, incoming.State) && equalImportOptionalString(previous.Assignee, incoming.Assignee)) {
+				return item, false
+			}
+		} else if item.UpdatedAt.Before(*mapping.SourceUpdatedAt) {
+			return item, false
+		}
+	}
+	if equalImportOptionalString(previous.Title, incoming.Title) && sourceTitle(item, existing.Title) != *incoming.Title {
 		item.Title = existing.Title
 	}
 	if equalImportOptionalString(previous.Body, incoming.Body) {
@@ -340,10 +378,11 @@ func NormalizeImportOwner(owner *string) *string {
 
 // ImportLabelReconcileFilter keeps stale upstream labels out of presentation
 // refreshes. A nil filter reconciles all labels for created/newer issue rows;
-// otherwise only the provider's explicit presentation labels are eligible.
-func ImportLabelReconcileFilter(params ImportBatchParams, item ImportItem, created, sourceNewer, sourceCurrent bool) (map[string]bool, bool) {
+// otherwise only the provider's explicit presentation labels are eligible. A
+// newer row with changed labels reconciles only those.
+func ImportLabelReconcileFilter(params ImportBatchParams, item ImportItem, created, sourceNewer, sourceCurrent bool, changed map[string]bool) (map[string]bool, bool) {
 	if created || sourceNewer {
-		return nil, true
+		return changed, true
 	}
 	labels := params.ReconcileLabelsForUnchanged[item.ExternalID]
 	if !sourceCurrent || len(labels) == 0 {
