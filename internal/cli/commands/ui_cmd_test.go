@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -241,6 +242,26 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 		openedUIReturnPath)
 }
 
+func TestUICommandScopedRemoteAfterRename(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
+	project, err := env.DB.RenameProject(t.Context(), id, "current-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: id, Title: "Scoped issue", Author: "alice"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID},
+		ExpiresAt: new(time.Now().UTC().Add(time.Hour)),
+	})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
+	stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: env.URL, ConfiguredRemote: true})
+	_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", issue.ShortID)
+	require.NoError(t, err)
+	assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
+}
+
 func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	env := testenv.New(t)
 	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
@@ -254,12 +275,6 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	runGit(t, checkout, "init")
 	runGit(t, checkout, "remote", "add", "origin", "https://git.example/team/repo.git")
 	require.NoError(t, config.WriteProjectConfig(checkout, "example-project"))
-	for _, name := range []string{"repo", "team-repo", "git.example-team-repo"} {
-		taken, err := env.DB.CreateProject(t.Context(), name)
-		require.NoError(t, err)
-		_, err = env.DB.AttachAlias(t.Context(), taken.ID, "other.example/"+name, "git")
-		require.NoError(t, err)
-	}
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)

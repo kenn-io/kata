@@ -112,7 +112,7 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		}
 	}
 	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: resolutionBaseURL}
-	projectID, err := resolveUIProject(a, start, parsed.ProjectName, workspaceBound, gatewayHeaders)
+	projectID, err := resolveUIProject(a, start, parsed.ProjectName, workspaceBound, prepared.ConfiguredRemote, gatewayHeaders)
 	if err != nil {
 		return "", err
 	}
@@ -153,34 +153,26 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
 }
 
-func resolveUIProject(a daemonAPI, start, name string, workspaceBound bool, headers map[string]string) (int64, error) {
+func resolveUIProject(a daemonAPI, start, name string, workspaceBound, direct bool, headers map[string]string) (int64, error) {
+	body := map[string]any{"name": name}
 	if workspaceBound {
-		body, _, err := buildResolveRequest(a.ctx, start)
+		full, _, err := buildResolveRequest(a.ctx, start)
 		if err != nil {
 			return 0, err
 		}
-		name, _ = body["name"].(string)
-		if alias := body["alias"]; alias != nil {
-			id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
-			var ce *cliError
-			if name == "" || !errors.As(err, &ce) {
-				return id, err
-			}
-			// An unknown Git alias can exhaust the daemon's suggested init names.
-			missing := ce.HTTPStatus == http.StatusNotFound && ce.Code == "project_not_initialized"
-			exhausted := ce.HTTPStatus == http.StatusBadRequest && ce.Code == "validation" &&
-				strings.HasPrefix(ce.Message, "every project name derived from ") && strings.HasSuffix(ce.Message, " is taken")
-			if !missing && !exhausted {
-				return id, err
-			}
-			var data struct {
-				Archived bool `json:"archived"`
-			}
-			if len(ce.Data) > 0 && (json.Unmarshal(ce.Data, &data) != nil || data.Archived) {
-				return 0, err
+		if direct {
+			body = full
+		} else {
+			name, _ = full["name"].(string)
+			body = map[string]any{"name": name}
+			if alias := full["alias"]; alias != nil {
+				id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
+				if err == nil || name == "" {
+					return id, err
+				}
 			}
 		}
 	}
-	id, _, err := postProjectResolve(a, map[string]any{"name": name}, headers)
+	id, _, err := postProjectResolve(a, body, headers)
 	return id, err
 }
