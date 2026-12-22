@@ -135,7 +135,8 @@ for what's already bound:
   project.
 - `--reassign` moves that Git remote or local path to the named project. On its
   own, it fails if `.kata.toml` names another project. Clones and worktrees with
-  the same Git remote all move together, so you can't split them this way.
+  the same Git remote all move together, even if their `.kata.toml` still names
+  the old project, so you can't split them this way.
 
 If both are bound to the old project, pass both flags. Existing tasks stay in
 the old project. See the
