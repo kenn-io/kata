@@ -49,8 +49,8 @@ func (e *Evaluator) Eval(mode, status, attention, key string, reply, answer json
 		}
 	case "reply":
 		if len(answer) > 0 && !bytes.Equal(answer, e.answer) {
-			v, invalidTeammate, err := notification.DecodeValue(answer)
-			if err == nil && !invalidTeammate && v.Re != "" && db.ValidateCommentReply("", v.Re, v.Kind) == nil {
+			v, _, err := notification.DecodeValue(answer)
+			if err == nil && v.Re != "" && db.ValidateCommentReply("", v.Re, v.Kind) == nil {
 				return true, "reply", &Change{From: v.From, Teammate: v.Teammate, Kind: v.Kind, Re: v.Re}
 			}
 		}

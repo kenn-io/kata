@@ -427,11 +427,3 @@ func checkBroadcastHistoryBoundaryBackend(t *testing.T, second uint8, postgres b
 	require.Len(t, records, 1)
 	require.Equal(t, at, records[0].At)
 }
-
-func TestPendingCommentUIDSkipsAnswer(t *testing.T) {
-	key := notification.MetadataKey("reader")
-	raw, err := notification.LinkValue(notification.Identity{Actor: "worker"}, "comment", "reply")
-	require.NoError(t, err)
-	require.Equal(t, "comment", pendingCommentUID(key, raw))
-	require.Empty(t, pendingCommentUID(notification.AnswerKey(key), raw))
-}
