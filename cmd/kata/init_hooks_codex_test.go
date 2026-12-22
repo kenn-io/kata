@@ -246,21 +246,37 @@ func TestApplyCodexHooksTerminalLifecyclePreservesStartIdentity(t *testing.T) {
 }
 
 func TestApplyCodexHooks_PreservesNameDuringTimeoutRepair(t *testing.T) {
+	assertCodexRepairKeepsName(t, func(_, handler map[string]any) { handler["timeout"] = 5 })
+}
+
+func TestApplyCodexHooks_PreservesNameDuringGroupRepair(t *testing.T) {
+	assertCodexRepairKeepsName(t, func(group, _ map[string]any) { group["async"] = true })
+}
+
+func assertCodexRepairKeepsName(t *testing.T, damage func(group, handler map[string]any)) {
+	t.Helper()
 	dir := t.TempDir()
 	_, _, err := applyCodexHooks(t.Context(), dir)
 	require.NoError(t, err)
 	config := readCodexHooks(t, dir)
-	groups := config["hooks"].(map[string]any)["SessionStart"].([]any)
-	handler := groups[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	group := config["hooks"].(map[string]any)["SessionStart"].([]any)[0].(map[string]any)
+	handler := group["hooks"].([]any)[0].(map[string]any)
 	handler["statusMessage"] = "My session start"
-	handler["timeout"] = 5
+	damage(group, handler)
 	data, err := json.Marshal(config)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".codex", "hooks.json"), data, 0o600))
 
 	_, _, err = applyCodexHooks(t.Context(), dir)
 	require.NoError(t, err)
-	expected := expectedCodexSessionStartGroups()
-	expected[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["statusMessage"] = "My session start"
-	assert.Equal(t, expected, readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"])
+	var names []any
+	for _, raw := range readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"].([]any) {
+		repaired := raw.(map[string]any)
+		assert.NotContains(t, repaired, "async")
+		for _, h := range repaired["hooks"].([]any) {
+			assert.Equal(t, json.Number("10"), h.(map[string]any)["timeout"])
+			names = append(names, h.(map[string]any)["statusMessage"])
+		}
+	}
+	assert.ElementsMatch(t, []any{"My session start", "Kata instructions"}, names)
 }
