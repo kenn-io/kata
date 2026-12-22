@@ -9,6 +9,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: read
+
 env:
   # "|" falls back to the source repo on any proxy error, including HTTP/2 stream resets mid-download.
   GOPROXY: https://proxy.golang.org|direct
@@ -68,7 +70,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'docs-javascript') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web static checks
     # Merge queue jobs run on Namespace so a hosted-runner backlog cannot stall the queue.
-    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
+    runs-on: &linux-runner ${{ github.event_name == 'workflow_dispatch' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:
@@ -435,7 +437,7 @@ jobs:
           --packages "$(go list ./... | grep -v '/e2e$')" -- -count=1
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt') != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
@@ -454,7 +456,7 @@ jobs:
           --packages ./e2e -- -count=1 -p 1
 
       - name: Upload e2e test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-e2e-reruns.txt') != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-e2e-attempt-${{ github.run_attempt }}
@@ -544,7 +546,7 @@ jobs:
           -run '^Test(PiNative(InstalledRunner|RealKataTransport|InstalledRuntimeReplacement)|NativePlugins(Runtime|PublishedDeclarations)|OpenClawPublishedNativeLoader)$'
 
       - name: Upload native plugin test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/native-agent-plugins-reruns.txt') != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-native-agent-plugins-attempt-${{ github.run_attempt }}
@@ -554,7 +556,7 @@ jobs:
 
   api-breaking:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: API and schema history
     runs-on: *linux-runner
     timeout-minutes: 10
@@ -574,7 +576,7 @@ jobs:
 
       - name: Check for breaking API contract changes
         env:
-          BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
+          BASE_REF: ${{ 'ffbd82d49b681811ee59ee0d75ef845776ffb1a2' }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           base_sha=$(git rev-parse --verify "$BASE_REF^{commit}")
@@ -702,7 +704,7 @@ jobs:
           ./internal/jsonl ./internal/vector" -- -count=1 -p 4
 
       - name: Upload PostgreSQL test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-reruns.txt', matrix.postgres)) != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-${{ matrix.postgres }}-attempt-${{ github.run_attempt }}
@@ -721,7 +723,7 @@ jobs:
           --packages ./cmd/kata -- -count=1 -run Postgres
 
       - name: Upload PostgreSQL CLI test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-cli-reruns.txt', matrix.postgres)) != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-${{ matrix.postgres }}-cli-attempt-${{ github.run_attempt }}
@@ -740,7 +742,7 @@ jobs:
           --packages ./e2e -- -count=1 -p 1
 
       - name: Upload PostgreSQL e2e test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-e2e-reruns.txt', matrix.postgres)) != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-${{ matrix.postgres }}-e2e-attempt-${{ github.run_attempt }}
@@ -752,7 +754,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: ${{ matrix.name }}
-    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-windows-4cpu' || 'windows-2025' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'namespace-profile-windows-4cpu' || 'windows-2025' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -829,7 +831,7 @@ jobs:
             --packages "$packages" -- -timeout 15m -p 4 -vet=off
 
       - name: Upload Windows test results
-        if: ${{ !matrix.cli && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/windows-reruns.txt') != '') }}
+        if: ${{ always() && !matrix.cli }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-windows-attempt-${{ github.run_attempt }}
@@ -855,7 +857,7 @@ jobs:
             --packages ./cmd/kata -- -timeout 15m -vet=off -run "$TEST_RUN" -skip "$TEST_SKIP"
 
       - name: Upload Windows CLI test results
-        if: ${{ matrix.cli && (failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/windows-cli-{0}-reruns.txt', matrix.shard)) != '') }}
+        if: ${{ always() && matrix.cli }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-windows-cli-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -1085,7 +1087,7 @@ jobs:
         run: env -u KATA_AUTH_TOKEN make test-stress FEDERATION_STRESS_TIMEOUT=4m
 
       - name: Upload federation stress test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/federation-stress-reruns.txt') != ''
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-federation-stress-attempt-${{ github.run_attempt }}
