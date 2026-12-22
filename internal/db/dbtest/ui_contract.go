@@ -1259,7 +1259,7 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
-		IssueID: safari.ID, Author: "user-a", Body: "Причина: stale nonce cookie",
+		IssueID: safari.ID, Author: "user-a", Body: `Причина: stale nonce cookie in cache\login_100%`,
 	})
 	require.NoError(t, err)
 	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
@@ -1274,12 +1274,15 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 		{"safari nonce", []string{safari.UID}},
 		{"échec", []string{safari.UID}},
 		{"причина", []string{safari.UID}},
+		{`échec cache\login_100%`, []string{safari.UID}},
+		{"échec milk", nil},
 		{"Ошибка", []string{login.UID}},
 		{"ошибка", []string{login.UID}},
 		{"Écran", []string{screen.UID}},
 		{"écran", []string{screen.UID}},
 		{"buy oat_milk", nil},
 		{"buy oat%milk", nil},
+		{strings.Repeat("_", 25000), nil},
 		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
 	} {
 		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: tc.query})

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
@@ -18,6 +19,8 @@ import (
 )
 
 var _ db.UIStore = (*Store)(nil)
+
+var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func init() {
 	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
@@ -751,18 +754,47 @@ func readUIIssues(
 	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
 		slices.Sort(words)
 		words = slices.Compact(words)
-		encoded, _ := json.Marshal(words)
-		args = append(args, string(encoded))
-		predicate := `NOT EXISTS (
-			SELECT 1 FROM json_each(?) AS word
-			WHERE NOT kata_contains_lower(i.title, word.value)
-				AND NOT kata_contains_lower(i.body, word.value)
-				AND instr(LOWER(i.short_id), word.value) = 0
-				AND NOT EXISTS (
-					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
-				)
-		)`
+		var patterns, literals []string
+		for _, word := range words {
+			// LIKE ignores ASCII case and limits patterns to 50,000 bytes.
+			if len(word) == utf8.RuneCountInString(word) {
+				pattern := "%" + escapeLike.Replace(word) + "%"
+				if len(pattern) <= 50000 {
+					patterns = append(patterns, pattern)
+					continue
+				}
+			}
+			literals = append(literals, word)
+		}
+		var checks []string
+		if len(patterns) > 0 {
+			encoded, _ := json.Marshal(patterns)
+			args = append(args, string(encoded))
+			checks = append(checks, `NOT EXISTS (
+				SELECT 1 FROM json_each(?) AS word
+				WHERE i.title NOT LIKE word.value ESCAPE '\'
+					AND i.body NOT LIKE word.value ESCAPE '\'
+					AND i.short_id NOT LIKE word.value ESCAPE '\'
+					AND NOT EXISTS (
+						SELECT 1 FROM comments c
+						WHERE c.issue_id = i.id AND c.body LIKE word.value ESCAPE '\'
+					)
+			)`)
+		}
+		if len(literals) > 0 {
+			encoded, _ := json.Marshal(literals)
+			args = append(args, string(encoded))
+			checks = append(checks, `NOT EXISTS (
+				SELECT 1 FROM json_each(?) AS word
+				WHERE NOT kata_contains_lower(i.title, word.value)
+					AND NOT kata_contains_lower(i.body, word.value)
+					AND NOT EXISTS (
+						SELECT 1 FROM comments c
+						WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+					)
+			)`)
+		}
+		predicate := strings.Join(checks, " AND ")
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
