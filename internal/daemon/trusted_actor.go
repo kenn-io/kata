@@ -42,10 +42,12 @@ func normalizeListenerEntry(s string) string {
 }
 
 // withTrustedProxyActor inspects each request's local address and, on a
-// trusted listener, overwrites an unscoped request principal with a
+// trusted listener, overwrites an unscoped, writable request principal with a
 // PrincipalTrustedProxy carrying the header value. A missing or empty
 // header on a trusted listener becomes a PrincipalTrustedProxyAbsent
-// sentinel. The middleware never rejects on its own; rejection is left to
+// sentinel. Issue-scoped and read-only token principals are kept as they are,
+// so a header cannot widen what those tokens may do. The
+// middleware never rejects on its own; rejection is left to
 // ensureAttributedWriteAllowed so read-only paths (which never call
 // attributedActor) are not blocked.
 func withTrustedProxyActor(cfg ServerConfig) func(http.Handler) http.Handler {
@@ -58,6 +60,10 @@ func withTrustedProxyActor(cfg ServerConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if headerName == "" || issueScopeFromContext(r.Context()) != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if p, ok := PrincipalFromContext(r.Context()); ok && p.readOnly() {
 				next.ServeHTTP(w, r)
 				return
 			}

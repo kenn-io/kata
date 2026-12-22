@@ -251,8 +251,13 @@ claims at upgrade, and schema 59 rebuilds `cron_runs` without its status check
 constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
 partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
-schema 62 adds the partial index `idx_events_close_idempotency`, and schema 63
-adds the partial index `idx_events_claim_violated`.
+schema 62 adds the partial index `idx_events_close_idempotency`, schema 63
+adds the partial index `idx_events_claim_violated`, and schema 64 adds `access`
+to `api_tokens`, defaulting to `write`. An unrestricted write token keeps the
+plain SHA-256 of its plaintext as `token_hash`; a restricted token (currently
+`read`) stores a domain-separated v1 digest (`kata:api-token:restricted:v1\0`
+plus the plaintext), so a daemon from before schema 64 cannot authenticate it
+and future token restrictions can share the same two-branch lookup.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

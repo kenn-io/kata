@@ -51,7 +51,7 @@ func withResolvedProject[I any, O any, PI interface {
 				}
 				alias = &api.AliasInput{Identity: target.ProjectAlias, Kind: target.ProjectAliasKind}
 			}
-			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "")
+			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", true)
 			if err != nil {
 				return nil, err
 			}

@@ -291,8 +291,8 @@ func TestFooterHelpTableParity(t *testing.T) {
 	oldMode, oldDark := activeColorMode, activeHasDarkBackground
 	defer func() { applyColorMode(oldMode, oldDark) }()
 
-	listRows := (listModel{issues: hierarchyIssues()}).queueHelpRows(false, false)
-	detailRows := hierarchyDetailModel(focusChildren).detailHelpRows(false)
+	listRows := (listModel{issues: hierarchyIssues()}).queueHelpRows(false, false, false)
+	detailRows := hierarchyDetailModel(focusChildren).detailHelpRows(false, false)
 	cases := []struct {
 		name       string
 		mode       colorMode

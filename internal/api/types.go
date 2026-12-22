@@ -196,6 +196,7 @@ type AuthInfoOut struct {
 	Actor                 string         `json:"actor,omitempty"`
 	Scope                 *TokenScopeOut `json:"scope,omitempty"`
 	ExpiresAt             *time.Time     `json:"expires_at,omitempty"`
+	Access                string         `json:"access,omitempty" enum:"read,write"`
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
@@ -225,6 +226,7 @@ type CreateTokenRequest struct {
 		Scope            *TokenScopeIn `json:"scope,omitempty"`
 		ExpiresInSeconds int64         `json:"expires_in_seconds,omitempty"`
 		TeamUIDs         []string      `json:"team_uids,omitempty" maxItems:"256"`
+		Access           string        `json:"access,omitempty" enum:"read,write"`
 	}
 }
 
@@ -239,6 +241,7 @@ type TokenOut struct {
 	LastUsedAt *time.Time     `json:"last_used_at"`
 	RevokedAt  *time.Time     `json:"revoked_at"`
 	State      string         `json:"state" enum:"live,expired,revoked"`
+	Access     string         `json:"access" enum:"read,write"`
 }
 
 // CreateTokenResponse returns the plaintext token exactly once.

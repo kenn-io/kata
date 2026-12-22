@@ -22,9 +22,9 @@ func (m Model) helpRows() [][]helplayout.HelpItem {
 	}
 	switch m.view {
 	case viewDetail:
-		return m.detail.detailHelpRows(m.deleteHidden())
+		return m.detail.detailHelpRows(m.deleteHidden(), m.writesHidden())
 	case viewList:
-		return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden())
+		return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden(), m.writesHidden())
 	case viewCredentials:
 		return credentialsHelpRows()
 	}
@@ -38,7 +38,7 @@ func (m Model) queueHelpRows() [][]helplayout.HelpItem {
 	if m.input.kind != inputNone {
 		return inputHelpRows(m.input, m.daemonSearchHint())
 	}
-	return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden())
+	return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden(), m.writesHidden())
 }
 
 func (m Model) detailHelpRows() [][]helplayout.HelpItem {
@@ -48,7 +48,7 @@ func (m Model) detailHelpRows() [][]helplayout.HelpItem {
 	if m.input.kind != inputNone {
 		return inputHelpRows(m.input, m.daemonSearchHint())
 	}
-	return m.detail.detailHelpRows(m.deleteHidden())
+	return m.detail.detailHelpRows(m.deleteHidden(), m.writesHidden())
 }
 
 func (m Model) splitHelpRows() [][]helplayout.HelpItem {
@@ -59,9 +59,9 @@ func (m Model) splitHelpRows() [][]helplayout.HelpItem {
 		return inputHelpRows(m.input, m.daemonSearchHint())
 	}
 	if m.focus == focusDetail {
-		return m.detail.detailHelpRows(m.deleteHidden())
+		return m.detail.detailHelpRows(m.deleteHidden(), m.writesHidden())
 	}
-	return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden())
+	return m.list.queueHelpRows(m.deleteHidden(), m.moveHidden(), m.writesHidden())
 }
 
 func listHelpRows(lm listModel, chrome viewChrome) [][]helplayout.HelpItem {
@@ -71,7 +71,7 @@ func listHelpRows(lm listModel, chrome viewChrome) [][]helplayout.HelpItem {
 	if chrome.input.kind != inputNone {
 		return inputHelpRows(chrome.input, chrome.daemonSearch)
 	}
-	return appendUndoHint(lm.queueHelpRows(chrome.deleteHidden, chrome.moveHidden), chrome.undoAvailable)
+	return appendUndoHint(lm.queueHelpRows(chrome.deleteHidden, chrome.moveHidden, chrome.writesHidden), chrome.undoAvailable && !chrome.writesHidden)
 }
 
 func detailHelpRows(dm detailModel, chrome viewChrome) [][]helplayout.HelpItem {
@@ -81,7 +81,7 @@ func detailHelpRows(dm detailModel, chrome viewChrome) [][]helplayout.HelpItem {
 	if chrome.input.kind != inputNone {
 		return inputHelpRows(chrome.input, chrome.daemonSearch)
 	}
-	return appendUndoHint(dm.detailHelpRows(chrome.deleteHidden), chrome.undoAvailable)
+	return appendUndoHint(dm.detailHelpRows(chrome.deleteHidden, chrome.writesHidden), chrome.undoAvailable && !chrome.writesHidden)
 }
 
 func appendUndoHint(rows [][]helplayout.HelpItem, available bool) [][]helplayout.HelpItem {
@@ -170,7 +170,7 @@ func saveCancelFieldControls() []helplayout.HelpItem {
 	}
 }
 
-func (lm listModel) queueHelpRows(hideDelete, hideMove bool) [][]helplayout.HelpItem {
+func (lm listModel) queueHelpRows(hideDelete, hideMove, hideWrites bool) [][]helplayout.HelpItem {
 	row, ok := lm.targetQueueRow()
 	items := []helplayout.HelpItem{
 		{Key: "↑↓", Description: "move"},
@@ -185,8 +185,10 @@ func (lm listModel) queueHelpRows(hideDelete, hideMove bool) [][]helplayout.Help
 	if lm.viewMode != issueListViewFlat && len(lm.expandableKeys()) > 0 {
 		items = append(items, helplayout.HelpItem{Key: "E", Description: "all"})
 	}
-	items = append(items, helplayout.HelpItem{Key: "n", Description: "new"})
-	if ok {
+	if !hideWrites {
+		items = append(items, helplayout.HelpItem{Key: "n", Description: "new"})
+	}
+	if ok && !hideWrites {
 		items = append(items, helplayout.HelpItem{Key: "N", Description: "child"})
 	}
 	items = append(items,
@@ -202,17 +204,23 @@ func (lm listModel) queueHelpRows(hideDelete, hideMove bool) [][]helplayout.Help
 		helplayout.HelpItem{Key: "v", Description: "view"},
 		helplayout.HelpItem{Key: "o", Description: "order"},
 		helplayout.HelpItem{Key: "c", Description: "clear"},
-		helplayout.HelpItem{Key: "x", Description: "close"},
-		helplayout.HelpItem{Key: "d", Description: "dates"},
 	)
+	if !hideWrites {
+		items = append(items,
+			helplayout.HelpItem{Key: "x", Description: "close"},
+			helplayout.HelpItem{Key: "d", Description: "dates"},
+		)
+	}
 	if ok && !hideDelete {
 		items = append(items, helplayout.HelpItem{Key: "X", Description: "delete"})
 	}
 	if ok && !hideMove {
 		items = append(items, helplayout.HelpItem{Key: "M", Description: "move"})
 	}
+	if !hideWrites {
+		items = append(items, helplayout.HelpItem{Key: "!", Description: "priority"})
+	}
 	items = append(items,
-		helplayout.HelpItem{Key: "!", Description: "priority"},
 		helplayout.HelpItem{Key: "D", Description: "daemons"},
 		helplayout.HelpItem{Key: "F", Description: "federation"},
 		helplayout.HelpItem{Key: "C", Description: "credentials"},
@@ -221,6 +229,14 @@ func (lm listModel) queueHelpRows(hideDelete, hideMove bool) [][]helplayout.Help
 		helplayout.HelpItem{Key: "q", Description: "quit"},
 	)
 	return [][]helplayout.HelpItem{items}
+}
+
+// detailWriteKeys are the detail actions that change the issue; credentials
+// that cannot write do not see them.
+var detailWriteKeys = map[string]bool{
+	"e": true, "c": true, "+": true, "-": true, "a": true, "A": true, "t": true,
+	"x": true, "r": true, "d": true, "O": true, "p": true, "b": true, "l": true,
+	"!": true, "N": true, "U": true,
 }
 
 // detailHelpRows is the persistent footer for the detail view. The
@@ -235,7 +251,7 @@ func (lm listModel) queueHelpRows(hideDelete, hideMove bool) [][]helplayout.Help
 // child / N new child / p parent) but keeps the same action surface
 // because the same mutations apply to the parent issue regardless
 // of which section the cursor is on.
-func (dm detailModel) detailHelpRows(hideDelete bool) [][]helplayout.HelpItem {
+func (dm detailModel) detailHelpRows(hideDelete, hideWrites bool) [][]helplayout.HelpItem {
 	actions := []helplayout.HelpItem{
 		{Key: "e", Description: "edit"},
 		{Key: "c", Description: "comment"},
@@ -269,6 +285,11 @@ func (dm detailModel) detailHelpRows(hideDelete bool) [][]helplayout.HelpItem {
 		related := slices.IndexFunc(actions, func(item helplayout.HelpItem) bool { return item.Key == "l" })
 		actions = slices.Insert(actions, related+1, helplayout.HelpItem{Key: "U", Description: "attach"})
 	}
+	if hideWrites {
+		actions = slices.DeleteFunc(actions, func(item helplayout.HelpItem) bool {
+			return detailWriteKeys[item.Key]
+		})
+	}
 	if _, ok := dm.focusedAttachment(); ok {
 		nav := []helplayout.HelpItem{
 			{Key: "↑↓", Description: "scroll"},
@@ -277,6 +298,9 @@ func (dm detailModel) detailHelpRows(hideDelete bool) [][]helplayout.HelpItem {
 			{Key: "del/⌫", Description: "unlink"},
 			{Key: "↹", Description: "section"},
 			{Key: "pgup/pgdn", Description: "page"},
+		}
+		if hideWrites {
+			nav = slices.DeleteFunc(nav, func(item helplayout.HelpItem) bool { return item.Key == "del/⌫" })
 		}
 		return [][]helplayout.HelpItem{append(nav, actions...)}
 	}
