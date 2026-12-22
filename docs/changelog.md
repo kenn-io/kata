@@ -36,7 +36,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Purge projects and prune stale federated issues without scanning every claim
   once per issue. With 50,000 claims and 20,000 claim requests, pruning 1,000
-  issues fell from 16 s to 52 ms on SQLite and from 7.6 s to 118 ms on
+  issues fell from 15 s to 46 ms on SQLite and from 1.5 s to 96 ms on
   PostgreSQL. See
   [schema 65](development/postgres-migrations.md#schema-65-claim-issue-indexes).
 
