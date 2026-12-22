@@ -1,13 +1,21 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- See when a repeating task has stopped and how to resume it. Only closing the
+  latest task as done creates the next one, but closing it as `wontfix` or for
+  another reason used to end the series silently while `kata show` still gave a
+  next date. The CLI close now prints the reopen command, and `kata show`, the
+  TUI, and the web task page say the series has stopped. Closing an older
+  reopened task as done again no longer moves the series back. See
+  [Skip or resume a repeating issue](reference/cli.md#skip-or-resume-a-repeating-issue).
+
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in

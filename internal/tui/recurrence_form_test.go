@@ -136,7 +136,7 @@ func TestRecurrenceDetailScheduleFieldsAt80Columns(t *testing.T) {
 	got = stripANSI(dm.View(80, 40, viewChrome{}))
 	assertLinesFitWidth(t, got, 80)
 	joined := strings.Join(strings.Fields(got), " ")
-	assert.Contains(t, joined, "stopped: closed as audit-no-change; reopen it and close it as done to resume · America/Argentina/Buenos_Aires")
+	assert.Contains(t, joined, "stopped: closed as audit-no-change; reopen this task and close it as done to resume · America/Argentina/Buenos_Aires")
 	assert.NotContains(t, joined, "next 2026-11-09")
 }
 

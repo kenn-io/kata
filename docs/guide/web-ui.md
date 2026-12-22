@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-17
+last_edited: 2026-12-22
 ---
 
 # Web UI
@@ -311,6 +311,12 @@ linked issue references open the referenced issue. The panel also supports:
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**. The project list doesn't show that a series has
+stopped; it shows the next date as depending on the latest task being done.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

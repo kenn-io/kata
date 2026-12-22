@@ -73,7 +73,7 @@ func (r *View) NextText(uid, status string, reason *string) string {
 		return "next none"
 	}
 	if r.Stopped(uid, status, reason) {
-		return "stopped: closed as " + textsafe.Line(*reason) + "; reopen it and close it as done to resume"
+		return "stopped: closed as " + textsafe.Line(*reason) + "; reopen this task and close it as done to resume"
 	}
 	return "next " + textsafe.Line(*r.NextOccurrenceKey) + " once the latest task is done"
 }

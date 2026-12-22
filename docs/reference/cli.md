@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # CLI reference
@@ -1018,8 +1018,10 @@ successor in an archived project or on a search hit whose row comes from a
 shared server. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
-the rule, start, timezone, and next occurrence, and `kata show --json` returns
-the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+the rule, start, timezone, and next date. The next task appears only
+[once the latest task is closed as done](#skip-or-resume-a-repeating-issue); if
+the latest task was closed for another reason, its line says `stopped` and how
+to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
 `timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
 `next_occurrence_key` is `null`. For an issue with no recurrence, the
 `.recurrence` key is absent.
@@ -1492,6 +1494,10 @@ JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
 
+Closing the latest task of a repeating series for any reason other than done
+prints a hint with the command that reopens it. See
+[Skip or resume a repeating issue](#skip-or-resume-a-repeating-issue).
+
 Other close reasons and verification flags:
 
 ```sh
@@ -1716,9 +1722,28 @@ competing write in between fails with a revision conflict instead of being
 overwritten. Kata finds a moved issue through its old ref, and the recurrence
 belongs to the project the issue is in now.
 
+#### Skip or resume a repeating issue
+
+Only closing the latest task as done creates the next one. If you close it with
+`--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
+series stops, and the CLI prints a hint on stderr with the missing date and the
+reopen command. JSON output includes the hint in `hints` with code
+`recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
+
+To skip one date and keep the series going, close that task as done and say in
+the message that you skipped it. To resume a series that stopped this way,
+reopen its latest task and close it as done:
+
+```sh
+kata reopen abc4
+kata close abc4 --done --message "Skipped this week's review; the team was away."
+```
+
+#### End a recurrence
+
 Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
-nothing. Because a stopped recurrence leaves the issue linked to it, that issue
+nothing. Because a recurrence ended this way leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
 instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
 
@@ -3147,7 +3172,8 @@ refreshes, press `Esc`, then `O`. If the issue belongs to a recurrence that
 cannot be read or has stopped, `O` shows a message instead of opening the form.
 An issue that parents a recurring cron job is refused on save, exactly as the
 CLI refuses it. The issue detail shows a `repeats:` line with the rule, the next
-occurrence, and the zone. A recurrence change clears the undo history, because
+date, and the zone. If closing the latest task for a reason other than done
+stopped the series, the line shows how to resume it instead of the next date. A recurrence change clears the undo history, because
 `u` cannot reverse it.
 
 In the issue list, press `v` to toggle between nested and flat views. Nested

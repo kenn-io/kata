@@ -111,7 +111,7 @@ func TestNextText(t *testing.T) {
 		{"older", "older", "closed", skipped, next, conditional},
 		{"unknown reason", "latest", "closed", nil, next, conditional},
 		{"exhausted", "latest", "closed", skipped, nil, "next none"},
-		{"skipped", "latest", "closed", skipped, next, "stopped: closed as wontfix; reopen it and close it as done to resume"},
+		{"skipped", "latest", "closed", skipped, next, "stopped: closed as wontfix; reopen this task and close it as done to resume"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := View{LastMaterializedUID: new("latest"), NextOccurrenceKey: tc.date}

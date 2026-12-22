@@ -481,7 +481,7 @@ func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, 
 	if runtime.GOOS == "windows" {
 		command = commands.PowerShell
 	}
-	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s: only closing as done continues this series. To resume it, run %s, then close it with --done when the work is done", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
+	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run %s, then close the task with --done when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
 func parentReadyHint(ref string) cliHint {
