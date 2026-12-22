@@ -104,9 +104,6 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, target.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		if err := db.CheckIssueMoveSync(ctx, tx, current.ID, source.ID); err != nil {
-			return err
-		}
 		if err := rejectIssueMoveExternalRootIssueSyncTx(
 			ctx, tx, current.ID, source.ID, target.ID,
 		); err != nil {

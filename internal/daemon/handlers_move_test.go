@@ -807,8 +807,6 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	require.Equal(t, int64(1), counter.reads.Load()-before, "unrelated wakeups must not trigger durable source-event reads")
 }
 
-// Contract: a descendant in an archived project refuses the subtree with a
-// conflict that names the descendant, in previews and writes.
 func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	source, target, root := seedMovePair(t, env)
@@ -833,6 +831,8 @@ func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 	}
 }
 
+// Contract: a descendant in an archived project refuses the subtree with a
+// conflict that names the descendant, in previews and writes.
 func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	source, target, root := seedMovePair(t, env)
