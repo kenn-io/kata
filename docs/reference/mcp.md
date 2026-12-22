@@ -290,6 +290,9 @@ records the calling session on the events they write, under the
 [close transcript settings](configuration.md#sessions-on-other-issue-events).
 A per-call value wins. Without one, a stdio server uses the session in its own
 environment, such as `CLAUDE_CODE_SESSION_ID`; an HTTP server records nothing.
+A stdio server reads that session and the close transcript settings once at
+startup, so after the agent session is resumed or cleared it keeps recording the
+earlier session until restarted, unless a call passes `transcript`.
 Tool results omit the recorded `transcript`.
 
 The MCP server still starts against its documented baseline daemon. When a

@@ -212,7 +212,8 @@ writes: `issue.updated`, `issue.metadata_updated`, `issue.labeled`,
 several of these events records the session on each one.
 
 Kata records it when a `kata` command, a hook command, or a stdio MCP server
-runs in a named agent session found by the rules above. Each project's
+runs in a named agent session found by the rules above. A stdio MCP server
+[reads its session once at startup](mcp.md#project-scope). Each project's
 `enabled` and `agentsview_url` apply, along with
 `KATA_CLOSE_TRANSCRIPT_ENABLED`. A move is judged by its destination project,
 and each row of a batch by its own project. When the file has project entries
