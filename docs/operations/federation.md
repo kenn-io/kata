@@ -171,8 +171,9 @@ hub's sync settings, so a move made there, or its `--dry-run`, can succeed
 locally. The hub then rejects the push, and the spoke
 [quarantines](#quarantine) it, which stops the destination project's later
 changes from reaching the hub. The issue stays in its original project on the
-hub, and retrying the same move fails again. Move only issues the hub doesn't
-sync.
+hub, and retrying the same move fails again. To let later changes through, use
+`kata federation quarantine skip`; the spoke then still shows the issue in the
+destination project. Move only issues the hub doesn't sync.
 
 Moves between different hubs, mixed local and federated projects, and paused
 bindings return `federated_move_unsupported`. Create an issue in the target
