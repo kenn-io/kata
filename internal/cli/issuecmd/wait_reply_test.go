@@ -225,17 +225,6 @@ func TestWaitReplyOccupied(t *testing.T) {
 	require.Equal(t, comments[1].UID, target.result.Re)
 }
 
-func TestWaitReplyHumanComment(t *testing.T) {
-	var out strings.Builder
-	reporter := waitReporter{w: &out}
-	target := waitTarget{arg: "abc1"}
-	target.result.Reason = "reply"
-	require.NoError(t, reporter.reportHuman(&target))
-	target.result.Re = "comment\nuid"
-	require.NoError(t, reporter.reportHuman(&target))
-	require.Equal(t, "abc1 reply\nabc1 reply comment\\nuid\n", out.String())
-}
-
 func TestWaitReplyAutomatic(t *testing.T) {
 	deadline, err := notification.MarshalSystem(notification.Deadline, "2026-09-16")
 	require.NoError(t, err)

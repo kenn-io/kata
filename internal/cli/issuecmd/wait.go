@@ -846,11 +846,7 @@ func (r *waitReporter) reportHuman(t *waitTarget) error {
 		return err
 	}
 	if t.result.Reason == "reply" {
-		line := ref + " reply"
-		if t.result.Re != "" {
-			line += " " + textsafe.Line(t.result.Re)
-		}
-		_, err := fmt.Fprintln(r.w, line)
+		_, err := fmt.Fprintf(r.w, "%s reply\n", ref)
 		return err
 	}
 	line := fmt.Sprintf("%s attention: %s", ref, t.result.Attention)
