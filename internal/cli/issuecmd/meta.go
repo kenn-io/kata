@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -133,10 +134,9 @@ func newMetaGetCmd() *cobra.Command {
 			if len(args) == 2 {
 				key = args[1]
 			}
-			if cli.CurrentOutputMode() == cli.OutputAgent || cli.CurrentOutputMode() == cli.OutputJSON {
-				// Metadata-only responses omit stable identity. Retain the accepted
-				// input reference instead of rendering a potentially moved short ID.
-				issue.ShortID = textsafe.Line(strings.TrimSpace(args[0]))
+			issue.ShortID = textsafe.Line(strings.TrimSpace(args[0]))
+			if flags.Project != "" && shortid.Valid(issue.ShortID) {
+				issue.ShortID = currentIssueOutputRef(ref.ProjectName, issue.ShortID)
 			}
 			return printMetaGet(cmd, issue, key)
 		},
