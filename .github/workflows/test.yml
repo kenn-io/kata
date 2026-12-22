@@ -49,7 +49,7 @@ jobs:
         with:
           filters: |
             go:
-              - '!{*.md,docs/**,web/**,packages/**,bun.lock,package.json,renovate.json,.roborev.toml,.github/workflows/{release-commands,release-validation,sibling-pins,workflow-validation}.yml}'
+              - '!{*.md,docs/**,web/**,packages/**,bun.lock,package.json,renovate.json,.roborev.toml}'
               - '**/*.go'
               - 'docs/screenshots/**'
             embedded-docs:
