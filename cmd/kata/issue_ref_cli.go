@@ -126,6 +126,7 @@ func resolveNumericRefProject(cmd *cobra.Command, a daemonAPI, ref string, inclu
 	if _, err := strconv.ParseInt(selector, 10, 64); err != nil {
 		return projectRef{}, false, nil
 	}
+	selector = "id:" + selector
 	if includeArchived {
 		project, err := resolveProjectSelectorIncludingArchived(a, selector)
 		return project, true, err
@@ -157,6 +158,9 @@ func resolveProjectIDAndNameForRef(
 	var cliErr *cliError
 	if !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
 		return 0, "", err
+	}
+	if _, parseErr := strconv.ParseInt(refProjectName, 10, 64); parseErr == nil {
+		refProjectName = "name:" + refProjectName
 	}
 	project, err := resolveProjectSelectorIncludingArchived(a, refProjectName)
 	if err != nil {

@@ -191,7 +191,7 @@ func moveSourceProjectName(ctx context.Context, client *http.Client, baseURL str
 	if currentProjectID == 0 || currentProjectID == requestedProjectID {
 		return requestedName, nil
 	}
-	project, err := resolveProjectSelector(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, strconv.FormatInt(currentProjectID, 10))
+	project, err := resolveProjectSelector(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, "id:"+strconv.FormatInt(currentProjectID, 10))
 	if err != nil {
 		return "", err
 	}
@@ -205,7 +205,7 @@ func moveIssueRefs(ctx context.Context, client *http.Client, baseURL string, nam
 	for _, issue := range issues {
 		name, known := names[issue.ProjectID]
 		if !known {
-			project, err := resolveProjectSelector(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, strconv.FormatInt(issue.ProjectID, 10))
+			project, err := resolveProjectSelector(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, "id:"+strconv.FormatInt(issue.ProjectID, 10))
 			if err != nil {
 				return nil, err
 			}

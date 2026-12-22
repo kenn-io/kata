@@ -526,8 +526,8 @@ func projectsShowCmd() *cobra.Command {
 }
 
 func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error) {
-	if id, err := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); err == nil {
-		return projectRef{ID: id}, nil
+	if _, err := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); err == nil {
+		return resolveProjectSelectorIncludingArchived(a, selector)
 	}
 	return resolveProjectSelector(a, selector)
 }
@@ -581,11 +581,14 @@ func resolveProjectSelectorIncludingArchived(a daemonAPI, selector string) (proj
 }
 
 func resolveProjectSelectorFromRefs(selector string, projects []projectRef) (projectRef, error) {
-	if id, parseErr := strconv.ParseInt(selector, 10, 64); parseErr == nil {
-		for _, project := range projects {
-			if project.ID == id {
-				return project, nil
-			}
+	matcher := projectMatchesSelector
+	number, explicitID := strings.CutPrefix(selector, "id:")
+	if id, err := strconv.ParseInt(number, 10, 64); err == nil {
+		match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+			return project.ID == id || (!explicitID && projectNameExact(project, value))
+		})
+		if ok || err != nil {
+			return match, err
 		}
 		return projectRef{}, &cliError{
 			Message:  fmt.Sprintf("project #%d not found", id),
@@ -593,7 +596,11 @@ func resolveProjectSelectorFromRefs(selector string, projects []projectRef) (pro
 			ExitCode: ExitNotFound,
 		}
 	}
-	if match, ok, err := uniqueProjectMatch(selector, projects, projectMatchesSelector); ok || err != nil {
+	if name, ok := strings.CutPrefix(selector, "name:"); ok {
+		selector = name
+		matcher = projectNameExact
+	}
+	if match, ok, err := uniqueProjectMatch(selector, projects, matcher); ok || err != nil {
 		return match, err
 	}
 	return projectRef{}, &cliError{
@@ -731,7 +738,7 @@ func ambiguousProjectSelectorMessage(selector string, matches []projectRef) stri
 	for _, match := range matches {
 		parts = append(parts, fmt.Sprintf("#%d %s", match.ID, textsafe.Line(match.Name)))
 	}
-	return fmt.Sprintf("project selector %q is ambiguous: %s", selector, strings.Join(parts, ", "))
+	return fmt.Sprintf("project selector %q is ambiguous: %s; pass id:<ID> or name:<name>", selector, strings.Join(parts, ", "))
 }
 
 func pluralCount(n int64, noun string) string {

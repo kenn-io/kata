@@ -265,28 +265,63 @@ func TestProjects_ShowAgentDoesNotFetchStats(t *testing.T) {
 	assert.Equal(t, 0, statsRequests)
 }
 
-func TestProjects_ShowNumericIDDoesNotListProjects(t *testing.T) {
-	var listRequests int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/projects":
-			listRequests++
-			http.Error(w, "unexpected list request", http.StatusTeapot)
-		case "/api/v1/projects/1":
-			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"},"aliases":[]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
+func TestProjectsNumericCollision(t *testing.T) {
+	for _, archived := range []string{"neither", "id", "name"} {
+		t.Run(archived, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := t.Context()
+			orchard, err := env.DB.CreateProject(ctx, "orchard")
+			require.NoError(t, err)
+			n := itoa(orchard.ID)
+			numeric, err := env.DB.CreateProject(ctx, n)
+			require.NoError(t, err)
+			check := func(args ...string) {
+				t.Helper()
+				_, err := runCmdOutput(t, env, args...)
+				e := requireCLIError(t, err, ExitValidation)
+				assert.Contains(t, e.Message, "#"+n+" orchard")
+				assert.Contains(t, e.Message, "#"+itoa(numeric.ID)+" "+n)
+				assert.Contains(t, e.Message, "pass id:<ID> or name:<name>")
+			}
+			if archived != "neither" {
+				id := orchard.ID
+				if archived == "name" {
+					id = numeric.ID
+				}
+				_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: id, Actor: "tester"})
+				require.NoError(t, err)
+			}
+			check("projects", "show", n)
+			check("projects", "meta", "set", n, "key", "value")
+			if archived != "neither" {
+				return
+			}
+			check("projects", "rename", n, "garden")
+			for _, project := range []db.Project{orchard, numeric} {
+				got, err := env.DB.ProjectByID(ctx, project.ID)
+				require.NoError(t, err)
+				assert.Equal(t, project.Name, got.Name)
+				assert.Equal(t, project.Metadata, got.Metadata)
+			}
+			requireCmdOutput(t, env, "projects", "rename", "id:"+n, "garden")
+			requireCmdOutput(t, env, "projects", "rename", "name:"+n, "grove")
+			garden, err := env.DB.ProjectByName(ctx, "garden")
+			require.NoError(t, err)
+			assert.Equal(t, orchard.ID, garden.ID)
+			grove, err := env.DB.ProjectByName(ctx, "grove")
+			require.NoError(t, err)
+			assert.Equal(t, numeric.ID, grove.ID)
+		})
+	}
+}
 
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
-		"--agent", "projects", "show", "1")
+func TestProjectsNumericNameAndAlias(t *testing.T) {
+	projects := []projectRef{{ID: 1, Name: "999999", Aliases: []projectAliasRef{{AliasIdentity: "gitlab:123"}}}}
+	got, err := resolveProjectSelectorFromRefs("999999", projects)
 	require.NoError(t, err)
-
-	assert.Equal(t, "OK projects count=1\n- project=kata id=1\n", stdout)
-	assert.Equal(t, 0, listRequests)
+	assert.Equal(t, projects[0], got)
+	_, err = resolveProjectSelectorFromRefs("123", projects)
+	requireCLIError(t, err, ExitNotFound)
 }
 
 func TestProjects_RestoreArchivedProjectByName(t *testing.T) {

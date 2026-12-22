@@ -324,8 +324,8 @@ func TestBridgeUnbindResolvesArchivedQualifiedProject(t *testing.T) {
 			}})
 		case "GET /api/v1/projects":
 			require.Equal(t, "archived,aliases", r.URL.Query().Get("include"))
-			writeExternalCLITestJSON(t, w, map[string]any{"projects": []any{map[string]any{
-				"id": 42, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "archived-project",
+			writeExternalCLITestJSON(t, w, map[string]any{"projects": []any{map[string]any{"id": 7, "name": "orchard", "aliases": []any{}}, map[string]any{
+				"id": 42, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "7",
 				"deleted_at": "2026-08-22T12:00:00.000Z",
 			}}})
 		case "DELETE /api/v1/projects/42/issues/abc4/bridge":
@@ -337,7 +337,7 @@ func TestBridgeUnbindResolvesArchivedQualifiedProject(t *testing.T) {
 	t.Cleanup(f.server.Close)
 
 	_, err := runExternalCLI(t.Context(), t, f,
-		"--as", "operator", "bridge", "unbind", "archived-project#abc4")
+		"--as", "operator", "bridge", "unbind", "7#abc4")
 	require.NoError(t, err)
 	require.Equal(t, []externalCLIRequest{
 		{Method: http.MethodPost, Path: "/api/v1/projects/resolve"},
