@@ -312,10 +312,10 @@ linked issue references open the referenced issue. The panel also supports:
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
 
-When a close saves a
-[closing-session reference](../reference/configuration.md#closing-session-transcripts),
-the issue's events show `Session: <agent> <id>`, linked when a URL was saved.
-See the configuration reference for API and AgentsView compatibility.
+Each history entry whose event carries an agent session shows
+`Session: <agent> <id>`, linked when a URL was saved. See
+[closing-session transcripts](../reference/configuration.md#closing-session-transcripts)
+for close settings and API and AgentsView compatibility.
 
 When the daemon has [Docbank configured](attachments.md#configure-the-daemon),
 the detail panel also lists the issue's attachments. **Attach files** uploads one
