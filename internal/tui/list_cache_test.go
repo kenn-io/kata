@@ -25,3 +25,13 @@ func TestVisibleRowsAcrossNavigationAndEdits(t *testing.T) {
 		t.Fatal("queue still shows old deadline")
 	}
 }
+
+func TestVisibleRowsReflectRefetchedTitle(t *testing.T) {
+	issue := testIssue("a")
+	lm := listModel{}.applyFetched(initialFetchMsg{issues: []Issue{issue}})
+	issue.Title = "Updated title"
+	lm = lm.applyFetched(refetchedMsg{issues: []Issue{issue}})
+	if got := lm.visibleRows()[0].issue.Title; got != issue.Title {
+		t.Fatalf("title after refetch = %q, want %q", got, issue.Title)
+	}
+}

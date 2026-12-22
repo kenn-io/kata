@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -297,8 +296,8 @@ func (lm listModel) targetQueueRow() (queueRow, bool) {
 	return rows[idx], true
 }
 
-// Copies of the list share a working set. Snapshot the mutable filter and
-// expansion inputs so a change in either copy forces a rebuild.
+// Copies of the list share a working set. Compare the filter and snapshot
+// the mutable expansion map so changes in either copy force a rebuild.
 type queueRowsCache struct {
 	filter    ListFilter
 	expanded  expansionSet
@@ -327,7 +326,6 @@ func (lm listModel) visibleRows() []queueRow {
 	}
 	rows := buildQueueRowsWithView(lm.issues, filter, lm.expanded, lm.childSort, lm.viewMode)
 	if cache != nil {
-		filter.Labels = slices.Clone(filter.Labels)
 		*cache = queueRowsCache{filter: filter, expanded: maps.Clone(lm.expanded), childSort: lm.childSort, viewMode: lm.viewMode, rows: rows}
 	}
 	return rows
