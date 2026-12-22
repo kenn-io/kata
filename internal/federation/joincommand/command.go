@@ -40,11 +40,12 @@ func Build(in api.FederationJoinInstructions, signingTemplate bool) string {
 	if in.AdoptExisting {
 		args = append(args, "--adopt-existing")
 	}
-	if signingTemplate {
-		args = append(args, "--signing-key-id", "<signing-key-id>", "--signing-key-file", "<absolute-path-to-spoke-key>")
-	}
 	for i, arg := range args {
 		args[i] = shellquote.Quote(arg)
+	}
+	if signingTemplate {
+		// Keep substitutions literal when users fill in the placeholders.
+		args = append(args, "--signing-key-id", "'<signing-key-id>'", "--signing-key-file", "'<absolute-path-to-spoke-key>'")
 	}
 	return strings.Join(args, " ")
 }
