@@ -388,19 +388,13 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			allowed[issueID] = struct{}{}
 		}
 	}
-	// Read just the requested depth for ordinary searches. For labels,
-	// amortize the extra lookup over a full window of potential matches.
-	batchSize := fetch
-	if !labels.empty() {
-		batchSize = fetchCap
-	}
 	for i, h := range hits {
 		if h.Score < cosineFloor {
 			hits = hits[:i]
 			break
 		}
 	}
-	for batch := range slices.Chunk(hits, batchSize) {
+	for batch := range slices.Chunk(hits, fetch) {
 		uids := make([]string, len(batch))
 		for i, h := range batch {
 			uids[i] = h.Doc

@@ -1537,6 +1537,5 @@ func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, target.UID, got[0].Issue.UID)
-	require.Contains(t, store.read, target.UID)
-	require.Less(t, len(store.read), len(hits))
+	require.Equal(t, []string{target.UID}, store.read)
 }
