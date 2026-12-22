@@ -156,6 +156,11 @@ func (s *Store) ImportBatch(
 				return err
 			}
 			recordLinkEvents(linkEvents)
+			for key, link := range plan.desired {
+				if !db.ImportLinkCanAdd(attemptParams.Source, state.created, state.sourceNewer, link.Type) {
+					delete(plan.desired, key)
+				}
+			}
 			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
 		}
 		for _, planned := range linkPlans {
@@ -345,8 +350,7 @@ func (s *Store) importIssue(
 	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
-	sourceCurrent := mapping.SourceUpdatedAt != nil &&
-		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
+	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)

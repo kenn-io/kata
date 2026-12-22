@@ -653,6 +653,35 @@ func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *
 	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	_, err = env.DB.LinkByID(ctx, link.ID)
 	assert.NoError(t, err)
+
+	// A partial replay can't remove the link to the absent peer.
+	updateWithoutLink["items"].([]map[string]any)[0]["updated_at"] = "2026-05-01T10:00:00Z"
+	envPostJSON(t, env, importEndpointPath(project.ID), updateWithoutLink, &struct{}{})
+
+	// Adding a parent changes the claimed child even at the same timestamp.
+	items := initial["items"].([]map[string]any)
+	initial["items"] = items[1:]
+	items[1]["links"] = []map[string]any{{"type": "parent", "target_external_id": "source"}}
+	resp, raw = envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), initial, nil)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+
+	// The child still needs a claim when its new parent has no mapping yet.
+	newParent := map[string]any{"external_id": "new", "title": "New", "author": "alice", "status": "open", "created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:00:00Z"}
+	initial["items"] = []map[string]any{items[1], newParent}
+	items[1]["links"] = []map[string]any{{"type": "parent", "target_external_id": "new"}}
+	resp, raw = envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), initial, nil)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+
+	initial["items"] = items[1:]
+	items[1]["links"] = []map[string]any{{"type": "parent", "target_external_id": "source"}}
+	// A local parent prevents the import from changing the claimed child.
+	parentID := createIssueViaHTTP(t, env, project.ID, "Local parent")
+	_, err = env.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: peerIssue.ID, ToIssueID: parentID, Type: "parent", Author: "other"})
+	require.NoError(t, err)
+	envPostJSON(t, env, importEndpointPath(project.ID), initial, &struct{}{})
+	parent, err := env.DB.ParentOf(ctx, peerIssue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, parentID, parent.ToIssueID)
 }
 
 func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {

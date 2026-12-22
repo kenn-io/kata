@@ -168,6 +168,11 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 			return db.ImportBatchResult{}, nil, err
 		}
 		recordLinkEvents(linkEvents)
+		for key, link := range plan.desired {
+			if !db.ImportLinkCanAdd(p.Source, state.created, state.sourceNewer, link.Type) {
+				delete(plan.desired, key)
+			}
+		}
 		linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
 	}
 	for _, planned := range linkPlans {
@@ -368,8 +373,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
 	}
-	sourceCurrent := mapping.SourceUpdatedAt != nil &&
-		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
+	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
@@ -834,6 +838,9 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id = ?`, m.id); err != nil {
 				return nil, importLinkPlan{}, fmt.Errorf("delete stale source link mapping: %w", err)
 			}
+			continue
+		}
+		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, states) {
 			continue
 		}
 		if m.linkID.Valid {

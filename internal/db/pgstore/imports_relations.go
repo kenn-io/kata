@@ -294,6 +294,9 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
+		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, states) {
+			continue
+		}
 		if mapping.linkID.Valid {
 			link, err := scanLink(tx.QueryRowContext(ctx, linkSelect+` WHERE id=$1`, mapping.linkID.Int64))
 			if err == nil {

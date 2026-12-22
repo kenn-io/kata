@@ -128,6 +128,9 @@ When Beads issue A depends on B, the dependency type decides the Kata link:
 | `parent-child` | B is the parent of A |
 | any other type, such as `related` or `discovered-from` | A and B are `related` |
 
+In Beads, a blocked parent also blocks its subtasks. In Kata, subtasks
+can be ready even when their parent is blocked.
+
 A Kata issue has at most one parent. If A already has a different parent in
 Kata, the importer keeps it and skips the Beads one. Parent links that would
 form a cycle abort the import.
@@ -158,9 +161,9 @@ the content of the rest alone. Issues you edited in Kata after importing are not
 when the Beads copy is older. You can run a staged migration safely: import,
 keep working in Beads, and re-import to catch up.
 
-Each run also makes imported links match Beads, even on issues that have not
-changed. An imported link you removed in Kata comes back if Beads still has the
-dependency. Links you added in Kata stay.
+On unchanged issues, a re-import removes obsolete imported links and restores
+missing parent and related links. Blockers you removed in Kata stay removed.
+Links you added in Kata stay.
 
 Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,

@@ -296,6 +296,26 @@ func ImportItemLinkTypeAuthoritative(item ImportItem, linkType string) bool {
 	return true
 }
 
+// ImportSourceCurrent reports whether the export is at least as recent as the last import.
+func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
+	return previous != nil && (SameImportTimestamp(*previous, updated) || updated.After(*previous))
+}
+
+// ImportLinkCanAdd keeps a locally removed blocker removed during Beads repair.
+func ImportLinkCanAdd(source string, created, newer bool, kind string) bool {
+	return source != "beads" || created || newer || kind != "blocks"
+}
+
+// ImportLinkCanPrune limits Beads repairs to relationships covered by this export.
+func ImportLinkCanPrune[T any](source string, newer bool, issueID, linkID string, states map[string]T) bool {
+	if source != "beads" || newer {
+		return true
+	}
+	_, target, ok := strings.Cut(strings.TrimPrefix(linkID, issueID+":"), ":")
+	_, included := states[target]
+	return ok && included
+}
+
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
 func ImportLinkReconcileFilter(
 	params ImportBatchParams,

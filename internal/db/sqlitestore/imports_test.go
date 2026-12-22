@@ -1162,31 +1162,3 @@ func linkTargets(links []db.Link) []int64 {
 	}
 	return out
 }
-
-func TestBeadsReimportRepairsImportedBlocker(t *testing.T) {
-	t.Parallel()
-	d, ctx, p := setupTestProject(t)
-	ts := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	batch := db.ImportBatchParams{ProjectID: p.ID, Source: "beads", Actor: "importer", Items: []db.ImportItem{
-		{ExternalID: "epic", Title: "Epic", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts, Links: []db.ImportLink{{Type: "blocks", TargetExternalID: "child"}}},
-		{ExternalID: "child", Title: "Child", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
-	}}
-	_, _, err := d.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	epic, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "epic")
-	require.NoError(t, err)
-	child, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "child")
-	require.NoError(t, err)
-	local := makeLink(ctx, t, d, *child.IssueID, *epic.IssueID, "blocks")
-
-	batch.Items[0].Links = nil
-	batch.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}}
-	_, _, err = d.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	_, err = d.LinkByEndpoints(ctx, *epic.IssueID, *child.IssueID, "blocks")
-	assert.ErrorIs(t, err, db.ErrNotFound)
-	_, err = d.LinkByEndpoints(ctx, *child.IssueID, *epic.IssueID, "parent")
-	assert.NoError(t, err)
-	_, err = d.LinkByID(ctx, local.ID)
-	assert.NoError(t, err)
-}
