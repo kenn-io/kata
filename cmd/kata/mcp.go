@@ -159,10 +159,7 @@ func newMCPServeCmd() *cobra.Command {
 			// server never registers or advertises it.
 			admission := mcpserver.NewToolAdmission()
 			transcriptConfig, _ := config.ReadCloseTranscriptConfig()
-			var transcriptDefault *transcript.Transcript
-			if httpAddress == "" {
-				transcriptDefault, _, _ = transcript.Discover(os.Getenv, transcriptConfig.SessionIDEnv)
-			}
+			transcriptDefault, _, _ := transcript.Discover(os.Getenv, transcriptConfig.SessionIDEnv)
 			newServer := func(events bool) (*sdkmcp.Server, error) {
 				return mcpserver.New(mcpserver.Options{
 					StartupSections:   mcpserver.ServeStartupSections(),

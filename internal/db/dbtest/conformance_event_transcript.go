@@ -22,9 +22,8 @@ func CheckEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 	check := func(event db.Event) {
 		t.Helper()
 		require.Contains(t, event.Payload, `"session_id":"one"`, event.Type)
-		hash, e := db.EventContentHash(db.EventHashInput{UID: event.UID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, ProjectName: event.ProjectName, IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat), Payload: []byte(event.Payload)})
-		require.NoError(t, e)
-		require.Equal(t, event.ContentHash, hash)
+		_, _, err := db.ValidateRemoteEventContentHash(portableNativeEvent(event))
+		require.NoError(t, err)
 	}
 	edit, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "worker", Title: new("Updated"), AddRelated: []int64{peer.ID}})
 	require.NoError(t, err)

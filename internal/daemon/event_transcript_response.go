@@ -1,13 +1,13 @@
 package daemon
 
 import (
-	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kata/internal/db"
 )
 
 // omitEventTranscripts projects write responses while preserving stored events.
@@ -16,114 +16,26 @@ func omitEventTranscripts(ctx huma.Context, _ string, value any) (any, error) {
 	if (ctx.Method() != http.MethodPost && ctx.Method() != http.MethodPut && ctx.Method() != http.MethodPatch && ctx.Method() != http.MethodDelete) || (!strings.Contains(path, "/issues/") && !strings.HasSuffix(path, "/issues")) || strings.HasSuffix(path, "/actions/close") {
 		return value, nil
 	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	if !bytes.Contains(raw, []byte("transcript")) {
-		return value, nil
-	}
-	changed := false
-	for _, key := range []string{"event", "original_event", "events"} {
-		if start, end, _, _, ok := objectMember(raw, key); ok {
-			projected := redactEventJSON(raw[start:end])
-			if !bytes.Equal(raw[start:end], projected) {
-				raw = append(append(raw[:start:start], projected...), raw[end:]...)
-				changed = true
-			}
-		}
-	}
-	if !changed {
-		return value, nil
-	}
-	return jsontext.Value(raw), nil
+	return issueWriteResponse{value}, nil
 }
 
-func redactEventJSON(raw jsontext.Value) jsontext.Value {
-	if len(raw) > 0 && raw[0] == '[' {
-		return redactEventList(raw)
-	}
-	start, end, _, _, ok := objectMember(raw, "payload")
-	if !ok {
-		return raw
-	}
-	// db.Event.Payload is a string, and this encoder wrote it, so re-encoding
-	// the shortened text keeps the spelling of every byte it does not remove.
-	var payload string
-	if json.Unmarshal(raw[start:end], &payload) != nil {
-		return raw
-	}
-	_, _, removeStart, removeEnd, ok := objectMember([]byte(payload), "transcript")
-	if !ok {
-		return raw
-	}
-	encoded, err := json.Marshal(payload[:removeStart] + payload[removeEnd:])
-	if err != nil {
-		return raw
-	}
-	result := append(append([]byte{}, raw[:start]...), encoded...)
-	return append(result, raw[end:]...)
+type issueWriteResponse struct{ value any }
+
+func (r issueWriteResponse) MarshalJSONTo(out *jsontext.Encoder) error {
+	return json.MarshalEncode(out, r.value, redactEventTranscripts)
 }
 
-// objectMember locates a top-level value and the span to remove with its comma.
-func objectMember(raw []byte, key string) (start, end, removeStart, removeEnd int, ok bool) {
-	d := jsontext.NewDecoder(bytes.NewReader(raw))
-	tok, err := d.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return
-	}
-	previousEnd := int(d.InputOffset())
-	for d.PeekKind() != '}' && d.PeekKind() != 0 {
-		before := int(d.InputOffset())
-		name, err := d.ReadToken()
+// Encode a copy so the event used for storage and replay retains its session.
+var redactEventTranscripts = json.WithMarshalers(json.MarshalToFunc(func(out *jsontext.Encoder, event db.Event) error {
+	var payload map[string]jsontext.Value
+	if strings.Contains(event.Payload, "transcript") && json.Unmarshal([]byte(event.Payload), &payload) == nil && payload["transcript"] != nil {
+		delete(payload, "transcript")
+		raw, err := json.Marshal(payload, json.Deterministic(true))
 		if err != nil {
-			return 0, 0, 0, 0, false
+			return err
 		}
-		match := name.String() == key
-		value, err := d.ReadValue()
-		if err != nil {
-			return 0, 0, 0, 0, false
-		}
-		valueEnd := int(d.InputOffset())
-		valueStart := valueEnd - len(value)
-		if match {
-			if before > 1 {
-				return valueStart, valueEnd, previousEnd, valueEnd, true
-			}
-			removalEnd := valueEnd
-			for removalEnd < len(raw) && (raw[removalEnd] == ' ' || raw[removalEnd] == '\n' || raw[removalEnd] == '\r' || raw[removalEnd] == '\t') {
-				removalEnd++
-			}
-			if removalEnd < len(raw) && raw[removalEnd] == ',' {
-				removalEnd++
-			}
-			return valueStart, valueEnd, before, removalEnd, true
-		}
-		previousEnd = valueEnd
+		event.Payload = string(raw)
 	}
-	return 0, 0, 0, 0, false
-}
-
-func redactEventList(raw jsontext.Value) jsontext.Value {
-	d := jsontext.NewDecoder(bytes.NewReader(raw))
-	if _, err := d.ReadToken(); err != nil {
-		return raw
-	}
-	result := make([]byte, 0, len(raw))
-	previous := 0
-	for d.PeekKind() != ']' && d.PeekKind() != 0 {
-		value, err := d.ReadValue()
-		if err != nil {
-			return raw
-		}
-		end := int(d.InputOffset())
-		start := end - len(value)
-		result = append(result, raw[previous:start]...)
-		result = append(result, redactEventJSON(value)...)
-		previous = end
-	}
-	if d.PeekKind() != ']' {
-		return raw
-	}
-	return append(result, raw[previous:]...)
-}
+	type projectedEvent db.Event
+	return json.MarshalEncode(out, projectedEvent(event))
+}))
