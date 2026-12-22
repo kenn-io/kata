@@ -60,6 +60,9 @@ func RunIsolated(m *testing.M) (code int) {
 	environment := map[string]string{
 		"HOME": home, "USERPROFILE": home, "KATA_HOME": home, "KATA_TEST_HOME": home,
 		"TMPDIR": temporary, "TMP": temporary, "TEMP": temporary,
+		// Windows ignores TMP and TEMP for processes that run as SYSTEM, such as
+		// Namespace runner jobs, and reads this instead.
+		"SystemTemp": temporary,
 	}
 	maps.Copy(environment, toolchain)
 	// Keep the selected Go executable when HOME changes a tool manager's lookup.
