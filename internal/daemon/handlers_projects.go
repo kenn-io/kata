@@ -54,7 +54,7 @@ func archivedProjectError(ctx context.Context, p db.Project) error {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
-		fmt.Sprintf("project %s is archived; run 'kata projects restore %s' to bring it back", p.Name, shellquote.Quote(p.Name)), nil)
+		fmt.Sprintf("project %s is archived; run 'kata projects restore %s' to bring it back", p.Name, shellquote.Operand(p.Name)), nil)
 }
 
 func canSeeArchived(ctx context.Context, p db.Project) bool {
@@ -516,14 +516,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		case errors.Is(err, db.ErrProjectNotArchived):
 			return nil, api.NewError(409, "project_not_archived",
 				"project is not archived",
-				fmt.Sprintf("run `kata projects remove %s` first", shellquote.Quote(project.Name)), nil)
+				fmt.Sprintf("run `kata projects remove %s` first", shellquote.Operand(project.Name)), nil)
 		}
 		if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
 			return nil, api.NewError(409, "federation_project_identity_required", err.Error(),
 				"leave the joined projects that still expose this move history before purging or merging the former project", nil)
 		}
 		if fedErr, ok := errors.AsType[*db.ProjectFederatedError](err); ok {
-			hint := fmt.Sprintf("run `kata federation leave %s` first", shellquote.Quote(project.Name))
+			hint := fmt.Sprintf("run `kata federation leave %s` first", shellquote.Operand(project.Name))
 			if fedErr.Role == db.FederationRoleHub {
 				hint = "remove federation before purging (hub teardown is not yet supported)"
 			}
@@ -1425,7 +1425,7 @@ func upsertProject(ctx context.Context, store db.Storage, name, actor string) (d
 		}
 		return db.Project{}, nil, false, api.NewError(409, "project_archived",
 			"project with this name was archived via `kata projects remove`",
-			fmt.Sprintf("run `kata projects restore %s` or pick a different name", shellquote.Quote(archived.Name)),
+			fmt.Sprintf("run `kata projects restore %s` or pick a different name", shellquote.Operand(archived.Name)),
 			map[string]any{"name": name, "deleted_at": archived.DeletedAt})
 	}
 	created, event, err := store.CreateProjectAndEvent(ctx, name, actor)

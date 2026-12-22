@@ -7,6 +7,7 @@ import (
 )
 
 func TestQuoteProjectNames(t *testing.T) {
+	require.Equal(t, `-- "-example project"`, Operand("-example project"))
 	require.Equal(t, "review-notes", Quote("review-notes"))
 	require.Equal(t, `"review,"`, Quote("review,"))
 	require.Equal(t, `"=ls"`, Quote("=ls"))

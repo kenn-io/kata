@@ -22,3 +22,11 @@ func Quote(s string) string {
 	}
 	return s
 }
+
+// Operand quotes a positional argument, ending option parsing first if it looks like a flag.
+func Operand(s string) string {
+	if strings.HasPrefix(s, "-") {
+		return "-- " + Quote(s)
+	}
+	return Quote(s)
+}
