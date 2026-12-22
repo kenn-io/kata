@@ -649,9 +649,13 @@ func (d *Store) GetRecurrenceByUID(ctx context.Context, recUID string) (db.Recur
 // ListRecurrencesByProject returns all non-deleted recurrences for projectID,
 // ordered by created_at DESC. Recurrences whose parent project is soft-deleted
 // (archived) are excluded alongside ordinary soft-deleted recurrence rows.
+// LastMaterializedUID comes from the occurrence dates, because older releases
+// could leave the stored one naming an earlier task.
 func (d *Store) ListRecurrencesByProject(ctx context.Context, projectID int64) ([]db.Recurrence, error) {
 	rows, err := d.QueryContext(ctx,
-		"SELECT "+recurrenceSelectFieldsAliased+
+		"SELECT "+strings.Replace(recurrenceSelectFieldsAliased, "r.last_materialized_uid", `COALESCE(
+			(SELECT i.uid FROM issues i WHERE i.recurrence_id = r.id AND i.occurrence_key IS NOT NULL
+			 ORDER BY i.occurrence_key DESC LIMIT 1), r.last_materialized_uid)`, 1)+
 			" FROM recurrences r JOIN projects p ON p.id = r.project_id"+
 			" WHERE r.project_id = ? AND r.deleted_at IS NULL AND p.deleted_at IS NULL"+
 			" ORDER BY r.created_at DESC",

@@ -994,7 +994,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "reclosing an earlier occurrence",
-		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrenceForIssue", "CloseIssueWithEvents", "ReopenIssue", "PatchRecurrence", "GetRecurrenceByID", "IssueByUID", "ListIssues"},
+		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrenceForIssue", "CloseIssueWithEvents", "ReopenIssue", "PatchRecurrence", "GetRecurrenceByID", "ListRecurrencesByProject", "IssueByUID", "ListIssues"},
 		run:     checkReclosingEarlierOccurrence,
 	},
 	{

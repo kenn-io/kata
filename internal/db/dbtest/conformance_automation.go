@@ -992,6 +992,10 @@ func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 	skipped, err := store.MaterializeNext(ctx, before.ID, "2027-01-04", "scheduler")
 	require.NoError(t, err)
 	require.True(t, skipped.Skipped)
+	listed, err := store.ListRecurrencesByProject(ctx, first.ProjectID)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, &latest.UID, listed[0].LastMaterializedUID)
 	before = complete(latest.ID)
 	count++
 	assert.Equal(t, count, tasks())

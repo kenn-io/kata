@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -273,8 +274,12 @@ func (s *Store) GetRecurrenceByUID(ctx context.Context, recurrenceUID string) (d
 }
 
 // ListRecurrencesByProject returns live recurrences whose project is active.
+// LastMaterializedUID comes from the occurrence dates, because older releases
+// could leave the stored one naming an earlier task.
 func (s *Store) ListRecurrencesByProject(ctx context.Context, projectID int64) ([]db.Recurrence, error) {
-	rows, err := s.QueryContext(ctx, recurrenceSelect+`
+	rows, err := s.QueryContext(ctx, strings.Replace(recurrenceSelect, "r.last_materialized_uid", `COALESCE(
+         (SELECT i.uid FROM issues i WHERE i.recurrence_id = r.id AND i.occurrence_key IS NOT NULL
+          ORDER BY i.occurrence_key COLLATE "C" DESC LIMIT 1), r.last_materialized_uid)`, 1)+`
   JOIN projects p ON p.id = r.project_id
  WHERE r.project_id = $1 AND r.deleted_at IS NULL AND p.deleted_at IS NULL
  ORDER BY r.created_at DESC, r.id DESC`, projectID)
