@@ -66,8 +66,8 @@ func requireHostAccessLease(ctx context.Context) error {
 				"long-lived access lease required", "", nil)
 		}
 		if err := state.decision.Revalidate(ctx); err != nil {
-			if api.IsClientCanceled(ctx, err) {
-				return api.NewClientClosedError()
+			if api.IsRequestCanceled(ctx, err) {
+				return api.NewRequestCanceledError(ctx)
 			}
 			return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
@@ -258,8 +258,8 @@ func authorizeHostProjectScope(
 			}
 			project, err := projectDecision.store.ProjectByID(ctx, id)
 			if err != nil {
-				if api.IsClientCanceled(ctx, err) {
-					return ctx, api.NewClientClosedError()
+				if api.IsRequestCanceled(ctx, err) {
+					return ctx, api.NewRequestCanceledError(ctx)
 				}
 				return ctx, projectAccessDenied()
 			}
@@ -376,8 +376,8 @@ func hostAccessError(ctx context.Context, err error, unavailableMessage string) 
 	if errors.Is(err, ErrHostAccessDenied) {
 		return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 	}
-	if api.IsClientCanceled(ctx, err) {
-		return api.NewClientClosedError()
+	if api.IsRequestCanceled(ctx, err) {
+		return api.NewRequestCanceledError(ctx)
 	}
 	return api.NewError(http.StatusServiceUnavailable, "access_unavailable", unavailableMessage, "", nil)
 }
@@ -387,7 +387,7 @@ func runHostTransactionFence(ctx context.Context, fence db.TransactionFence, tx 
 		return hostAccessError(ctx, nil, "transaction access decision unavailable")
 	}
 	err := fence(ctx, tx)
-	if err == nil || api.IsClientCanceled(ctx, err) {
+	if err == nil || api.IsRequestCanceled(ctx, err) {
 		return err
 	}
 	return errors.Join(hostAccessError(ctx, err, "transaction access decision unavailable"), err)
