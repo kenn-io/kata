@@ -382,6 +382,7 @@ OK show abc4
 Issue: abc4 "Fix login race"
 Status: open
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 Safari can double-submit the callback.

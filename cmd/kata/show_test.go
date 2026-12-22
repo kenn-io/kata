@@ -288,7 +288,11 @@ func TestShow_AgentOutputIncludesRevision(t *testing.T) {
 
 	out := runCLI(t, env, dir, "--agent", "show", ref)
 
-	assert.Contains(t, out, "Revision: 2\n")
+	assert.Contains(t, out, "Revision: 2\nContent-Revision: 0\n")
+
+	runCLI(t, env, dir, "edit", ref, "--body", "Updated draft")
+	out = runCLI(t, env, dir, "--agent", "show", ref)
+	assert.Contains(t, out, "Revision: 2\nContent-Revision: 1\n")
 }
 
 func TestShowDisplaysTimedAssignmentExpiry(t *testing.T) {
