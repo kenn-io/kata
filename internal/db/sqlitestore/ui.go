@@ -738,6 +738,8 @@ func readUIIssues(
 		}
 	}
 	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		slices.Sort(words)
+		words = slices.Compact(words)
 		encoded, _ := json.Marshal(words)
 		args = append(args, string(encoded))
 		predicate := `NOT EXISTS (

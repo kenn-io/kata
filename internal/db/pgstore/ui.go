@@ -677,6 +677,8 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 			uiPostgresArgs(&args, labels) + `))`
 	}
 	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		slices.Sort(words)
+		words = slices.Compact(words)
 		args = append(args, words)
 		predicate := fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
