@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -33,6 +33,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   with 1.6 KB payloads, status fell from 2.0–3.5 s to under 1 ms without
   violations, and from 19–40 s to 5–8 ms with 20 violations. See
   [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
+
+- Purge projects and prune stale federated issues without scanning every claim
+  once per issue. With 50,000 claims and 20,000 claim requests, pruning 1,000
+  issues fell from 15 s to 46 ms on SQLite and from 1.5 s to 96 ms on
+  PostgreSQL. See
+  [schema 65](development/postgres-migrations.md#schema-65-claim-issue-indexes).
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # Data model and durability
@@ -266,7 +266,8 @@ to `api_tokens`, defaulting to `write`. An unrestricted write token keeps the
 plain SHA-256 of its plaintext as `token_hash`; a restricted token (currently
 `read`) stores a domain-separated v1 digest (`kata:api-token:restricted:v1\0`
 plus the plaintext), so a daemon from before schema 64 cannot authenticate it
-and future token restrictions can share the same two-branch lookup.
+and future token restrictions can share the same two-branch lookup. Schema 65
+adds `idx_issue_claims_issue` and `idx_pending_claim_requests_issue`.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
