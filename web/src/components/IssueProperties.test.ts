@@ -388,6 +388,64 @@ describe('IssueProperties', () => {
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: null })
   })
 
+  async function clickOutside(target: Element = document.body): Promise<void> {
+    await fireEvent.mouseDown(target)
+    await fireEvent.click(target)
+  }
+
+  it.each(['Scheduled', 'Due'])(
+    'removes an added %s row on an outside click without a date',
+    async (name) => {
+      const onPatchMetadata = vi.fn(async () => true)
+      renderProperties({ issue: makeIssue(), onPatchMetadata })
+
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await clickOutside()
+
+      expect(screen.queryByRole('button', { name: `${name}: Pick date` })).toBeNull()
+      expect(screen.getByRole('button', { name })).toBeTruthy()
+      expect(onPatchMetadata).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['Edit scheduled', /Scheduled: Jun 1/],
+    ['Edit due date', /Due: Jun 5/],
+  ])('returns to %s on an outside click with a saved date', async (edit, picker) => {
+    renderProperties()
+
+    await fireEvent.click(screen.getByRole('button', { name: edit }))
+    await clickOutside()
+
+    expect(screen.queryByRole('button', { name: picker })).toBeNull()
+    expect(screen.getByRole('button', { name: edit })).toBeTruthy()
+  })
+
+  it('switches from an empty Scheduled row to Due on one click', async () => {
+    renderProperties({ issue: makeIssue() })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
+    await clickOutside(screen.getByRole('button', { name: 'Due' }))
+
+    expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Due' })).toBeTruthy()
+  })
+
+  it.each(['Scheduled', 'Due'])(
+    'keeps a failed %s editor open on an outside click',
+    async (name) => {
+      const onPatchMetadata = vi.fn(async () => false)
+      renderProperties({ issue: makeIssue(), onPatchMetadata })
+
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await fireEvent.click(screen.getAllByRole('gridcell')[10]!)
+      expect(onPatchMetadata).toHaveBeenCalledTimes(1)
+      await clickOutside()
+
+      expect(screen.getByRole('button', { name: new RegExp(`^${name}: `) })).toBeTruthy()
+    },
+  )
+
   it('keeps the property editor open when a property mutation fails', async () => {
     const onPatchMetadata = vi.fn(async () => false)
     const view = renderProperties({

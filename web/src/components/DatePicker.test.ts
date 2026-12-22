@@ -117,27 +117,53 @@ describe('DatePicker', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  test('Escape on clear button and calendar controls calls onEscape', async () => {
-    const onEscape = vi.fn()
+  test('Escape on clear button and calendar controls calls onDismiss', async () => {
+    const onDismiss = vi.fn()
     render(DatePicker, {
       props: {
         value: '2026-06-05',
         ariaLabel: 'Scheduled',
         clearable: true,
         onchange: vi.fn(),
-        onEscape,
+        onDismiss,
       },
     })
 
     await fireEvent.keyDown(screen.getByRole('button', { name: /Clear scheduled/i }), {
       key: 'Escape',
     })
-    expect(onEscape).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
 
     await fireEvent.click(screen.getByRole('button', { name: /Scheduled:/ }))
     await fireEvent.keyDown(screen.getByRole('button', { name: 'Next month' }), { key: 'Escape' })
 
-    expect(onEscape).toHaveBeenCalledTimes(2)
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+  })
+
+  test('an outside click, Escape, or the trigger dismisses an open calendar', async () => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', onchange: vi.fn(), onDismiss },
+    })
+    const trigger = screen.getByRole('button', { name: /Due:/ })
+
+    await fireEvent.click(document.body)
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    await fireEvent.click(trigger)
+    await fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    expect(onDismiss).not.toHaveBeenCalled()
+    await fireEvent.click(document.body)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: 'Due' })).toBeNull()
+
+    await fireEvent.click(trigger)
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+
+    await fireEvent.click(trigger)
+    await fireEvent.click(trigger)
+    expect(onDismiss).toHaveBeenCalledTimes(3)
   })
 
   test('Escape bubbles when the picker is closed and has no escape handler', async () => {

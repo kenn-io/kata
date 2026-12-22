@@ -15,7 +15,8 @@
     clearable?: boolean
     clearLabel?: string
     initiallyOpen?: boolean
-    onEscape?: () => void
+    /** The user left the calendar without picking: outside click, Escape, or the trigger. */
+    onDismiss?: () => void
     class?: string
   }
 
@@ -28,7 +29,7 @@
     clearable = false,
     clearLabel,
     initiallyOpen = false,
-    onEscape,
+    onDismiss,
     class: className = '',
   }: Props = $props()
 
@@ -44,26 +45,32 @@
   $effect(() => {
     if (!open) return
 
-    function handleMousedown(event: MouseEvent): void {
-      const target = event.target as Node
-      if (rootEl?.contains(target)) return
-      open = false
+    function handleClick(event: MouseEvent): void {
+      if (rootEl?.contains(event.target as Node)) return
+      dismiss()
     }
 
     function handleKeydown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
-        open = false
         buttonEl?.focus()
+        dismiss()
       }
     }
 
-    document.addEventListener('mousedown', handleMousedown)
+    // Capture the click, not the mousedown: dismissing can remove the row, which
+    // would move the pressed control away before its click and undo its action.
+    document.addEventListener('click', handleClick, true)
     document.addEventListener('keydown', handleKeydown)
     return () => {
-      document.removeEventListener('mousedown', handleMousedown)
+      document.removeEventListener('click', handleClick, true)
       document.removeEventListener('keydown', handleKeydown)
     }
   })
+
+  function dismiss(): void {
+    open = false
+    onDismiss?.()
+  }
 
   function pick(date: string): void {
     onchange(date)
@@ -79,12 +86,11 @@
 
   function handleDatePickerKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return
-    if (!open && !onEscape) return
+    if (!open && !onDismiss) return
     event.preventDefault()
     event.stopPropagation()
-    open = false
     buttonEl?.focus()
-    onEscape?.()
+    dismiss()
   }
 </script>
 
@@ -105,7 +111,9 @@
       ariaLabel={`${ariaLabel}: ${displayValue}`}
       ariaExpanded={open}
       onclick={() => {
-        if (!disabled) open = !open
+        if (disabled) return
+        if (open) dismiss()
+        else open = true
       }}
       {disabled}
     >
