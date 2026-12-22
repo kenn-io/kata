@@ -47,6 +47,12 @@ func TestScopedEventPayloadPreservesTypedEmitterFields(t *testing.T) {
 			want:      map[string]any{"evidence": nil, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}},
 		},
 		{
+			name:      "metadata update strips transcript",
+			eventType: "issue.metadata_updated",
+			payload:   `{"revision_new":4,"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`,
+			want:      map[string]any{"revision_new": float64(4)},
+		},
+		{
 			name:      "metadata diff and revision",
 			eventType: "issue.metadata_updated",
 			payload:   `{"diff":{"work.attention":"ok"},"revision_new":4,"updated_at":"2026-09-15T01:02:03Z"}`,
