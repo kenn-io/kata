@@ -107,7 +107,7 @@ func serveMCPHTTP(
 	defer func() { _ = listener.Close() }()
 
 	mux := http.NewServeMux()
-	mcpicon.RegisterRoutes(mux)
+	mcpicon.Register(mux, true)
 	// The 2026-07-28 path serves Events; legacy sessions do not.
 	mcpHandler := http.NewCrossOriginProtection().Handler(mcpserver.NewHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return legacyServer },

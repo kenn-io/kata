@@ -112,6 +112,16 @@ production assets, so package builds need neither Node/Bun nor network access.
 Build that archive with `-mod=vendor`; release verification enforces this path
 with an empty module cache and `GOPROXY=off`.
 
+The production web bundle includes the shared SVG, ICO, and Apple touch icon.
+The embedded distribution serves them at `/icon.svg`, `/favicon.ico`, and
+`/apple-touch-icon.png` (or below the host's mount prefix). The standalone MCP
+listener and MCP-enabled daemons without a web handler also serve the ICO at
+`/favicon.ico`; `/icon.png` remains the MCP metadata image. API-only daemons
+without MCP or a web handler serve neither icon. The release verifier checks the
+final binary's icon links, formats, and GET/HEAD responses. Icon regeneration is
+a separate maintainer step described in [Contributing](contributing.md#icon-assets);
+packaging uses the committed files and does not need image-generation tools.
+
 ## Official tap publishing
 
 Release publication happens externally and does not write to

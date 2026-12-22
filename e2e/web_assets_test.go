@@ -114,6 +114,31 @@ func TestReleaseBinaryContainsValidatedWebUI(t *testing.T) {
 	index := releaseGET(t, client, origin+"/")
 	require.Contains(t, index, productionWebMarker)
 	require.NotContains(t, index, "Kata UI assets are not built")
+	for _, icon := range []struct{ name, source, contentType string }{
+		{"favicon.ico", "assets/icons/favicon.ico", "image/x-icon"},
+		{"icon.svg", "docs/website/favicon.svg", "image/svg+xml"},
+		{"apple-touch-icon.png", "assets/icons/apple-touch-icon.png", "image/png"},
+	} {
+		want, err := os.ReadFile(filepath.Join(repositoryRoot, icon.source)) //nolint:gosec // Paths are fixed repository fixtures.
+		require.NoError(t, err)
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			req, err := http.NewRequestWithContext(t.Context(), method, origin+"/"+icon.name, nil)
+			require.NoError(t, err)
+			response, err := client.Do(req) //nolint:gosec // loopback origin selected by this test.
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			require.Equal(t, icon.contentType, response.Header.Get("Content-Type"))
+			require.Equal(t, "nosniff", response.Header.Get("X-Content-Type-Options"))
+			if method == http.MethodGet {
+				require.Equal(t, want, body)
+			} else {
+				require.Empty(t, body)
+			}
+		}
+	}
 	assetPath := regexp.MustCompile(`(?:src|href)="(\./assets/[^"]+)"`).FindStringSubmatch(index)
 	require.Len(t, assetPath, 2, "production index must reference a built asset")
 	releaseGET(t, client, origin+"/"+strings.TrimPrefix(assetPath[1], "./"))

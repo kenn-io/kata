@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-16
+last_edited: 2026-12-21
 ---
 
 # Model Context Protocol server
@@ -47,8 +47,10 @@ the icon is an embedded PNG data URI, both stdio and HTTP clients can load it
 without an external request, though whether it appears depends on the client.
 
 Both the standalone HTTP listener and the daemon's enabled MCP mount also
-serve that same PNG at `/icon.png` and `/favicon.ico`. Those public image
-routes accept `GET` and `HEAD` without a bearer token. Listener Host
+serve that same PNG at `/icon.png`. The standalone listener serves the shared
+ICO at `/favicon.ico`; a daemon serves it there through the web UI when enabled,
+or through the MCP handler when MCP is enabled without the web UI.
+These public image routes accept `GET` and `HEAD` without a bearer token. Listener Host
 validation still applies, and `/mcp` still requires its configured MCP bearer
 or, on an identity-mode daemon mount in Kata 0.23.0 and later, the caller's
 identity token.

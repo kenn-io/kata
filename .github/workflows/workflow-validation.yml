@@ -17,6 +17,11 @@ on:
       - "packaging/homebrew-core/**"
       - "scripts/release*"
       - "web/**"
+      - "assets/icons/**"
+      - "docs/website/favicon.svg"
+      - "internal/mcpicon/assets/icon.png"
+      - "scripts/generate-icons.sh"
+      - "scripts/icons.Dockerfile"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -179,6 +184,15 @@ jobs:
             -H 'Host: 127.0.0.1:7777' "http://$port/api/v1/ping"
           # workflowretry: allow Assert the local daemon health response.
           curl --fail -H 'Host: 127.0.0.1:7777' "http://$port/api/v1/health"
+          for icon in favicon.ico icon.svg apple-touch-icon.png; do
+            case "$icon" in
+              icon.svg) source=docs/website/favicon.svg ;;
+              *) source="assets/icons/$icon" ;;
+            esac
+            # workflowretry: allow Compare icons served by the local container.
+            curl --fail --silent --show-error -H 'Host: 127.0.0.1:7777' \
+              "http://$port/$icon" | cmp - "$source"
+          done
           test "$(docker exec "$container" id -u)" = 1000
           test "$(docker exec "$container" stat -c '%a' /data/auth-token)" = 600
           docker exec "$container" test ! -e /data/config.toml
