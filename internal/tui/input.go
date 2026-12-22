@@ -7,7 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/aymanbagabas/go-udiff"
+	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
 // inputKind discriminates which input shell is active. Plan 7 §"Input
@@ -881,12 +881,21 @@ func newBodyEditForm(target formTarget, current string) inputState {
 // where each expansion belongs so literal spaces and mixed endings survive.
 type bodyText struct {
 	display  string
-	original []udiff.Edit
+	original []bodySpan
+	newline  string
+}
+
+type bodySpan struct {
+	start, end int
+	raw        string
 }
 
 func newBodyText(raw string) *bodyText {
 	var display strings.Builder
-	b := &bodyText{}
+	b := &bodyText{newline: "\n"}
+	if i := strings.IndexAny(raw, "\r\n"); i >= 0 && strings.HasPrefix(raw[i:], "\r\n") {
+		b.newline = "\r\n"
+	}
 	for {
 		i := strings.IndexAny(raw, "\r\t")
 		if i < 0 {
@@ -905,7 +914,7 @@ func newBodyText(raw string) *bodyText {
 			}
 			display.WriteByte('\n')
 		}
-		b.original = append(b.original, udiff.Edit{Start: start, End: display.Len(), New: raw[:n]})
+		b.original = append(b.original, bodySpan{start: start, end: display.Len(), raw: raw[:n]})
 		raw = raw[n:]
 	}
 	b.display = display.String()
@@ -916,24 +925,36 @@ func (b *bodyText) restore(edited string) string {
 	if len(b.original) == 0 {
 		return edited
 	}
-	changes := udiff.Strings(b.display, edited)
+	dmp := diffmatchpatch.New()
+	// A timed-out diff can treat unchanged text between distant edits as replaced.
+	dmp.DiffTimeout = 0
 	var out strings.Builder
-	offset, written := 0, 0
-	for _, span := range b.original {
-		for len(changes) > 0 && changes[0].End <= span.Start {
-			c := changes[0]
-			offset += len(c.New) - (c.End - c.Start)
-			changes = changes[1:]
-		}
-		// Leave a partially edited tab as the spaces the user sees.
-		if len(changes) > 0 && changes[0].Start < span.End {
+	spans := b.original
+	pos := 0
+	for _, run := range dmp.DiffMain(b.display, edited, false) {
+		switch run.Type {
+		case diffmatchpatch.DiffInsert:
+			out.WriteString(strings.ReplaceAll(run.Text, "\n", b.newline))
 			continue
+		case diffmatchpatch.DiffEqual:
+			end := pos + len(run.Text)
+			written := pos
+			for len(spans) > 0 && spans[0].start < end {
+				span := spans[0]
+				spans = spans[1:]
+				// Restore only whole expansions; a partially edited tab stays spaces.
+				if span.start < pos || span.end > end {
+					continue
+				}
+				out.WriteString(b.display[written:span.start])
+				out.WriteString(span.raw)
+				written = span.end
+			}
+			out.WriteString(b.display[written:end])
 		}
-		out.WriteString(edited[written : span.Start+offset])
-		out.WriteString(span.New)
-		written = span.End + offset
+		// Equal and deleted runs both consume bytes in the original display.
+		pos += len(run.Text)
 	}
-	out.WriteString(edited[written:])
 	return out.String()
 }
 

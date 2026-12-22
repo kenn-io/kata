@@ -382,6 +382,27 @@ func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, body, _ strin
 	return &MutationResp{}, nil
 }
 
+func TestForm_BodyEdit_DistantChanges(t *testing.T) {
+	const body = "steps:\r\n\tgo build\r\nend"
+	f := newFormTextarea(fieldBody, body)
+	added := strings.Repeat("x", 60)
+	f.area.SetValue(added + f.area.Value() + added)
+	if got, want := f.value(), added+body+added; got != want {
+		t.Fatalf("saved %q, want %q", got, want)
+	}
+}
+
+func TestForm_BodyEdit_Enter(t *testing.T) {
+	m := formFixture()
+	m.detail.issue.Body = "one\r\ntwo"
+	m = m.openBodyEditForm()
+	m.input.fields[0].area.MoveToBegin()
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got, want := next.(Model).input.fields[0].value(), "\r\none\r\ntwo"; got != want {
+		t.Fatalf("saved %q, want %q", got, want)
+	}
+}
+
 func TestForm_BodyEdit_PreservesWhitespace(t *testing.T) {
 	const body = "steps:\r\n\tgo build\n    note\r\n\tgo test"
 	for _, prefix := range []string{"", "✓"} {
