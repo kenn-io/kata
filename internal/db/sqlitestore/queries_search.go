@@ -64,12 +64,21 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		limit = 200
 	}
 
-	phrases, err := searchablePhrases(ctx, q)
+	fields := strings.Fields(q)
+	var runs []string
+	if r.mode != searchAny {
+		fields, runs = db.SearchWords(fields)
+	}
+	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
 	}
 	if len(phrases) == 0 {
 		return nil, nil
+	}
+	cjk, err := json.Marshal(substrings)
+	if err != nil {
+		return nil, err
 	}
 	colPhrase := strings.Join(phrases, " OR ")
 
@@ -206,7 +215,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 						}
 						return cmp.Compare(a.Issue.ID, b.Issue.ID)
 					})
-					if err := pageMatchedIn(ctx, colPhrase, out); err != nil {
+					if err := pageMatchedIn(ctx, colPhrase, string(cjk), out); err != nil {
 						return nil, fmt.Errorf("search fts: %w", err)
 					}
 					return out, nil
@@ -254,7 +263,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		// worth scoring. Scoring walks each posting of a word, while skipping
 		// postings outside that set is far cheaper.
 		var anchor string
-		if len(phrases) > 1 {
+		// A word inside an unspaced run may have no postings.
+		if len(phrases) > 1 && len(substrings) == 0 {
 			var none bool
 			anchor, none, err = d.anchorWord(ctx, words)
 			if err != nil {
@@ -279,7 +289,12 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		args = append(args, filterArgs...)
 		args = append(args, r.params.ProjectID)
 		args = append(args, filterArgs...)
+		for range 2 {
+			args = append(args, string(cjk), r.params.ProjectID)
+			args = append(args, filterArgs...)
+		}
 		args = append(args, len(phrases))
+		// Give title substrings a small lead over unranked body and comment hits.
 		// Keep per-word aggregation across issue and comment documents for AND search.
 		candidates = fmt.Sprintf(`WITH %sterms AS (
   SELECT value AS word FROM json_each(?)
@@ -296,12 +311,22 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   WHERE comments_fts MATCH terms.word%s AND EXISTS (
    SELECT 1 FROM issues i WHERE i.id = c.issue_id AND i.project_id = ? %s
   )
+  UNION ALL
+  SELECT i.id, phrase.key, CASE WHEN instr(lower(i.title), lower(phrase.value)) > 0 THEN 1e-9 ELSE 0 END, 0
+  FROM json_each(?) phrase CROSS JOIN issues i
+  WHERE i.project_id = ? %s AND (
+   instr(lower(i.title), lower(phrase.value)) > 0 OR instr(lower(i.body), lower(phrase.value)) > 0
+  )
+  UNION ALL
+  SELECT i.id, phrase.key, 0, 1
+  FROM json_each(?) phrase CROSS JOIN issues i CROSS JOIN comments c ON c.issue_id = i.id
+  WHERE i.project_id = ? %s AND instr(lower(c.body), lower(phrase.value)) > 0
  ), word_hits AS (
   SELECT issue_id, word, max(score) AS score, max(in_comments) AS in_comments
   FROM hits GROUP BY issue_id, word
  ), candidates AS (
   SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, max(in_comments) AS in_comments
-  FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter)
+  FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter, rowFilter, rowFilter)
 	}
 	query := candidates + fmt.Sprintf(`
  ), page AS MATERIALIZED (
@@ -320,7 +345,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	if err != nil {
 		return nil, err
 	}
-	if err := pageMatchedIn(ctx, colPhrase, out); err != nil {
+	if err := pageMatchedIn(ctx, colPhrase, string(cjk), out); err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
 	}
 	return out, nil
@@ -369,7 +394,7 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 // pageMatchedIn matches only the returned page with the index tokenizer,
 // avoiding another read of every query word's postings in the store.
 // It prepends title and body flags to the existing comments flag.
-func pageMatchedIn(ctx context.Context, match string, page []db.SearchCandidate) error {
+func pageMatchedIn(ctx context.Context, match, cjk string, page []db.SearchCandidate) error {
 	if len(page) == 0 {
 		return nil
 	}
@@ -388,11 +413,11 @@ func pageMatchedIn(ctx context.Context, match string, page []db.SearchCandidate)
 		}
 	}
 	matched := make(map[int64][]string, len(page))
-	for _, field := range []struct{ column, query string }{
-		{"title", `SELECT rowid FROM page_fts WHERE title MATCH ?`},
-		{"body", `SELECT rowid FROM page_fts WHERE body MATCH ?`},
-	} {
-		rows, err := tx.QueryContext(ctx, field.query, match)
+	for _, column := range []string{"title", "body"} {
+		query := fmt.Sprintf(`SELECT rowid FROM page_fts WHERE %[1]s MATCH ?
+ UNION SELECT page_fts.rowid FROM json_each(?) phrase
+ CROSS JOIN page_fts WHERE instr(lower(page_fts.%[1]s), lower(phrase.value)) > 0`, column)
+		rows, err := tx.QueryContext(ctx, query, match, cjk)
 		if err != nil {
 			return err
 		}
@@ -402,7 +427,7 @@ func pageMatchedIn(ctx context.Context, match string, page []db.SearchCandidate)
 				_ = rows.Close()
 				return err
 			}
-			matched[id] = append(matched[id], field.column)
+			matched[id] = append(matched[id], column)
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -445,61 +470,70 @@ func initializedSearchProbe(ctx context.Context) (*sql.DB, error) {
 
 // searchablePhrases deduplicates words and drops those unicode61 leaves empty.
 // Its Unicode 6.1 categories differ from Go's Unicode tables.
-func searchablePhrases(ctx context.Context, query string) ([]string, error) {
+func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, map[string]string, error) {
 	var words []string
 	phrases := make([]string, 0)
 	seen := make(map[string]bool)
 	analyzer := lexical.Literal()
-	for word := range strings.FieldsSeq(query) {
+	substrings := make(map[string]string)
+	for i, word := range append(fields, runs...) {
 		if seen[word] {
 			continue
 		}
 		seen[word] = true
 		term, err := analyzer.PrepareLiteral(word)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		words = append(words, word)
 		phrases = append(phrases, term.Match)
+		if i >= len(fields) {
+			substrings[term.Match] = word
+		}
 	}
 	input, err := json.Marshal(words)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	probe, err := initializedSearchProbe(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tx, err := probe.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO query_fts(rowid,text) SELECT CAST(key AS INTEGER)+1,value FROM json_each(?)`, string(input)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT doc, group_concat(term, ' ')
  FROM (SELECT doc, term FROM query_vocab ORDER BY doc, offset)
  GROUP BY doc ORDER BY doc`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var searchable []string
+
 	clear(seen)
 	for rows.Next() {
 		var doc int
 		var normalized string
 		if err := rows.Scan(&doc, &normalized); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		phrase := phrases[doc-1]
+		if word, ok := substrings[phrase]; ok {
+			normalized += "\x00" + word
 		}
 		if seen[normalized] {
 			continue
 		}
 		seen[normalized] = true
-		searchable = append(searchable, phrases[doc-1])
+		searchable = append(searchable, phrase)
 	}
-	return searchable, rows.Err()
+	return searchable, substrings, rows.Err()
 }
 
 const anchorCap = 10_000 // postings counted per word and table

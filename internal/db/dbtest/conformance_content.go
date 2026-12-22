@@ -1593,3 +1593,83 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 	}
 	return nil
 }
+
+func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	create := func(projectID int64, title, body string) int64 {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Body: body, Author: "tester"})
+		require.NoError(t, err)
+		return issue.ID
+	}
+	zh := create(project.ID, "修复登录页面崩溃问题", "사용자설정화면")
+	ja := create(project.ID, "ログイン画面がクラッシュする", "")
+	create(other.ID, "修复登录页面", "")
+	closed := create(project.ID, "修复登录页面", "")
+	_, _, _, err = store.CloseIssue(ctx, closed, "done", "tester", "", nil)
+	require.NoError(t, err)
+	check := func(query string, id int64, fields ...string) {
+		t.Helper()
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query, Status: "open"})
+		require.NoError(t, err, query)
+		if id == 0 {
+			assert.Empty(t, hits, query)
+			return
+		}
+		require.Len(t, hits, 1, query)
+		assert.Equal(t, id, hits[0].Issue.ID, query)
+		assert.Equal(t, fields, hits[0].MatchedIn, query)
+	}
+	check("登录", zh, "title")
+	check("崩溃", zh, "title")
+	check("ログイン", ja, "title")
+	check("クラッシュ", ja, "title")
+	check("登录。", zh, "title")
+	check("설정", zh, "body")
+	if backend.SearchIndexesEmoji {
+		check("登录🧪", 0)
+	}
+	mixed := create(project.ID, "接口API超时", "")
+	check("API超时", mixed, "title")
+	check("API", 0)
+	create(project.ID, "rapid登录", "capital")
+	check("api，登录", 0)
+	check("登录,api", 0)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: zh, Author: "tester", Body: "API 请求超时了"})
+	require.NoError(t, err)
+	check("请求", zh, "comments")
+	check("api 登录", zh, "title", "comments")
+	check("missing 登录", 0)
+	create(project.ID, "修复注册，apiculture", "")
+	create(project.ID, "body", "修复注册，apiculture")
+	comment := create(project.ID, "comment", "")
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: comment, Author: "tester", Body: "修复注册，apiculture"})
+	require.NoError(t, err)
+	check("注册，api", 0)
+	registration := create(project.ID, "修复注册流程 api", "")
+	check("注册，api", registration, "title")
+	create(project.ID, "learn C", "中 example")
+	check("C#中", 0)
+	sharp := create(project.ID, "学习C#中文", "")
+	check("C#中", sharp, "title")
+	check("C#中 C++中", 0)
+	node := create(project.ID, "升级node.js版本", "")
+	check("node.js版", node, "title")
+	accented := create(project.ID, "accented", "前café登录後")
+	check("café登录", accented, "body")
+
+	create(project.ID, "older", "页面刷新失败")
+	title := create(project.ID, "页面刷新失败", "")
+	newer := create(project.ID, "newer", "")
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: newer, Author: "tester", Body: "页面刷新失败"})
+	require.NoError(t, err)
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "刷新", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, title, hits[0].Issue.ID)
+	return nil
+}
