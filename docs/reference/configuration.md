@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Configuration
@@ -1397,10 +1397,10 @@ private IP with `[auth].trust_private_network = true`. The browser URL follows
 [transcript link rules](#closing-session-transcripts). It does not change the
 separate closing-session transcript configuration.
 
-Set `former_urls` to previous AgentsView base URLs to rebuild matching close
-history links against `browser_url` from the recorded agent and session ID.
+Set `former_urls` to previous AgentsView base URLs to rebuild matching session
+links in issue history against `browser_url` from the recorded agent and session ID.
 Other recorded URLs remain unchanged, and stored events are never modified.
-List each base the closing clients used; a link is rebuilt only when it was built from one of them.
+List each base the recording clients used; a link is rebuilt only when it was built from one of them.
 Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
 You must set `browser_url` in that case.
 

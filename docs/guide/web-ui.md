@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-17
+last_edited: 2026-12-22
 ---
 
 # Web UI
@@ -313,7 +313,8 @@ The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
 
 Each history entry whose event carries an agent session shows
-`Session: <agent> <id>`, linked when a URL was saved. See
+`Session: <agent> <id>`, linked when a URL was saved. Issue-scoped readers see it
+only on closes. See
 [closing-session transcripts](../reference/configuration.md#closing-session-transcripts)
 for close settings and API and AgentsView compatibility.
 
