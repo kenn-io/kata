@@ -737,10 +737,14 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if query.Text != "" {
-		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
+	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		terms := make([]string, 0, len(words))
+		for _, word := range words {
+			needle := "%" + word + "%"
+			args = append(args, needle, needle, needle)
+			terms = append(terms, `(LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?)`)
+		}
+		predicate := strings.Join(terms, " AND ")
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate

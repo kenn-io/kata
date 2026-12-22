@@ -853,6 +853,20 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		}
 	})
 
+	t.Run("text matches every word in any order", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
+		createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
+		createCursorIssue(ctx, t, store, project.ID, "Warm milk")
+		for _, query := range []string{"buy milk", "milk oat"} {
+			snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: query})
+			require.NoError(t, err)
+			require.Equal(t, []string{milk.UID}, uiIssueUIDs(snapshot.Issues), query)
+		}
+	})
+
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
 		store := open(t)
 		uiStore := store.(db.UIStore)
