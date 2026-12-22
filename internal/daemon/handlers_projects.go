@@ -54,7 +54,7 @@ func archivedProjectError(ctx context.Context, p db.Project) error {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
-		fmt.Sprintf("project %s is archived; run 'kata projects restore %s' to bring it back", p.Name, shellquote.Operand(p.Name)), nil)
+		fmt.Sprintf("project %s is archived; run 'kata projects restore %d' to bring it back", p.Name, p.ID), nil)
 }
 
 func canSeeArchived(ctx context.Context, p db.Project) bool {
@@ -1425,7 +1425,7 @@ func upsertProject(ctx context.Context, store db.Storage, name, actor string) (d
 		}
 		return db.Project{}, nil, false, api.NewError(409, "project_archived",
 			"project with this name was archived via `kata projects remove`",
-			fmt.Sprintf("run `kata projects restore %s` or pick a different name", shellquote.Operand(archived.Name)),
+			fmt.Sprintf("run `kata projects restore %d` or pick a different name", archived.ID),
 			map[string]any{"name": name, "deleted_at": archived.DeletedAt})
 	}
 	created, event, err := store.CreateProjectAndEvent(ctx, name, actor)
