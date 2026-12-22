@@ -49,7 +49,7 @@ jobs:
         with:
           filters: |
             go:
-              - '!{*.md,docs/**,web/**,packages/**}'
+              - '!{*.md,docs/**,web/**,packages/**,bun.lock,package.json,renovate.json,.roborev.toml,.github/workflows/{release-commands,release-validation,sibling-pins,workflow-validation}.yml}'
               - '**/*.go'
               - 'docs/screenshots/**'
             embedded-docs:
@@ -408,13 +408,16 @@ jobs:
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
 
+      # A web-only change can only affect the e2e tests, which build the embedded UI.
       - name: Check Huma API conventions
+        if: &go-tests-needed ${{ needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs') }}
         run: |
           huma=go.kenn.io/kit/cmd/huma-check@b1f14b1ca30b680f023dff9467bde0eb70768c68
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
       - name: Install Freeze for docs TUI screenshot tests
+        if: *go-tests-needed
         run: |
           case "${{ runner.arch }}" in
             ARM64)
@@ -437,11 +440,13 @@ jobs:
           "$RUNNER_TEMP/freeze-bin/freeze" --version
 
       - name: Test ANSI screenshot normalizer
+        if: *go-tests-needed
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
       # Tests in a package run one at a time, so cmd/kata alone would set the length
       # of this step. Run it in two processes beside the other packages.
       - name: Run tests
+        if: *go-tests-needed
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
@@ -538,7 +543,7 @@ jobs:
   # These checks compile mostly the same packages, so one runner builds them once.
   go-checks:
     needs: changes
-    if: &go-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: &go-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     name: Go checks
     runs-on: *linux-runner
     timeout-minutes: 20
@@ -656,7 +661,7 @@ jobs:
 
   postgres:
     needs: changes
-    if: *go-frontend-changes
+    if: *go-changes
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
     name: PostgreSQL pg17 conformance
     runs-on: *linux-runner
