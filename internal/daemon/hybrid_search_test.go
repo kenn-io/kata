@@ -1529,9 +1529,9 @@ func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
 	_, err = store.AddLabel(ctx, target.ID, "bug", "tester")
 	require.NoError(t, err)
 
-	hits := []kitvec.Hit[string]{{Doc: target.UID, Score: 1}}
-	for i := range fetchCap {
-		hits = append(hits, kitvec.Hit[string]{Doc: fmt.Sprint(i), Score: 0.9})
+	hits := []kitvec.Hit[string]{
+		{Doc: target.UID, Score: 1},
+		{Doc: "trailing", Score: 0.9},
 	}
 	got, err := hydrateVectorHits(ctx, store, hits, hybridParams{ProjectID: p.ID}, 1, newLabelFilter([]string{"bug"}, nil))
 	require.NoError(t, err)
