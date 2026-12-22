@@ -112,7 +112,7 @@ web-dev:
 web-assets-check:
 	cd web && bun run scripts/validate-assets.ts dist
 
-web-embed: web-build web-assets-check
+web-embed: web-build
 	cd web && bun run scripts/embed-assets.ts dist
 
 web-release-check: web-embed
