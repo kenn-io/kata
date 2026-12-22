@@ -181,6 +181,32 @@ describe('DatePicker', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
+  test('a key press ends a press that started in the calendar', async () => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', initiallyOpen: true, onchange: vi.fn(), onDismiss },
+    })
+
+    await fireEvent.pointerDown(screen.getByRole('button', { name: 'Next month' }))
+    await fireEvent.keyDown(document.body, { key: 'Enter' })
+    await fireEvent.click(document.body)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  test('an Escape another control already used keeps the calendar open', async () => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', initiallyOpen: true, onchange: vi.fn(), onDismiss },
+    })
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    escape.preventDefault()
+
+    await fireEvent(document.body, escape)
+
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Due' })).toBeTruthy()
+  })
+
   test.each(['contextmenu', 'auxclick'])('%s outside dismisses the calendar', async (type) => {
     const onDismiss = vi.fn()
     render(DatePicker, {
