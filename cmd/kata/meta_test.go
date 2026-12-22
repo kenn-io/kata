@@ -193,15 +193,25 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 
 func TestMetaSetBooleanHint(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "boolean metadata")
-	for _, tc := range []struct{ key, value, example string }{
-		{"someday", "true", "true"},
-		{"notify_on_unblock", "false", "false"},
-		{"someday", "yes", "true"},
+	for _, tc := range []struct{ key, value string }{
+		{"someday", "true"},
+		{"notify_on_unblock", "false"},
+		{"someday", "yes"},
 	} {
 		_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", ref, tc.key, tc.value)
 		ce := requireCLIError(t, err, ExitValidation)
 		assert.Equal(t, "invalid_metadata_value", ce.Code)
-		assert.Contains(t, stderr, tc.example+" --json-value")
+		assert.Contains(t, stderr, "use true --json-value or false --json-value\n")
+	}
+
+	for _, args := range [][]string{
+		{ref, "work.attention", "true"},
+		{ref, "someday", "1", "--json-value"},
+	} {
+		_, stderr, err := runCLIWithErr(t, env, dir, append([]string{"meta", "set"}, args...)...)
+		ce := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.NotContains(t, stderr, "--json-value")
 	}
 }
 
