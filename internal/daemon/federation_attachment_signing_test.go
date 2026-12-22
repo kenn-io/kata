@@ -95,7 +95,6 @@ func testFederationAttachmentSigningMode(t *testing.T, mode string) {
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)
-	t.Setenv("SystemTemp", dir)
 	t.Setenv("TEST_ATTACHMENT_SIGNING_KEY", strings.Repeat("k", 64))
 	source := signingpolicy.Source{KeyID: "attachment-key", KeyEnv: "TEST_ATTACHMENT_SIGNING_KEY"}
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "fixture.db"))

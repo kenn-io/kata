@@ -63,7 +63,6 @@ func TestAttachmentTransferAdmissionBeforeBody(t *testing.T) {
 				t.Setenv("TMPDIR", dir)
 				t.Setenv("TMP", dir)
 				t.Setenv("TEMP", dir)
-				t.Setenv("SystemTemp", dir)
 			}
 			s := testSource(t)
 			v := testVerifier(t, "https://hub.example", s)
@@ -141,7 +140,6 @@ func TestAttachmentTransferUnknownLengthAndSpoolCleanup(t *testing.T) {
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)
-	t.Setenv("SystemTemp", dir)
 	s := testSource(t)
 	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example"+uploadPath, io.NopCloser(strings.NewReader("binary")))
 	require.NoError(t, err)
@@ -237,7 +235,6 @@ func TestAttachmentTransferSpoolFailureCleanup(t *testing.T) {
 			t.Setenv("TMPDIR", dir)
 			t.Setenv("TMP", dir)
 			t.Setenv("TEMP", dir)
-			t.Setenv("SystemTemp", dir)
 			s := testSource(t)
 			v := testVerifier(t, "https://hub.example", s)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -314,7 +311,6 @@ func TestAttachmentTransferSpoolLimitBoundary(t *testing.T) {
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)
-	t.Setenv("SystemTemp", dir)
 	const limit int64 = 64 << 10 // exceeds the 32 KiB spool copy buffer
 	for _, size := range []int64{limit, limit + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -345,7 +341,6 @@ func TestAttachmentTransferSpoolLimitBoundary(t *testing.T) {
 		t.Setenv("TMPDIR", spoolDir)
 		t.Setenv("TMP", spoolDir)
 		t.Setenv("TEMP", spoolDir)
-		t.Setenv("SystemTemp", spoolDir)
 		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example"+uploadPath, io.NopCloser(io.LimitReader(&testfix.ReadCountingBody{}, size)))
 		require.NoError(t, err)
 		r.ContentLength = -1
@@ -372,7 +367,6 @@ func BenchmarkAttachmentTransferLargeBoundedBinary(b *testing.B) {
 	b.Setenv("TMPDIR", dir)
 	b.Setenv("TMP", dir)
 	b.Setenv("TEMP", dir)
-	b.Setenv("SystemTemp", dir)
 	const size int64 = AttachmentMaxBodyBytes
 	b.SetBytes(size)
 	b.ReportAllocs()
