@@ -219,8 +219,7 @@ a close from an attention change, the coordinator can branch on it. By default,
 closed, even if one has since reopened. Before starting work that depends on
 all of them, such as a release, use `kata wait "$a" "$b" --recheck`. It rereads
 closed issues on every poll and succeeds only when one pass finds them all
-closed. An issue can still reopen after its last read. See
-[Coordination and wait](../reference/cli.md#coordination-and-wait).
+closed. See [Coordination and wait](../reference/cli.md#coordination-and-wait).
 
 Pass `--timeout <dur>` to exit with a dedicated nonzero code so a wrapper can tell a
 timeout from a satisfied wait. That timeout is the wall-clock budget for the

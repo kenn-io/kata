@@ -2084,13 +2084,10 @@ By default, Kata remembers each ref's first match and doesn't read that ref
 again. If an issue closes and then reopens while you wait on others, it still
 counts as closed. Pass `--recheck` to reread matched refs on every poll. With
 `--all`, the wait then succeeds only when every ref matches in the same pass.
-`--any` still returns on the first match.
 
 Kata reads refs one at a time, so `--recheck` misses a change made after a
 ref's read, even in the pass that succeeds. Matched refs print when the wait
-succeeds or times out, instead of as they match. If the timeout interrupts a
-pass, refs not yet reread are listed as pending. In `--json` output,
-`waited_ms` is the time of each ref's latest match.
+succeeds or times out, instead of as they match.
 
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`

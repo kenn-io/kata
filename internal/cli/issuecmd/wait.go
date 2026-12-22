@@ -192,7 +192,6 @@ does not read that ref again, so an issue that closes and then reopens still
 counts as closed. With --recheck, every poll rereads the matched refs, and --all
 succeeds only when every ref matches in the same pass. Refs are read one at a
 time, so a change after a ref's read is missed, even in the pass that succeeds.
-Matched refs print when the wait succeeds or times out, not as they match.
 
 On --timeout expiry the still-pending refs are reported
 and the command exits with a dedicated exit code (` + fmt.Sprint(ExitWaitTimeout) + `).
@@ -235,7 +234,7 @@ aborts the whole wait with the daemon's exit code instead.`,
 	cmd.Flags().Var(cli.DurationFlag{D: &opts.pollInterval}, "poll-interval",
 		"state poll cadence (must be > 0)")
 	cmd.Flags().BoolVar(&opts.recheck, "recheck", false,
-		"reread matched refs; succeed only if all still match in the same pass")
+		"reread matched refs; with --all, succeed only if all match in the same pass")
 	cmd.Flags().BoolVar(&opts.anyMode, "any", false,
 		"return as soon as the first ref's condition is met")
 	cmd.Flags().BoolVar(&opts.allMode, "all", false,
