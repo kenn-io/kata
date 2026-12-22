@@ -60,9 +60,9 @@ describe('IssueHistory', () => {
   })
 
   it('uses the display link while retaining the recorded session locator', async () => {
-    const closed = {
-      ...event('close-display', '2026-08-01T12:00:00Z'),
-      type: 'issue.closed',
+    const updated = {
+      ...event('edit-display', '2026-08-01T12:00:00Z'),
+      type: 'issue.updated',
       transcript_url: 'https://new.example/sessions/pi/session-1',
       payload: {
         transcript: {
@@ -72,11 +72,11 @@ describe('IssueHistory', () => {
         },
       },
     }
-    await renderHistory({ props: { events: [closed] } })
+    await renderHistory({ props: { events: [updated] } })
     expect(screen.getByRole('link', { name: 'Session: pi session-1' }).getAttribute('href')).toBe(
-      closed.transcript_url,
+      updated.transcript_url,
     )
-    expect(closed.payload.transcript.url).toBe('https://old.example/sessions/pi/session-1')
+    expect(updated.payload.transcript.url).toBe('https://old.example/sessions/pi/session-1')
   })
 
   it.each([

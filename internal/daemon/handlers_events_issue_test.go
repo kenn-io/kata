@@ -865,6 +865,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	_, closed, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
 	require.NoError(t, err)
 	payload := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`
+	insertRemoteIssueHistoryEvent(t, env, project, issue, "00000000000000000000000002", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", "issue.updated", closed[0].HLCPhysicalMS, 0, payload, closed[0].CreatedAt)
 	insertRemoteIssueHistoryEvent(t, env, project, issue, "00000000000000000000000001", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", "issue.closed", closed[0].HLCPhysicalMS+1, 0, payload, closed[0].CreatedAt)
 	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
 	var etag string
@@ -876,8 +877,13 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &snapshot))
 		require.NotNil(t, snapshot.Selected)
 		require.NotNil(t, snapshot.Selected.EffectiveCloseEvent)
-		var found bool
+		var found, updated bool
 		for _, event := range snapshot.Selected.History {
+			if event.UID == "00000000000000000000000002" {
+				require.Equal(t, payload, event.Payload)
+				require.Equal(t, "https://new.example/sessions/pi/session-1", event.TranscriptURL)
+				updated = true
+			}
 			if event.UID == "00000000000000000000000001" {
 				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.Payload, event.Payload)
 				require.Equal(t, snapshot.Selected.EffectiveCloseEvent.ContentHash, event.ContentHash)
@@ -887,6 +893,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 			}
 		}
 		require.True(t, found)
+		require.True(t, updated)
 		etag = resp.Header.Get("ETag")
 	}
 	unchanged, _ := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
