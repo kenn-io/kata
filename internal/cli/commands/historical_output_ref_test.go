@@ -170,7 +170,7 @@ func TestQualifiedOutputRoundTrip(t *testing.T) {
 	t.Chdir(dir)
 	ref := target.Name + "#" + issue.ShortID
 	own := runCLI(t, env, dir, "show", "source-project#"+issue.ShortID, "--agent")
-	require.Equal(t, issue.ShortID, strings.Fields(own)[2])
+	require.Equal(t, "source-project#"+issue.ShortID, strings.Fields(own)[2])
 	workspace := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(workspace, target.Name))
 	for _, args := range [][]string{
