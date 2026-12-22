@@ -149,7 +149,7 @@ func TestCloseUnblocked(t *testing.T) {
 		want bool
 	}{
 		{"closed replacement", false}, {"open blocker", false}, {"replacement blocks", false},
-		{"direct cycle", false}, {"indirect cycle", false},
+		{"direct prerequisite", true}, {"indirect prerequisite", true}, {"preview open blocker", false},
 		{"closed dependent", false}, {"replacement dependent", false}, {"closed blocker", true}, {"archived blocker", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,15 +179,15 @@ func TestCloseUnblocked(t *testing.T) {
 				closeIssue(next.ID)
 			case "closed dependent":
 				closeIssue(dep.ID)
-			case "direct cycle":
+			case "direct prerequisite":
 				block(dep.ID, next.ID)
-			case "indirect cycle":
+			case "indirect prerequisite":
 				mid := createScopedHTTPTestIssue(t, env, p.ID, "Review", nil)
 				block(dep.ID, mid.ID)
 				block(mid.ID, next.ID)
 			case "replacement blocks":
 				block(next.ID, dep.ID)
-			case "open blocker", "closed blocker", "archived blocker":
+			case "preview open blocker", "open blocker", "closed blocker", "archived blocker":
 				other, err := env.DB.CreateProject(ctx, "other-project")
 				require.NoError(t, err)
 				b := createScopedHTTPTestIssue(t, env, other.ID, "Review", nil)
@@ -201,7 +201,7 @@ func TestCloseUnblocked(t *testing.T) {
 				}
 			}
 			path := "/api/v1/projects/" + strconv.FormatInt(p.ID, 10) + "/issues/" + old.ShortID + "/actions/close"
-			resp, data := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "reason": "duplicate", "message": "Track the corrected import instead.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}, nil)
+			resp, data := envDoRaw(t, env, http.MethodPost, path, map[string]any{"dry_run": tc.name == "preview open blocker", "actor": "tester", "reason": "duplicate", "message": "Track the corrected import instead.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}, nil)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(data))
 			var result struct {
 				Successor *successorProbe

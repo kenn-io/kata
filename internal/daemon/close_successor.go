@@ -131,57 +131,22 @@ func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence 
 		return &issue, nil
 	}
 
-	// Never suggest making a prerequisite of the replacement wait on it.
-	seen := map[int64]bool{next.ID: true, old.ID: true}
-	for frontier := []int64{next.ID}; len(frontier) > 0; {
-		rels, err := store.RelationshipsByIssues(ctx, frontier)
-		if err != nil {
-			return
-		}
-		frontier = nil
-		for _, rel := range rels {
-			if !rel.ActivelyBlocked {
-				continue
-			}
-			for _, id := range rel.BlockedBy {
-				if seen[id] {
-					continue
-				}
-				seen[id] = true
-				blocker, err := openIssue(id)
-				if err != nil {
-					return
-				}
-				if blocker != nil {
-					frontier = append(frontier, id)
-				}
-			}
-		}
-	}
-
 	var released []api.IssueRef
 dependent:
 	for _, id := range ids {
-		if seen[id] {
+		if id == next.ID {
 			continue
 		}
-		if out.Body.Changed {
-			if deps[id].ActivelyBlocked {
+		for _, blocker := range deps[id].BlockedBy {
+			if blocker == old.ID {
 				continue
 			}
-		} else {
-			// In a preview the closing issue still counts as a blocker.
-			for _, blocker := range deps[id].BlockedBy {
-				if blocker == old.ID {
-					continue
-				}
-				other, err := openIssue(blocker)
-				if err != nil {
-					return
-				}
-				if other != nil {
-					continue dependent
-				}
+			other, err := openIssue(blocker)
+			if err != nil {
+				return
+			}
+			if other != nil {
+				continue dependent
 			}
 		}
 		dep, err := openIssue(id)

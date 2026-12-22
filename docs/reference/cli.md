@@ -1499,7 +1499,7 @@ the replacement. The close does not change any links, so run the command only if
 the issue still depends on that work. `--dry-run` prints the same hints before
 you close. JSON output includes a `dependent_unblocked` entry in `hints` for each
 issue, with the command in `next`; `--quiet` hides the stderr hints. An exact
-retry with the same `--idempotency-key` prints no hint.
+retry with the same `--idempotency-key` prints no hint. The web UI, TUI, and MCP don't show this hint.
 
 Other close reasons and verification flags:
 
