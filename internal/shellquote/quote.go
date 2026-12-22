@@ -4,17 +4,17 @@ package shellquote
 import "strings"
 
 // Quote prefers double quotes that also work in Command Prompt and PowerShell.
-// For shell metacharacters it falls back to POSIX single quoting.
+// Fall back to POSIX single quotes when double quotes can't preserve the name across shells.
 func Quote(s string) string {
 	needsQuotes := s == ""
 	for _, r := range s {
 		switch {
-		case r == ' ' || r == '\'':
-			needsQuotes = true
+		case strings.ContainsRune("\"$`\\%!“”„", r):
+			return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("-_./:=,", r):
 			continue
 		default:
-			return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+			needsQuotes = true
 		}
 	}
 	if needsQuotes {
