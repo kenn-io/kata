@@ -714,15 +714,7 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	if verb == "edit" && b.Changed {
 		names, showOwner = editChangeNames(b.Events)
 	}
-	var assignment string
-	if showOwner && b.Issue.Owner != nil {
-		assignment = textsafe.Line(*b.Issue.Owner)
-		if b.Issue.AssignmentExpiresOn == nil {
-			assignment += " (no expiry)"
-		} else {
-			assignment += assignmentExpirySuffix(b.Issue.AssignmentExpiresOn)
-		}
-	}
+	showOwner = showOwner && b.Issue.Owner != nil
 	if mode == outputAgent {
 		var m agentIssueMutation
 		if err := json.Unmarshal(bs, &m); err != nil {
@@ -753,8 +745,15 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 					return err
 				}
 			}
-			if assignment != "" {
-				if err := writeAgentField(w, "Owner", agentValue(assignment)); err != nil {
+			if showOwner {
+				if err := writeAgentField(w, "Owner", agentValue(*b.Issue.Owner)); err != nil {
+					return err
+				}
+				expiresOn := "never"
+				if b.Issue.AssignmentExpiresOn != nil {
+					expiresOn = *b.Issue.AssignmentExpiresOn
+				}
+				if err := writeAgentField(w, "Assignment-Expires-On", agentValue(expiresOn)); err != nil {
 					return err
 				}
 			}
@@ -774,8 +773,12 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
 		return err
 	}
-	if assignment != "" {
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), " owner: "+assignment); err != nil {
+	if showOwner {
+		expiry := " (no expiry)"
+		if b.Issue.AssignmentExpiresOn != nil {
+			expiry = assignmentExpirySuffix(b.Issue.AssignmentExpiresOn)
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), " assigned to %s%s", textsafe.Line(*b.Issue.Owner), expiry); err != nil {
 			return err
 		}
 	}
@@ -899,7 +902,7 @@ func editChangeNames(events []db.Event) ([]string, bool) {
 					ownerChanged = true
 					// An equal owner is emitted only when the edit cleared a timed claim.
 					if bytes.Equal(fields["owner"], fields["old_owner"]) {
-						name = "assignment_expires_on"
+						name = "expiry"
 					}
 				}
 				names = append(names, name)
