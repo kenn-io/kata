@@ -476,7 +476,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 	seen := make(map[string]bool)
 	analyzer := lexical.Literal()
 	substrings := make(map[string]string)
-	for i, word := range append(fields, runs...) {
+	for _, word := range append(fields, runs...) {
 		if seen[word] {
 			continue
 		}
@@ -487,9 +487,6 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 		}
 		words = append(words, word)
 		phrases = append(phrases, term.Match)
-		if i >= len(fields) {
-			substrings[term.Match] = word
-		}
 	}
 	input, err := json.Marshal(words)
 	if err != nil {
@@ -515,7 +512,6 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 	}
 	defer func() { _ = rows.Close() }()
 	var searchable []string
-
 	clear(seen)
 	for rows.Next() {
 		var doc int
@@ -523,15 +519,19 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 		if err := rows.Scan(&doc, &normalized); err != nil {
 			return nil, nil, err
 		}
-		phrase := phrases[doc-1]
-		if word, ok := substrings[phrase]; ok {
-			normalized += "\x00" + word
+		phrase, word := phrases[doc-1], words[doc-1]
+		isRun := slices.Contains(runs, word)
+		if isRun {
+			normalized += "\x00" + strings.ToLower(word)
 		}
 		if seen[normalized] {
 			continue
 		}
 		seen[normalized] = true
 		searchable = append(searchable, phrase)
+		if isRun {
+			substrings[phrase] = word
+		}
 	}
 	return searchable, substrings, rows.Err()
 }

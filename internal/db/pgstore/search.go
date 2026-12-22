@@ -94,7 +94,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 			}
 			phraseTerms = `
  UNION ALL
- SELECT DISTINCT value, phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
+ SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
  FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
 			// Give title substrings a small lead over unranked body and comment hits.
 			commentHits += fmt.Sprintf(`
