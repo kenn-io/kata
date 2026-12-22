@@ -30,6 +30,31 @@ func TestMCPServeHTTPPublicIcon(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = session.Close() }()
 	assertMCPHTTPPublicIcon(t, http.DefaultClient, endpoint, "", session.InitializeResult().ServerInfo)
+	assertMCPHTTPFavicon(t, endpoint)
+}
+
+// assertMCPHTTPFavicon covers only the standalone listener. A daemon with a web
+// handler serves the favicon from its built web assets, which tests do not embed.
+func assertMCPHTTPFavicon(t *testing.T, endpoint string) {
+	t.Helper()
+	iconICO, err := os.ReadFile("../../assets/icons/favicon.ico")
+	require.NoError(t, err)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+"/favicon.ico", nil)
+		require.NoError(t, err)
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.Equal(t, "image/x-icon", response.Header.Get("Content-Type"))
+		if method == http.MethodHead {
+			require.Empty(t, body)
+		} else {
+			require.Equal(t, iconICO, body)
+		}
+	}
 }
 
 func assertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host string, info *sdkmcp.Implementation) {
@@ -71,25 +96,6 @@ func assertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 					require.Equal(t, data, body)
 				}
 			})
-		}
-	}
-	iconICO, err := os.ReadFile("../../assets/icons/favicon.ico")
-	require.NoError(t, err)
-	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+"/favicon.ico", nil)
-		require.NoError(t, err)
-		request.Host = host
-		response, err := client.Do(request)
-		require.NoError(t, err)
-		body, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		require.NoError(t, response.Body.Close())
-		require.Equal(t, http.StatusOK, response.StatusCode)
-		require.Equal(t, "image/x-icon", response.Header.Get("Content-Type"))
-		if method == http.MethodHead {
-			require.Empty(t, body)
-		} else {
-			require.Equal(t, iconICO, body)
 		}
 	}
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, nil)
