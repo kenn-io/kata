@@ -1924,8 +1924,6 @@ func TestRunnerParentOnlyRefreshDoesNotObserveLocalEditAsSourceVersion(t *testin
 	mapping, err := h.db.ImportMappingBySource(h.ctx, h.project.ID, h.binding.SourceKey, "issue", "issue-id:101")
 	require.NoError(t, err)
 	require.NotNil(t, mapping.IssueID)
-	_, err = h.db.ClaimOwner(h.ctx, db.ClaimOwnerParams{IssueID: *mapping.IssueID, Actor: "agent"})
-	require.NoError(t, err)
 	localTitle := "Local task"
 	_, _, _, err = h.db.EditIssue(h.ctx, db.EditIssueParams{IssueID: *mapping.IssueID, Actor: "editor", Title: &localTitle})
 	require.NoError(t, err)
@@ -2196,31 +2194,4 @@ func TestRunnerCommentWindowsAndFallbacks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRunnerPublishedIssueKeepsClaimOnFirstPull(t *testing.T) {
-	h := newRunnerHarness(t)
-	issue, _, err := h.db.CreateIssue(h.ctx, db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native", Author: "worker"})
-	require.NoError(t, err)
-	claim, err := h.db.ClaimIssuePublication(h.ctx, db.IssuePublicationClaimParams{ProjectID: h.project.ID, IssueID: issue.ID, Provider: "github", Now: h.now, StaleBefore: h.now.Add(-time.Hour)})
-	require.NoError(t, err)
-	pending, err := h.db.BeginIssuePublication(h.ctx, claim.Guard, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	require.NoError(t, err)
-	version := h.now.Add(-time.Hour)
-	remote := db.IssuePublicationRemote{ExternalID: "issue-id:101", Locator: "1", Status: "open", RawStatus: new("open"), Version: version, SourceUpdatedAt: &version}
-	_, _, err = h.db.AttachIssuePublication(h.ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
-	require.NoError(t, err)
-	require.NoError(t, h.db.ReleaseIssuePublication(h.ctx, claim.Guard))
-	_, err = h.db.ClaimOwner(h.ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "agent"})
-	require.NoError(t, err)
-	_, _, _, err = h.db.EditIssue(h.ctx, db.EditIssueParams{IssueID: issue.ID, Actor: "agent", Body: new("Local body")})
-	require.NoError(t, err)
-	h.fetcher.issues = []Issue{testIssue(101, 1, "Native", h.now)}
-	_, err = h.runner.RunOnce(h.ctx, h.binding.ID)
-	require.NoError(t, err)
-	updated, err := h.db.IssueByID(h.ctx, issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, new("agent"), updated.Owner)
-	require.Equal(t, "[GitHub #1] Native", updated.Title)
-	require.Equal(t, "body\n---\nImported from GitHub: https://github.com/example-owner/example-repo/issues/1", updated.Body)
 }

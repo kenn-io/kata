@@ -212,11 +212,13 @@ type SourceSnapshot struct {
 	Assignee *string `json:"assignee,omitzero"`
 }
 
+// Value encodes the snapshot as JSON text for storage.
 func (s SourceSnapshot) Value() (driver.Value, error) {
 	b, err := json.Marshal(s)
 	return string(b), err
 }
 
+// Scan decodes a snapshot from stored JSON text.
 func (s *SourceSnapshot) Scan(value any) error {
 	raw, ok := value.(string)
 	if !ok {
@@ -225,6 +227,7 @@ func (s *SourceSnapshot) Scan(value any) error {
 	return json.Unmarshal([]byte(raw), s)
 }
 
+// SnapshotImport records source fields for comparison on the next import.
 func SnapshotImport(item ImportItem) *SourceSnapshot {
 	owner := NormalizeImportOwner(item.Owner)
 	if owner == nil {
@@ -253,6 +256,7 @@ func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportI
 	return true, &previous
 }
 
+// ImportedContent merges source changes with local edits and reports whether to apply the update.
 func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot, reopenedAt time.Time) (ImportItem, bool) {
 	if incoming == nil {
 		return item, item.UpdatedAt.After(existing.UpdatedAt)
