@@ -629,6 +629,25 @@ func TestStoppedSeries(t *testing.T) {
 	}
 }
 
+func TestShowJSONHasNoNextDateForAStoppedSeries(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "Weekly review")
+	runCLI(t, env, dir, "schedule", ref, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
+	next := func() any {
+		t.Helper()
+		var body struct {
+			Recurrence map[string]any `json:"recurrence"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "--json", "show", ref)), &body))
+		require.Contains(t, body.Recurrence, "next_occurrence_key")
+		return body.Recurrence["next_occurrence_key"]
+	}
+	assert.Equal(t, "2027-01-11", next())
+	_, _, err := runCLIWithErr(t, env, dir, "close", ref, "--wontfix", "-m", "Skipping this week because the office is closed for the holiday.")
+	require.NoError(t, err)
+	assert.Nil(t, next())
+}
+
 func TestStoppedSeriesResume(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	first := createIssue(t, env, pid, "Review")

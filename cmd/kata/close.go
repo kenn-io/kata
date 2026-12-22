@@ -474,7 +474,7 @@ func runActionWithHeaders(
 }
 
 func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cliHint, bool) {
-	if !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
+	if rec == nil || !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
 		return cliHint{}, false
 	}
 	commands, err := retryCommandArgs(cmd, "reopen", nil, nil, []string{raw})

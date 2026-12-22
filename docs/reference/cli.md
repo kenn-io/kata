@@ -1022,8 +1022,8 @@ the rule, start, timezone, and next date. The next task appears only
 [once the latest task is closed as done](#skip-or-resume-a-repeating-issue); if
 the latest task was closed for another reason, its line says `stopped` and how
 to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
-`timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
-`next_occurrence_key` is `null`. For an issue with no recurrence, the
+`timezone`, `next_occurrence_key`, `revision`). A `null`
+`next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
 
 On daemon API `0.28.0` or newer, comments include copyable handles, typed reply

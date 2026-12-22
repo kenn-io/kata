@@ -946,17 +946,21 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
+// twoDoneWeeklyOccurrences closes the first two tasks of a weekly series as
+// done, leaving the third open. complete closes a task as done and returns the
+// series as it then stands.
+func twoDoneWeeklyOccurrences(t *testing.T, store db.Storage) (first db.Issue, before db.Recurrence, complete func(int64) db.Recurrence) {
+	t.Helper()
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "weekly")
 	require.NoError(t, err)
-	first, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "scheduler"})
+	first, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "scheduler"})
 	require.NoError(t, err)
 	attached, err := store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: first.ID, Recurrence: db.CreateRecurrenceIn{
 		ProjectID: project.ID, Actor: "scheduler", Rule: "FREQ=WEEKLY", DTStart: "2027-01-04", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Review"},
 	}})
 	require.NoError(t, err)
-	complete := func(id int64) db.Recurrence {
+	complete = func(id int64) db.Recurrence {
 		t.Helper()
 		_, _, changed, err := store.CloseIssueWithEvents(ctx, id, "done", "scheduler", "completed", nil)
 		require.NoError(t, err)
@@ -968,11 +972,40 @@ func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 	}
 	second, err := store.IssueByUID(ctx, *complete(first.ID).LastMaterializedUID, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	before := complete(second.ID)
-	_, _, _, err = store.ReopenIssue(ctx, first.ID, "scheduler")
+	return first, complete(second.ID), complete
+}
+
+func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
+	first, before, complete := twoDoneWeeklyOccurrences(t, store)
+	_, _, _, err := store.ReopenIssue(t.Context(), first.ID, "scheduler")
 	require.NoError(t, err)
 	after := complete(first.ID)
 	assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID)
 	assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey)
+	return nil
+}
+
+func checkReclosingAfterRuleChange(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	first, before, complete := twoDoneWeeklyOccurrences(t, store)
+	daily := "FREQ=DAILY"
+	patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
+		RecurrenceID: before.ID, Actor: "scheduler", IfMatchRev: before.Revision, Update: db.RecurrenceUpdate{Rule: &daily},
+	})
+	require.NoError(t, err)
+	_, _, _, err = store.ReopenIssue(ctx, first.ID, "scheduler")
+	require.NoError(t, err)
+	tasks := func() int {
+		t.Helper()
+		issues, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: first.ProjectID})
+		require.NoError(t, err)
+		return len(issues)
+	}
+	count := tasks()
+	after := complete(first.ID)
+	assert.Equal(t, count, tasks(), "no task for a date behind the series")
+	assert.Equal(t, patched.Recurrence.NextOccurrenceKey, after.NextOccurrenceKey)
+	assert.Equal(t, patched.Recurrence.LastMaterializedUID, after.LastMaterializedUID)
+	assert.Equal(t, patched.Recurrence.Revision, after.Revision)
 	return nil
 }

@@ -701,7 +701,8 @@ func (d *Store) materializeNext(
 	return out, nil
 }
 
-// materializeNextTx walks the recurrence's RRULE past afterKey, inserts the next
+// materializeNextTx walks the recurrence's RRULE past afterKey. A date behind
+// next_occurrence_key creates nothing. Otherwise it inserts the next
 // issue instance in the same tx (seeded from the template), and emits
 // issue.created + recurrence.materialized events. If the new issue's
 // (recurrence_id, occurrence_key) collides with an existing row (race with
@@ -753,23 +754,14 @@ func (d *Store) materializeNextTx(
 	}
 
 	if next == nil {
-		// Rule is exhausted — clear the cursor so consumers can derive
-		// "exhausted" state from next_occurrence_key IS NULL. Only update when
-		// the cursor was previously non-null to avoid spurious revision bumps.
-		if r.NextOccurrenceKey != nil && *r.NextOccurrenceKey != "" {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE recurrences
-				    SET next_occurrence_key = NULL,
-				        revision             = revision + 1,
-				        updated_at           = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-				  WHERE id = ?`, recurrenceID,
-			); err != nil {
-				return out, err
-			}
-		}
-		return out, nil
+		return out, clearExhaustedCursorTx(ctx, tx, r)
 	}
 	nextKey := *next
+	// A date behind the series' next one belongs to an older task: create nothing.
+	behind := r.NextOccurrenceKey == nil || nextKey < *r.NextOccurrenceKey
+	if behind {
+		return d.skipBehindOccurrenceTx(ctx, tx, r, projectName, nextKey, actor)
+	}
 
 	issueMetadata, err := db.ComposeRecurrenceIssueMetadata(
 		jsontext.Value(r.TemplateMetadata), nextKey, r.Timezone,
@@ -928,32 +920,56 @@ func (d *Store) handleMaterializeCollision(
 		return out, err
 	}
 
-	// Reclosing an older issue must not move the series back.
-	if r.NextOccurrenceKey != nil && nextKey >= *r.NextOccurrenceKey {
-		// Advance cursor PAST nextKey so future materializations don't loop on the
-		// duplicate. If afterNext is nil (exhausted), set NULL.
-		afterNext, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, nextKey)
-		if err != nil {
-			return out, fmt.Errorf("walk after conflict: %w", err)
-		}
-		var nextNext *string
-		if afterNext != nil {
-			v := *afterNext
-			nextNext = &v
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE recurrences
+	// Advance cursor PAST nextKey so future materializations don't loop on the
+	// duplicate. If afterNext is nil (exhausted), set NULL.
+	afterNext, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, nextKey)
+	if err != nil {
+		return out, fmt.Errorf("walk after conflict: %w", err)
+	}
+	var nextNext *string
+	if afterNext != nil {
+		v := *afterNext
+		nextNext = &v
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE recurrences
 		    SET last_materialized_uid = ?,
 		        next_occurrence_key   = ?,
 		        revision              = revision + 1,
 		        updated_at            = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		  WHERE id = ?`,
-			existingUID, nextNext, r.ID,
-		); err != nil {
-			return out, err
-		}
-
+		existingUID, nextNext, r.ID,
+	); err != nil {
+		return out, err
 	}
+
+	return d.emitMaterializeSkippedTx(ctx, tx, r, projectName, nextKey, existingUID, actor)
+}
+
+// skipBehindOccurrenceTx leaves the series as it is for a date behind its next
+// one, reporting the task that already holds that date if there is one.
+func (d *Store) skipBehindOccurrenceTx(
+	ctx context.Context, tx *sql.Tx, r db.Recurrence, projectName, nextKey, actor string,
+) (db.MaterializeNextOut, error) {
+	var existingUID string
+	err := tx.QueryRowContext(ctx,
+		`SELECT uid FROM issues WHERE recurrence_id = ? AND occurrence_key = ?`,
+		r.ID, nextKey,
+	).Scan(&existingUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.MaterializeNextOut{}, nil
+	}
+	if err != nil {
+		return db.MaterializeNextOut{}, err
+	}
+	return d.emitMaterializeSkippedTx(ctx, tx, r, projectName, nextKey, existingUID, actor)
+}
+
+// emitMaterializeSkippedTx records that existingUID already holds nextKey.
+func (d *Store) emitMaterializeSkippedTx(
+	ctx context.Context, tx *sql.Tx, r db.Recurrence, projectName, nextKey, existingUID, actor string,
+) (db.MaterializeNextOut, error) {
+	var out db.MaterializeNextOut
 	skipPayload, mErr := json.Marshal(map[string]string{
 		"recurrence_uid":     r.UID,
 		"occurrence_key":     nextKey,
@@ -977,6 +993,23 @@ func (d *Store) handleMaterializeCollision(
 	out.OccurrenceKey = nextKey
 	out.NewIssueUID = existingUID
 	return out, nil
+}
+
+// clearExhaustedCursorTx nulls next_occurrence_key once the rule is used up, so
+// consumers can derive "exhausted" from NULL. It only updates a non-null cursor
+// to avoid spurious revision bumps.
+func clearExhaustedCursorTx(ctx context.Context, tx *sql.Tx, r db.Recurrence) error {
+	if r.NextOccurrenceKey == nil || *r.NextOccurrenceKey == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx,
+		`UPDATE recurrences
+		    SET next_occurrence_key = NULL,
+		        revision             = revision + 1,
+		        updated_at           = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		  WHERE id = ?`, r.ID,
+	)
+	return err
 }
 
 // isUniqueConstraint reports whether err is a SQLite UNIQUE constraint violation.

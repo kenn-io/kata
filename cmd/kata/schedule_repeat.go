@@ -349,6 +349,18 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaI
 
 // showRecurrenceFor reads the recurrence of the issue in a show response. It
 // is best effort: a token that may not list recurrences still gets the issue.
+// recurrenceForJSON drops the next date when the shown task stopped the series.
+func recurrenceForJSON(rec *recurrenceView, showBody []byte) *recurrenceView {
+	var shown metaShowResponse
+	if rec == nil || json.Unmarshal(showBody, &shown) != nil ||
+		!rec.Stopped(shown.Issue.UID, shown.Issue.Status, shown.Issue.ClosedReason) {
+		return rec
+	}
+	stopped := *rec
+	stopped.NextOccurrenceKey = nil
+	return &stopped
+}
+
 func showRecurrenceFor(ctx context.Context, api *kataclient.Client, showBody []byte) *recurrenceView {
 	var shown metaShowResponse
 	if json.Unmarshal(showBody, &shown) != nil {

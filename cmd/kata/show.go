@@ -207,7 +207,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	mode := currentOutputMode()
 	if mode == outputJSON {
 		if recurrence != nil || packet != nil {
-			if bs, err = withShowContext(bs, recurrence, packet); err != nil {
+			if bs, err = withShowContext(bs, recurrenceForJSON(recurrence, bs), packet); err != nil {
 				return err
 			}
 		}

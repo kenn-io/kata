@@ -13,7 +13,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   another reason used to end the series silently while `kata show` still gave a
   next date. The CLI close now prints the reopen command, and `kata show`, the
   TUI, and the web task page say the series has stopped. Closing an older
-  reopened task as done again no longer moves the series back. See
+  reopened task as done again no longer moves the series back or creates a task
+  for an earlier date, even after a rule change. `kata show --json` reports a null
+  next date for a stopped series. See
   [Skip or resume a repeating issue](reference/cli.md#skip-or-resume-a-repeating-issue).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.

@@ -49,7 +49,8 @@ func ParentsCronJob[V any](metadata map[string]V) bool {
 
 // View is a daemon recurrence row as clients read it, and the block
 // `kata show --json` adds under "recurrence". NextOccurrenceKey is the date
-// after the latest occurrence; it is null once the rule is exhausted.
+// after the latest occurrence; it is null once the rule is exhausted, and in
+// `kata show --json` when the shown task stopped the series.
 type View struct {
 	ID                  int64   `json:"id"`
 	UID                 string  `json:"uid"`
