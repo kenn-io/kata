@@ -458,14 +458,12 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			from, target := indexByID[b.ID], dep.DependsOnID
 			var kind string
 			switch strings.TrimSpace(dep.Type) {
-			case "blocks":
+			case "", "blocks", "conditional-blocks", "waits-for":
 				from, target, kind = idx, b.ID, "blocks"
 			case "parent-child":
 				kind = "parent"
-			case "related", "discovered-from":
-				kind = "related"
 			default:
-				continue
+				kind = "related"
 			}
 			req.Items[from].Links = append(req.Items[from].Links, beadsImportLinkInput{Type: kind, TargetExternalID: target})
 		}

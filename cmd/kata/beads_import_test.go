@@ -637,7 +637,7 @@ func mustParseTime(t *testing.T, s string) time.Time {
 }
 
 func TestBeadsDependencyTypes(t *testing.T) {
-	export := strings.NewReader(`{"id":"child","title":"Child","dependencies":[{"depends_on_id":"epic","type":"parent-child"},{"depends_on_id":"a","type":"related"},{"depends_on_id":"b","type":"discovered-from"},{"depends_on_id":"epic","type":"unknown"}]}
+	export := strings.NewReader(`{"id":"child","title":"Child","dependencies":[{"depends_on_id":"epic","type":"parent-child"},{"depends_on_id":"a","type":"related"},{"depends_on_id":"b","type":"discovered-from"},{"depends_on_id":"epic","type":"unknown"},{"depends_on_id":"a","type":"conditional-blocks"},{"depends_on_id":"b","type":"waits-for"},{"depends_on_id":"epic"}]}
 {"id":"epic","title":"Epic"}
 {"id":"a","title":"A"}
 {"id":"b","title":"B"}`)
@@ -647,8 +647,9 @@ func TestBeadsDependencyTypes(t *testing.T) {
 		{Type: "parent", TargetExternalID: "epic"},
 		{Type: "related", TargetExternalID: "a"},
 		{Type: "related", TargetExternalID: "b"},
+		{Type: "related", TargetExternalID: "epic"},
 	}, req.Items[0].Links)
 	for _, item := range req.Items[1:] {
-		assert.Empty(t, item.Links)
+		assert.Equal(t, []beadsImportLinkInput{{Type: "blocks", TargetExternalID: "child"}}, item.Links)
 	}
 }
