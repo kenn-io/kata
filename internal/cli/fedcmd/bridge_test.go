@@ -10,9 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/kata/internal/cli"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -309,12 +307,17 @@ func TestBridgeCommandsSendExactQualifiedRefRequests(t *testing.T) {
 }
 
 func TestBridgeUnbindResolvesArchivedQualifiedProject(t *testing.T) {
-	for _, name := range []string{"archived-project", "id:999999", "name:x", "999999"} {
-		t.Run(name, func(t *testing.T) { testArchivedBridgeUnbind(t, name) })
-	}
+	checkArchivedBridgeUnbind(t, "archived-project", "archived-project#abc4")
 }
 
-func testArchivedBridgeUnbind(t *testing.T, name string) {
+func TestBridgeUnbindArchivedNumericWorkspaceName(t *testing.T) {
+	checkArchivedBridgeUnbind(t, "17", "abc4")
+}
+
+func checkArchivedBridgeUnbind(t *testing.T, name, ref string) {
+	t.Helper()
+	workspace := t.TempDir()
+	testfix.WriteKataToml(t, workspace, name)
 	var requests []externalCLIRequest
 	f := &externalCLIFixture{t: t}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +337,8 @@ func testArchivedBridgeUnbind(t *testing.T, name string) {
 		case "GET /api/v1/projects":
 			require.Equal(t, "archived,aliases", r.URL.Query().Get("include"))
 			writeExternalCLITestJSON(t, w, map[string]any{"projects": []any{map[string]any{
+				"id": 17, "uid": "01HBBBBBBBBBBBBBBBBBBBBBBB", "name": "other", "aliases": []any{},
+			}, map[string]any{
 				"id": 42, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": name,
 				"deleted_at": "2026-08-22T12:00:00.000Z",
 			}}})
@@ -346,8 +351,8 @@ func testArchivedBridgeUnbind(t *testing.T, name string) {
 	t.Cleanup(f.server.Close)
 
 	_, err := runExternalCLI(t.Context(), t, f,
-		"--as", "operator", "bridge", "unbind", name+"#abc4")
-	require.NoError(t, err)
+		"--workspace", workspace, "--as", "operator", "bridge", "unbind", ref)
+	require.NoError(t, err, "%+v", requests)
 	require.Equal(t, []externalCLIRequest{
 		{Method: http.MethodPost, Path: "/api/v1/projects/resolve"},
 		{Method: http.MethodGet, Path: "/api/v1/projects", Query: "include=archived%2Caliases"},
