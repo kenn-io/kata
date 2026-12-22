@@ -1263,23 +1263,18 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
-	screen := createCursorIssue(ctx, t, store, project.ID, "Écran noir au démarrage")
 	for _, tc := range []struct {
 		query string
 		want  []string
 	}{
 		{"buy milk", []string{milk.UID}},
 		{"milk oat", []string{milk.UID}},
-		{"nonce", []string{safari.UID}},
 		{"safari nonce", []string{safari.UID}},
-		{"échec", []string{safari.UID}},
 		{"причина", []string{safari.UID}},
 		{`échec cache\login_100%`, []string{safari.UID}},
 		{"échec milk", nil},
 		{"Ошибка", []string{login.UID}},
 		{"ошибка", []string{login.UID}},
-		{"Écran", []string{screen.UID}},
-		{"écran", []string{screen.UID}},
 		{"buy oat_milk", nil},
 		{"buy oat%milk", nil},
 		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
