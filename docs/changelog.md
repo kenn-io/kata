@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -78,6 +78,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   parents. Without the parameter the snapshot is unchanged. Requires daemon API
   `0.131.0` or newer. See
   [browser endpoints](reference/http-api.md#browser-ui-endpoints).
+
+- `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
+  comma split the name in two. Scripts that pass two people as `--actor a,b`
+  must now use `--actor a --actor b`.
 
 ## 0.27.0
 <small>2026-12-14</small>
