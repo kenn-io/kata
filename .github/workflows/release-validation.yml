@@ -6,6 +6,7 @@ name: Release validation
 on:
   pull_request:
     paths:
+      - ".github/workflows/actions.lock"
       - ".github/workflows/release-validation.yml"
       - ".github/actions/**"
       - ".dockerignore"
