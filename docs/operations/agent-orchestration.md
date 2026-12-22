@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-17
+last_edited: 2026-12-22
 ---
 
 # Agent orchestration
@@ -215,8 +215,14 @@ kata wait "$a" "$b" --until attention --any
 `--until attention` matches either `needs-human` or `stuck`, and in attention
 modes a close also completes the wait. Because the reported reason distinguishes
 a close from an attention change, the coordinator can branch on it. By default,
-`--until closed` with `--all` blocks until every named issue is closed. Pass
-`--timeout <dur>` to exit with a dedicated nonzero code so a wrapper can tell a
+`--until closed` with `--all` blocks until Kata has seen every named issue
+closed, even if one has since reopened. Before starting work that depends on
+all of them, such as a release, use `kata wait "$a" "$b" --recheck`. It rereads
+closed issues on every poll and succeeds only when one pass finds them all
+closed. An issue can still reopen after its last read. See
+[Coordination and wait](../reference/cli.md#coordination-and-wait).
+
+Pass `--timeout <dur>` to exit with a dedicated nonzero code so a wrapper can tell a
 timeout from a satisfied wait. That timeout is the wall-clock budget for the
 whole command, including project and ref resolution and polling. `kata wait`
 performs read-only state polling (default `--poll-interval 2s`).

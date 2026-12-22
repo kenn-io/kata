@@ -187,7 +187,14 @@ to change after the first successful poll. Existing requests are the baseline.
 KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
 
 With multiple refs, --all (default) waits for every ref and --any returns as
-soon as the first fires. On --timeout expiry the still-pending refs are reported
+soon as the first fires. By default, wait remembers each ref's first match and
+does not read that ref again, so an issue that closes and then reopens still
+counts as closed. With --recheck, every poll rereads the matched refs, and --all
+succeeds only when every ref matches in the same pass. Refs are read one at a
+time, so a change after a ref's read is missed, even in the pass that succeeds.
+Matched refs print when the wait succeeds or times out, not as they match.
+
+On --timeout expiry the still-pending refs are reported
 and the command exits with a dedicated exit code (` + fmt.Sprint(ExitWaitTimeout) + `).
 SIGINT (Ctrl-C) and SIGTERM cancel the wait with error kind "canceled"
 and exit code ` + fmt.Sprint(ExitWaitCanceled) + `.
@@ -227,7 +234,8 @@ aborts the whole wait with the daemon's exit code instead.`,
 		"maximum time to wait (0 = wait forever)")
 	cmd.Flags().Var(cli.DurationFlag{D: &opts.pollInterval}, "poll-interval",
 		"state poll cadence (must be > 0)")
-	cmd.Flags().BoolVar(&opts.recheck, "recheck", false, "")
+	cmd.Flags().BoolVar(&opts.recheck, "recheck", false,
+		"reread matched refs; succeed only if all still match in the same pass")
 	cmd.Flags().BoolVar(&opts.anyMode, "any", false,
 		"return as soon as the first ref's condition is met")
 	cmd.Flags().BoolVar(&opts.allMode, "all", false,
