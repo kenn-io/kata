@@ -54,12 +54,12 @@ func (s *httpFetcherBindingSession) ReadStatus(ctx context.Context, cfg Config, 
 		return zero, err
 	}
 	if err := s.verifyStatusRepository(ctx, cfg); err != nil {
-		return zero, statusReadError(number, err)
+		return zero, err
 	}
 	endpoint := repositoryEndpoint(s.binding) + "/issues/" + strconv.Itoa(number)
 	var wire statusIssue
 	if err := s.statusRequest(ctx, http.MethodGet, endpoint, nil, &wire, nil); err != nil {
-		return zero, statusReadError(number, err)
+		return zero, statusReadError(fmt.Sprintf("the status of issue #%d", number), err)
 	}
 	if err := s.validateStatusIssue(wire, id, number); err != nil {
 		return zero, err
@@ -67,9 +67,26 @@ func (s *httpFetcherBindingSession) ReadStatus(ctx context.Context, cfg Config, 
 	return statusObservation(wire.Issue), nil
 }
 
-func statusReadError(number int, err error) error {
-	if failure, ok := err.(*issuesync.StatusError); ok && failure.HTTPStatus != 0 && issuesync.IsBlockedStatusWarning(failure) {
-		failure.Message = fmt.Sprintf("GitHub refused to read the status of issue #%d (HTTP %d).", number, failure.HTTPStatus)
+func statusReadError(what string, err error) error {
+	if failure, ok := err.(*issuesync.StatusError); ok && issuesync.IsBlockedStatusWarning(failure) {
+		failure.Message = fmt.Sprintf("GitHub refused to read %s (HTTP %d).", what, failure.HTTPStatus)
+	}
+	return err
+}
+
+// statusWriteError says which pending change a refusal left undelivered.
+func statusWriteError(number int, desired, refused string, err error) error {
+	failure, ok := err.(*issuesync.StatusError)
+	if !ok || !issuesync.IsBlockedStatusWarning(failure) {
+		return err
+	}
+	action := "closed"
+	if desired == "open" {
+		action = "reopened"
+	}
+	failure.Message = fmt.Sprintf("GitHub issue #%d was not %s because GitHub refused %s (HTTP %d).", number, action, refused, failure.HTTPStatus)
+	if refused == "the change" && failure.HTTPStatus == http.StatusForbidden {
+		failure.Message += " Check that the token has Issues: write permission."
 	}
 	return err
 }
@@ -92,7 +109,7 @@ func (s *httpFetcherBindingSession) verifyStatusRepository(ctx context.Context, 
 	}
 	var repo Repository
 	if err := s.statusRequest(ctx, http.MethodGet, repositoryEndpoint(s.binding), nil, &repo, nil); err != nil {
-		return err
+		return statusReadError("repository "+cfg.DisplayName(), err)
 	}
 	if repo.ID != cfg.RepoID || !strings.EqualFold(repo.FullName, cfg.DisplayName()) {
 		return fmt.Errorf("GitHub status repository identity changed")
@@ -137,24 +154,17 @@ func (s *httpFetcherBindingSession) WriteStatus(ctx context.Context, cfg Config,
 	if err != nil {
 		return zero, err
 	}
+	if err := s.verifyStatusRepository(ctx, cfg); err != nil {
+		return zero, statusWriteError(number, desired, "to read repository "+cfg.DisplayName(), err)
+	}
 	observed, err := s.ReadStatus(ctx, cfg, externalID, number)
 	if err != nil || observed.Status == desired {
-		return observed, err
+		return observed, statusWriteError(number, desired, "to read its status", err)
 	}
 	var wire statusIssue
 	endpoint := repositoryEndpoint(s.binding) + "/issues/" + strconv.Itoa(number)
 	if err := s.statusRequest(ctx, http.MethodPatch, endpoint, map[string]string{"state": desired}, &wire, admission); err != nil {
-		if failure, ok := err.(*issuesync.StatusError); ok && failure.HTTPStatus != 0 && issuesync.IsBlockedStatusWarning(failure) {
-			action := "closed"
-			if desired == "open" {
-				action = "reopened"
-			}
-			failure.Message = fmt.Sprintf("GitHub issue #%d was not %s because GitHub refused the change (HTTP %d).", number, action, failure.HTTPStatus)
-			if failure.HTTPStatus == http.StatusForbidden {
-				failure.Message += " Check that the token has Issues: write permission."
-			}
-		}
-		return zero, err
+		return zero, statusWriteError(number, desired, "the change", err)
 	}
 	if wire.ID != id || wire.Number != number || wire.PullRequest != nil {
 		return zero, &issuesync.StatusError{Message: "GitHub status response has wrong object identity", Ambiguous: true}

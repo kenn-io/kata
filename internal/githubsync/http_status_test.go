@@ -166,16 +166,29 @@ func TestGitHubStatusPreservesMatchingStateAndRejectsStaleAdmission(t *testing.T
 	}
 }
 
-func TestGitHubStatusReopenForbidden(t *testing.T) {
-	for _, method := range []string{http.MethodGet, http.MethodPatch} {
-		t.Run(method, func(t *testing.T) {
+func TestGitHubStatusRefusalsNameWhatWasRefused(t *testing.T) {
+	const repoPath = "/repos/example-owner/example-repo"
+	const issuePath = repoPath + "/issues/7"
+	for _, tc := range []struct {
+		name, method, path string
+		code               int
+		pending            bool
+		want               string
+	}{
+		{"pending issue read", http.MethodGet, issuePath, http.StatusGone, true, "GitHub issue #7 was not reopened because GitHub refused to read its status (HTTP 410)."},
+		{"pending repository read", http.MethodGet, repoPath, http.StatusForbidden, true, "GitHub issue #7 was not reopened because GitHub refused to read repository example-owner/example-repo (HTTP 403)."},
+		{"pending write", http.MethodPatch, issuePath, http.StatusForbidden, true, "GitHub issue #7 was not reopened because GitHub refused the change (HTTP 403). Check that the token has Issues: write permission."},
+		{"issue read", http.MethodGet, issuePath, http.StatusForbidden, false, "GitHub refused to read the status of issue #7 (HTTP 403)."},
+		{"repository read", http.MethodGet, repoPath, http.StatusForbidden, false, "GitHub refused to read repository example-owner/example-repo (HTTP 403)."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/repos/example-owner/example-repo" {
-					require.NoError(t, json.MarshalWrite(w, map[string]any{"id": 123, "full_name": "example-owner/example-repo"}))
+				if r.Method == tc.method && r.URL.Path == tc.path {
+					w.WriteHeader(tc.code)
 					return
 				}
-				if r.Method == method {
-					w.WriteHeader(http.StatusForbidden)
+				if r.URL.Path == repoPath {
+					require.NoError(t, json.MarshalWrite(w, map[string]any{"id": 123, "full_name": "example-owner/example-repo"}))
 					return
 				}
 				require.NoError(t, json.MarshalWrite(w, statusIssueWire("closed")))
@@ -184,13 +197,14 @@ func TestGitHubStatusReopenForbidden(t *testing.T) {
 			f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
 			raw, err := f.ForBinding(t.Context(), statusConfig().Binding())
 			require.NoError(t, err)
-			_, err = raw.(StatusSession).WriteStatus(t.Context(), statusConfig(), "issue-id:456", 7, "open", func() error { return nil })
-			require.True(t, issuesync.IsBlockedStatusWarning(err))
-			if method == http.MethodGet {
-				require.EqualError(t, err, "GitHub refused to read the status of issue #7 (HTTP 403).")
+			session := raw.(StatusSession)
+			if tc.pending {
+				_, err = session.WriteStatus(t.Context(), statusConfig(), "issue-id:456", 7, "open", func() error { return nil })
 			} else {
-				require.EqualError(t, err, "GitHub issue #7 was not reopened because GitHub refused the change (HTTP 403). Check that the token has Issues: write permission.")
+				_, err = session.ReadStatus(t.Context(), statusConfig(), "issue-id:456", 7)
 			}
+			require.True(t, issuesync.IsBlockedStatusWarning(err))
+			require.EqualError(t, err, tc.want)
 		})
 	}
 }
