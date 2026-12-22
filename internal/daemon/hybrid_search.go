@@ -64,13 +64,9 @@ const filterCeilingReason = "search filters exhausted the semantic candidate cei
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
-// knnDeepLimit is the candidate depth of the single retry the vector leg makes
-// when the first fetchCap-deep KNN batch comes back full but yields too few
-// in-project hits (the index is daemon-global, so another project's chunks
-// can crowd out the requested project). The vector layer also returns the
-// score of one candidate beyond this window as metadata: an exact-size corpus
-// or a probe below cosineFloor proves no relevant candidate was hidden by the
-// ceiling. Hydration still considers at most knnDeepLimit hits.
+// knnDeepLimit caps the single retry when too few issues qualify and
+// the next chunk scores at least cosineFloor. The extra probe beyond
+// this limit tells us whether filters may have hidden more matches.
 const knnDeepLimit = 1000
 
 // hybridSearch runs the lexical and (when applicable) vector legs and merges
@@ -337,8 +333,9 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	if err != nil {
 		return nil, false, err
 	}
-	// SQLite removes stale rows after KNN, so even a short window can
-	// hide relevant hits. Only the raw probe tells us whether to retry.
+	// The project-scoped SQLite query excludes stale rows before the limit.
+	// The unrestricted query drops them afterward, so even a short window
+	// can have a relevant probe. Use the probe for both paths.
 	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
 		var boundedRelevant bool
 		if p.Status == "" && labels.empty() {

@@ -1093,6 +1093,7 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 		name            string
 		irrelevantCount int
 		irrelevantVec   []float32
+		wantSingleRead  bool
 	}{
 		{
 			name:            "exactly the deep limit",
@@ -1101,6 +1102,7 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 		},
 		{
 			name:            "probe falls below cosine floor",
+			wantSingleRead:  true,
 			irrelevantCount: knnDeepLimit + 1,
 			irrelevantVec:   []float32{0.2, 0.9799, 0, 0},
 		},
@@ -1140,12 +1142,16 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 				return []float32{1, 0, 0, 0}
 			}))
 
-			res, err := hybridSearch(ctx, store, idx, fixedVectorEmbedClient(t, []float32{1, 0, 0, 0}), hybridParams{
+			reads := &vectorReadStore{Storage: store}
+			res, err := hybridSearch(ctx, reads, idx, fixedVectorEmbedClient(t, []float32{1, 0, 0, 0}), hybridParams{
 				ProjectID: proj.ID, Query: "semantic query", Limit: 10, Requested: "semantic",
 				Labels: []string{"bug"},
 			})
 			if err != nil {
 				t.Fatalf("a deep batch with no relevant unseen candidate must be exact: %v", err)
+			}
+			if tt.wantSingleRead {
+				require.Len(t, reads.read, ceilingSurvivors, "a below-floor probe must not trigger a second hydration")
 			}
 			if res.Degraded {
 				t.Fatalf("exact semantic results must not degrade: %q", res.DegradedReason)
