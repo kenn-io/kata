@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -78,6 +78,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   parents. Without the parameter the snapshot is unchanged. Requires daemon API
   `0.131.0` or newer. See
   [browser endpoints](reference/http-api.md#browser-ui-endpoints).
+
+- Trust "No open blockers remain." in your inbox. When a blocker is added or
+  reopened, `kata inbox`, `kata inbox --watch`, the TUI, and the `kata_inbox`
+  MCP tool now hide the notice at once instead of showing it for up to about 30
+  seconds more. See
+  [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
 
 ## 0.27.0
 <small>2026-12-14</small>

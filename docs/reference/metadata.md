@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Metadata
@@ -149,7 +149,10 @@ in another project. Reads drop it from the issue's metadata and events for
 every restricted token or host when a blocker is in another project, and for an
 issue-scoped token unless every blocker is a live issue in its subtree.
 A new blocker, or a reopened one, clears an unread request, and the issue is
-notified again when its last blocker closes.
+notified again when its last blocker closes. Inbox reads hide the request as
+soon as the issue is blocked again; the daemon removes the stored value on its
+next successful sweep, which runs every 30 seconds by default. Until then,
+`kata show` and `kata list --meta` still return it.
 Existing manual inbox content wins until cleared. Closing, deleting or
 archiving a blocker counts, including a close that arrives from another
 instance. Opting in when every blocker is already closed notifies at once. An
