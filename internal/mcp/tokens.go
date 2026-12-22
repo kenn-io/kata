@@ -29,6 +29,7 @@ type TokenSummary struct {
 	CreatedAt  string             `json:"created_at"`
 	LastUsedAt string             `json:"last_used_at,omitempty"`
 	RevokedAt  string             `json:"revoked_at,omitempty"`
+	Access     string             `json:"access,omitempty"`
 }
 
 // TokenScopeSummary is the immutable, secret-free issue grant on a token.
@@ -237,7 +238,7 @@ func (h toolHandlers) requireDaemonWideScope(operation string) error {
 }
 
 func tokenSummary(token generated.TokenOut) TokenSummary {
-	result := TokenSummary{ID: token.ID, Actor: token.Actor, CreatedAt: formatTime(token.CreatedAt)}
+	result := TokenSummary{ID: token.ID, Actor: token.Actor, CreatedAt: formatTime(token.CreatedAt), Access: string(token.Access)}
 	if token.Name != nil {
 		result.Name = *token.Name
 	}

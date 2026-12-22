@@ -496,3 +496,76 @@ func scopedTokenTestServer(t *testing.T, next http.HandlerFunc) *httptest.Server
 		}
 	}))
 }
+
+func TestTokensCreateCommand_ReadOnly(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Delegated work", Author: "coordinator",
+	})
+	require.NoError(t, err)
+
+	out := requireCmdOutput(t, env, "tokens", "create", "--actor", "viewer", "--read-only")
+	assert.Contains(t, out, "access=read")
+	viewer, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessRead, viewer.Access)
+
+	agentOut := requireCmdOutput(t, env, "--agent", "tokens", "create", "--actor", "agent-viewer", "--name", "laptop", "--read-only")
+	assert.Contains(t, agentOut, " actor=agent-viewer name=laptop access=read\n")
+
+	out = requireCmdOutput(t, env, "tokens", "create", "--actor", "writer")
+	assert.Contains(t, out, "access=write")
+	writer, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessWrite, writer.Access)
+
+	tokenFile := privateTokenFilePath(t)
+	requireCmdOutput(t, env, "tokens", "create", "--read-only",
+		"--issue", project.Name+"#"+root.ShortID, "--actor", "scoped-viewer",
+		"--expires-in", "1h", "--token-file", tokenFile)
+	secret, err := os.ReadFile(tokenFile) //nolint:gosec // tokenFile is a test-owned temporary path.
+	require.NoError(t, err)
+	scoped, err := env.DB.ResolveAPIToken(t.Context(), strings.TrimSpace(string(secret)))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessRead, scoped.Access)
+	require.NotNil(t, scoped.Scope)
+
+	listed := requireCmdOutput(t, env, "tokens", "list")
+	assert.Contains(t, listed, "id  actor  name  access  scope")
+	assert.Contains(t, listed, strconv.FormatInt(viewer.ID, 10)+"  viewer    read  ")
+	agentOut = requireCmdOutput(t, env, "--agent", "tokens", "list")
+	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(viewer.ID, 10)+" actor=viewer access=read")
+	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(writer.ID, 10)+" actor=writer access=write")
+}
+
+func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
+	for _, args := range [][]string{
+		{"tokens", "create", "--actor", "viewer", "--read-only"},
+		{"tokens", "create", "--actor", "viewer", "--read-only", "--issue", "example-project#abc4",
+			"--expires-in", "1h", "--token-file", privateTokenFilePath(t)},
+	} {
+		created := false
+		server := scopedTokenTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/health":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.110.0"}`))
+			case "/api/v1/tokens":
+				created = true
+				http.Error(w, "unknown field access", http.StatusUnprocessableEntity)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		t.Cleanup(server.Close)
+
+		_, err := runCmdOutput(t, &testenv.Env{URL: server.URL}, args...)
+		var cliErr *cliError
+		require.ErrorAs(t, err, &cliErr, args)
+		assert.Equal(t, "daemon_api_too_old", cliErr.Code, args)
+		assert.Contains(t, cliErr.Message, "read-only tokens requires daemon API 0.151.0")
+		assert.False(t, created, "refuse before sending the access level")
+	}
+}

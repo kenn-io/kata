@@ -59,7 +59,7 @@ func (m Model) activeConnectionStatus() string {
 		return "Reconnecting"
 	case m.sseStatus == sseDisconnected:
 		return "Disconnected"
-	case m.authCapabilitiesRequired && (m.activeAuth.Kind == "insecure_readonly" || m.activeAuth.Kind == "bootstrap" || m.activeAuth.Kind == "trusted_proxy_absent" || !m.mutationAllowed(true)):
+	case m.authCapabilitiesRequired && !m.mutationAllowed(true):
 		return "Read-only"
 	}
 	return ""

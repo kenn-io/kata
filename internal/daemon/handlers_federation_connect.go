@@ -123,7 +123,8 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if localProject.ID != 0 {
-			if err := cfg.DB.CheckRelayProjectLinks(ctx, localProject.ID); err != nil {
+			checkCtx := db.WithRelayConnectTarget(ctx, db.RelayConnectTarget{HubURL: hubURL, UpstreamInstanceUID: peer.InstanceUID})
+			if err := cfg.DB.CheckRelayProjectLinks(checkCtx, localProject.ID); err != nil {
 				return nil, relayProjectLinksCheckError(err)
 			}
 		}

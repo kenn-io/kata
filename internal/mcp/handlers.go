@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
@@ -585,6 +586,14 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := validatePriority(input.Priority); err != nil {
 		return nil, MutationOutput{}, err
 	}
+	if input.LookalikeBody != "" {
+		if input.LookalikeBody != "ignore" {
+			return nil, MutationOutput{}, errors.New("lookalike_body must be ignore")
+		}
+		if err := h.requireDaemonAPI(ctx, api.LookalikeOptionsAPIVersion, "lookalike_body"); err != nil {
+			return nil, MutationOutput{}, err
+		}
+	}
 	project, err := h.issueCreateTarget(ctx, input.Project)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -612,6 +621,9 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	}
 	if input.Body != "" {
 		body.Body = &input.Body
+	}
+	if input.LookalikeBody != "" {
+		body.LookalikeBody = new(generated.Ignore)
 	}
 	if strings.TrimSpace(input.Owner) != "" {
 		body.Owner = &input.Owner

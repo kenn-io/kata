@@ -371,6 +371,9 @@ func escapedPathSegments(u *url.URL) ([]string, bool) {
 }
 
 func principalAllowsWebWrites(principal Principal) bool {
+	if principal.readOnly() {
+		return false
+	}
 	switch principal.Kind {
 	case PrincipalBootstrap, PrincipalTrustedProxyAbsent:
 		return false

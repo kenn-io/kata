@@ -313,6 +313,43 @@ func TestCreateSendsSchedulingSomedayAndForceNew(t *testing.T) {
 	}, body["metadata"])
 }
 
+func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
+	for _, version := range []string{"0.151.0", "0.152.0"} {
+		t.Run(version, func(t *testing.T) {
+			daemon, client := newRecordingDaemon(t)
+			daemon.reply = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": version})
+					return
+				}
+				_, _ = w.Write(daemonResponse(r))
+			}
+			session := connectTestServerWithClient(t, client)
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
+				"title": "Plan item", "lookalike_body": "ignore", "idempotency_key": "plan-item",
+			}})
+
+			require.NoError(t, err)
+			var creates []map[string]any
+			for _, call := range daemon.calls() {
+				if call.Method == http.MethodPost && strings.HasSuffix(call.Path, "/issues") {
+					creates = append(creates, call.Body)
+				}
+			}
+			if version == "0.151.0" {
+				require.True(t, result.IsError)
+				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.152.0 or newer")
+				require.Empty(t, creates)
+				return
+			}
+			require.False(t, result.IsError, "%s", mustJSON(t, result))
+			require.Len(t, creates, 1)
+			require.Equal(t, "ignore", creates[0]["lookalike_body"])
+		})
+	}
+}
+
 func TestEditSchedulingClearUsesOneMetadataPatch(t *testing.T) {
 	requestSeen := make(chan capturedRequest, 1)
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

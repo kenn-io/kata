@@ -208,6 +208,14 @@ forward them, while a missing endpoint stays deferred until it arrives. An
 older peer receives the events before a crossing, and then the stream pauses
 until you upgrade the peer.
 
+To move linked direct spokes on the same root hub to bridge connect, run
+`kata federation leave <project>` and `kata federation bridge connect` one
+project at a time. A direct-to-root bridge accepts root-authored links to a
+sibling project that is still a direct spoke on that same root hub. If you
+purge a former direct spoke and connect fresh on the same daemon, the root
+bootstraps that enrollment from a signed checkpoint so the daemon recovers
+events it previously authored.
+
 Relays check the peer's current access to each referenced project before
 releasing events or checkpoints.
 

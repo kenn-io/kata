@@ -1982,6 +1982,7 @@ describe('AppShell', () => {
             name: 'Worker',
             actor: 'agent-a',
             state: 'live',
+            access: 'write',
             created_at: '2026-09-15T09:00:00Z',
             last_used_at: null,
             revoked_at: null,
@@ -2082,6 +2083,38 @@ describe('AppShell', () => {
       screen.getByRole('button', { name: 'Search by meaning' }).getAttribute('aria-current'),
     ).toBe('true')
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
+  })
+
+  function renderReadOnlySearchSettings(status: Record<string, unknown>) {
+    setGeneratedFetch(
+      vi.fn(async () => Response.json({ download_bytes: 0, ollama_available: false, ...status })),
+    )
+    const readOnly = snapshot()
+    readOnly.capabilities.writable = false
+    render(AppShell, {
+      props: {
+        route: settingsRoute(),
+        snapshot: readOnly,
+        loading: false,
+        canAdministerDaemon: true,
+        ...mutationProps({ canMutate: false }),
+        readOnly: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+  }
+
+  test('hides Turn off from a read-only credential on the local daemon', async () => {
+    renderReadOnlySearchSettings({ provider: 'built_in', can_change: false, can_turn_off: true })
+    expect(await screen.findByText('On', { exact: true })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+  })
+
+  test('keeps Turn on for a read-only session the daemon lets administer search', async () => {
+    renderReadOnlySearchSettings({ provider: 'none', can_change: true })
+    expect(await screen.findByText('Off', { exact: true })).not.toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Turn on' }).disabled).toBe(false)
   })
 
   test.each([

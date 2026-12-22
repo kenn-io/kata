@@ -322,6 +322,7 @@ type SearchFTSParams struct {
 	Query           string
 	TitleQuery      string // title prefix; opts into SQLite look-alike scoring
 	TitleBody       string // original body for look-alike scoring
+	TitleOnly       bool   // look-alike scoring compares titles alone; with TitleQuery, SQLite's large-store title lookup filters and ranks by title overlap
 	Limit           int
 	IncludeDeleted  bool
 	Labels          []string // issues must have ALL these labels (AND logic)
@@ -1036,6 +1037,7 @@ type APIToken struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	Access     APITokenAccess
 }
 
 // CreateAPITokenParams carries the inputs for minting an API token.
@@ -1048,6 +1050,7 @@ type CreateAPITokenParams struct {
 	AdminActor     string
 	Scope          *APITokenScope
 	ExpiresAt      *time.Time
+	Access         APITokenAccess
 }
 
 // ClaimViolationSummary is the display-ready shape for unresolved

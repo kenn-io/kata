@@ -41,7 +41,15 @@ type Backend struct {
 	// acknowledgement UPDATE matches from installation until remove runs.
 	InstallRelayAckRowCounter         func(ctx context.Context, store db.Storage) (count func(context.Context) (int64, error), remove func() error, err error)
 	InstallImportMappingUpdateCounter func(ctx context.Context, store db.Storage) (count func(context.Context, string) (int64, error), remove func() error, err error)
-	ExpectedFailures                  map[string]error
+	// LegacyAPITokenLookup runs the token lookup of the release before
+	// read-only tokens on the backend's tables: the active row whose
+	// token_hash equals the given plain sha256 hex digest, with no access
+	// check. It reports whether such a row exists.
+	LegacyAPITokenLookup func(ctx context.Context, store db.Storage, plainDigest string) (id int64, found bool, err error)
+	// SetAPITokenHash overwrites a stored token digest, to seed a row whose
+	// digest and access disagree.
+	SetAPITokenHash  func(ctx context.Context, store db.Storage, id int64, hash string) error
+	ExpectedFailures map[string]error
 	// Parallel is how many scenarios may hold a store at once. Zero or one
 	// runs them one at a time. Each scenario uses its own database, so the
 	// limit protects shared resources such as a server's connection slots.
@@ -56,6 +64,8 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
+	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
+	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "InsertRemoteEvent", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event teammate", runWithBackend: checkEventTeammate},
@@ -218,6 +228,10 @@ var storageScenarios = []scenario{
 	{name: "relay archived peer reconnect", run: checkRelayArchivedPeerReconnect},
 	{name: "relay cross-link reset history", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunRelayCrossLinkResetHistory(t, store, backend)
+		return nil
+	}},
+	{name: "relay direct spoke migration", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunRelayDirectSpokeMigration(t, store, backend)
 		return nil
 	}},
 	{name: "relay checkpoint capacity", methods: []string{"CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "ListFederationEnrollments", "PinRootAuthority", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, _ db.Storage, backend Backend) error {
@@ -606,6 +620,7 @@ var storageScenarios = []scenario{
 	},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
+	{name: "lookalike finds title in another case", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsTitleInAnotherCase},
 	{name: "duplicate survives higher word count distractors", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkDuplicateSurvivesHigherWordCountDistractors},
 	{name: "restricted search reads", methods: []string{"AddLabel", "CreateComment", "CreateIssue", "CreateProject", "SearchFTS", "SearchFTSAny"}, run: checkRestrictedSearchReads},
 	{
@@ -966,6 +981,11 @@ var storageScenarios = []scenario{
 			"ResolveAPIToken", "RevokeAPIToken", "SystemProject",
 		},
 		run: checkAPITokensAndSystemProject,
+	},
+	{
+		name:           "read-only token digest isolation",
+		methods:        []string{"CreateAPIToken", "ResolveAPIToken"},
+		runWithBackend: checkReadOnlyTokenDigestIsolation,
 	},
 	{
 		name:    "legacy attention recurrence",

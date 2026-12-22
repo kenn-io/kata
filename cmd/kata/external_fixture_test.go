@@ -23,9 +23,12 @@ func externalFixtureBinary(t *testing.T, name string) string {
 	return testBinary(t, name, "./testdata/"+name)
 }
 
-func kataTestBinary(t *testing.T, version string) string {
+// kataTestBinary returns the kata v0.1.0 build that tests share, because linking
+// one per test takes a large part of the package's time limit. It has no commit,
+// which keeps telemetry off.
+func kataTestBinary(t *testing.T) string {
 	t.Helper()
-	return testBinary(t, "kata-"+version, "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version="+version, "go.kenn.io/kata/cmd/kata")
+	return testBinary(t, "kata-v0.1.0", "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.1.0", "go.kenn.io/kata/cmd/kata")
 }
 
 func testBinary(t *testing.T, name string, args ...string) string {

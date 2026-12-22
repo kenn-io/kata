@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-21
 ---
 
 # CLI reference
@@ -67,7 +67,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--quiet` | Suppress non-essential output. |
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
-matching issues' qualified refs, as agent mode does.
+matching issues' qualified refs and status, as agent mode does.
 
 `kata --version` prints the same build identity as the `version` command below
 and honors `--json` and `--agent`. Because it is a root-level flag, subcommands
@@ -795,7 +795,10 @@ kata create <title> \
   [--related <ref>] \
   [--meta key=value] \
   [--idempotency-key KEY] \
-  [--force-new]
+  [--force-new] \
+  [--boilerplate-body] \
+  [--lookalike-exclude-label LABEL] \
+  [--lookalikes report]
 ```
 
 If you omit `--priority`, `kata create` uses the optional
@@ -806,24 +809,102 @@ configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
 
-Before creating an issue, the daemon checks for existing non-deleted
-look-alikes, including closed ones, using the first 500 Unicode code points of
-the title and body. When either body has no searchable words, the check requires
-identical full title text, where case, whitespace, and punctuation changes make
-titles different. That exact-title lookup checks at most 20 issues with the
-shortest bodies, and it may miss a longer body with no searchable words if 20
-shorter same-title issues come first and full-text search also misses it. Pass
-`--force-new` to skip the look-alike check; a matching idempotency key still
-wins. If creation times out, the request is canceled or the connection drops
-before the response arrives, or the response is cut off before it completes, the
-CLI reports `create_outcome_unknown`. Check whether the issue exists before you
-retry, and pass `--force-new` only after you confirm that no issue was created.
+Before creating an issue, the daemon compares it with the project's existing
+non-deleted issues, closed ones included, over the first 500 Unicode code
+points of the title and body. The comparison works on words: runs of letters
+and digits at least two characters long, in lowercase, with common words such
+as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
+ending is cut as written, so `tests` and `test` are the same word, and `races`
+and `race` are not. An existing issue is a look-alike when either rule holds:
+
+- **Same title.** The first 500 Unicode code points of both titles match after
+  Unicode NFC normalization, collapsing whitespace, lowercasing, and trimming
+  trailing `.`, `!`, or `?`, whatever the bodies say. Word order, repeats,
+  common words, endings, and inner symbols (`1.2.1`, `2026-11-12`, `C++`) stay
+  significant so distinct titles do not collide. A title needs at least two
+  distinct searchable words (or an unspaced multi-character non-ASCII title) to
+  match this way. A closed issue that matches only this way does not stop the
+  create, so you can reuse the title of finished work such as `Weekly report`.
+  It still appears in the list when another issue stops the create, and with
+  `--lookalikes report`.
+- **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
+  word overlap plus 0.4 × the body word overlap.
+
+A single ASCII word such as `Cleanup` does not match on the title alone: it
+needs body overlap to reach 0.7. When either body has no searchable words,
+byte-identical full titles still score 1 (including unspaced non-ASCII titles
+and punctuation-only or stop-word-only titles), except for a single ASCII word.
+
+Three flags tune the check for clients that create issues in code. Each needs
+daemon API `0.152.0` or newer. With an older daemon the CLI asks you to
+upgrade and creates no issue.
+
+- `--boilerplate-body` leaves the submitted body out of the search query
+  and scores titles alone using order-preserving, unstemmed word overlap (keeping
+  version numbers, dates, stop words, and symbols like `C++` distinct). Two
+  one-word titles can match. Punctuation and emoji alone still need identical
+  title text.
+- `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
+  the check, so a client's own plan items cannot crowd out a backlog issue
+  with the same title. Repeat the flag for several labels.
+- `--lookalikes report` creates the issue even when look-alikes exist, and
+  lists them in the result instead of refusing. With `--json` the list is in
+  `.lookalikes` and has the candidate fields below. With `--agent` each match
+  is a `Lookalike:` line, and human output adds a `look-alikes:` line. A
+  create with no look-alikes carries no list, and neither does a repeated
+  idempotency key, which returns the original issue. You cannot combine
+  `--lookalikes report` with `--force-new`.
+
+Kata scores a search page of up to 20 issues and returns at most 20 matches.
+Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
+A title that differs only in case or punctuation can fall off that page.
+Search can also miss titles like `Load test` and `loading tests` that share
+words only after removing endings.
+
+If fewer than 20 issues match, Kata also checks up to 20 byte-identical titles,
+shortest bodies first, when the search page is full or the title contains
+punctuation, non-ASCII text, no searchable words, or more than 500 characters.
+Label exclusions apply before both limits.
+
+Pass `--force-new` to skip the look-alike check; a matching idempotency key
+still wins. If creation times out, the request is canceled or the connection
+drops before the response arrives, or the response is cut off before it
+completes, the CLI reports `create_outcome_unknown`. Check whether the issue
+exists before you retry, and pass `--force-new` only after you confirm that no
+issue was created.
 
 Create conflicts identify the existing issues. With `--json`, `error.data` holds
 the prior issue's `uid`, `short_id`, and `qualified_id` for an idempotency
-conflict, or a `candidates` list with those fields, titles, and similarity
-scores for a look-alike conflict. With `--agent`, the error line includes the
-qualified refs.
+conflict. For a look-alike conflict it holds a `candidates` list, highest
+score first, then most recently updated. Each candidate has these fields:
+
+| Field | Value |
+| --- | --- |
+| `uid`, `short_id`, `qualified_id`, `title` | The existing issue. |
+| `score` | Similarity from 0 to 1. A same-title match can score below 0.7. |
+| `exact_title` | `true` when the same-title rule matched. |
+| `status` | `open` or `closed`. |
+| `closed_reason` | The close reason of a closed issue. |
+| `owner` | The owner, when the issue has one. |
+| `labels` | The issue's labels; an empty list when it has none. |
+| `metadata` | The issue's metadata. |
+| `holder` | The holder of the issue's live lease, in a hub or spoke project, as this daemon last recorded it. A spoke does not ask its hub for this. |
+| `close_message` | The first 160 characters of a closed issue's close message. |
+
+Candidates follow the caller's token. An issue-scoped token gets candidates
+only from the issues it may read, with the metadata `kata show` gives it.
+`close_message` is left out for issue-scoped and project-restricted tokens.
+If an embedded host allows creation but denies listing the project's issues,
+Kata skips the duplicate check and creates the issue without returning
+candidates, even in report mode. If the host allows listing, candidates
+include only the issue reference, `score`, `exact_title`, and `status`, with
+empty `labels` and `metadata`.
+
+With `--agent`, the error line lists each match as `ref (status)`, or
+`ref (closed: reason)` for a closed issue, for example
+`example-project#abc4 (closed: done)`. A daemon older than API `0.152.0` sends
+only `uid`, `short_id`, `qualified_id`, `title`, and `score`, and the line
+shows the bare ref.
 
 Both conflict types come from duplicate prevention. If you reuse an idempotency
 key within seven days with the same request fields, Kata returns the original
@@ -3205,7 +3286,7 @@ membership and credential rules.
 ## Remote and identity tokens
 
 ```sh
-kata tokens create --actor <actor> [--name <name>] [--expires-in <duration>] [--team <team>]
+kata tokens create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--team <team>]
 kata tokens create --actor <actor> --issue <project#ref> \
   --expires-in <duration> --token-file <new-private-path>
 kata tokens list
@@ -3219,6 +3300,11 @@ restart the daemon in that mode, or
 in the web UI. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
+
+Pass `--read-only` to create a token that reads what its account can read,
+except a deleted issue's history view and connector administration, and cannot
+change issues, projects, tokens or settings. Token listings show each token's
+`access`, `read` or `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its
 current descendants. Creating an issue-scoped token always requires identity

@@ -11,18 +11,22 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 **Before upgrading**
 
-- Keep a [backup](operations/backup-restore.md) from before the upgrade. Schema
-  63 adds the partial index `idx_events_claim_violated` on `events(project_id, id)`
-  for `claim.violated` events so `kata federation status` avoids scanning a
-  project's full event history. Older binaries cannot open schema 63; rollback
-  requires the backup and its matching binary. SQLite upgrades in place at
-  startup (development builds still require `--allow-dev-migration` or
-  `KATA_ALLOW_DEV_MIGRATION=1`). On PostgreSQL, stop daemons and imports, then
-  run `kata storage postgres migrate` with schema-owner credentials; building
-  the index reads `events` and blocks writes to `events` while it runs, and
-  existing runtime grants remain sufficient. See the
-  [upgrade procedure](operations/postgres.md#upgrade-ceremony) and
-  [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. The
+  database upgrades from schema 62 to schema 64: schema 63 adds the partial
+  index `idx_events_claim_violated` on `events(project_id, id)` for
+  `claim.violated` events so `kata federation status` avoids scanning a
+  project's full event history, and schema 64 adds `api_tokens.access`
+  (defaulting to `write` so existing tokens keep write access). Older binaries
+  cannot open schema 64; rollback requires the backup and its matching binary.
+  SQLite upgrades in place at startup (development builds still require
+  `--allow-dev-migration` or `KATA_ALLOW_DEV_MIGRATION=1`). On PostgreSQL, stop
+  daemons and imports, then run `kata storage postgres migrate` with
+  schema-owner credentials; building `idx_events_claim_violated` reads `events`
+  and blocks writes to `events` while it runs, adding `api_tokens.access` takes
+  a brief table lock, and existing runtime grants remain sufficient. See the
+  [upgrade procedure](operations/postgres.md#upgrade-ceremony),
+  [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index),
+  and [schema 64](development/postgres-migrations.md#schema-64-token-access-level).
 - Named embedding servers known to Kit (such as Nomic, EmbeddingGemma, and
   Nemotron) now automatically send model-specific query and document prefixes.
   Existing Nomic users following a named server rebuild their index once in the
@@ -40,9 +44,32 @@ All notable changes to kata, grouped by release. Versioned releases start with
   characters after whitespace normalization; a confirmation or refutation
   edited shorter no longer counts as close evidence or satisfies
   `verify.required`, while a redacted objection stays open.
+- `kata create` now blocks a new issue whose normalized multi-word title matches
+  an open issue regardless of body (requiring `--force-new` / `force_new`),
+  while a single ASCII word such as `Cleanup` no longer matches on title alone
+  without body overlap unless titles-only matching is requested.
 
 **New features**
 
+- Give viewers on a shared identity-mode daemon a read-only token with
+  `kata tokens create --actor <actor> --read-only`, or **Read-only** under
+  **Settings › Access** in the web UI (schema `64`, API `0.151.0`; existing
+  tokens keep write access). The token reads what its account can read (except
+  deleted-issue `?issue=` history and connector administration), fails writes
+  with `403 token_read_only`, shows as read-only in the TUI, web UI, and token
+  listings, and cannot be authenticated by pre-upgrade daemons. See
+  [Read-only tokens](reference/http-api.md#read-only-tokens).
+- Catch same-title duplicates in `kata create` regardless of body (closed issues
+  block only when the text is similar too; word order, repeats, endings, and
+  symbols such as version numbers, dates, and `C++` stay distinct, and a single
+  ASCII word requires body overlap unless comparing titles only). Refusals show
+  each match's status (`example-project#abc4 (open)`), sorted by score then last
+  update, with `exact_title`, `status`, `closed_reason`, `owner`, `metadata`,
+  `labels`, `holder`, and `close_message`. With daemon API `0.152.0` or newer,
+  pass CLI `--boilerplate-body` (or MCP `lookalike_body: "ignore"`) to compare
+  titles only, `--lookalike-exclude-label` to exclude labeled issues, or
+  `--lookalikes report` to create anyway and return matches. See
+  [Issue lifecycle](reference/cli.md#issue-lifecycle).
 - Hand an issue to an agent in one read-only call with `kata brief <issue-ref>`
   and MCP `kata_brief` (requires daemon API `0.28.0` or newer), combining
   `show` with the parent body, blocker statuses and owners, related titles,
@@ -145,9 +172,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Recover federation relays automatically when a root hub is restored from a
   backup taken before a root key rotation (relays send their signed rotation
   chain via API `0.134.0`) or several resets behind the relay (resending
-  acknowledged edits lost by the backup), and allow linked local projects
-  joined with `--adopt-existing` to sync cross-project links even when the hub
-  assigns different actors per project. See
+  acknowledged edits lost by the backup), allow linked local projects joined
+  with `--adopt-existing` to sync cross-project links even when the hub assigns
+  different actors per project, and allow direct spokes with cross-project
+  links on the same root hub to migrate one project at a time with
+  `kata federation leave` and `kata federation bridge connect` (bootstrapping
+  from a signed root checkpoint after a purge so the daemon recovers events it
+  previously authored). See
   [Root signing key](operations/federation.md#root-signing-key) and
   [Reconnect spokes after restoring a hub](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
 - Allow `kata export` with explicit host-local storage (`KATA_DSN` or

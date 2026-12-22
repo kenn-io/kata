@@ -306,6 +306,28 @@ func (s *Store) ClaimStatusReadOnly(ctx context.Context, projectID int64, issueR
 	}, nil
 }
 
+// LiveClaimsByIssues returns cached unreleased claims without expiry writes.
+func (s *Store) LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]db.IssueClaim, error) {
+	claims := make(map[int64]db.IssueClaim, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return claims, nil
+	}
+	rows, err := s.QueryContext(ctx, claimSelect+`
+ WHERE project_id=$1 AND released_at IS NULL AND issue_id = ANY($2::bigint[])`, projectID, issueIDs)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		claim, err := scanIssueClaim(rows)
+		if err != nil {
+			return nil, err
+		}
+		claims[claim.IssueID] = claim
+	}
+	return claims, mapSQLError(rows.Err(), nil)
+}
+
 // ExpireTimedClaims releases expired claims across all projects in bounded order.
 func (s *Store) ExpireTimedClaims(ctx context.Context, now time.Time, limit int) ([]db.Event, error) {
 	var events []db.Event
