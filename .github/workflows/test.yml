@@ -78,6 +78,10 @@ jobs:
               - 'docker/federation/**'
               - 'scripts/test-federation-docker.sh'
               - '.github/workflows/test.yml'
+            # Pull requests that touch these run the Windows tests. main always does.
+            windows:
+              - '**/*windows*'
+              - '.github/workflows/test.yml'
             release-commands:
               - 'README.md'
               - 'scripts/install.sh'
@@ -794,9 +798,11 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Only pushes to main run these tests for every change. Lint and go vet still
+  # check the Windows build on pull requests.
   windows:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'windows')) }}
     name: ${{ matrix.name }}
     runs-on: windows-2025
     timeout-minutes: ${{ matrix.timeout }}
