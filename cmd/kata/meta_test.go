@@ -133,7 +133,7 @@ func TestMetaSetJSONValueObjectRoundTrips(t *testing.T) {
 	out := runCLI(t, env, dir, "meta", "get", "--json", ref, "work.state")
 	assert.JSONEq(t, fmt.Sprintf(
 		`{"kata_api_version":1,"ref":%q,"revision":2,"key":"work.state","value":{"attention":"ok","count":2}}`,
-		ref), out)
+		"kata#"+ref), out)
 }
 
 func TestMetaSetJSONValueRejectsInvalidJSONClientSide(t *testing.T) {
@@ -436,7 +436,7 @@ func TestMetaSetAndGetJSONOutput(t *testing.T) {
 	getOut := runCLI(t, env, dir, "--json", "meta", "get", ref)
 	assert.JSONEq(t, fmt.Sprintf(
 		`{"kata_api_version":1,"ref":%q,"revision":2,"metadata":{"work.attention":"ok"}}`,
-		ref), getOut)
+		"kata#"+ref), getOut)
 }
 
 func TestMetaUnsetIfMatchStaleRevisionConflictsAndCorrectRevisionSucceeds(t *testing.T) {

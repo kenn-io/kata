@@ -72,7 +72,7 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 				}
 				expected := qualified
 				if strings.HasPrefix(operation, "meta get") {
-					expected = oldRef // Metadata-only responses retain the known-valid request reference.
+					expected = "source-project#" + oldRef
 				}
 				require.Equal(t, expected, ref, output)
 				if operation == "purge" {
