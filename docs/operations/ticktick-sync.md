@@ -35,7 +35,8 @@ binding's one-way or two-way status setting and adds no second binding.
 
 You can't move a published or imported issue to another Kata project, even after
 its first import or after you disable sync. TickTick sync tracks the issue in
-the project where you enabled it.
+the project where you enabled it. The refusal still applies after the task is
+deleted, abandoned, turned into a note, or moved to another project in TickTick.
 
 The daemon token needs write access to the bound TASK project. NOTE projects, closed projects, and read-only or comment-only projects cannot receive publications.
 
