@@ -52,6 +52,11 @@ recurrence creates its next occurrence:
 A push-enabled spoke can stop a recurrence it held before joining with
 `kata schedule <ref> --repeat -`. Spokes cannot start or change one.
 
+The hub does not show a recurrence that a spoke holds. Starting another on the
+same issue at the hub makes both daemons create the next occurrence. Stop the
+spoke's recurrence first. A close made while a spoke was detached does not
+advance the hub's rule when the spoke rejoins with `--adopt-existing`.
+
 [Cron](../reference/cron.md) job and workflow definitions and run evidence
 synchronize, and only the owning hub delivers their recurring child issues.
 Local catalog, scheduling, and claim audit records stay on their source daemon.
