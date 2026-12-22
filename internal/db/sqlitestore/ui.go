@@ -738,13 +738,14 @@ func readUIIssues(
 		}
 	}
 	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
-		terms := make([]string, 0, len(words))
-		for _, word := range words {
-			needle := "%" + word + "%"
-			args = append(args, needle, needle, needle)
-			terms = append(terms, `(LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?)`)
-		}
-		predicate := strings.Join(terms, " AND ")
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded))
+		predicate := `NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE LOWER(i.title) NOT LIKE '%' || word.value || '%'
+				AND LOWER(i.body) NOT LIKE '%' || word.value || '%'
+				AND LOWER(i.short_id) NOT LIKE '%' || word.value || '%'
+		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate

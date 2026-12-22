@@ -313,6 +313,34 @@ describe('AppShell', () => {
       expect(onCreateBoardIssue).not.toHaveBeenCalled()
     })
 
+    test('shows a new card matching every search word', async () => {
+      const onNavigate = vi.fn()
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            projectUID,
+            graph: false,
+            board: true,
+            filters: { ...filters, text: 'buy milk' },
+          },
+          snapshot: snapshot(),
+          loading: false,
+          ...mutationProps(),
+          onCreateBoardIssue: vi.fn(async () => true),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+      const open = () => screen.getByRole('region', { name: /^Open,/ })
+      await fireEvent.click(within(open()).getByRole('button', { name: 'Add card to Open' }))
+      const title = within(open()).getByRole('textbox', { name: 'New card in Open' })
+      await fireEvent.input(title, { target: { value: 'Buy oat milk' } })
+      await fireEvent.keyDown(title, { key: 'Enter' })
+
+      await screen.findByText('Added Buy oat milk to Open.')
+    })
+
     test('says a card added under a label filter is hidden, and clears the filters', async () => {
       const onNavigate = vi.fn()
       render(AppShell, {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -860,7 +861,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
 		createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
 		createCursorIssue(ctx, t, store, project.ID, "Warm milk")
-		for _, query := range []string{"buy milk", "milk oat"} {
+		for _, query := range []string{"buy milk", "milk oat", strings.Repeat("buy ", 1000) + "milk"} {
 			snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: query})
 			require.NoError(t, err)
 			require.Equal(t, []string{milk.UID}, uiIssueUIDs(snapshot.Issues), query)
