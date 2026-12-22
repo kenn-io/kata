@@ -347,6 +347,7 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(ctx context.Context, _ Options) (daemonConnection, error) {
 		target := implicitDaemonTarget(srv.URL)
+		target.workspaceStart = t.TempDir()
 		target.resolved.BaseURL = srv.URL
 		return connectResolvedDaemonTarget(ctx, target, srv.URL)
 	}
@@ -568,6 +569,7 @@ func TestRunSSEStartsBeforePickerReadsAndResumesOnSwitch(t *testing.T) {
 			},
 		})
 		target := implicitDaemonTarget(srv.URL)
+		target.workspaceStart = t.TempDir()
 		target.resolved.BaseURL = srv.URL
 		conn, err := connectResolvedDaemonTarget(t.Context(), target, srv.URL)
 		require.NoError(t, err)
