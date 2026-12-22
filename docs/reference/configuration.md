@@ -794,7 +794,7 @@ mount a `0600` secret file owned by the daemon user and set
 `KATA_AUTH_TOKEN_FILE=/run/secrets/daemon-token`.
 
 An auto-started daemon checks its Kata home and local SQLite database every
-five seconds. It exits if either disappears or is replaced, even when idle
+five seconds. It exits if either disappears, even when idle
 shutdown is off. Explicitly started daemons skip this check.
 
 `autostart_idle_timeout` lets an implicitly started, owner-local daemon exit

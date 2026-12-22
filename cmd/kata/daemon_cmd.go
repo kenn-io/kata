@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"uuid"
 
@@ -1363,7 +1364,7 @@ func redactRuntimeDSN(dsn string) string {
 
 var autostartPathInterval = 5 * time.Second
 
-func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shutdown func(string)) {
+func watchAutostartPaths(ctx context.Context, paths []string, shutdown func(string)) {
 	ticker := time.NewTicker(autostartPathInterval)
 	defer ticker.Stop()
 	for {
@@ -1371,10 +1372,9 @@ func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shut
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for path, original := range paths {
-				current, err := os.Stat(path)
-				// A new SQLite connection can recreate the deleted file between checks.
-				if err != nil || (original != nil && !os.SameFile(original, current)) {
+			for _, path := range paths {
+				_, err := os.Stat(path)
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 					shutdown(path)
 					return
 				}
@@ -1777,16 +1777,13 @@ func runDaemonProcess(
 	}
 	workers.Hold()
 	if autostarted {
-		paths := map[string]os.FileInfo{startup.KataHome: nil}
+		paths := []string{startup.KataHome}
 		if sqlite, ok := store.(*sqlitestore.Store); ok {
-			paths[sqlite.Path()] = nil
-		}
-		for path := range paths {
-			paths[path], _ = os.Stat(path)
+			paths = append(paths, sqlite.Path())
 		}
 		workers.Go(func() {
 			watchAutostartPaths(ctx, paths, func(path string) {
-				daemonLog.Printf("%s was removed or replaced; shutting down", path)
+				daemonLog.Printf("%s was removed; shutting down", path)
 				shutdownTrigger.Call()
 			})
 		})

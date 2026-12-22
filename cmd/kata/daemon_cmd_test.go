@@ -1089,28 +1089,7 @@ func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonrun
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 
-	orig := newTelemetryReporter
-	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
-		return &fakeTelemetryReporter{}
-	}
-	t.Cleanup(func() { newTelemetryReporter = orig })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- runDaemonWithListen(ctx, listen, false, false)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil && !errors.Is(err, context.Canceled) {
-				t.Errorf("daemon did not stop cleanly: %v", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Error("daemon did not stop after context cancellation")
-		}
-	})
+	startTestDaemonWithListen(t, listen)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -1992,10 +1971,19 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		var removed string
-		watchAutostartPaths(ctx, map[string]os.FileInfo{path: nil}, func(p string) { removed = p })
+		watchAutostartPaths(ctx, []string{path}, func(p string) { removed = p })
 		require.Equal(t, path, removed)
 	})
-	for _, target := range []string{"home", "database", "replacement", "explicit start"} {
+	t.Run("ignore symlink loop", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "loop")
+		require.NoError(t, os.Symlink(path, path))
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		var removed string
+		watchAutostartPaths(ctx, []string{path}, func(p string) { removed = p })
+		require.Empty(t, removed)
+	})
+	for _, target := range []string{"home", "database", "explicit start"} {
 		t.Run(target, func(t *testing.T) {
 			resetFlags(t)
 			home := setupKataEnv(t)
@@ -2012,9 +2000,6 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 			switch target {
 			case "home":
 				require.NoError(t, os.RemoveAll(home))
-			case "replacement":
-				require.NoError(t, os.WriteFile(path+".new", nil, 0o600))
-				require.NoError(t, os.Rename(path+".new", path))
 			case "explicit start":
 				require.NoError(t, os.Remove(path))
 				select {
@@ -2031,13 +2016,6 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 				require.NoError(t, err)
 			case <-time.After(3 * time.Second):
 				t.Fatal("daemon still running after path change")
-			}
-			if target == "replacement" {
-				ns, err := daemonruntime.NewNamespace()
-				require.NoError(t, err)
-				log, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.log"))
-				require.NoError(t, err)
-				assert.Contains(t, string(log), path+" was removed or replaced; shutting down")
 			}
 		})
 	}
