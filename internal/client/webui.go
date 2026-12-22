@@ -16,7 +16,6 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client/generated"
 
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
@@ -34,7 +33,6 @@ type PrepareWebUIOptions struct {
 // PreparedWebUI is a validated daemon target ready for resolution and launch.
 // Runtime is populated only for a local target; configured remotes use login.
 type PreparedWebUI struct {
-	HostCatalog         *config.DaemonConfig
 	BaseURL             string
 	ConfiguredRemote    bool
 	DaemonName          string
@@ -98,9 +96,6 @@ func PrepareWebUI(ctx context.Context, opts PrepareWebUIOptions) (PreparedWebUI,
 
 	if resolved.LocalProfile != nil {
 		prepared.DaemonName = ""
-		if resolved.profileConfig != nil {
-			prepared.HostCatalog = resolved.profileConfig.Config
-		}
 	}
 	var dataDir string
 	if resolved.LocalProfile != nil {

@@ -12,7 +12,6 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/web"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -105,33 +104,15 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		}
 	}
 	resolutionBaseURL := strings.TrimRight(prepared.BaseURL, "/")
-	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: prepared.BaseURL}
 	var gatewayHeaders map[string]string
 	if !prepared.ConfiguredRemote {
 		resolutionBaseURL += "/api/v1/ui/proxy"
-		name := prepared.DaemonName
-		if workspaceBound {
-			name, a, err = uiWorkspaceDaemon(a, name, prepared.HostCatalog)
-			if err != nil {
-				return "", cliDaemonTargetError(err)
-			}
-		}
-		if name != "" {
-			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": name}
+		if prepared.DaemonName != "" {
+			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": prepared.DaemonName}
 		}
 	}
-	// The gateway accepts only names. Resolve workspace aliases directly.
-	projectHeaders := gatewayHeaders
-	if workspaceBound {
-		parsed.ProjectName = ""
-		projectHeaders = nil
-	} else {
-		a.baseURL = resolutionBaseURL
-	}
-	saved := flags.Project
-	flags.Project = parsed.ProjectName
-	projectID, _, err := resolveProjectIDAndNameWithDaemonHeaders(a, start, projectHeaders)
-	flags.Project = saved
+	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: resolutionBaseURL}
+	projectID, err := resolveUIProject(a, start, parsed.ProjectName, workspaceBound, gatewayHeaders)
 	if err != nil {
 		return "", err
 	}
@@ -172,39 +153,27 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
 }
 
-func uiWorkspaceDaemon(a daemonAPI, name string, cfg *config.DaemonConfig) (string, daemonAPI, error) {
-	if cfg == nil {
-		var err error
-		cfg, err = config.ReadDaemonCatalogAndAuthPolicy()
+func resolveUIProject(a daemonAPI, start, name string, workspaceBound bool, headers map[string]string) (int64, error) {
+	if workspaceBound {
+		body, _, err := buildResolveRequest(a.ctx, start)
 		if err != nil {
-			return "", a, err
+			return 0, err
+		}
+		name, _ = body["name"].(string)
+		if alias := body["alias"]; alias != nil {
+			id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
+			var ce *cliError
+			if name == "" || !errors.As(err, &ce) || ce.HTTPStatus != http.StatusNotFound || ce.Code != "project_not_initialized" {
+				return id, err
+			}
+			var data struct {
+				Archived bool `json:"archived"`
+			}
+			if len(ce.Data) > 0 && (json.Unmarshal(ce.Data, &data) != nil || data.Archived) {
+				return 0, err
+			}
 		}
 	}
-	selected, found := cfg.CatalogDaemon(name)
-	if name != "" && !found {
-		return "", a, fmt.Errorf("%w: %q", client.ErrNamedDaemonNotFound, name)
-	}
-	if name == "" {
-		for _, d := range cfg.Daemons {
-			if (selected.Name != "" && selected.Name == cfg.ActiveDaemon) || d.Home != "" || strings.HasPrefix(d.URL, "unix://") {
-				continue
-			}
-			if d.Name == cfg.ActiveDaemon || selected.Name == "" || (d.Local && !selected.Local) {
-				selected = d
-			}
-		}
-		name = selected.Name
-	}
-	if name == "" || selected.Local {
-		return name, a, nil
-	}
-	token, err := selected.ClientToken()
-	if err != nil {
-		return "", a, err
-	}
-	a.baseURL = strings.TrimRight(strings.TrimSpace(selected.URL), "/")
-	a.client, err = client.NewHTTPClientForTarget(a.ctx, a.baseURL, client.TargetAuth{
-		Token: token, AllowInsecure: selected.AllowInsecure, TrustPrivateNetwork: cfg.Auth.TrustPrivateNetwork,
-	}, client.Opts{Timeout: client.DefaultHTTPTimeout})
-	return name, a, err
+	id, _, err := postProjectResolve(a, map[string]any{"name": name}, headers)
+	return id, err
 }

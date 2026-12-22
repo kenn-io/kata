@@ -86,7 +86,19 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 					"operation is not available to an issue-scoped credential", "", nil)
 			}
-			project, err := cfg.DB.ProjectByName(ctx, strings.TrimSpace(in.Body.Name))
+			var project db.Project
+			var err error
+			if in.Body.Alias != nil {
+				alias, lookupErr := cfg.DB.AliasByIdentity(ctx, in.Body.Alias.Identity)
+				if lookupErr == nil {
+					project, err = cfg.DB.ProjectByID(ctx, alias.ProjectID)
+				} else if !errors.Is(lookupErr, db.ErrNotFound) {
+					return nil, internalAPIError(lookupErr)
+				}
+			}
+			if project.ID == 0 && err == nil {
+				project, err = cfg.DB.ProjectByName(ctx, strings.TrimSpace(in.Body.Name))
+			}
 			if errors.Is(err, db.ErrNotFound) {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 			}
@@ -800,7 +812,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 		if project.DeletedAt != nil {
 			return nil, api.NewError(404, "project_not_initialized",
 				"alias "+info.Identity+" points at an archived project",
-				`run "kata init" to bind this workspace to an active project`, map[string]any{"alias": info.Identity})
+				`run "kata init" to bind this workspace to an active project`, map[string]any{"alias": info.Identity, "archived": true})
 		}
 		if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 			return nil, err

@@ -484,6 +484,19 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 	if err != nil {
 		return 0, "", err
 	}
+	id, name, err := postProjectResolve(a, body, headers)
+	if err != nil {
+		return 0, "", err
+	}
+	if repair != nil {
+		if err := repair(name); err != nil {
+			return 0, "", err
+		}
+	}
+	return id, name, nil
+}
+
+func postProjectResolve(a daemonAPI, body map[string]any, headers map[string]string) (int64, string, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return 0, "", err
@@ -518,11 +531,6 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return 0, "", err
-	}
-	if repair != nil {
-		if err := repair(b.Project.Name); err != nil {
-			return 0, "", err
-		}
 	}
 	return b.Project.ID, b.Project.Name, nil
 }

@@ -395,7 +395,7 @@ func classifyWebDaemonProjectRequest(w http.ResponseWriter, r *http.Request) (re
 		if json.Unmarshal(body, &input.Body, json.MatchCaseInsensitiveNames(true)) != nil {
 			return false, false
 		}
-		if strings.TrimSpace(input.Body.Name) != "" && input.Body.Alias == nil &&
+		if (strings.TrimSpace(input.Body.Name) != "") != (input.Body.Alias != nil) &&
 			strings.TrimSpace(input.Body.StartPath) == "" {
 			return true, false
 		}
