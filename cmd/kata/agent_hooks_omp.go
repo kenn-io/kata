@@ -157,12 +157,21 @@ export default function kataHooks(omp) {
     args.push("--workspace", path.resolve(ctx.cwd));
     const sourceCwd = options.scope === "project" && options.sourceSet && !path.isAbsolute(options.source)
       ? options.workspace : ctx.cwd;
-    const contract = await read(args, "contract", stdout => {
+    function parseContract(stdout) {
       const text = JSON.parse(stdout)?.hookSpecificOutput?.additionalContext;
       if (typeof text !== "string") throw new Error("invalid contract response");
       return text;
-    }, sourceCwd);
+    }
+    const contract = await read(args, "contract", parseContract, sourceCwd);
     const recipient = process.env.KATA_INBOX_USER;
+    if (!contract) {
+      if (!recipient || !options.sourceSet) return;
+      // A custom prompt can be intentionally empty. Check the built-in
+      // contract in the session directory before reading the inbox.
+      try {
+        if (!parseContract(await run(["agent-contract-hook"], ctx.cwd))) return;
+      } catch { return; }
+    }
     const inbox = recipient ? await read(["inbox", "--context", "--for", recipient], "inbox", stdout => stdout) : "";
     const managed = [["kata_contract", contract], ["kata_inbox", inbox]].filter(([, text]) => text)
       .map(([name, text]) => "<" + name + ">\n" + text + "\n</" + name + ">");

@@ -3,7 +3,7 @@ import {pathToFileURL} from 'node:url';
 const [projectPath, userPath, cwd] = process.argv.slice(2);
 const project = (await import(pathToFileURL(projectPath))).default;
 const user = (await import(pathToFileURL(userPath))).default;
-let contract = 'contract current', inbox = 'request A', failContract = false;
+let contract = 'contract current', inWorkspace = true, failContract = false;
 const calls = [], notifications = [], handlers = new Map();
 function host(api) {
   return {
@@ -18,11 +18,12 @@ const omp = host({zod: {}, async exec(exe, args, opts) {
   if (args[3] === 'daemon') return {code: 1, stdout: '', stderr: 'daemon is not running', killed: false};
   if (args[0] === 'agent-contract-hook') {
     if (failContract) return {code: 1, stdout: '', stderr: 'failed', killed: false};
-    return {code: 0, stdout: JSON.stringify({hookSpecificOutput: {additionalContext: contract}}), stderr: '', killed: false};
+    const text = args.includes('--source') ? contract : 'built-in contract';
+    return {code: 0, stdout: JSON.stringify({hookSpecificOutput: {additionalContext: inWorkspace ? text : ''}}), stderr: '', killed: false};
   }
   if (args[0] === 'inbox') {
     assert.deepEqual(args, ['inbox', '--context', '--for', process.env.KATA_INBOX_USER]);
-    return {code: 0, stdout: inbox, stderr: '', killed: false};
+    return {code: 0, stdout: 'request A', stderr: '', killed: false};
   }
   return {code: 0, stdout: '', stderr: '', killed: false};
 
@@ -61,11 +62,19 @@ assert.deepEqual(base, ['base prompt'], 'the base prompt was mutated');
 assert.deepEqual(calls.find(call => call.args[0] === 'agent-contract-hook').args, ['agent-contract-hook', '--source', "contract '$;`.txt", '--workspace', cwd]);
 assert.equal(calls[0].exe, "/example path/kata '$;`");
 
-// Outside a Kata workspace the contract is empty and the prompt stays untouched.
+// An intentionally empty custom contract still allows inbox context in a workspace.
 contract = '';
-inbox = '';
-assert.deepEqual(await emit('before_agent_start', {type: 'before_agent_start', prompt: 'hi', systemPrompt: base}), []);
+const [inboxOnly] = await emit('before_agent_start', {type: 'before_agent_start', systemPrompt: base});
+assert.deepEqual(inboxOnly.systemPrompt, ['base prompt', '<kata_inbox>\nrequest A\n</kata_inbox>']);
 
+// Outside a Kata workspace even an enabled inbox must stay untouched.
+inWorkspace = false;
+const before = calls.length;
+assert.deepEqual(await emit('before_agent_start', {type: 'before_agent_start', prompt: 'hi', systemPrompt: base}), []);
+assert.ok(!calls.slice(before).some(call => call.args[0] === 'inbox'));
+assert.deepEqual(notifications, []);
+
+inWorkspace = true;
 failContract = true;
 const [failed] = await emit('before_agent_start', {type: 'before_agent_start', prompt: 'hi', systemPrompt: base});
 assert.match(failed.systemPrompt[1], /Kata contract context is unavailable/);

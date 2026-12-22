@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/pathenv"
 )
 
 const (
@@ -33,7 +34,7 @@ var agentSetupDetectable = []string{"claude", "codex", "agy", "omp", "opencode"}
 func detectedSetupAgents() []string {
 	var names []string
 	for _, name := range agentSetupDetectable {
-		if _, err := exec.LookPath(name); err == nil {
+		if _, err := pathenv.LookPath(name); err == nil {
 			names = append(names, name)
 		}
 	}
@@ -203,24 +204,8 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 		}
 		if agentSetupInstallsNative(capability.Name) {
 			item.Install = func(ctx context.Context) error {
-				status, err := checkOfflineAgentSetup(ctx, capability, workspace)
-				if err != nil {
-					return err
-				}
-				if status.State == agentsetup.StateOK {
-					// An upgraded OpenCode runtime can outgrow an owned plugin that
-					// still reads as configured offline; reject it as direct
-					// installation does, leaving the files untouched.
-					if capability.Name == "opencode" {
-						opts, err := nativeAgentSetupOptions(capability, workspace)
-						if err != nil {
-							return err
-						}
-						_, _, err = resolveOwnedOpenCodeAPI(ctx, opts)
-						return err
-					}
-					return nil
-				}
+				// Offline status only counts hooks. Replan to repair stale
+				// executables and missing package files on an existing install.
 				warnings, err := installNativeAgentSetup(ctx, capability, workspace)
 				if err != nil {
 					return err
@@ -349,6 +334,9 @@ func resolveOwnedOpenCodeAPI(ctx context.Context, opts nativeAgentHookOptions) (
 // disable it, plus every available attention direction. It returns the
 // adapter's setup warnings.
 func installNativeAgentSetup(ctx context.Context, capability agentHookCapability, workspace string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	opts, err := nativeAgentSetupOptions(capability, workspace)
 	if err != nil {
 		return nil, err
@@ -368,8 +356,12 @@ func installNativeAgentSetup(ctx context.Context, capability agentHookCapability
 	if err != nil {
 		return nil, err
 	}
-	if _, err := publishNativeAgentHookPlan(plan); err != nil {
+	changed, err := publishNativeAgentHookPlan(plan)
+	if err != nil {
 		return nil, err
+	}
+	if !changed {
+		return warnings, nil
 	}
 	return append(warnings, plan.Warnings...), nil
 }

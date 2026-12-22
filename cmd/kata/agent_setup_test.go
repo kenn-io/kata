@@ -484,6 +484,40 @@ func TestAgentSetupDetectsAndInstallsOhMyPi(t *testing.T) {
 	require.Equal(t, data, after)
 }
 
+func TestAgentSetupRepairsMovedOmpExecutable(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	stale := filepath.Join(t.TempDir(), executableName("kata"))
+	require.NoError(t, os.WriteFile(stale, []byte("fixture"), 0o700)) //nolint:gosec // Executable fixture in a temporary directory.
+	_, err := runHookSetup(t, "install", "omp", "--executable", stale)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(stale))
+
+	report, err := runAgentSetup(t, "omp")
+	require.NoError(t, err, report.Rows)
+	data, err := os.ReadFile(filepath.Join(home, ".omp", "agent", "extensions", "kata-omp.js")) //nolint:gosec // Owned extension in an isolated home.
+	require.NoError(t, err)
+	meta, err := parseOmpAgentHookMetadata(data)
+	require.NoError(t, err)
+	require.True(t, sameAgentHookFile(meta.Executable, os.Args[0]), "adapter still points to %s", meta.Executable)
+}
+
+func TestAgentSetupRepairsMissingOpenCodeManifest(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, `printf '2.0.0\n'`)
+	report, err := runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	path := filepath.Join(home, ".config", "opencode", "plugins", "kata-user", "package.json")
+	original, err := os.ReadFile(path) //nolint:gosec // Owned manifest in an isolated home.
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+
+	report, err = runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	restored, err := os.ReadFile(path) //nolint:gosec // Owned manifest in an isolated home.
+	require.NoError(t, err)
+	require.Equal(t, original, restored)
+}
+
 func TestAgentSetupDetectsAndInstallsOpenCode(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	opencode, _ := installOpenCodeVersionFixture(t, `printf '1.0.154\n'`)
