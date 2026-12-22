@@ -591,17 +591,9 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrence rules never synchronize. The daemon holding a rule creates its next
-occurrence, which synchronizes as an ordinary issue. When a push reaches the
-hub, directly or over a bridge, the hub advances its rule in the same
-transaction if a fresh close leaves the occurrence closed as done. Retries,
-closes of occurrences already closed as done before the push, and closes
-undone by a reopen in the same push do not advance it.
-
-A push-enabled spoke keeps advancing a rule it held before adoption when the
-occurrence is closed there or the spoke accepts a close from a downstream
-peer. It authors the new issue as its joined actor. It can also stop that rule.
-A close pulled from the hub does not advance it. Spokes cannot start or change a rule.
+Recurrence rules stay local. Their occurrences synchronize as ordinary issues.
+See [federation operations](../operations/federation.md) for which daemon
+creates the next occurrence.
 
 Project merge refuses projects with federation bindings because local integer
 identities, remote UIDs, and federation cursors would otherwise become ambiguous.

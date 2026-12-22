@@ -6,56 +6,48 @@ import (
 	"errors"
 )
 
-// PushedCloses tracks fresh transitions before federation rebuilds the issue rows.
-type PushedCloses struct {
-	actors map[string]string
-	order  []string
-}
-
-// Observe records only closes that can advance a local rule.
-func (c *PushedCloses) Observe(ctx context.Context, tx *sql.Tx, projectID int64, kind string, issueUID *string, actor string) error {
-	if kind != "issue.closed" || issueUID == nil {
-		return nil
-	}
-	uid := *issueUID
-	if _, seen := c.actors[uid]; !seen {
-		var exists int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE project_id=$1 AND uid=$2 AND recurrence_id IS NOT NULL AND (status<>'closed' OR closed_reason<>'done')`, projectID, uid).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if c.actors == nil {
-			c.actors = make(map[string]string)
-		}
-		c.order = append(c.order, uid)
-	}
-	c.actors[uid] = actor
-	return nil
-}
-
-// Materialize advances each rule only if the applied close won the batch.
-func (c *PushedCloses) Materialize(ctx context.Context, tx *sql.Tx, next func(context.Context, *sql.Tx, int64, string, string) (MaterializeNextOut, error), after func(context.Context, *sql.Tx, int64) ([]Event, error)) ([]Event, error) {
-	if len(c.order) == 0 {
+// AdvancePushedCloses advances a local rule only when a newly inserted close
+// won the status fold for its latest occurrence.
+func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, closes []FoldEvent,
+	load func(context.Context, *sql.Tx, int64, []string) ([]FoldEvent, error),
+	next func(context.Context, *sql.Tx, int64, string, string) (MaterializeNextOut, error),
+	after func(context.Context, *sql.Tx, int64) ([]Event, error),
+) ([]Event, error) {
+	if len(closes) == 0 {
 		return nil, nil
 	}
+	scope := make([]string, 0, len(closes))
+	for _, close := range closes {
+		scope = append(scope, close.IssueUID)
+	}
+	events, err := load(ctx, tx, projectID, scope)
+	if err != nil {
+		return nil, err
+	}
+	issues := FoldEvents(events).Issues
 	var cursor int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&cursor); err != nil {
 		return nil, err
 	}
-	for _, uid := range c.order {
+	for _, close := range closes {
+		if issues[close.IssueUID].StatusIntentUID != close.UID {
+			continue
+		}
 		var id int64
 		var key string
-		err := tx.QueryRowContext(ctx, `SELECT recurrence_id, occurrence_key FROM issues WHERE uid=$1 AND deleted_at IS NULL AND status='closed' AND closed_reason='done' AND recurrence_id IS NOT NULL AND occurrence_key IS NOT NULL`, uid).Scan(&id, &key)
+		err := tx.QueryRowContext(ctx, `
+			SELECT i.recurrence_id, i.occurrence_key FROM issues i
+			WHERE i.project_id=$1 AND i.uid=$2 AND i.deleted_at IS NULL
+			  AND i.status='closed' AND i.closed_reason='done'
+			  AND i.recurrence_id IS NOT NULL AND i.occurrence_key IS NOT NULL
+			  AND NOT EXISTS (SELECT 1 FROM issues newer WHERE newer.recurrence_id=i.recurrence_id AND newer.occurrence_key > i.occurrence_key)`, projectID, close.IssueUID).Scan(&id, &key)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if _, err := next(WithoutEventTeammate(ctx), tx, id, key, c.actors[uid]); err != nil {
+		if _, err := next(WithoutEventTeammate(ctx), tx, id, key, close.Actor); err != nil {
 			return nil, err
 		}
 	}

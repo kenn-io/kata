@@ -42,7 +42,7 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	var seq int64
 	push := func(events ...db.RemoteEvent) db.FederationIngestResult {
 		t.Helper()
-		params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer, BoundActor: "worker"}
+		params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer}
 		for _, e := range events {
 			seq++
 			params.Events = append(params.Events, db.FederationIngestEvent{Event: e, SourceEventID: seq})
@@ -54,15 +54,18 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	require.Len(t, push(event(first, "done"), event(first, "open")).Events, 2)
 	staleReopen, staleClose := event(first, "open"), event(first, "done")
 	done := event(first, "done")
-	result := push(done)
-	require.EqualValues(t, 1, result.Accepted)
-	require.Len(t, result.Events, 3)
+	winner := newRemoteEvent(t, p, &first.UID, "issue.closed", "winner", peer, clock+1, done.Payload)
+	clock++
+	result := push(winner, done)
+	require.EqualValues(t, 2, result.Accepted)
+	require.Len(t, result.Events, 4)
 	for _, e := range result.Events {
 		require.Contains(t, result.InsertedEventUIDs, e.UID)
 	}
 	require.Empty(t, push(done).Events)
-	second, err := store.IssueByUID(ctx, *result.Events[1].IssueUID, db.IncludeDeletedNo)
+	second, err := store.IssueByUID(ctx, *result.Events[2].IssueUID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+	require.Equal(t, "winner", second.Author)
 	require.Equal(t, "2026-10-26", *second.OccurrenceKey)
 	_, generated, _, err := store.CloseIssueWithEvents(ctx, second.ID, "done", "worker", "", nil)
 	require.NoError(t, err)
@@ -71,10 +74,31 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	before, err := store.GetRecurrenceByID(ctx, *first.RecurrenceID)
 	require.NoError(t, err)
 	require.Len(t, push(staleReopen, staleClose).Events, 2)
+	require.Len(t, push(event(first, "open")).Events, 1)
+	require.Len(t, push(event(first, "done")).Events, 1)
 	require.Len(t, push(event(first, "done"), event(second, "done"), event(third, "wontfix")).Events, 3)
 	after, err := store.GetRecurrenceByID(ctx, *first.RecurrenceID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+
+	// A losing close must not restart a completed series after an extension.
+	patch := func(rule string) db.Recurrence {
+		t.Helper()
+		current, err := store.GetRecurrenceByID(ctx, *third.RecurrenceID)
+		require.NoError(t, err)
+		out, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: current.ID, IfMatchRev: current.Revision, Actor: "worker", Update: db.RecurrenceUpdate{Rule: &rule}})
+		require.NoError(t, err)
+		return out.Recurrence
+	}
+	patch("FREQ=WEEKLY;COUNT=4")
+	require.Len(t, push(event(third, "open")).Events, 1)
+	late := event(third, "wontfix")
+	require.Len(t, push(event(third, "done")).Events, 1)
+	extended := patch("FREQ=WEEKLY;COUNT=5")
+	require.Len(t, push(late).Events, 1)
+	after, err = store.GetRecurrenceByID(ctx, extended.ID)
+	require.NoError(t, err)
+	require.Equal(t, extended, after)
 	return nil
 }
 

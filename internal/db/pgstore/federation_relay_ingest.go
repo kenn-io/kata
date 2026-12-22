@@ -296,18 +296,19 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			result.Digest = envelope.Digest
 		}
 		if len(result.InsertedEventUIDs) > 0 {
-			var closes db.PushedCloses
-			if grant.ID > 0 {
+			var closes []db.FoldEvent
+			// Only the root advances pushed closes. A relay forwards the same close upstream.
+			if grant.ID > 0 && pin.AuthorityUID == d.instanceUID {
 				for _, event := range result.InsertedEvents {
-					if err := closes.Observe(ctx, tx, projectID, event.Type, event.IssueUID, event.Actor); err != nil {
-						return err
+					if event.Type == "issue.closed" && event.IssueUID != nil {
+						closes = append(closes, db.FoldEvent{UID: event.UID, IssueUID: *event.IssueUID, Actor: event.Actor})
 					}
 				}
 			}
 			if err := d.materializeRelayAcceptedEventsTx(ctx, tx, projectID, result.InsertedEvents, result.InsertedEventUIDs, linksAffected, cronValidator); err != nil {
 				return err
 			}
-			generated, err := closes.Materialize(ctx, tx, d.materializeNextTx, eventsAfterTx)
+			generated, err := db.AdvancePushedCloses(ctx, tx, projectID, closes, federationFoldEventsForIssues, d.materializeNextTx, eventsAfterTx)
 			if err != nil {
 				return err
 			}
