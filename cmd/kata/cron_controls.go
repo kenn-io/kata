@@ -80,7 +80,7 @@ func newCronProjectPauseCmd(paused bool) *cobra.Command {
 					return nil, err
 				}
 				options.Query = &generated.ResumeCronProjectQuery{DiscardMissed: &discard}
-				options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf("rev-%d", revision))}
+				options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf(`"rev-%d"`, revision))}
 			}
 			wire, err := c.ResumeCronProjectWithResponse(ctx, options)
 			if wire == nil {

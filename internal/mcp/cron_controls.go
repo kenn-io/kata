@@ -59,7 +59,7 @@ func (h toolHandlers) cronProjectResume(ctx context.Context, _ *sdkmcp.CallToolR
 			return nil, generated.ResumeCronProjectResponse{}, capErr
 		}
 		options.Query = &generated.ResumeCronProjectQuery{DiscardMissed: &in.DiscardMissed}
-		options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf("rev-%d", revision))}
+		options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf(`"rev-%d"`, revision))}
 	}
 	return cronResult(h.options.Client.ResumeCronProject(ctx, options))
 }
