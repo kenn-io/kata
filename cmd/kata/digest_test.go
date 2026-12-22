@@ -14,9 +14,8 @@ import (
 
 func TestDigest_LiteralActorFilters(t *testing.T) {
 	env, dir := setupCLIEnv(t)
-	url := env.URL + "/api/v1/projects/" + itoa(resolvePIDViaHTTP(t, env.URL, dir)) + "/issues"
 	for _, actor := range []string{"Lee, Morgan", "Lee", "Ana"} {
-		postJSON[struct{}](t, url, map[string]string{"actor": actor, "title": "Work by " + actor})
+		runCLIAs(t, env, dir, actor, "create", "Work by "+actor)
 	}
 
 	out := runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "Lee, Morgan")
