@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	prunedBlocks        map[int64]bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -168,11 +169,6 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 			return db.ImportBatchResult{}, nil, err
 		}
 		recordLinkEvents(linkEvents)
-		for key, link := range plan.desired {
-			if !db.ImportLinkCanAdd(p.Source, state.created, state.sourceNewer, link.Type) {
-				delete(plan.desired, key)
-			}
-		}
 		linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
 	}
 	for _, planned := range linkPlans {
@@ -865,6 +861,13 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
+				if link.Type == "blocks" && p.Source == "beads" {
+					state := states[item.ExternalID]
+					if state.prunedBlocks == nil {
+						state.prunedBlocks = make(map[int64]bool)
+					}
+					state.prunedBlocks[link.ToIssueID] = true
+				}
 				events = append(events, evt)
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, importLinkPlan{}, err
@@ -893,6 +896,13 @@ func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatch
 		delete(desired, externalID)
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
+		}
+		// The old importer put the blocker on the opposite end of the link.
+		if state := states[item.ExternalID]; p.Source == "beads" && !state.created && !state.sourceNewer {
+			blocker := states[importLink.TargetExternalID]
+			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
+				continue
+			}
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, p, issue, importLink, states)
 		if err != nil {

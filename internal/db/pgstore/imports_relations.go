@@ -319,6 +319,13 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
+				if link.Type == "blocks" && params.Source == "beads" {
+					state := states[item.ExternalID]
+					if state.prunedBlocks == nil {
+						state.prunedBlocks = make(map[int64]bool)
+					}
+					state.prunedBlocks[link.ToIssueID] = true
+				}
 				events = append(events, event)
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, importLinkPlan{}, err
@@ -356,6 +363,13 @@ func (s *Store) addImportLinks(
 		delete(desired, externalID)
 		if _, exists := mappedLinks[externalID]; exists {
 			continue
+		}
+		// The old importer put the blocker on the opposite end of the link.
+		if state := states[item.ExternalID]; params.Source == "beads" && !state.created && !state.sourceNewer {
+			blocker := states[importLink.TargetExternalID]
+			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
+				continue
+			}
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, params, issue, importLink, states)
 		if err != nil {

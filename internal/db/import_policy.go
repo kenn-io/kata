@@ -301,11 +301,6 @@ func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
 	return previous != nil && (SameImportTimestamp(*previous, updated) || updated.After(*previous))
 }
 
-// ImportLinkCanAdd keeps a locally removed blocker removed during Beads repair.
-func ImportLinkCanAdd(source string, created, newer bool, kind string) bool {
-	return source != "beads" || created || newer || kind != "blocks"
-}
-
 // ImportLinkCanPrune limits Beads repairs to relationships covered by this export.
 func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, current func(string) bool) bool {
 	if source != "beads" || newer {

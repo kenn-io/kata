@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	prunedBlocks        map[int64]bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -156,11 +157,6 @@ func (s *Store) ImportBatch(
 				return err
 			}
 			recordLinkEvents(linkEvents)
-			for key, link := range plan.desired {
-				if !db.ImportLinkCanAdd(attemptParams.Source, state.created, state.sourceNewer, link.Type) {
-					delete(plan.desired, key)
-				}
-			}
 			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
 		}
 		for _, planned := range linkPlans {

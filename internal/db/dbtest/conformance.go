@@ -1406,7 +1406,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "beads reimport",
-		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID"},
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
 		run:     checkBeadsReimport,
 	},
 	{

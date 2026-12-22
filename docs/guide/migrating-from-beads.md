@@ -161,8 +161,9 @@ the content of the rest alone. Issues you edited in Kata after importing are not
 when the Beads copy is older. You can run a staged migration safely: import,
 keep working in Beads, and re-import to catch up.
 
-On unchanged issues, a re-import removes obsolete imported links and restores
-missing parent and related links. Blockers you removed in Kata stay removed.
+On unchanged issues, a re-import removes obsolete imported links. It adds a
+parent or related link only when replacing an imported blocker between the same
+issues. Links you removed in Kata stay removed.
 Links you added in Kata stay.
 
 If you add a blocker in Beads or change an existing link to `blocks`, Kata

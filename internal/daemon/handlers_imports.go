@@ -219,7 +219,6 @@ func importItemLinkClaimPeers(
 	for _, link := range item.Links {
 		desired[db.ImportLinkExternalID(item.ExternalID, link)] = true
 	}
-	removing := make(map[int64]bool)
 	var out []db.Issue
 	for _, mapping := range mappings {
 		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, func(target string) bool {
@@ -228,7 +227,6 @@ func importItemLinkClaimPeers(
 		}) {
 			continue
 		}
-		removing[*mapping.LinkID] = true
 		link, err := store.LinkByID(ctx, *mapping.LinkID)
 		if errors.Is(err, db.ErrNotFound) {
 			continue
@@ -246,26 +244,18 @@ func importItemLinkClaimPeers(
 		}
 		out = append(out, peer)
 	}
-	addingToNewIssue := false
+	if state.mapped && !state.sourceNewer {
+		if len(out) != 0 {
+			out = append(out, state.issue)
+		}
+		return out, nil
+	}
 	for _, importLink := range item.Links {
-		if !db.ImportLinkCanAdd(source, !state.mapped, state.sourceNewer, importLink.Type) {
-			continue
-		}
-		if state.mapped && source == "beads" && importLink.Type == "parent" {
-			parent, err := store.ParentOf(ctx, state.issue.ID)
-			if err == nil && !removing[parent.ID] {
-				continue
-			}
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return nil, internalAPIError(err)
-			}
-		}
 		target, mapped, err := importLinkClaimTarget(ctx, store, projectID, source, importLink.TargetExternalID, states)
 		if err != nil {
 			return nil, err
 		}
 		if !mapped {
-			addingToNewIssue = true
 			continue
 		}
 		if state.mapped {
@@ -280,9 +270,6 @@ func importItemLinkClaimPeers(
 			}
 		}
 		out = append(out, target)
-	}
-	if state.mapped && (len(out) != 0 || addingToNewIssue) {
-		out = append(out, state.issue)
 	}
 	return out, nil
 }
