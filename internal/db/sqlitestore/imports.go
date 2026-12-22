@@ -326,6 +326,20 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
+// importTarget loads a mapped issue and its last reopen time, zero if it was never reopened.
+func importTarget(ctx context.Context, tx *sql.Tx, issueID int64) (db.Issue, time.Time, error) {
+	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, issueID))
+	if err != nil {
+		return db.Issue{}, time.Time{}, err
+	}
+	var reopenedAt time.Time
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id = ? AND type = 'issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&reopenedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return db.Issue{}, time.Time{}, fmt.Errorf("load last reopen: %w", err)
+	}
+	return issue, reopenedAt, nil
+}
+
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMapping(ctx, tx, p.ProjectID, p.Source, "issue", item.ExternalID, item.LegacyExternalIDs)
 	if err != nil {
@@ -355,7 +369,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -407,7 +421,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
-	if content, newer := db.ImportedContent(mapping, existing, item, incoming); !sourceBehind && newer {
+	if content, newer := db.ImportedContent(mapping, existing, item, incoming, reopenedAt); !sourceBehind && newer {
 		record = incoming
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, content, existing, projectName)
 		if err != nil {

@@ -410,7 +410,7 @@ Because GitHub parent changes can happen without advancing a child issue's
 scanned children even when the incremental issue fetch does not return the issue
 body itself.
 
-Kata compares the title, body, one-way status, and first assignee with the last values it saw on GitHub. Once Kata has imported those values, a GitHub comment leaves a local retitle, close, or claim in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins.
+Kata compares the title, body, one-way status, and first assignee with the last values it saw on GitHub. Once Kata has imported those values, a GitHub comment leaves a local retitle, close, or claim in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins, except that a reopen in Kata made after GitHub closed the issue keeps the issue open.
 
 After upgrading to schema 66, the first newer GitHub version supplies the title, body, and one-way status, including any changes missed before the upgrade. If you claimed an issue over a GitHub assignee before upgrading, that first update can restore the GitHub assignee.
 

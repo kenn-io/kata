@@ -263,7 +263,7 @@ func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportI
 	return true, &previous
 }
 
-func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) (ImportItem, bool) {
+func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot, reopenedAt time.Time) (ImportItem, bool) {
 	if incoming == nil {
 		return item, item.UpdatedAt.After(existing.UpdatedAt)
 	}
@@ -280,7 +280,7 @@ func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, inc
 	if equalImportOptionalString(previous.Body, incoming.Body) {
 		item.Body = existing.Body
 	}
-	if equalImportOptionalString(previous.State, incoming.State) {
+	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	if equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "") {

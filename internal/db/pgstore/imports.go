@@ -292,6 +292,25 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
+// importTarget locks a mapped issue and loads its last reopen time, zero if it was never reopened.
+func importTarget(ctx context.Context, tx *sql.Tx, issueID int64) (db.Issue, time.Time, error) {
+	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
+		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, issueID))
+	if err != nil {
+		return db.Issue{}, time.Time{}, err
+	}
+	var stored string
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id=$1 AND type='issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return issue, time.Time{}, nil
+	}
+	if err != nil {
+		return db.Issue{}, time.Time{}, fmt.Errorf("load last reopen: %w", mapSQLError(err, nil))
+	}
+	reopenedAt, err := parseStoredTime(stored)
+	return issue, reopenedAt, err
+}
+
 func (s *Store) importIssue(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -340,8 +359,7 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 	}
-	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, *mapping.IssueID))
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -387,7 +405,7 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
-	if content, newer := db.ImportedContent(mapping, existing, item, incoming); !sourceBehind && newer {
+	if content, newer := db.ImportedContent(mapping, existing, item, incoming, reopenedAt); !sourceBehind && newer {
 		record = incoming
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, content, existing, project)
 		if err != nil {
