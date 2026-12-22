@@ -670,10 +670,11 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: issue zzzz not found in project kata")
 	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue zzzz not found in project kata","hint":"Use project#id to target another project.","exit_code":4}}`, run("zzzz", "--json"))
 	assert.Equal(t, "ERR wait not_found: issue \"kata\\n#zzzz\" not found in project kata\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "--agent"))
-	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.Equal(t, "kata: cannot resolve refs: issue y2ta not found in project kata, issue zzzy not found in project kata\nhint: Use project#id to target another project.\n", run("y2ta", "zzzy"))
+	assert.Equal(t, "ERR wait not_found: cannot resolve refs: issue \"kata\\n#zzzz\" not found in project kata, issue zzzy not found in project kata\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "zzzy", "--agent"))
 	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue kata\r#zzzz not found in project kata","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "--json"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: issue kata\r#zzzz not found in project kata, issue zzzy not found in project kata","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "zzzy", "--json"))
 }
 

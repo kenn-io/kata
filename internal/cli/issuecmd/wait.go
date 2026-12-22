@@ -344,9 +344,8 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// ref: leave the ref pending with its fails counter primed so the poll
 	// loop's tolerance absorbs a startup blip (e.g. a daemon restarting)
 	// instead of misreporting it as an unresolvable not-found.
-	var firstFetchErr error
-	var failedRef string
-	var badRefs []string
+	var firstFetchErr *cliError
+	var badMessages []string
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
 		if ferr != nil {
@@ -354,15 +353,22 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				return waitCanceledError()
 			}
 			if classifyFetchErr(ferr) {
+				cli, _ := errors.AsType[*cliError](ferr)
 				if firstFetchErr == nil {
-					firstFetchErr = ferr
-					failedRef = t.refForAPI
+					firstFetchErr = cli
 				}
-				ref := t.arg
-				if reporter.mode != cli.OutputJSON {
-					ref = cli.AgentValue(ref)
+				if len(targets) > 1 {
+					ref := t.arg
+					if reporter.mode != outputJSON {
+						ref = agentValue(ref)
+					}
+					if project, found := strings.CutPrefix(cli.Message, "issue "+t.refForAPI+" not found in project "); found {
+						cli.Message = "issue " + ref + " not found in project " + project
+					} else {
+						cli.Message = ref + ": " + cli.Message
+					}
 				}
-				badRefs = append(badRefs, ref)
+				badMessages = append(badMessages, cli.Message)
 			} else {
 				t.fails = 1
 			}
@@ -385,22 +391,15 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// rather than failing on them. --all is unaffected (any bad ref still
 	// fails fast); in --any, bad refs still fail fast when the join is not
 	// yet satisfied.
-	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
-		if len(badRefs) == 1 {
-			if cli, ok := errors.AsType[*cliError](firstFetchErr); ok && len(targets) > 1 {
-				// Preserve the exact input, including any project qualifier.
-				if project, found := strings.CutPrefix(cli.Message, "issue "+failedRef+" not found in project "); found {
-					cli.Message = "issue " + badRefs[0] + " not found in project " + project
-				} else {
-					cli.Message = badRefs[0] + ": " + cli.Message
-				}
-			}
+	if len(badMessages) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
+		if len(badMessages) == 1 {
 			return firstFetchErr
 		}
-		return &cli.Error{
-			Message:  "cannot resolve refs: " + strings.Join(badRefs, ", "),
-			Kind:     cli.KindNotFound,
-			ExitCode: cli.ExitNotFound,
+		return &cliError{
+			Message:  "cannot resolve refs: " + strings.Join(badMessages, ", "),
+			Hint:     firstFetchErr.Hint,
+			Kind:     kindNotFound,
+			ExitCode: ExitNotFound,
 		}
 	}
 
