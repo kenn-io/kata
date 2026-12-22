@@ -24,8 +24,7 @@ func TestClaimIssueIndexesUpgradeVersion64InPlace(t *testing.T) {
 		return out
 	}
 	fresh := definitions()
-	_, err = store.ExecContext(ctx, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue; UPDATE meta SET value='64' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, store, 64)
 	require.NoError(t, store.Close())
 
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
