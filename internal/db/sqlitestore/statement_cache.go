@@ -84,8 +84,11 @@ func (s *statementCache) put(query string, stmt sqliteStmt) error {
 		return nil
 	}
 	oldest := s.order[0]
-	evicted := s.idle[oldest]
+	evicted, ok := s.idle[oldest]
 	s.remove(oldest)
+	if !ok {
+		return nil
+	}
 	return evicted.Close()
 }
 
