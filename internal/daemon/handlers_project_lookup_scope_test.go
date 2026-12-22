@@ -136,6 +136,6 @@ func TestResolveHiddenArchivedMatchesMissing(t *testing.T) {
 		require.JSONEq(t, string(missingBodies[i]), string(deniedBody))
 		owner, _, ownerBody := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "admin", request, nil)
 		require.Equal(t, http.StatusNotFound, owner, string(ownerBody))
-		require.Contains(t, string(ownerBody), fmt.Sprintf("kata projects restore id:%d", project.ID))
+		require.Contains(t, string(ownerBody), fmt.Sprintf("kata projects restore %d", project.ID))
 	}
 }

@@ -596,7 +596,7 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 	if id, err := strconv.ParseInt(number, 10, 64); err == nil {
 		match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
 			// Count archived collisions for bare numbers before checking availability.
-			return (includeArchived || !explicitID || project.DeletedAt == nil) && (project.ID == id || projectNameExact(project, value))
+			return project.ID == id || (!explicitID && projectNameExact(project, value))
 		})
 		if err != nil || (ok && (includeArchived || match.DeletedAt == nil)) {
 			return match, err
@@ -608,8 +608,8 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 		}
 	}
 	if name, ok := strings.CutPrefix(selector, "name:"); ok {
-		matcher = func(project projectRef, value string) bool {
-			return projectNameExact(project, name) || projectNameExact(project, value)
+		matcher = func(project projectRef, _ string) bool {
+			return projectNameExact(project, name)
 		}
 	}
 	if match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {

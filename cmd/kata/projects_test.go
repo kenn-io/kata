@@ -202,7 +202,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 
 		ce := requireCLIError(t, err, ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
-		assert.Contains(t, ce.Hint, "kata projects restore name:retired-project", selector)
+		assert.Contains(t, ce.Hint, "kata projects restore retired-project", selector)
 	}
 }
 
@@ -295,7 +295,7 @@ func TestProjectsNumericCollision(t *testing.T) {
 			check("projects", "show", n)
 			if archived == "id" {
 				_, err := runCmdOutput(t, env, "projects", "meta", "set", "id:"+n, "key", "value")
-				assert.Contains(t, requireCLIError(t, err, ExitNotFound).Hint, "kata projects restore name:orchard")
+				assert.Contains(t, requireCLIError(t, err, ExitNotFound).Hint, "kata projects restore orchard")
 			}
 			check("projects", "meta", "set", n, "key", "value")
 			if archived != "neither" {
@@ -321,9 +321,10 @@ func TestProjectsNumericCollision(t *testing.T) {
 
 func TestProjectsLiteralPrefixes(t *testing.T) {
 	projects := []projectRef{{ID: 1, Name: "x"}, {ID: 2, Name: "id:1"}, {ID: 3, Name: "name:x"}}
-	for _, selector := range []string{"id:1", "name:x"} {
-		_, err := resolveProjectSelectorFromRefs(selector, projects)
-		requireCLIError(t, err, ExitValidation)
+	for selector, want := range map[string]projectRef{"id:1": projects[0], "name:x": projects[0], "name:id:1": projects[1], "name:name:x": projects[2]} {
+		got, err := resolveProjectSelectorFromRefs(selector, projects)
+		require.NoError(t, err, selector)
+		assert.Equal(t, want, got, selector)
 	}
 }
 
