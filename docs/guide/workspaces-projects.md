@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-11-20
+last_edited: 2026-12-22
 ---
 
 # Workspaces and projects
@@ -33,7 +33,9 @@ kata init --project product
 
 Repositories already sharing a project stay shared, even when their paths differ. To split one off, run
 `kata init --project <new-name> --replace --reassign` in it; existing tasks stay
-in the old project.
+in the old project. Clones and worktrees with the same Git remote that use the
+same Kata database all move together, even if their `.kata.toml` still names the
+old project, so you can't split them this way.
 
 Kata matches remote URLs by their text, so a clone of the same repository under
 another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
