@@ -8,6 +8,20 @@ import (
 )
 
 func TestTranscriptHeaderScope(t *testing.T) {
+	caller := transcript.Encode(transcript.Stamp{Agent: "worker", SessionID: "caller", Project: "example"})
+	for _, suffix := range []string{"", "/actions/close"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/api/v1/projects/1/issues/a"+suffix, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(transcript.Header, caller)
+		if err := EditRequest(req.Context(), req, "https://example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if got := req.Header.Get(transcript.Header); got != caller {
+			t.Errorf("%s: got %q, want caller transcript %q", req.URL, got, caller)
+		}
+	}
 	ctx := WithTranscriptProject(WithTranscriptPolicy(t.Context(), func(project string) string {
 		return transcript.Encode(transcript.Stamp{Agent: "worker", SessionID: "one", Project: project})
 	}), "example")
@@ -24,7 +38,9 @@ func TestTranscriptHeaderScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set(transcript.Header, "inherited")
+		if tc.method == "GET" || req.URL.Host == "other.example" {
+			req.Header.Set(transcript.Header, caller)
+		}
 		if err := EditRequest(ctx, req, "https://example.com"); err != nil {
 			t.Fatal(err)
 		}

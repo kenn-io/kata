@@ -49,7 +49,6 @@ func EditRequest(ctx context.Context, req *http.Request, origin string) error {
 		req.Header.Del(transcript.Header)
 		return nil
 	}
-	req.Header.Del(transcript.Header)
 	if !strings.HasSuffix(req.URL.Path, "/actions/close") {
 		if policy, ok := ctx.Value(transcriptPolicyKey{}).(func(string) string); ok && policy != nil {
 			project, _ := ctx.Value(transcriptProjectKey{}).(string)
