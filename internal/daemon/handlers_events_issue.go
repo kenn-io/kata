@@ -109,6 +109,12 @@ func effectiveIssueCloseEventUID(ctx context.Context, store db.Storage, issue db
 }
 
 func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue) (*db.Event, error) {
+	return foldIssueCloseEvent(ctx, store, issue, false)
+}
+
+// storedOnly skips response visibility checks for internal chain validation.
+// Never return the resulting event to a caller.
+func foldIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue, storedOnly bool) (*db.Event, error) {
 	scope := issueScopeFromContext(ctx)
 	projectUIDs, projectRestricted := db.AuthorizedProjects(ctx)
 	visibleProjects := make(map[string]struct{}, len(projectUIDs))
@@ -116,7 +122,9 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 		visibleProjects[projectUID] = struct{}{}
 	}
 	var allowed map[int64]struct{}
-	if scope != nil {
+	if storedOnly {
+		scope = nil
+	} else if scope != nil {
 		if err := revalidateIssueScopedPrincipal(ctx, store); err != nil {
 			return nil, err
 		}
@@ -155,7 +163,7 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 			if visible && scope != nil {
 				projected, visible = projectIssueScopedEvent(event, allowed, scope.ProjectUID)
 			}
-			if visible && event.Type == "issue.closed" {
+			if !storedOnly && visible && event.Type == "issue.closed" {
 				requiresReset, err := db.EventRequiresProjectScopeReset(
 					ctx, event, eventIssueLookup.IssueByUID, eventIssueLookup.IssueByRef,
 					eventIssueLookup.CommentIssueByUID,
@@ -194,7 +202,7 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
-	if event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+	if !storedOnly && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
 		allowed, err := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
 		if err != nil || !allowed {
 			return nil, err

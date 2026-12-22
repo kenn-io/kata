@@ -168,6 +168,13 @@ func TestCloseSuccessorLoop(t *testing.T) {
 	for _, dry := range []bool{true, false} {
 		require.Contains(t, closeTo(c, a, "duplicate", "duplicate-of", dry, http.StatusBadRequest), "example#"+c.ShortID+" -> example#"+a.ShortID+" -> example#"+b.ShortID+" -> example#"+c.ShortID)
 	}
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), b.ID, "tester", "")
+	require.NoError(t, err)
+	refusal := closeTo(c, a, "duplicate", "duplicate-of", true, http.StatusBadRequest)
+	require.Contains(t, refusal, "loop")
+	require.NotContains(t, refusal, "example#"+b.ShortID)
+	_, _, _, err = env.DB.RestoreIssue(t.Context(), b.ID, "tester")
+	require.NoError(t, err)
 	resp, body := envDoRaw(t, env, http.MethodPost, base+b.ShortID+"/actions/reopen", map[string]string{"actor": "tester", "message": "Resume this work independently."}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	closeTo(c, a, "duplicate", "duplicate-of", false, http.StatusOK)
