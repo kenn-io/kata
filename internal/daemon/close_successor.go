@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
@@ -18,6 +20,19 @@ import (
 // issue, when the evidence is not a UID ref (older closes), or when the named
 // issue is gone, not visible to the caller, or in an archived project.
 func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, issue db.Issue) (*api.IssueRef, error) {
+	target, err := visibleSuccessor(ctx, store, names, issue)
+	if err != nil || target == nil {
+		return nil, err
+	}
+	name, err := names.name(ctx, target.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	ref := issueRefFromDB(*target, name)
+	return &ref, nil
+}
+
+func visibleSuccessor(ctx context.Context, store db.Storage, names *projectNames, issue db.Issue) (*db.Issue, error) {
 	if issue.Status != "closed" || issue.ClosedReason == nil {
 		return nil, nil
 	}
@@ -73,12 +88,35 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if !live {
 		return nil, nil
 	}
-	name, err := names.name(ctx, target.ProjectID)
-	if err != nil {
-		return nil, err
+	return &target, nil
+}
+
+func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target db.Issue) error {
+	names := &projectNames{store: store}
+	seen := map[int64]bool{}
+	var path []string
+	for current := &target; !seen[current.ID]; {
+		seen[current.ID] = true
+		next, err := visibleSuccessor(ctx, store, names, *current)
+		if err != nil || next == nil {
+			return err
+		}
+		name, err := names.name(ctx, current.ProjectID)
+		if err != nil {
+			return err
+		}
+		path = append(path, issueRefFromDB(*current, name).QualifiedID)
+		if next.ID == closing.ID {
+			name, err := names.name(ctx, closing.ProjectID)
+			if err != nil {
+				return err
+			}
+			start := issueRefFromDB(closing, name).QualifiedID
+			return fmt.Errorf("successor loop: %s -> %s -> %s", start, strings.Join(path, " -> "), start)
+		}
+		current = next
 	}
-	ref := issueRefFromDB(target, name)
-	return &ref, nil
+	return nil
 }
 
 // closeEvidenceTarget resolves the issue a close's evidence names. Only a UID

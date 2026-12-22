@@ -720,6 +720,9 @@ func resolveEvidenceTargets(
 			return nil, fmt.Errorf("evidence[%d] %s cannot reference the issue being closed (%s)",
 				i, e.Type, closing.ShortID)
 		}
+		if err := checkSuccessorLoop(ctx, store, closing, target); err != nil {
+			return nil, fmt.Errorf("evidence[%d] %s: %w", i, e.Type, err)
+		}
 		// The event belongs to the issue's current project. Retain the target
 		// identity resolved in the request project, independent of later moves.
 		resolved[i].IssueRef = target.UID
