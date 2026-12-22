@@ -420,25 +420,47 @@ jobs:
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
+      # Tests in a package run one at a time, so cmd/kata alone would set the length
+      # of this step. Run it in two processes beside the other packages. G-S matches
+      # the Windows shards.
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/go.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/go-reruns.txt"
-          --packages "$(go list ./... | grep -v '/e2e$')" -- -count=1
+        run: |
+          mkdir -p gotestsum
+          run_tests() {
+            local name=$1 packages=$2
+            shift 2
+            env -u KATA_AUTH_TOKEN \
+              go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+              --jsonfile "gotestsum/$name.json" --rerun-fails=2 \
+              --rerun-fails-report "gotestsum/$name-reruns.txt" \
+              --packages "$packages" -- -count=1 "$@"
+          }
+          cli_package=$(go list ./cmd/kata)
+          packages=$(go list ./... | grep -v '/e2e$' | grep -vx "$cli_package")
+          shard='^Test[G-S]'
+          run_tests go-cli-1 ./cmd/kata -run "$shard" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
+          run_tests go-cli-2 ./cmd/kata -skip "$shard" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          failed=0
+          run_tests go "$packages" || failed=1
+          wait "$cli_1" || failed=1
+          wait "$cli_2" || failed=1
+          cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
+          exit "$failed"
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
-          path: gotestsum/go.json
+          path: |
+            gotestsum/go.json
+            gotestsum/go-cli-1.json
+            gotestsum/go-cli-2.json
           retention-days: 14
           if-no-files-found: ignore
 
