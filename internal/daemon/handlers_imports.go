@@ -188,7 +188,6 @@ func importItemFederatedClaimState(
 	if err != nil {
 		return importClaimItemState{}, internalAPIError(err)
 	}
-
 	return importClaimItemState{
 		issue:       issue,
 		mapped:      true,
@@ -331,7 +330,6 @@ func importLinkClaimTarget(
 	if err != nil {
 		return db.Issue{}, false, internalAPIError(err)
 	}
-
 	return issue, true, nil
 }
 
