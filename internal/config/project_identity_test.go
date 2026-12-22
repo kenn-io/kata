@@ -213,7 +213,7 @@ func TestComputeAliasIdentity_RespectsCanceledContext(t *testing.T) {
 }
 
 func TestLocalOriginUsesCheckout(t *testing.T) {
-	for _, origin := range []string{t.TempDir(), "../source", "source", "file:///repos/source"} {
+	for _, origin := range []string{t.TempDir(), "../source", "source", "file:///repos/source", "/tmp/a:b"} {
 		t.Run(origin, func(t *testing.T) {
 			dir := testfix.InitGitRepo(t)
 			testfix.RunGit(t, dir, "remote", "add", "origin", origin)

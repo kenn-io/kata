@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	gitremote "go.kenn.io/kit/git/remote"
 )
 
 const (
@@ -41,7 +39,7 @@ func readGitRemote(ctx context.Context, gitRoot string) (string, error) {
 	}
 	// Git treats a colon as an SSH separator only before the first slash.
 	first, _, _ := strings.Cut(remote, "/")
-	if !strings.Contains(first, ":") || gitremote.IsLocal(remote) {
+	if !strings.Contains(first, ":") || strings.HasPrefix(remote, "file://") || filepath.VolumeName(remote) != "" {
 		return "", nil
 	}
 	return remote, nil
