@@ -100,7 +100,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 			return nil, resolvedIssueRef{}, err
 		}
 		//nolint:fatcontext // This request context must carry the resolved workspace project.
-		p.api.ctx = transcriptProjectContext(p.api.ctx, p.name)
+		p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
 	// A qualified ref or --project names its project, which init can't create.
@@ -111,7 +111,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 	}
 	if numeric {
 		p.id, p.name, p.selector = selected.ID, selected.Name, strconv.FormatInt(selected.ID, 10)
-		p.api.ctx = transcriptProjectContext(p.api.ctx, p.name)
+		p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
 	if resolveNow {
@@ -121,7 +121,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string
 		}
 		p.selector = strconv.FormatInt(p.id, 10)
 	}
-	p.api.ctx = transcriptProjectContext(p.api.ctx, p.name)
+	p.api.ctx = selection.WithTranscriptProject(p.api.ctx, p.name)
 	return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 }
 
@@ -174,8 +174,4 @@ func (p *projectMutation) comment(data []byte, actor, body, teammate string) err
 		return fmt.Errorf("issue mutation succeeded but reading its identity for --comment failed: %w", err)
 	}
 	return postFollowupComment(p.api.ctx, p.api.client, p.api.baseURL, response.Issue.ProjectID, response.Issue.UID, actor, body, teammate)
-}
-
-func transcriptProjectContext(ctx context.Context, name string) context.Context {
-	return selection.WithTranscriptProject(ctx, name)
 }
