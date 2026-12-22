@@ -1149,9 +1149,9 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 				t.Fatalf("a deep batch with no relevant unseen candidate must be exact: %v", err)
 			}
 			if tt.strongChunks == 0 {
-				require.Len(t, reads.read, ceilingSurvivors, "a below-floor probe must not trigger a second hydration")
+				require.Equal(t, []int{ceilingSurvivors}, reads.batchSizes, "a below-floor probe must not trigger a second hydration")
 			} else {
-				require.Len(t, reads.read, 2*(ceilingSurvivors+1), "both windows must hydrate the labeled issues and the strong distractor")
+				require.Equal(t, []int{ceilingSurvivors + 1, ceilingSurvivors + 1}, reads.batchSizes, "both windows must hydrate the labeled issues and the strong distractor")
 			}
 			if res.Degraded {
 				t.Fatalf("exact semantic results must not degrade: %q", res.DegradedReason)
@@ -1511,11 +1511,11 @@ func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
 
 type vectorReadStore struct {
 	db.Storage
-	read []string
+	batchSizes []int
 }
 
 func (s *vectorReadStore) IssuesByUIDs(ctx context.Context, uids []string, inc db.IncludeDeleted) (map[string]db.Issue, error) {
-	s.read = append(s.read, uids...)
+	s.batchSizes = append(s.batchSizes, len(uids))
 	return s.Storage.IssuesByUIDs(ctx, uids, inc)
 }
 
@@ -1537,5 +1537,5 @@ func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, target.UID, got[0].Issue.UID)
-	require.Equal(t, []string{target.UID}, store.read)
+	require.Equal(t, []int{1}, store.batchSizes)
 }

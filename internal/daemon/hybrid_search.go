@@ -333,9 +333,7 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	if err != nil {
 		return nil, false, err
 	}
-	// The project-scoped SQLite query excludes stale rows before the limit.
-	// The unrestricted query drops them afterward, so even a short window
-	// can have a relevant probe. Use the probe for both paths.
+	// Retry deeper only if the next hit clears the score cutoff.
 	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
 		var boundedRelevant bool
 		if p.Status == "" && labels.empty() {
