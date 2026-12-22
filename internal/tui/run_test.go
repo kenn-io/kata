@@ -329,6 +329,9 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 			captured.Store(err == nil && after > 42)
 			respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": 42, "next_after_id": 42})
 		},
+		"/api/v1/projects/resolve": func(w http.ResponseWriter, _ *http.Request) {
+			respondJSON(t, w, map[string]any{"project": map[string]any{"id": 7, "name": "example-project"}})
+		},
 		"/api/v1/projects/7/issues/abc4": func(w http.ResponseWriter, _ *http.Request) {
 			assert.True(t, captured.Load(), "capture the stream cursor before reading the issue so concurrent edits are replayed")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -341,18 +344,11 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
-	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
-		return daemonConnection{
-			api:      client,
-			sseHC:    srv.Client(),
-			endpoint: srv.URL,
-			init: bootInit{
-				scope: scope{projectID: 7, projectName: "example-project"},
-				view:  viewList,
-			},
-		}, nil
+	bootDaemonConnectionForTUI = func(ctx context.Context, _ Options) (daemonConnection, error) {
+		target := implicitDaemonTarget(srv.URL)
+		target.resolved.BaseURL = srv.URL
+		return connectResolvedDaemonTarget(ctx, target, srv.URL)
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
@@ -550,6 +546,47 @@ func TestRun_NonFileStdout_ReturnsNotATTY(t *testing.T) {
 	}
 }
 
+func TestRunSSEStartsBeforePickerReadsAndResumesOnSwitch(t *testing.T) {
+	ch := make(chan tea.Msg, 8)
+	var state *sseRestartState
+	for i, id := range []int64{42, 73} {
+		var captured atomic.Bool
+		header := make(chan string, 1)
+		srv := mockDaemon(t, map[string]http.HandlerFunc{
+			"/api/v1/events": func(w http.ResponseWriter, _ *http.Request) {
+				captured.Store(true)
+				respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": id, "next_after_id": id})
+			},
+			"/api/v1/projects/resolve": projectNotInitializedHandler,
+			"/api/v1/projects": func(w http.ResponseWriter, _ *http.Request) {
+				assert.True(t, captured.Load(), "capture the cursor before reading project counts")
+				_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example","stats":{"open":3}}]}`))
+			},
+			"/api/v1/events/stream": func(_ http.ResponseWriter, r *http.Request) {
+				header <- r.Header.Get("Last-Event-ID")
+				<-r.Context().Done()
+			},
+		})
+		target := implicitDaemonTarget(srv.URL)
+		target.resolved.BaseURL = srv.URL
+		conn, err := connectResolvedDaemonTarget(t.Context(), target, srv.URL)
+		require.NoError(t, err)
+		require.Equal(t, viewProjects, conn.init.view)
+		if i == 0 {
+			state = startRunSSE(t.Context(), conn, ch, 1)
+			defer state.cancelCurrent()
+		} else {
+			state.restart(conn, 2, ch)()
+		}
+		select {
+		case got := <-header:
+			assert.Equal(t, strconv.FormatInt(id, 10), got)
+		case <-time.After(3 * time.Second):
+			t.Fatal("no stream request")
+		}
+	}
+}
+
 func TestSSERestartIgnoresStaleGeneration(t *testing.T) {
 	root, cancelRoot := context.WithCancel(t.Context())
 	t.Cleanup(cancelRoot)
@@ -558,7 +595,7 @@ func TestSSERestartIgnoresStaleGeneration(t *testing.T) {
 	var started []uint64
 	state := newSSERestartState(root, func() {
 		cancelled++
-	}, func(_ context.Context, _ *http.Client, _ string, _ *int64, _ chan tea.Msg, gen uint64) {
+	}, func(_ context.Context, _ daemonConnection, _ chan tea.Msg, gen uint64) {
 		started = append(started, gen)
 	})
 	conn := daemonConnection{

@@ -224,6 +224,9 @@ func connectResolvedDaemonTarget(ctx context.Context, target daemonTarget, endpo
 	} else if endpoint == client.UnixBase {
 		c.setLocalHTTPClientRefresh(localHTTPClientRefreshForTarget(endpoint, target))
 	}
+	// Scope resolution can read project counts. Replay edits from before
+	// that read, including when switching to another daemon.
+	eventID := c.currentEventID(ctx)
 	var bi bootInit
 	if !target.skipInitialScope {
 		startPath := target.workspaceStart
@@ -239,6 +242,7 @@ func connectResolvedDaemonTarget(ctx context.Context, target daemonTarget, endpo
 			return daemonConnection{}, err
 		}
 	}
+	bi.eventID = eventID
 	return daemonConnection{
 		api:      c,
 		sseHC:    sseHC,
