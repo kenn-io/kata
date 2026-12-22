@@ -836,7 +836,7 @@
 
 {#snippet repeats()}
   {#each visibleRecurrences as recurrence (recurrence.uid)}
-    <span>{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
+    <span class="rule">{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
     {#if seriesStopped(recurrence)}
       <span class="stopped">Stopped. Reopen this task and mark it done to continue.</span>
     {/if}
@@ -864,8 +864,12 @@
 />
 
 <style>
+  /* A 24px line centers the rule on the row label, like the other values. */
+  .rule {
+    line-height: 24px;
+  }
   .stopped {
-    display: block;
+    flex-basis: 100%;
     color: var(--text-muted);
   }
   .kata-detail-frame {
