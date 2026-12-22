@@ -30,10 +30,19 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 	if err != nil {
 		return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 	}
+	notFound := func() error {
+		project, err := store.ProjectByID(ctx, projectID)
+		if err != nil || !canSeeProjectDetails(ctx, project) {
+			return api.NewError(404, "issue_not_found", "issue not found", "", nil)
+		}
+		return api.NewError(404, "issue_not_found",
+			fmt.Sprintf("issue %s not found in project %s", ref, project.Name),
+			"Use project#id to target another project.", nil)
+	}
 	if parsed.ULID != "" {
 		issue, err := store.IssueByUID(ctx, parsed.ULID, include)
 		if errors.Is(err, db.ErrNotFound) {
-			return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+			return db.Issue{}, notFound()
 		}
 		if err != nil {
 			return db.Issue{}, InternalAPIError(err)
@@ -41,13 +50,13 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 		if issue.ProjectID != projectID {
 			historical, err := store.IssueByShortID(ctx, projectID, parsed.ULID, include)
 			if errors.Is(err, db.ErrNotFound) {
-				return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+				return db.Issue{}, notFound()
 			}
 			if err != nil {
 				return db.Issue{}, InternalAPIError(err)
 			}
 			if historical.UID != issue.UID {
-				return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+				return db.Issue{}, notFound()
 			}
 		}
 		return issue, nil
@@ -66,7 +75,7 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 	}
 	issue, err := store.IssueByShortID(ctx, projectID, parsed.ShortID, include)
 	if errors.Is(err, db.ErrNotFound) {
-		return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+		return db.Issue{}, notFound()
 	}
 	if err != nil {
 		return db.Issue{}, InternalAPIError(err)
