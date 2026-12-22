@@ -120,7 +120,9 @@ Search matches every word; use fewer words after an empty result. Reuse matching
 open work. Create only real requested changes with a stable idempotency_key.
 ` + call("kata_search", `{"query":"export","project":"spoke-project"}`) +
 			call("kata_create", `{"project":"spoke-project","title":"Fix export retry","body":"Retry the requested export safely.","idempotency_key":"export-retry-create-1"}`) + `
-` + mcpChecklistRules + call("kata_checklist", `{"ref":"spoke-project#abc4","action":"add","text":"Review logs"}`) + `
+Use kata_checklist for small steps in one issue. For an owner, claim or
+close evidence, use a child issue.
+` + call("kata_checklist", `{"ref":"spoke-project#abc4","action":"add","text":"Review logs"}`) + `
 Use the returned item_id or read issue.metadata.checklist with kata_show. When
 selecting an item from kata_show, pass issue.revision from that same result as
 kata_checklist's revision.

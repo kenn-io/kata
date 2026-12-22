@@ -1733,7 +1733,9 @@ the array with a guarded `kata meta set` before editing that ID.
 Each checklist command reads the current array and writes only `checklist`
 at the issue revision it read. Add `--if-match <rev>` to require a revision
 you saw earlier. On `revision_conflict`, run `kata show <ref>` and review
-the changes before retrying.
+the changes before retrying. On federated projects, checklist edits made on
+two daemons before they sync do not merge item by item: one checklist
+replaces the other.
 
 ## Issue metadata
 

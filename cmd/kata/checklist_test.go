@@ -143,35 +143,22 @@ func TestChecklistValidatesBeforeLookup(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
-func TestChecklistShowMultipleItemsAndComments(t *testing.T) {
+func TestChecklistKeepsSiblingsAndExtraFields(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "Review fixture")
 	const first = testfix.ChecklistID
 	const second = testfix.ChecklistSibling
-	raw := `[{"id":"` + first + `","text":"First","done":false,"extra":"retained"},{"id":"` + second + `","text":"Second","done":true}]`
+	raw := `[{"id":"` + first + `","text":"First","done":false,"extra":{"n":9007199254740993}},{"id":"` + second + `","text":"Second","done":true}]`
 	runCLI(t, env, dir, "meta", "set", ref, "checklist", raw, "--json-value")
 	runCLI(t, env, dir, "comment", ref, "--body", "Fixture comment")
 	shown := runCLI(t, env, dir, "show", ref)
 	assert.Contains(t, shown, "[ ] "+first+" First")
 	assert.Contains(t, shown, "[x] "+second+" Second")
-	assert.Contains(t, shown, `"extra":"retained"`)
+	assert.Contains(t, shown, `"extra":{"n":9007199254740993}`)
 	assert.Contains(t, shown, "Fixture comment")
-}
 
-// A successful add whose response was lost must be recoverable through show.
-func TestChecklistShowRecoversOpaqueNumbers(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Review fixture")
-	issue := testfix.LostChecklistAdd(t, map[string]any{"short_id": ref, "project_id": pid}, "1e400")
-	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, ref)
-	proxy := interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path != path && r.URL.Path != path+"/metadata" {
-			return false
-		}
-		issue(w, r)
-		return true
-	})
-	_, _, err := runCLIAgainst(t, proxy, dir, "checklist", "add", ref, "Third")
-	require.Error(t, err)
-	out, stderr, err := runCLIAgainst(t, proxy, dir, "--json", "show", ref)
-	require.NoError(t, err, "%s", stderr)
-	testfix.CheckRecoveredChecklist(t, []byte(out), "1e400")
+	// 2^53+1 does not fit a float64, so a rounded write-back would change it.
+	runCLI(t, env, dir, "checklist", "done", ref, first)
+	runCLI(t, env, dir, "checklist", "undone", ref, second)
+	want := `[{"id":"` + first + `","text":"First","done":true,"extra":{"n":9007199254740993}},{"id":"` + second + `","text":"Second","done":false}]`
+	assert.Equal(t, want, strings.TrimSpace(runCLI(t, env, dir, "meta", "get", ref, "checklist")))
 }

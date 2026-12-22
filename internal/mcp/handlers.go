@@ -432,7 +432,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 			return nil, ShowOutput{}, err
 		}
 	}
-	response, err := metadataclient.Show(ctx, h.options.Client, &generated.ShowIssueRequestOptions{
+	response, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
 		PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
 		Query:      &generated.ShowIssueQuery{Thread: optionalString(input.Thread), Inbound: optionalString(input.Inbound), Kind: optionalCommentEnum[generated.ShowIssueQueryKind](input.Kind), Since: optionalString(input.Since)},
 	})
@@ -1000,11 +1000,11 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 	}
 	opts := metadataclient.PatchOptions(project.ID, ref, patch, etag)
 	opts.Body.Actor = &h.options.Actor
-	response, err := metadataclient.Patch(ctx, h.options.Client, opts)
+	response, err := h.options.Client.PatchIssueMetadata(ctx, opts)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
-	return h.mutationResult(ctx, project, response.JSON200.Issue, response.JSON200.Changed, nil, response.JSON200.Event)
+	return h.mutationResult(ctx, project, response.Issue, response.Changed, nil, response.Event)
 }
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {

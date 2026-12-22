@@ -5,12 +5,8 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"net/http"
 
-	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	"go.kenn.io/kata/internal/jsonutil"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -32,72 +28,18 @@ type Snapshot struct {
 	RecurrenceID *int64                    `json:"recurrence_id"`
 }
 
-// Fetch retains the response for CLI status and error reporting.
+// Fetch decodes the raw body rather than the generated map, whose float64
+// values would round large integers on write-back. It retains the response for
+// CLI status and error reporting.
 func Fetch(ctx context.Context, client *kataclient.Client, pid int64, ref string) (Snapshot, *generated.GetIssueMetadataResp, error) {
-	return decodeFetch(client.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
+	response, err := client.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
 		PathParams: &generated.GetIssueMetadataPath{ProjectID: pid, Ref: ref},
-	}))
-}
-
-func decodeFetch(response *generated.GetIssueMetadataResp, err error) (Snapshot, *generated.GetIssueMetadataResp, error) {
-	if response == nil {
-		return Snapshot{}, nil, err
-	}
-	if err = ValidateResponse[generated.GetIssueMetadataResponse](err); err != nil {
+	})
+	if err != nil {
 		return Snapshot{}, response, err
 	}
 	issue, err := DecodeSnapshot(response.Body)
 	return issue, response, err
-}
-
-// ValidateResponse accepts opaque numbers outside float64 range only if the
-// entire typed success body decodes. Callers consume the original bytes.
-func ValidateResponse[T any](err error) error {
-	if err == nil {
-		return nil
-	}
-	_, err = decodeResponse[T](nil, err)
-	return err
-}
-
-func decodeResponse[T any](body []byte, err error) (*T, error) {
-	if err != nil {
-		decodeErr, ok := errors.AsType[*runtime.ResponseDecodeError](err)
-		if !ok || decodeErr.StatusCode != http.StatusOK {
-			return nil, err
-		}
-		body = decodeErr.Body
-	}
-	out := new(T)
-	if err := json.Unmarshal(body, out, jsonutil.PreserveNumberLiterals()); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Show reads the original numbers even when the generated decoder silently
-// rounded finite values in the issue's metadata.
-func Show(ctx context.Context, client *kataclient.Client, opts *generated.ShowIssueRequestOptions) (*generated.ShowIssueResponse, error) {
-	return decodeShow(client.ShowIssueWithResponse(ctx, opts))
-}
-
-func decodeShow(response *generated.ShowIssueResp, err error) (*generated.ShowIssueResponse, error) {
-	if response == nil {
-		return nil, err
-	}
-	if err == nil && response.JSON200 != nil && len(response.Body) > 0 && len(response.JSON200.Issue.Metadata) == 0 {
-		return response.JSON200, nil
-	}
-	return decodeResponse[generated.ShowIssueResponse](response.Body, err)
-}
-
-// Patch recovers the typed result from the original response without replaying the write.
-func Patch(ctx context.Context, client *kataclient.Client, opts *generated.PatchIssueMetadataRequestOptions) (*generated.PatchIssueMetadataResp, error) {
-	response, err := client.PatchIssueMetadataWithResponse(ctx, opts)
-	if response != nil && err != nil {
-		response.JSON200, err = decodeResponse[generated.PatchIssueMetadataResponse](response.Body, err)
-	}
-	return response, err
 }
 
 // IssueEnvelope is the common issue response used by metadata and show.

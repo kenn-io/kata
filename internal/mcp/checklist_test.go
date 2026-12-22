@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/testfix"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestChecklistRoundTrip(t *testing.T) {
@@ -83,30 +82,6 @@ func assertChecklistDonePatch(t *testing.T, r *http.Request) {
 	}
 }
 
-func TestChecklistWithOpaqueOverflowMetadata(t *testing.T) {
-	const items = `[{"id":"` + testfix.ChecklistID + `","text":"First","done":false},{"id":"` + testfix.ChecklistSibling + `","text":"Second","done":false}]`
-	var writes atomic.Int32
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"issue":{"short_id":"abc1","revision":7,"metadata":{"custom":1e400,"checklist":` + items + `}}}`))
-			return
-		}
-		writes.Add(1)
-		assert.Equal(t, `"rev-7"`, r.Header.Get("If-Match"))
-		var body struct{ Patch map[string]json.RawMessage }
-		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
-			assert.JSONEq(t, `[{"id":"`+testfix.ChecklistID+`","text":"First","done":true},{"id":"`+testfix.ChecklistSibling+`","text":"Second","done":false}]`, string(body.Patch["checklist"]))
-		}
-		_, _ = w.Write([]byte(`{"changed":true,"issue":{"short_id":"abc1","revision":8,"metadata":{"custom":1e400}}}`))
-	})
-	session := connectTestServerWithClient(t, client)
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": testfix.ChecklistID}})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	require.Equal(t, int32(1), writes.Load())
-}
-
 func TestChecklistInvalidArgumentsNameFieldBeforeLookup(t *testing.T) {
 	session := connectTestServerWithClient(t, inertTestClient(t))
 	for _, tc := range []struct {
@@ -128,39 +103,4 @@ func TestChecklistInvalidArgumentsNameFieldBeforeLookup(t *testing.T) {
 			assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, tc.want)
 		})
 	}
-}
-
-func TestChecklistShowRecoversOpaqueNumbers(t *testing.T) {
-	for _, tc := range []struct{ name, custom string }{{"finite", "3"}, {"overflow", "1e400"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := checklistReadClient(t, testfix.LostChecklistAdd(t, issueJSON(42, "spoke-project", "abc1"), tc.custom))
-			session := connectTestServerWithClient(t, client)
-			callToolError(t, session, "kata_checklist", map[string]any{"ref": "abc1", "action": "add", "text": "Third"})
-			for _, tool := range []string{"kata_show", "kata_brief"} {
-				t.Run(tool, func(t *testing.T) {
-					checkChecklistRecovery(t, session, tool, tc.custom)
-				})
-			}
-		})
-	}
-}
-
-func checklistReadClient(t *testing.T, issue http.HandlerFunc) *kataclient.Client {
-	t.Helper()
-	return reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			writeJSON(w, map[string]any{"api_schema_version": "0.28.0"})
-			return
-		}
-		issue(w, r)
-	})
-}
-
-func checkChecklistRecovery(t *testing.T, session *sdkmcp.ClientSession, tool, custom string) {
-	t.Helper()
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"ref": "abc1"}})
-	require.NoError(t, err)
-	require.False(t, result.IsError, "%s", mustJSON(t, result.Content))
-	testfix.CheckRecoveredChecklist(t, []byte(result.Content[0].(*sdkmcp.TextContent).Text), custom)
-	testfix.CheckRecoveredChecklist(t, mustJSON(t, result.StructuredContent), custom)
 }

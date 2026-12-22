@@ -425,8 +425,8 @@ refresh the tool list when the server sends the standard
 tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 111 KB for 40 tools. With every default-available section loaded, it
-grows to about 345 KB for 131 tools. Detailed storage, team, and token tools
+about 117 KB for 41 tools. With every default-available section loaded, it
+grows to about 351 KB for 132 tools. Detailed storage, team, and token tools
 require startup flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
