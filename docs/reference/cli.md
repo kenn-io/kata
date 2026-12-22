@@ -2441,9 +2441,11 @@ project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
 
 Archived projects count when Kata checks a bare number for this conflict.
 
-If another project is literally named `id:2`, Kata lists both matches for
-`id:2` too. Use `name:id:2` for the literal name or `name:orchard` for orchard.
-The same check applies to `name:` selectors. A missing ID stays a lookup error.
+If `id:2` finds a project while another project is literally named `id:2`, the
+command also stops and lists both. Pass `name:id:2` for the project named `id:2`
+or `name:orchard` for orchard. The same check applies to `name:` selectors: if
+`name:x` is ambiguous, pass the ID of the project you want. If no project has ID
+2, `id:2` fails as not found, even when a project is named `id:2`.
 
 The same rules apply to the project you pass to:
 
@@ -2452,8 +2454,13 @@ The same rules apply to the project you pass to:
 - `kata cron access`, `kata cron copy --to-project`, and `kata cron` commands
   that use `--project`
 - `--map-issue` targets in `kata cron import` and `copy`, such as `2#abc4`
-- `kata federation enable <project>`, `kata federation enroll <project>`, and
-  `kata federation leave`, as an argument or with `--project`
+- `kata federation enable <project>` and `kata federation enroll <project>`, as
+  an argument only
+- `kata federation leave`, as an argument or with `--project`
+
+`kata federation enable --project` and `kata federation enroll --project` take a
+literal project name, so `--project 2` means the project named `2`, never the
+project whose ID is 2.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for

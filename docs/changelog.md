@@ -18,9 +18,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
     - `kata cron` commands that use `--project`, `kata cron copy --to-project`,
       `kata cron access`, and `--map-issue` targets in `kata cron import` and
       `copy`
-    - `kata federation enable <project>`, `enroll <project>`, and `leave`, with
-      its project given as an argument or by `--project`
+    - `kata federation enable <project>` and `enroll <project>`, as an argument
+      only; their `--project` flag takes a literal project name
+    - `kata federation leave`, as an argument or with `--project`
 
+    They also stop and list both when `id:N` or `name:x` finds a project while
+    another project is literally named that whole string, such as `id:2`.
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
 
