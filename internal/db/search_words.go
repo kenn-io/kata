@@ -34,7 +34,7 @@ func splitSearchField(field string) []string {
 	start := 0
 	for i, r := range field {
 		if !strings.ContainsRune(",;，、；：。！？", r) ||
-			r == ',' && i > 0 && i+1 < len(field) && isASCIIAlnum(field[i-1]) && isASCIIAlnum(field[i+1]) {
+			r == ',' && i > 0 && i+1 < len(field) && isASCIIDigit(field[i-1]) && isASCIIDigit(field[i+1]) {
 			continue
 		}
 		if i > start {
@@ -48,6 +48,6 @@ func splitSearchField(field string) []string {
 	return words
 }
 
-func isASCIIAlnum(b byte) bool {
-	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }

@@ -1675,6 +1675,8 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 	check(".NET开发", 0)
 	cost := create(project.ID, "价格是1,000元", "")
 	check("1,000元", cost, "title")
+	timeout := create(project.ID, "修复登录API timeout", "")
+	check("登录API,timeout", timeout, "title")
 	node := create(project.ID, "升级node.js版本", "")
 	check("node.js版", node, "title")
 	accented := create(project.ID, "accented", "前café登录後")
