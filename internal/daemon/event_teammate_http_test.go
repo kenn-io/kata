@@ -1,7 +1,9 @@
 package daemon_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -98,4 +100,31 @@ func TestEventTranscriptStoredButNotReturned(t *testing.T) {
 	require.Len(t, events, 1)
 	require.Contains(t, events[0].Payload, `"session_id":"session-1"`)
 	require.Equal(t, events[0].ContentHash, body.Event.ContentHash)
+}
+
+func TestStampedWriteResponseKeyOrder(t *testing.T) {
+	_, ts, pid, ref := bootstrapProjectWithIssue(t)
+	keys := func(body []byte) []string {
+		d := json.NewDecoder(bytes.NewReader(body))
+		_, err := d.Token()
+		require.NoError(t, err)
+		var keys []string
+		for d.More() {
+			key, err := d.Token()
+			require.NoError(t, err)
+			keys = append(keys, key.(string))
+			var value json.RawMessage
+			require.NoError(t, d.Decode(&value))
+		}
+		return keys
+	}
+	path := issueURL(pid, ref, "labels")
+	plain := postWithHeader(t, ts, path, nil, map[string]any{"actor": "tester", "label": "plain"})
+	requireOK(t, plain)
+	for i := range 20 {
+		stamped := postWithHeader(t, ts, path, map[string]string{"X-Kata-Transcript": `{"agent":"worker","session_id":"session-1"}`}, map[string]any{"actor": "tester", "label": fmt.Sprintf("stamped-%d", i)})
+		requireOK(t, stamped)
+		require.NotContains(t, string(stamped.body), "transcript")
+		require.Equal(t, keys(plain.body), keys(stamped.body))
+	}
 }

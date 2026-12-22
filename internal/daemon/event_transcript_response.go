@@ -23,16 +23,12 @@ func omitEventTranscripts(ctx huma.Context, _ string, value any) (any, error) {
 	if !bytes.Contains(raw, []byte("transcript")) {
 		return value, nil
 	}
-	var object map[string]jsontext.Value
-	if json.Unmarshal(raw, &object) != nil || object == nil {
-		return value, nil
-	}
 	changed := false
-	for _, key := range []string{"event", "original_event", "events", "replay_events"} {
-		if item, ok := object[key]; ok {
-			projected := redactEventJSON(item)
-			if !bytes.Equal(item, projected) {
-				object[key] = projected
+	for _, key := range []string{"event", "original_event", "events"} {
+		if start, end, _, _, ok := objectMember(raw, key); ok {
+			projected := redactEventJSON(raw[start:end])
+			if !bytes.Equal(raw[start:end], projected) {
+				raw = append(append(raw[:start:start], projected...), raw[end:]...)
 				changed = true
 			}
 		}
@@ -40,7 +36,7 @@ func omitEventTranscripts(ctx huma.Context, _ string, value any) (any, error) {
 	if !changed {
 		return value, nil
 	}
-	return object, nil
+	return jsontext.Value(raw), nil
 }
 
 func redactEventJSON(raw jsontext.Value) jsontext.Value {
