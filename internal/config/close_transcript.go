@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -36,10 +37,13 @@ type CloseTranscriptConfig struct {
 }
 
 // CloseTranscriptTarget configures attachment and the locator for a project.
-// An omitted Mode inherits the global mode.
+// An omitted Mode inherits the global mode. Push uploads the recorded session
+// to AgentsViewURL after a close; only project entries can set it.
 type CloseTranscriptTarget struct {
 	Mode          *CloseTranscriptMode
 	AgentsViewURL string
+	Push          bool
+	PushTokenFile string
 }
 
 // closeTranscriptFile is [close.transcript] as written. The daemon decodes it
@@ -54,6 +58,8 @@ type closeTranscriptFile struct {
 type closeTranscriptFileTarget struct {
 	Enabled       any    `toml:"enabled"`
 	AgentsViewURL string `toml:"agentsview_url"`
+	Push          bool   `toml:"push"`
+	PushTokenFile string `toml:"push_token_file"`
 }
 
 // Target selects the project's settings, applying the process override.
@@ -163,10 +169,16 @@ func readCloseTranscriptFile() (CloseTranscriptConfig, error) {
 		if err != nil {
 			return CloseTranscriptConfig{}, err
 		}
+		if target.Push && target.AgentsViewURL == "" {
+			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push needs that entry's agentsview_url", path, name)
+		}
+		if target.PushTokenFile != "" && (!target.Push || !filepath.IsAbs(target.PushTokenFile)) {
+			return CloseTranscriptConfig{}, fmt.Errorf("%s: close.transcript.project.%s.push_token_file needs push = true and an absolute path", path, name)
+		}
 		if cfg.Project == nil {
 			cfg.Project = map[string]CloseTranscriptTarget{}
 		}
-		cfg.Project[name] = CloseTranscriptTarget{Mode: mode, AgentsViewURL: target.AgentsViewURL}
+		cfg.Project[name] = CloseTranscriptTarget{Mode: mode, AgentsViewURL: target.AgentsViewURL, Push: target.Push, PushTokenFile: target.PushTokenFile}
 	}
 	return checkSessionIDEnv(path, cfg)
 }

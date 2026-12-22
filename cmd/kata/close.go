@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -341,15 +342,16 @@ func runActionWithHeaders(
 	if err != nil {
 		return err
 	}
+	var push *config.CloseTranscriptTarget
 	if action == "close" {
 		unconfigured := false
 		if evidence, ok := body["evidence"].([]api.Evidence); ok && len(evidence) > 0 {
-			ref, selection, noEntry := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
-			unconfigured = noEntry
-			if ref != nil {
-				body["transcript"] = ref
-				if selection != nil {
-					body["transcript_selection"] = selection
+			plan := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
+			unconfigured, push = plan.unconfigured, plan.push
+			if plan.ref != nil {
+				body["transcript"] = plan.ref
+				if plan.selection != nil {
+					body["transcript_selection"] = plan.selection
 				}
 			}
 		}
@@ -414,6 +416,9 @@ func runActionWithHeaders(
 	if extra["dry_run"] == true {
 		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 	}
+	// The close committed, so upload last on every path, after the receipt and
+	// the follow-up comment.
+	defer pushClosedTranscript(ctx, cmd, push, bs)
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
 		commentKey = "close-comment:" + key

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -128,12 +129,15 @@ agentsview_url = "https://c.example"
 func TestReadCloseTranscriptConfig_ProjectTargets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
+	tokenFile := filepath.Join(home, "team-token")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`[close.transcript]
 enabled = true
 agentsview_url = "https://global.example"
 [close.transcript.project.team]
 enabled = false
 agentsview_url = "https://team.example"
+push = true
+push_token_file = '`+tokenFile+`'
 `), 0600))
 	for _, tc := range []struct {
 		override string
@@ -157,6 +161,9 @@ agentsview_url = "https://team.example"
 			if tc.override != "false" {
 				assert.Equal(t, "https://team.example", team.AgentsViewURL)
 				assert.Equal(t, "https://global.example", global.AgentsViewURL)
+				assert.True(t, team.Push)
+				assert.Equal(t, tokenFile, team.PushTokenFile)
+				assert.False(t, global.Push)
 			}
 		})
 	}
@@ -175,9 +182,32 @@ pi = "PI_SESSION_ID"
 [close.transcript.project.team]
 enabled = false
 agentsview_url = "https://team.example"
+push = true
+push_token_file = "/secrets/team-token"
 `), 0600))
 	_, err := ReadDaemonConfig()
 	require.NoError(t, err)
+}
+
+// A push needs a receiver, and its token file must not depend on the
+// directory kata close runs in; otherwise the entry would silently not upload.
+func TestReadCloseTranscriptConfig_PushSettingsChecked(t *testing.T) {
+	for _, tc := range []struct{ entry, key string }{
+		{"push = true", "close.transcript.project.team.push"},
+		{"agentsview_url = \"https://team.example\"\npush = true\npush_token_file = \"token\"", "close.transcript.project.team.push_token_file"},
+		{"agentsview_url = \"https://team.example\"\npush_token_file = ABSOLUTE", "close.transcript.project.team.push_token_file"},
+	} {
+		t.Run(tc.entry, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "")
+			entry := strings.ReplaceAll(tc.entry, "ABSOLUTE", "'"+filepath.Join(home, "token")+"'")
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[close.transcript.project.team]\n"+entry+"\n"), 0600))
+			_, err := ReadCloseTranscriptConfig()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.key)
+		})
+	}
 }
 
 func TestReadCloseTranscriptConfig_AutoInFile(t *testing.T) {

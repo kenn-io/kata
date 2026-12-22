@@ -65,18 +65,29 @@ func (t Transcript) Link(base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := "sessions/"
-	if t.Agent != "claude" {
-		path += t.Agent + "/"
-	}
 	// Keep escaped prefixes intact: a configured %2F is part of a segment,
 	// not a new path separator. Valid session IDs contain no URL delimiters.
-	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + "/" + path + t.SessionID
+	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + "/sessions/" + t.sessionPath()
 	u.Path, err = url.PathUnescape(u.RawPath)
 	if err != nil {
 		return "", errors.New("invalid transcript URL path")
 	}
 	return u.String(), nil
+}
+
+// sessionPath is the route Link appends after sessions/: Claude IDs alone,
+// other agents' as <agent>/<id>.
+func (t Transcript) sessionPath() string {
+	if t.Agent == "claude" {
+		return t.SessionID
+	}
+	return t.Agent + "/" + t.SessionID
+}
+
+// ArchiveID is the canonical AgentsView archive ID Link's route opens:
+// AgentsView joins the route's segments with a colon.
+func (t Transcript) ArchiveID() string {
+	return strings.Replace(t.sessionPath(), "/", ":", 1)
 }
 
 func parseURL(value string) (*url.URL, error) {
