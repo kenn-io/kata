@@ -219,6 +219,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.DryRun {
 			out := &api.MutationResponse{}
 			out.Body.Issue = issue
+			addUnblocked(ctx, cfg.DB, issue, dbEvidence, out)
 			return out, nil
 		}
 		recordedTranscript := in.Body.Transcript
@@ -342,6 +343,9 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = updated
 		out.Body.Event = evt
 		out.Body.Changed = changed
+		if changed {
+			addUnblocked(ctx, cfg.DB, issue, dbEvidence, out)
+		}
 		return out, nil
 	}))
 

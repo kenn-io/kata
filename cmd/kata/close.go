@@ -362,7 +362,7 @@ func runActionWithHeaders(
 		return err
 	}
 	var bs []byte
-	var parentRef string
+	var hints []cliHint
 	switch action {
 	case "close":
 		var payload generated.CloseIssueBody
@@ -390,8 +390,18 @@ func runActionWithHeaders(
 			return err
 		}
 		bs = response.Body
-		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
-			parentRef = response.JSON200.ParentReady.QualifiedID
+		if body := response.JSON200; body != nil {
+			if body.ParentReady != nil {
+				hints = append(hints, parentReadyHint(body.ParentReady.QualifiedID))
+			}
+			if body.Successor != nil {
+				next := body.Successor.QualifiedID
+				for _, dep := range body.Unblocked {
+					ref := dep.QualifiedID
+					command := "kata edit " + quoteCloseRef(ref) + " --blocked-by " + quoteCloseRef(next) + moveBatchRecoveryFlags()
+					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker, and %s is still open: to make it wait, run %s", ref, next, command), Next: command})
+				}
+			}
 		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
@@ -411,8 +421,18 @@ func runActionWithHeaders(
 	default:
 		return fmt.Errorf("unknown issue action %q", action)
 	}
+	finish := func(commentErr error) error {
+		if commentErr != nil && len(hints) == 0 {
+			return commentErr
+		}
+		body, err := reportHint(cmd, bs, hints...)
+		if err != nil {
+			return errors.Join(commentErr, err)
+		}
+		return errors.Join(commentErr, printMutationWithApplied(cmd, body, nil, issue.ProjectName))
+	}
 	if extra["dry_run"] == true {
-		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+		return finish(nil)
 	}
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
@@ -444,27 +464,19 @@ func runActionWithHeaders(
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
-	if commentErr != nil && parentRef == "" {
-		return commentErr
-	}
-	if parentRef != "" {
-		bs, err = reportHint(cmd, bs, parentReadyHint(parentRef))
-		if err != nil {
-			return errors.Join(commentErr, err)
-		}
-	}
-	if err := printMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
-		return errors.Join(commentErr, err)
-	}
-	return commentErr
+	return finish(commentErr)
 }
 
-func parentReadyHint(ref string) cliHint {
+func quoteCloseRef(ref string) string {
 	quoted := shellQuote(ref)
 	if project, short, ok := strings.Cut(ref, "#"); ok && shellQuote(project) == project && shellQuote(short) == short {
 		quoted = ref
 	}
-	command := "kata close " + quoted + moveBatchRecoveryFlags() + " --done …"
+	return quoted
+}
+
+func parentReadyHint(ref string) cliHint {
+	command := "kata close " + quoteCloseRef(ref) + moveBatchRecoveryFlags() + " --done …"
 	return cliHint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
 }
 

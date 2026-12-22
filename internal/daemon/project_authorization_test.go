@@ -2128,6 +2128,23 @@ func TestProjectAccessCloseHintConcealsPrivateParent(t *testing.T) {
 	})
 }
 
+func TestProjectAccessCloseHintConcealsPrivateDependent(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		next, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.public.ID, Title: "Replacement", Author: "member"})
+		require.NoError(t, err)
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: f.visible.ID, ToIssueID: f.issue.ID, Type: "blocks", Author: "member"})
+		require.NoError(t, err)
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.public.ID, f.visible.ShortID)
+		body := map[string]any{"reason": "duplicate", "message": "Completed the requested behavior with concrete review evidence.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}
+		status, _, response := f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		require.Equal(t, http.StatusOK, status, string(response))
+		assert.NotContains(t, string(response), `"unblocked"`)
+		assert.NotContains(t, string(response), f.issue.UID)
+		assert.NotContains(t, string(response), f.private.Name)
+	})
+}
+
 // R6 forbids related UID disclosure when a dangling endpoint has no admissible
 // project. Legacy owner graph diagnostics remain available.
 func TestProjectAccessUnresolvedGraphEndpointsRequireProject(t *testing.T) {

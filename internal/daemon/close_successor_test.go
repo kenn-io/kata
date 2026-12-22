@@ -142,3 +142,74 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get("/issues/"+old.ShortID, map[string]string{"Authorization": "Bearer worker-token"}), &scoped))
 	require.Nil(t, scoped.Issue.Successor, "an issue-scoped caller never sees successor evidence")
 }
+
+func TestCloseUnblocked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"closed replacement", false}, {"open blocker", false}, {"replacement blocks", false},
+		{"closed dependent", false}, {"replacement dependent", false}, {"closed blocker", true}, {"archived blocker", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := t.Context()
+			p, err := env.DB.CreateProject(ctx, "example-project")
+			require.NoError(t, err)
+			old := createScopedHTTPTestIssue(t, env, p.ID, "Compile", nil)
+			next := createScopedHTTPTestIssue(t, env, p.ID, "Revise", nil)
+			dep := createScopedHTTPTestIssue(t, env, p.ID, "Publish", nil)
+			if tc.name == "replacement dependent" {
+				dep = next
+			}
+			block := func(id int64) {
+				t.Helper()
+				_, err := env.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: id, ToIssueID: dep.ID, Type: "blocks", Author: "tester"})
+				require.NoError(t, err)
+			}
+			closeIssue := func(id int64) {
+				t.Helper()
+				_, _, _, err := env.DB.CloseIssueWithEvents(ctx, id, "done", "tester", "Completed work.", nil)
+				require.NoError(t, err)
+			}
+			block(old.ID)
+			switch tc.name {
+			case "closed replacement":
+				closeIssue(next.ID)
+			case "closed dependent":
+				closeIssue(dep.ID)
+			case "replacement blocks":
+				block(next.ID)
+			case "open blocker", "closed blocker", "archived blocker":
+				other, err := env.DB.CreateProject(ctx, "other-project")
+				require.NoError(t, err)
+				b := createScopedHTTPTestIssue(t, env, other.ID, "Review", nil)
+				block(b.ID)
+				if tc.name == "closed blocker" {
+					closeIssue(b.ID)
+				}
+				if tc.name == "archived blocker" {
+					_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: other.ID, Actor: "tester", Force: true})
+					require.NoError(t, err)
+				}
+			}
+			path := "/api/v1/projects/" + strconv.FormatInt(p.ID, 10) + "/issues/" + old.ShortID + "/actions/close"
+			resp, data := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "reason": "duplicate", "message": "Track the corrected import instead.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}, nil)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(data))
+			var result struct {
+				Successor *successorProbe
+				Unblocked []successorProbe
+			}
+			require.NoError(t, json.Unmarshal(data, &result))
+			if tc.want {
+				require.NotNil(t, result.Successor)
+				require.Equal(t, next.ShortID, result.Successor.ShortID)
+				require.Len(t, result.Unblocked, 1)
+				require.Equal(t, dep.ShortID, result.Unblocked[0].ShortID)
+			} else {
+				require.Nil(t, result.Successor)
+				require.Nil(t, result.Unblocked)
+			}
+		})
+	}
+}

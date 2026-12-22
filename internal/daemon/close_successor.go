@@ -91,3 +91,78 @@ func closeEvidenceTarget(ctx context.Context, store db.Storage, ref string) (db.
 	}
 	return store.IssueByUID(ctx, parsed.ULID, db.IncludeDeletedNo)
 }
+
+// addUnblocked is advisory. Publish both fields only after all lookups succeed.
+func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence []db.Evidence, out *api.MutationResponse) {
+	idx := slices.IndexFunc(evidence, func(e db.Evidence) bool {
+		return api.EvidenceType(e.Type) == api.EvidenceDuplicateOf || api.EvidenceType(e.Type) == api.EvidenceSupersededBy
+	})
+	if idx < 0 || old.Status != "open" {
+		return
+	}
+	next, err := closeEvidenceTarget(ctx, store, evidence[idx].IssueRef)
+	if err != nil || next.Status != "open" {
+		return
+	}
+	names := projectNames{store: store}
+	if live, err := names.live(ctx, next.ProjectID); err != nil || !live {
+		return
+	}
+	links, err := store.RelationshipsByIssues(ctx, []int64{old.ID})
+	if err != nil {
+		return
+	}
+	ids := links[old.ID].Blocks
+	if len(ids) == 0 {
+		return
+	}
+	deps, err := store.RelationshipsByIssues(ctx, ids)
+	if err != nil {
+		return
+	}
+	active := func(id int64) (bool, error) {
+		issue, err := store.IssueByID(ctx, id)
+		if err != nil || issue.Status != "open" {
+			return false, err
+		}
+		return names.live(ctx, issue.ProjectID)
+	}
+	var released []api.IssueRef
+dependent:
+	for _, id := range ids {
+		if id == next.ID {
+			continue
+		}
+		open, err := active(id)
+		if err != nil {
+			return
+		}
+		if !open {
+			continue
+		}
+		for _, blocker := range deps[id].BlockedBy {
+			if blocker == old.ID {
+				continue
+			}
+			open, err := active(blocker)
+			if err != nil {
+				return
+			}
+			if open {
+				continue dependent
+			}
+		}
+		ref, err := loadParentByID(ctx, store, id)
+		if err != nil {
+			return
+		}
+		if ref != nil {
+			released = append(released, *ref)
+		}
+	}
+	if len(released) > 0 {
+		if ref, err := loadParentByID(ctx, store, next.ID); err == nil && ref != nil {
+			out.Body.Successor, out.Body.Unblocked = ref, released
+		}
+	}
+}
