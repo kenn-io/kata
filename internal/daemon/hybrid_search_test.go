@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestHybridSearchHubFiltersAndCeiling(t *testing.T) {
@@ -1500,4 +1501,36 @@ func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
 	if len(res.Hits) != 1 || res.Hits[0].Issue.Title != "target login race in the sibling project" {
 		t.Fatalf("project-scoped candidates must retrieve the sibling issue, got %q", hitTitles(res.Hits))
 	}
+}
+
+type vectorReadStore struct {
+	db.Storage
+	read []string
+}
+
+func (s *vectorReadStore) IssuesByUIDs(ctx context.Context, uids []string, inc db.IncludeDeleted) (map[string]db.Issue, error) {
+	s.read = append(s.read, uids...)
+	return s.Storage.IssuesByUIDs(ctx, uids, inc)
+}
+
+func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
+	ctx := t.Context()
+	store := &vectorReadStore{Storage: newReconcilerTestStore(t)}
+	p, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	target, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "target", Author: "tester"})
+	require.NoError(t, err)
+	_, err = store.AddLabel(ctx, target.ID, "bug", "tester")
+	require.NoError(t, err)
+
+	hits := []kitvec.Hit[string]{{Doc: target.UID, Score: 1}}
+	for i := range fetchCap {
+		hits = append(hits, kitvec.Hit[string]{Doc: fmt.Sprint(i), Score: 0.9})
+	}
+	got, err := hydrateVectorHits(ctx, store, hits, hybridParams{ProjectID: p.ID}, 1, newLabelFilter([]string{"bug"}, nil))
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, target.UID, got[0].Issue.UID)
+	require.Contains(t, store.read, target.UID)
+	require.Less(t, len(store.read), len(hits))
 }

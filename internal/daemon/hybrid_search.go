@@ -337,14 +337,9 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	if err != nil {
 		return nil, false, err
 	}
-	// Bounded depth retry: fetchCap returned hits or a raw probe beyond that
-	// window means more chunks may exist past the initial boundary. The probe
-	// matters on SQLite, where stale vectors consume raw KNN slots before the
-	// freshness join removes them. Coming up short after filtering means stale
-	// rows, another project's higher-scoring chunks, or non-matching status or labels may
-	// have crowded this project's candidates out. Re-query once at knnDeepLimit
-	// and redo the rollup + filter.
-	if len(out) < fetch && (len(hits) == fetchCap || window.HasProbe) {
+	// SQLite removes stale rows after KNN, so even a short window can
+	// hide relevant hits. Only the raw probe tells us whether to retry.
+	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
 		var boundedRelevant bool
 		if p.Status == "" && labels.empty() {
 			hits, err = idx.Query(ctx, key, query, knnDeepLimit)
@@ -389,7 +384,6 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 		return nil, err
 	}
 	candidates := make([]db.SearchCandidate, 0, min(fetch, len(hits)))
-	var issueIDs []int64
 	var allowed map[int64]struct{}
 	if p.AllowedIssueIDs != nil {
 		allowed = make(map[int64]struct{}, len(p.AllowedIssueIDs))
@@ -397,57 +391,66 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			allowed[issueID] = struct{}{}
 		}
 	}
+	// Read just the requested depth for ordinary searches. For labels,
+	// amortize the extra lookup over a full window of potential matches.
+	batchSize := fetch
 	if !labels.empty() {
-		issueIDs = make([]int64, 0, min(fetch, len(hits)))
+		batchSize = fetchCap
 	}
-	for _, h := range hits {
+	for i, h := range hits {
 		if h.Score < cosineFloor {
-			break // hits are sorted by score descending
-		}
-		iss, err := store.IssueByUID(ctx, h.Doc, db.IncludeDeletedNo)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				continue // soft-deleted or purged since the last mirror refresh
-			}
-			return nil, err
-		}
-		if iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
-			continue
-		}
-		if allowed != nil {
-			if _, ok := allowed[iss.ID]; !ok {
-				continue
-			}
-		}
-		candidates = append(candidates, db.SearchCandidate{
-			Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
-		})
-		if labels.empty() {
-			if len(candidates) == fetch {
-				break
-			}
-			continue
-		}
-		issueIDs = append(issueIDs, iss.ID)
-	}
-	if labels.empty() || len(candidates) == 0 {
-		return candidates, nil
-	}
-	byIssue, err := store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]db.SearchCandidate, 0, min(fetch, len(candidates)))
-	for _, candidate := range candidates {
-		if !labels.matches(byIssue[candidate.Issue.ID]) {
-			continue
-		}
-		out = append(out, candidate)
-		if len(out) == fetch {
+			hits = hits[:i]
 			break
 		}
 	}
-	return out, nil
+	for batch := range slices.Chunk(hits, batchSize) {
+		uids := make([]string, len(batch))
+		for i, h := range batch {
+			uids[i] = h.Doc
+		}
+		issues, err := store.IssuesByUIDs(ctx, uids, db.IncludeDeletedNo)
+		if err != nil {
+			return nil, err
+		}
+		var issueIDs []int64
+		for _, h := range batch {
+			iss, ok := issues[h.Doc]
+			if !ok || iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
+				delete(issues, h.Doc)
+				continue
+			}
+			if allowed != nil {
+				if _, ok := allowed[iss.ID]; !ok {
+					delete(issues, h.Doc)
+					continue
+				}
+			}
+			if !labels.empty() {
+				issueIDs = append(issueIDs, iss.ID)
+			}
+		}
+		var byIssue map[int64][]string
+		if len(issueIDs) > 0 {
+			byIssue, err = store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Walk the ranked hits, not the map, to preserve score ties.
+		for _, h := range batch {
+			iss, ok := issues[h.Doc]
+			if !ok || !labels.matches(byIssue[iss.ID]) {
+				continue
+			}
+			candidates = append(candidates, db.SearchCandidate{
+				Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
+			})
+			if len(candidates) == fetch {
+				return candidates, nil
+			}
+		}
+	}
+	return candidates, nil
 }
 
 // labelFilter is a request's label predicates in the canonical lowercase form
