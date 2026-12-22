@@ -1,7 +1,7 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # TickTick sync
@@ -33,8 +33,9 @@ you edit either one in Kata after publishing and before that first sync, your
 text stays until TickTick next changes the task. Publishing preserves the
 binding's one-way or two-way status setting and adds no second binding.
 
-Let one ordinary sync complete before moving the issue to another project.
-Kata blocks that move until the first import has run.
+You can't move a published or imported issue to another Kata project, even after
+its first import or after you disable sync. TickTick sync tracks the issue in
+the project where you enabled it.
 
 The daemon token needs write access to the bound TASK project. NOTE projects, closed projects, and read-only or comment-only projects cannot receive publications.
 
