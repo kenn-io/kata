@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 type fakeStorage struct {
@@ -169,6 +171,58 @@ func TestRefreshMirrorUpsertsAndDeletes(t *testing.T) {
 	}
 	if rev != 2 {
 		t.Fatalf("revision = %d, want 2", rev)
+	}
+}
+
+// A failure at either end of a prune must leave the issue whole. Otherwise the
+// mirror keeps a row whose vectors are gone, or vectors that no row owns.
+func TestRefreshMirrorFailedPruneKeepsRowAndVectors(t *testing.T) {
+	for _, tc := range []struct{ name, table string }{
+		{"mirror row", "issue_mirror"},
+		{"vectors", "issue_vectors_chunks"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			ix := openTestIndex(t)
+			st := &fakeStorage{issues: []db.IssueContent{
+				{ID: 1, UID: "u1", ProjectUID: "p1", Title: "a", ContentRevision: 1},
+			}}
+			_, err := ix.RefreshMirror(ctx, st, nil)
+			require.NoError(t, err)
+			gen := kitvec.Generation{Model: "example", Dimensions: 2}
+			key := gen.Fingerprint()
+			require.NoError(t, ix.EnsureBuilding(ctx, key, gen))
+			_, err = ix.Fill(ctx, key, func(context.Context, []string) ([][]float32, error) {
+				return [][]float32{{1, 0}}, nil
+			}, 0, nil, nil)
+			require.NoError(t, err)
+			_, err = ix.db.ExecContext(ctx, `CREATE TRIGGER fail_prune BEFORE DELETE ON `+tc.table+`
+				BEGIN SELECT RAISE(ABORT, 'prune interrupted'); END`)
+			require.NoError(t, err)
+
+			st.issues = nil
+			changed, err := ix.RefreshMirror(ctx, st, nil)
+			require.ErrorContains(t, err, "prune interrupted")
+			require.Zero(t, changed)
+			rows, err := ix.MirrorRowsForTest(ctx)
+			require.NoError(t, err)
+			require.Contains(t, rows, "u1")
+			count, err := ix.VectorCountForTest(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+
+			_, err = ix.db.ExecContext(ctx, `DROP TRIGGER fail_prune`)
+			require.NoError(t, err)
+			changed, err = ix.RefreshMirror(ctx, st, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, changed)
+			rows, err = ix.MirrorRowsForTest(ctx)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			count, err = ix.VectorCountForTest(ctx)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
 	}
 }
 
