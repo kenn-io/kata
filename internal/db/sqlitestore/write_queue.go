@@ -169,6 +169,7 @@ func (c queuedConnector) Driver() driver.Driver { return c.driver }
 type queuedConn struct {
 	inner   sqliteConn
 	queue   *writeQueue
+	stmts   statementCache
 	inTx    bool
 	holding bool
 }
@@ -231,13 +232,13 @@ func (c *queuedConn) ExecContext(ctx context.Context, query string, args []drive
 				return nil, err
 			}
 			defer c.queue.release()
-			return c.inner.ExecContext(ctx, query, args)
+			return c.stmts.exec(ctx, c.inner, query, args)
 		}
 		if err := c.join(ctx); err != nil {
 			return nil, err
 		}
 	}
-	return c.inner.ExecContext(ctx, query, args)
+	return c.stmts.exec(ctx, c.inner, query, args)
 }
 
 // QueryContext joins the queue for writes inside a transaction. Autocommit
@@ -248,7 +249,7 @@ func (c *queuedConn) QueryContext(ctx context.Context, query string, args []driv
 			return nil, err
 		}
 	}
-	return c.inner.QueryContext(ctx, query, args)
+	return c.stmts.query(ctx, c.inner, query, args)
 }
 
 func (c *queuedConn) Ping(ctx context.Context) error { return c.inner.Ping(ctx) }
@@ -259,6 +260,7 @@ func (c *queuedConn) IsValid() bool { return c.inner.IsValid() }
 
 func (c *queuedConn) Close() error {
 	c.endTx()
+	c.stmts.close()
 	return c.inner.Close()
 }
 
