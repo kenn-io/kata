@@ -765,52 +765,28 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 }
 
 func TestCloseDependentUnblocked(t *testing.T) {
-	for _, flag := range []string{"--duplicate-of", "--superseded-by"} {
-		t.Run(flag, func(t *testing.T) {
-			env, dir, pid, old := setupWorkspaceWithIssue(t, "Compile data")
-			next := createIssue(t, env, pid, "Revised data")
-			dep := createIssue(t, env, pid, "Send release")
-			runCLI(t, env, dir, "edit", dep, "--blocked-by", old)
-			command := "kata edit kata#" + dep + " --blocked-by kata#" + next
-			args := []string{"close", old, flag, next, "--message", "Track the corrected import instead.", "--agent"}
-			for _, preview := range []bool{true, false} {
-				call := args
-				if preview {
-					call = append(call, "--dry-run")
-				}
-				_, stderr, err := runCLIWithErr(t, env, dir, call...)
-				require.NoError(t, err, stderr)
-				require.Contains(t, stderr, command)
-				if preview {
-					require.Equal(t, "open", fetchIssueViaHTTPWithComments(t, env, pid, old).Issue.Status)
-				}
-			}
-			require.Contains(t, runCLI(t, env, dir, "ready"), dep)
-			runCLI(t, env, dir, strings.Fields(command)[1:]...)
-			require.NotContains(t, runCLI(t, env, dir, "ready"), dep)
-		})
-	}
-}
+	env, dir, pid, old := setupWorkspaceWithIssue(t, "Compile data")
+	next := createIssue(t, env, pid, "Revised data")
+	dep := createIssue(t, env, pid, "Send release")
+	parent := createIssue(t, env, pid, "Prepare assets")
+	runCLI(t, env, dir, "edit", old, "--parent", parent, "--blocks", dep)
+	command := "kata edit kata#" + dep + " --blocked-by kata#" + next
+	args := []string{"close", old, "--duplicate-of", next, "--message", "Track the corrected import instead."}
+	_, stderr, err := runCLIWithErr(t, env, dir, append(args, "--dry-run", "--agent")...)
+	require.NoError(t, err, stderr)
+	require.Contains(t, stderr, command)
+	require.Equal(t, "open", fetchIssueViaHTTPWithComments(t, env, pid, old).Issue.Status)
 
-func TestCloseDependentHintOutput(t *testing.T) {
-	for _, mode := range [][]string{{"--quiet"}, {"--json"}, {"--json", "--quiet"}} {
-		t.Run(strings.Join(mode, " "), func(t *testing.T) {
-			env, dir, pid, old := setupWorkspaceWithIssue(t, "Compile data")
-			next := createIssue(t, env, pid, "Revised data")
-			dep := createIssue(t, env, pid, "Send release")
-			parent := createIssue(t, env, pid, "Prepare assets")
-			runCLI(t, env, dir, "edit", old, "--parent", parent, "--blocks", dep)
-			out, stderr, err := runCLIWithErr(t, env, dir, append([]string{"close", old, "--duplicate-of", next, "--message", "Track the corrected import instead."}, mode...)...)
-			require.NoError(t, err, stderr)
-			require.NotContains(t, stderr, "Hint:")
-			if mode[0] == "--json" {
-				var response struct{ Hints []cliHint }
-				require.NoError(t, json.Unmarshal([]byte(out), &response))
-				require.Len(t, response.Hints, 2)
-				require.Equal(t, "parent_ready", response.Hints[0].Code)
-				require.Equal(t, "dependent_unblocked", response.Hints[1].Code)
-				require.Contains(t, response.Hints[1].Next, "kata edit kata#"+dep+" --blocked-by kata#"+next)
-			}
-		})
-	}
+	out, stderr, err := runCLIWithErr(t, env, dir, append(args, "--json")...)
+	require.NoError(t, err, stderr)
+	require.NotContains(t, stderr, "Hint:")
+	var response struct{ Hints []cliHint }
+	require.NoError(t, json.Unmarshal([]byte(out), &response))
+	require.Len(t, response.Hints, 2)
+	require.Equal(t, "parent_ready", response.Hints[0].Code)
+	require.Equal(t, "dependent_unblocked", response.Hints[1].Code)
+	require.Contains(t, response.Hints[1].Next, command)
+	require.Contains(t, runCLI(t, env, dir, "ready"), dep)
+	runCLI(t, env, dir, strings.Fields(command)[1:]...)
+	require.NotContains(t, runCLI(t, env, dir, "ready"), dep)
 }

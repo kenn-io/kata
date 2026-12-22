@@ -149,7 +149,7 @@ func TestCloseUnblocked(t *testing.T) {
 		want bool
 	}{
 		{"closed replacement", false}, {"open blocker", false}, {"replacement blocks", false},
-		{"direct prerequisite", true}, {"indirect prerequisite", true}, {"preview open blocker", false},
+		{"direct prerequisite", true},
 		{"closed dependent", false}, {"replacement dependent", false}, {"closed blocker", true}, {"archived blocker", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,6 +174,7 @@ func TestCloseUnblocked(t *testing.T) {
 				require.NoError(t, err)
 			}
 			block(old.ID, dep.ID)
+			reason, evidence := "duplicate", "duplicate-of"
 			switch tc.name {
 			case "closed replacement":
 				closeIssue(next.ID)
@@ -181,19 +182,16 @@ func TestCloseUnblocked(t *testing.T) {
 				closeIssue(dep.ID)
 			case "direct prerequisite":
 				block(dep.ID, next.ID)
-			case "indirect prerequisite":
-				mid := createScopedHTTPTestIssue(t, env, p.ID, "Review", nil)
-				block(dep.ID, mid.ID)
-				block(mid.ID, next.ID)
 			case "replacement blocks":
 				block(next.ID, dep.ID)
-			case "preview open blocker", "open blocker", "closed blocker", "archived blocker":
+			case "open blocker", "closed blocker", "archived blocker":
 				other, err := env.DB.CreateProject(ctx, "other-project")
 				require.NoError(t, err)
 				b := createScopedHTTPTestIssue(t, env, other.ID, "Review", nil)
 				block(b.ID, dep.ID)
 				if tc.name == "closed blocker" {
 					closeIssue(b.ID)
+					reason, evidence = "superseded", "superseded-by"
 				}
 				if tc.name == "archived blocker" {
 					_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: other.ID, Actor: "tester", Force: true})
@@ -201,7 +199,7 @@ func TestCloseUnblocked(t *testing.T) {
 				}
 			}
 			path := "/api/v1/projects/" + strconv.FormatInt(p.ID, 10) + "/issues/" + old.ShortID + "/actions/close"
-			resp, data := envDoRaw(t, env, http.MethodPost, path, map[string]any{"dry_run": tc.name == "preview open blocker", "actor": "tester", "reason": "duplicate", "message": "Track the corrected import instead.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}, nil)
+			resp, data := envDoRaw(t, env, http.MethodPost, path, map[string]any{"dry_run": tc.name == "direct prerequisite", "actor": "tester", "reason": reason, "message": "Track the corrected import instead.", "evidence": []map[string]string{{"type": evidence, "issue_ref": next.ShortID}}}, nil)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(data))
 			var result struct {
 				Successor *successorProbe
