@@ -199,3 +199,39 @@ func TestFederationBridgeLocalProjectGoneDuringLinkCheck(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, string(raw))
 	require.Equal(t, "project_not_found", bridgeErrorCode(t, raw), "a local race must not look like a local authorization failure")
 }
+
+func TestFederationBridgePreflightAllowsSameHubDirectSpokePeerLink(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	hub := newBridgeHubFixture(t)
+	ctx := t.Context()
+	hubPeer, err := hub.store.CreateProject(ctx, "peer-shared")
+	require.NoError(t, err)
+	_, err = hub.store.EnableProjectFederation(ctx, hubPeer.ID, "admin")
+	require.NoError(t, err)
+	store := openReplicaServiceStore(t)
+	project, err := store.CreateProjectWithUID(ctx, "shared-replica", hub.root.private.UID)
+	require.NoError(t, err)
+	peer, err := store.CreateProjectWithUID(ctx, "peer-replica", hubPeer.UID)
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke,
+		HubURL: hub.root.server.URL, HubProjectID: hub.root.private.ID, HubProjectUID: project.UID,
+		Actor: "member", PushEnabled: true, Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: peer.ID, Role: db.FederationRoleSpoke,
+		HubURL: hub.root.server.URL, HubProjectID: hubPeer.ID, HubProjectUID: peer.UID,
+		Actor: "member", PushEnabled: true, Enabled: true,
+	})
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Local issue", Author: "member"})
+	require.NoError(t, err)
+	peerIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: peer.ID, Title: "Peer issue", Author: "member"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(ctx, db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: peerIssue.ID, Type: "related", Author: "member"})
+	require.NoError(t, err)
+	local := newBridgeLocalDaemon(t, store, hub.catalog(hub.root.server.URL))
+	code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.private.Name, true), bridgeOwnerHeaders)
+	require.Equal(t, http.StatusOK, code, "preflight must allow a direct spoke linked to a sibling direct spoke on the same root hub: %s", raw)
+}
