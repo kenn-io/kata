@@ -95,9 +95,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `expected_content_revision` (daemon API `0.53.0+`), record PR state (`open`,
   `merged`, or `closed`) in `work.pr_state` beside `work.pr_url` without
   changing issue status (`kata list --status closed --meta work.pr_state=open`),
-  and preview `kata close`, `kata move`, `kata agent-hook`, and
-  `kata agent-instructions` with `--dry-run` alongside `--dry` (restoring the
-  spelling removed in [0.19.0](#0190); conflicting values exit 2 before writing).
+  and preview `kata close`, `kata move`, `kata agent-hook install|uninstall`,
+  and `kata agent-hook instructions install|uninstall` with `--dry-run`
+  alongside `--dry` (restoring the spelling removed in [0.19.0](#0190);
+  conflicting values exit 2 before writing).
   See [Project metadata from the CLI](reference/metadata.md#project-metadata-from-the-cli),
   [Ready work](reference/cli.md#ready-work), and
   [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
