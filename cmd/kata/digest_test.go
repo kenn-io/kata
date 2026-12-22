@@ -26,6 +26,13 @@ func TestDigest_LiteralActorFilters(t *testing.T) {
 	assert.Contains(t, out, "OK digest count=2 ")
 	assert.Contains(t, out, `actor="Lee, Morgan" `)
 	assert.Contains(t, out, "actor=Ana ")
+
+	out = runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "", "--actor", "Ana")
+	assert.Contains(t, out, "OK digest count=1 ")
+	assert.Contains(t, out, "actor=Ana ")
+
+	out = runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "")
+	assert.Contains(t, out, "OK digest count=3 ")
 }
 
 func TestDigest_AllIncludesMultipleProjects(t *testing.T) {

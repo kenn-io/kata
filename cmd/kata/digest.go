@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ cross-project digest.`,
 				AllProjects:  allProjects,
 				Since:        since,
 				Until:        until,
-				Actors:       actors,
+				Actors:       slices.DeleteFunc(actors, func(actor string) bool { return actor == "" }),
 			})
 			if err != nil {
 				return err
