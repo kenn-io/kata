@@ -287,6 +287,33 @@ func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestResolveUIProjectRetriesNameForOlderScopedDaemon(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, "example-project"))
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		if calls == 1 {
+			assert.Contains(t, body, "alias")
+			assert.NotContains(t, body, "name")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"scoped_operation_forbidden","message":"name required"}}`)
+			return
+		}
+		assert.Equal(t, map[string]any{"name": "example-project"}, body)
+		_, _ = io.WriteString(w, `{"project":{"id":7,"name":"example-project"}}`)
+	}))
+	t.Cleanup(server.Close)
+	a := daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}
+	id, err := resolveUIProject(a, dir, "example-project", true, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), id)
+	assert.Equal(t, 2, calls)
+}
+
 func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(dir, "old-name"))

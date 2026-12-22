@@ -164,11 +164,21 @@ func resolveUIProject(a daemonAPI, start, name string, workspaceBound, direct bo
 			body = full
 		} else if alias := full["alias"]; alias != nil {
 			id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
-			if ce, ok := errors.AsType[*cliError](err); !ok || ce.Code != "project_not_initialized" {
+			if !retryUIProjectByName(err) {
 				return id, err
 			}
 		}
 	}
 	id, _, err := postProjectResolve(a, body, headers)
 	return id, err
+}
+
+func retryUIProjectByName(err error) bool {
+	ce, ok := errors.AsType[*cliError](err)
+	if !ok {
+		return false
+	}
+	// Older daemons require a project name for issue-scoped tokens.
+	return ce.Code == "project_not_initialized" ||
+		ce.HTTPStatus == http.StatusForbidden && ce.Code == "scoped_operation_forbidden"
 }
