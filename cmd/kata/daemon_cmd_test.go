@@ -958,27 +958,7 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	}
 	t.Cleanup(func() { newDaemonIdleController = origIdle })
 
-	orig := newTelemetryReporter
-	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
-		return &fakeTelemetryReporter{}
-	}
-	t.Cleanup(func() { newTelemetryReporter = orig })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		done <- runDaemonWithListen(ctx, "", false, false)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-exited:
-		case <-time.After(3 * time.Second):
-			t.Error("daemon did not stop during test cleanup")
-		}
-	})
+	done := startTestDaemonWithListen(t, "")
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -2002,33 +1982,84 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows locks open database files")
 	}
-	for _, target := range []string{"home", "database"} {
+	originalInterval := autostartPathInterval
+	autostartPathInterval = 10 * time.Millisecond
+	t.Cleanup(func() { autostartPathInterval = originalInterval })
+	t.Run("non-directory parent", func(t *testing.T) {
+		parent := filepath.Join(t.TempDir(), "parent")
+		require.NoError(t, os.WriteFile(parent, nil, 0o600))
+		path := filepath.Join(parent, "kata.db")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var removed string
+		watchAutostartPaths(ctx, map[string]os.FileInfo{path: nil}, func(p string) { removed = p })
+		require.Equal(t, path, removed)
+	})
+	for _, target := range []string{"home", "database", "replacement", "explicit start"} {
 		t.Run(target, func(t *testing.T) {
 			resetFlags(t)
 			home := setupKataEnv(t)
 			path := filepath.Join(t.TempDir(), "kata.db")
 			t.Setenv("KATA_DB", path)
 			t.Setenv("PORT", "")
-			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+			marker := "1"
+			if target == "explicit start" {
+				marker = ""
+			}
+			t.Setenv(daemonruntime.AutoStartMarkerEnv, marker)
 			t.Setenv("KATA_AUTOSTART_IDLE_TIMEOUT", "")
-			_, exited := launchDaemonUntilExit(t, 10*time.Second)
-			if target == "home" {
+			_, done := launchDaemonUntilExit(t, 10*time.Second)
+			switch target {
+			case "home":
 				require.NoError(t, os.RemoveAll(home))
-			} else {
+			case "replacement":
+				require.NoError(t, os.WriteFile(path+".new", nil, 0o600))
+				require.NoError(t, os.Rename(path+".new", path))
+			case "explicit start":
+				require.NoError(t, os.Remove(path))
+				select {
+				case err := <-done:
+					t.Fatalf("explicitly started daemon exited after database removal: %v", err)
+				case <-time.After(250 * time.Millisecond):
+					return
+				}
+			default:
 				require.NoError(t, os.Remove(path))
 			}
 			select {
-			case <-exited:
-			case <-time.After(8 * time.Second):
-				t.Fatal("daemon still running after removal")
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("daemon still running after path change")
+			}
+			if target == "replacement" {
+				ns, err := daemonruntime.NewNamespace()
+				require.NoError(t, err)
+				log, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.log"))
+				require.NoError(t, err)
+				assert.Contains(t, string(log), path+" was removed or replaced; shutting down")
 			}
 		})
 	}
 }
 
-func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, <-chan struct{}) {
+func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, <-chan error) {
 	t.Helper()
-	exited := make(chan struct{})
+	done := startTestDaemonWithListen(t, "127.0.0.1:0")
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
+	require.NoError(t, err)
+	var record daemonRuntimeRecordJSON
+	require.Eventually(t, func() bool {
+		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
+		return readErr == nil && json.Unmarshal(body, &record) == nil
+	}, startupTimeout, 10*time.Millisecond)
+	return "http://" + record.Address, done
+}
+
+func startTestDaemonWithListen(t *testing.T, listen string) <-chan error {
+	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &fakeTelemetryReporter{}
@@ -2038,8 +2069,8 @@ func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		defer close(exited)
-		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
+		defer close(done)
+		done <- runDaemonWithListen(ctx, listen, false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -2052,17 +2083,7 @@ func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, 
 			t.Error("daemon did not stop after context cancellation")
 		}
 	})
-
-	namespace, err := daemonruntime.NewNamespace()
-	require.NoError(t, err)
-	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
-	require.NoError(t, err)
-	var record daemonRuntimeRecordJSON
-	require.Eventually(t, func() bool {
-		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
-		return readErr == nil && json.Unmarshal(body, &record) == nil
-	}, startupTimeout, 10*time.Millisecond)
-	return "http://" + record.Address, exited
+	return done
 }
 
 func readDaemonFederationHealth(t *testing.T, baseURL string) daemonFederationHealth {

@@ -1361,8 +1361,10 @@ func redactRuntimeDSN(dsn string) string {
 	return dsn
 }
 
-func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shutdown func()) {
-	ticker := time.NewTicker(5 * time.Second)
+var autostartPathInterval = 5 * time.Second
+
+func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shutdown func(string)) {
+	ticker := time.NewTicker(autostartPathInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -1372,8 +1374,8 @@ func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shut
 			for path, original := range paths {
 				current, err := os.Stat(path)
 				// A new SQLite connection can recreate the deleted file between checks.
-				if errors.Is(err, os.ErrNotExist) || (err == nil && original != nil && !os.SameFile(original, current)) {
-					shutdown()
+				if err != nil || (original != nil && !os.SameFile(original, current)) {
+					shutdown(path)
 					return
 				}
 			}
@@ -1782,7 +1784,12 @@ func runDaemonProcess(
 		for path := range paths {
 			paths[path], _ = os.Stat(path)
 		}
-		workers.Go(func() { watchAutostartPaths(ctx, paths, shutdownTrigger.Call) })
+		workers.Go(func() {
+			watchAutostartPaths(ctx, paths, func(path string) {
+				daemonLog.Printf("%s was removed or replaced; shutting down", path)
+				shutdownTrigger.Call()
+			})
+		})
 	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
