@@ -373,11 +373,38 @@ func TestForm_CtrlO_OnEmptyBodyEdit_AllowedToCommit(t *testing.T) {
 type bodyEditRecorder struct {
 	KataAPI
 	expected []*int64
+	body     string
 }
 
-func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, _, _ string, expected *int64) (*MutationResp, error) {
+func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, body, _ string, expected *int64) (*MutationResp, error) {
+	r.body = body
 	r.expected = append(r.expected, expected)
 	return &MutationResp{}, nil
+}
+
+func TestForm_BodyEdit_PreservesWhitespace(t *testing.T) {
+	const body = "steps:\r\n\tgo build\n    note\r\n\tgo test"
+	for _, prefix := range []string{"", "✓"} {
+		m := formFixture()
+		api := &bodyEditRecorder{}
+		m.api = api
+		m.detail.issue.Body = body
+		m = m.openBodyEditForm()
+		area := &m.input.fields[0].area
+		if got := area.Value(); got != "steps:\n    go build\n    note\n    go test" {
+			t.Fatalf("editor shows %q", got)
+		}
+		if prefix != "" {
+			area.MoveToBegin()
+			next, _ := m.Update(tea.KeyPressMsg{Code: '✓', Text: prefix})
+			m = next.(Model)
+		}
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		cmd()
+		if api.body != prefix+body {
+			t.Fatalf("saved %q, want %q", api.body, prefix+body)
+		}
+	}
 }
 
 // TestForm_BodyEdit_SendsContentRevisionItOpenedAt: the body editor

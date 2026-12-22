@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/aymanbagabas/go-udiff"
 )
 
 // inputKind discriminates which input shell is active. Plan 7 §"Input
@@ -193,7 +194,8 @@ type inputField struct {
 	kind     fieldKind
 	input    textinput.Model // populated when kind == fieldSingleLine
 	area     textarea.Model  // populated when kind == fieldMultiLine
-	radio    radioField      // populated when kind == fieldRadio
+	bodyText *bodyText
+	radio    radioField // populated when kind == fieldRadio
 	required bool
 	locked   bool
 }
@@ -202,6 +204,9 @@ type inputField struct {
 func (f *inputField) value() string {
 	switch f.kind {
 	case fieldMultiLine:
+		if f.bodyText != nil {
+			return f.bodyText.restore(f.area.Value())
+		}
 		return f.area.Value()
 	case fieldRadio:
 		return f.radio.value()
@@ -268,6 +273,10 @@ func (s *inputState) activeFieldIs(id fieldID) bool {
 func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
+		if f.bodyText != nil {
+			f.bodyText = newBodyText(s)
+			s = f.bodyText.display
+		}
 		f.area.SetValue(s)
 	case fieldRadio:
 		f.radio.set(s)
@@ -868,6 +877,66 @@ func newBodyEditForm(target formTarget, current string) inputState {
 	}
 }
 
+// Bubbles treats CR and LF as separate breaks and expands tabs. Record
+// where each expansion belongs so literal spaces and mixed endings survive.
+type bodyText struct {
+	display  string
+	original []udiff.Edit
+}
+
+func newBodyText(raw string) *bodyText {
+	var display strings.Builder
+	b := &bodyText{}
+	for {
+		i := strings.IndexAny(raw, "\r\t")
+		if i < 0 {
+			display.WriteString(raw)
+			break
+		}
+		display.WriteString(raw[:i])
+		raw = raw[i:]
+		start := display.Len()
+		n := 1
+		if raw[0] == '\t' {
+			display.WriteString("    ")
+		} else {
+			if strings.HasPrefix(raw, "\r\n") {
+				n++
+			}
+			display.WriteByte('\n')
+		}
+		b.original = append(b.original, udiff.Edit{Start: start, End: display.Len(), New: raw[:n]})
+		raw = raw[n:]
+	}
+	b.display = display.String()
+	return b
+}
+
+func (b *bodyText) restore(edited string) string {
+	if len(b.original) == 0 {
+		return edited
+	}
+	changes := udiff.Strings(b.display, edited)
+	var out strings.Builder
+	offset, written := 0, 0
+	for _, span := range b.original {
+		for len(changes) > 0 && changes[0].End <= span.Start {
+			c := changes[0]
+			offset += len(c.New) - (c.End - c.Start)
+			changes = changes[1:]
+		}
+		// Leave a partially edited tab as the spaces the user sees.
+		if len(changes) > 0 && changes[0].Start < span.End {
+			continue
+		}
+		out.WriteString(edited[written : span.Start+offset])
+		out.WriteString(span.New)
+		written = span.End + offset
+	}
+	out.WriteString(edited[written:])
+	return out.String()
+}
+
 // newCommentForm is the centered multi-line comment editor opened
 // by `c` on the detail view. esc cancels (no comment posted);
 // ctrl+o dispatches AddComment (ctrl+s remains compatible); empty content
@@ -927,11 +996,16 @@ func newCloseForm(target formTarget, attachments []closeAttachment) inputState {
 // modal panel instead of horizontal-scrolling.
 func newFormTextarea(id fieldID, current string) inputField {
 	ta := textarea.New()
-	ta.SetValue(current)
 	ta.Focus()
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
-	return inputField{id: id, kind: fieldMultiLine, area: ta}
+	f := inputField{id: id, kind: fieldMultiLine, area: ta}
+	if id == fieldBody {
+		f.bodyText = newBodyText(current)
+		current = f.bodyText.display
+	}
+	f.area.SetValue(current)
+	return f
 }
 
 // filterFormStatusChoices is the canonical Status-axis choice list for
