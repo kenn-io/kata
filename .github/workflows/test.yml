@@ -2,6 +2,22 @@ name: Tests (main and manual)
 
 on:
   workflow_call:
+    outputs:
+      queue-results:
+        description: Results of the jobs that must succeed in a merge group.
+        # Add a job here when the merge queue should run it. CI gate rejects
+        # a merge group unless every result is success.
+        value: >-
+          go=${{ jobs.go.result }}
+          lint=${{ jobs.lint.result }}
+          nilaway=${{ jobs.nilaway.result }}
+          postgres=${{ jobs.postgres.result }}
+          web-browser=${{ jobs.web-browser.result }}
+          web-static=${{ jobs.web-static.result }}
+          api-breaking=${{ jobs.api-breaking.result }}
+          api-check=${{ jobs.api-check.result }}
+          native-agent-plugins=${{ jobs.native-agent-plugins.result }}
+          federation-docker=${{ jobs.federation-docker.result }}
   workflow_dispatch:
   push:
     branches:
@@ -16,6 +32,9 @@ env:
   GOFLAGS: -trimpath
   GOTRACEBACK: all
 
+# Pull requests run full CI, so the merge queue only looks for pull requests that
+# pass alone but break together. Jobs that exclude merge_group still run on
+# pull requests and on every push to main.
 jobs:
   changes:
     if: ${{ github.event_name == 'pull_request' }}
@@ -60,7 +79,7 @@ jobs:
 
   release-commands:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
     uses: ./.github/workflows/release-commands.yml
 
   web-static:
@@ -253,8 +272,9 @@ jobs:
           docker rm --force "$CONTAINER_ID"
 
   first-paint:
+    if: github.event_name != 'merge_group'
     name: First paint
-    runs-on: *linux-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
@@ -421,25 +441,47 @@ jobs:
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
+      # Tests in a package run one at a time, so cmd/kata alone would set the length
+      # of this step. Run it in two processes beside the other packages. G-S matches
+      # the Windows shards.
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_AUTO_CONTAINER: "0"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/go.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/go-reruns.txt"
-          --packages "$(go list ./... | grep -v '/e2e$')" -- -count=1
+        run: |
+          mkdir -p gotestsum
+          run_tests() {
+            local name=$1 packages=$2
+            shift 2
+            env -u KATA_AUTH_TOKEN \
+              go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+              --jsonfile "gotestsum/$name.json" --rerun-fails=2 \
+              --rerun-fails-report "gotestsum/$name-reruns.txt" \
+              --packages "$packages" -- -count=1 "$@"
+          }
+          cli_package=$(go list ./cmd/kata)
+          packages=$(go list ./... | grep -v '/e2e$' | grep -vx "$cli_package")
+          shard='^Test[G-S]'
+          run_tests go-cli-1 ./cmd/kata -run "$shard" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
+          run_tests go-cli-2 ./cmd/kata -skip "$shard" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          failed=0
+          run_tests go "$packages" || failed=1
+          wait "$cli_1" || failed=1
+          wait "$cli_2" || failed=1
+          cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
+          exit "$failed"
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
-          path: gotestsum/go.json
+          path: |
+            gotestsum/go.json
+            gotestsum/go-cli-1.json
+            gotestsum/go-cli-2.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -616,20 +658,10 @@ jobs:
   postgres:
     needs: changes
     if: *go-frontend-changes
-    name: PostgreSQL ${{ matrix.postgres }} conformance
+    # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
+    name: PostgreSQL pg17 conformance
     runs-on: *linux-runner
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      # The postgres value names the required check, so the pinned image
-      # lives in its own key.
-      matrix:
-        postgres: [pg17, pg18]
-        include:
-          - postgres: pg17
-            image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
-          - postgres: pg18
-            image: pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
 
     steps:
       - name: Check out repository
@@ -669,7 +701,7 @@ jobs:
 
       - name: Start PostgreSQL
         env:
-          POSTGRES_IMAGE: ${{ matrix.image }}
+          POSTGRES_IMAGE: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
         run: |
           kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
           docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
@@ -688,25 +720,24 @@ jobs:
 
       - name: Run PostgreSQL backend and operator tests
         env: &postgres-test-env
-          POSTGRES_MATRIX: ${{ matrix.postgres }}
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-$POSTGRES_MATRIX.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-$POSTGRES_MATRIX-reruns.txt"
+          --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
+          --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
           --packages ". ./internal/testenv ./internal/client ./internal/db/pgstore
           ./internal/db/storeopen ./internal/daemon ./internal/mcp ./internal/mcpevents
           ./internal/jsonl ./internal/vector" -- -count=1 -p 4
 
       - name: Upload PostgreSQL test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-reruns.txt', matrix.postgres)) != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-postgres-${{ matrix.postgres }}-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-${{ matrix.postgres }}.json
+          name: gotestsum-postgres-pg17-attempt-${{ github.run_attempt }}
+          path: gotestsum/postgres-pg17.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -716,16 +747,16 @@ jobs:
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-$POSTGRES_MATRIX-cli.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-$POSTGRES_MATRIX-cli-reruns.txt"
+          --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
+          --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages ./cmd/kata -- -count=1 -run Postgres
 
       - name: Upload PostgreSQL CLI test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-cli-reruns.txt', matrix.postgres)) != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-postgres-${{ matrix.postgres }}-cli-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-${{ matrix.postgres }}-cli.json
+          name: gotestsum-postgres-pg17-cli-attempt-${{ github.run_attempt }}
+          path: gotestsum/postgres-pg17-cli.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -735,24 +766,24 @@ jobs:
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-$POSTGRES_MATRIX-e2e.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-$POSTGRES_MATRIX-e2e-reruns.txt"
+          --jsonfile "gotestsum/postgres-pg17-e2e.json" --rerun-fails=2
+          --rerun-fails-report "gotestsum/postgres-pg17-e2e-reruns.txt"
           --packages ./e2e -- -count=1 -p 1
 
       - name: Upload PostgreSQL e2e test results
-        if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-{0}-e2e-reruns.txt', matrix.postgres)) != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-e2e-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-postgres-${{ matrix.postgres }}-e2e-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-${{ matrix.postgres }}-e2e.json
+          name: gotestsum-postgres-pg17-e2e-attempt-${{ github.run_attempt }}
+          path: gotestsum/postgres-pg17-e2e.json
           retention-days: 14
           if-no-files-found: ignore
 
   windows:
     needs: changes
-    if: *go-changes
+    if: &go-changes-outside-queue ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: ${{ matrix.name }}
-    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-windows-4cpu' || 'windows-2025' }}
+    runs-on: windows-2025
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -968,7 +999,9 @@ jobs:
       - name: Run golangci-lint
         run: make lint
 
+      # The vet step below still type-checks the Windows build in the merge queue.
       - name: Run golangci-lint for Windows
+        if: github.event_name != 'merge_group'
         env:
           GOOS: windows
         run: make lint
@@ -1063,9 +1096,9 @@ jobs:
 
   federation-stress:
     needs: changes
-    if: *go-changes
+    if: *go-changes-outside-queue
     name: Federation stress tests
-    runs-on: *linux-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
