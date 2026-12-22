@@ -97,7 +97,7 @@ func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence 
 	idx := slices.IndexFunc(evidence, func(e db.Evidence) bool {
 		return api.EvidenceType(e.Type) == api.EvidenceDuplicateOf || api.EvidenceType(e.Type) == api.EvidenceSupersededBy
 	})
-	if idx < 0 || old.Status != "open" {
+	if idx < 0 {
 		return
 	}
 	next, err := closeEvidenceTarget(ctx, store, evidence[idx].IssueRef)
@@ -120,39 +120,78 @@ func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence 
 	if err != nil {
 		return
 	}
-	active := func(id int64) (bool, error) {
+	openIssue := func(id int64) (*db.Issue, error) {
 		issue, err := store.IssueByID(ctx, id)
 		if err != nil || issue.Status != "open" {
-			return false, err
+			return nil, err
 		}
-		return names.live(ctx, issue.ProjectID)
+		if live, err := names.live(ctx, issue.ProjectID); err != nil || !live {
+			return nil, err
+		}
+		return &issue, nil
 	}
-	var released []api.IssueRef
-dependent:
-	for _, id := range ids {
-		if id == next.ID {
-			continue
-		}
-		open, err := active(id)
+
+	// Never suggest making a prerequisite of the replacement wait on it.
+	seen := map[int64]bool{next.ID: true, old.ID: true}
+	for frontier := []int64{next.ID}; len(frontier) > 0; {
+		rels, err := store.RelationshipsByIssues(ctx, frontier)
 		if err != nil {
 			return
 		}
-		if !open {
-			continue
-		}
-		for _, blocker := range deps[id].BlockedBy {
-			if blocker == old.ID {
+		frontier = nil
+		for _, rel := range rels {
+			if !rel.ActivelyBlocked {
 				continue
 			}
-			open, err := active(blocker)
-			if err != nil {
-				return
-			}
-			if open {
-				continue dependent
+			for _, id := range rel.BlockedBy {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+				blocker, err := openIssue(id)
+				if err != nil {
+					return
+				}
+				if blocker != nil {
+					frontier = append(frontier, id)
+				}
 			}
 		}
-		ref, err := loadParentByID(ctx, store, id)
+	}
+
+	var released []api.IssueRef
+dependent:
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		if out.Body.Changed {
+			if deps[id].ActivelyBlocked {
+				continue
+			}
+		} else {
+			// In a preview the closing issue still counts as a blocker.
+			for _, blocker := range deps[id].BlockedBy {
+				if blocker == old.ID {
+					continue
+				}
+				other, err := openIssue(blocker)
+				if err != nil {
+					return
+				}
+				if other != nil {
+					continue dependent
+				}
+			}
+		}
+		dep, err := openIssue(id)
+		if err != nil {
+			return
+		}
+		if dep == nil {
+			continue
+		}
+		ref, err := scopedIssueRef(ctx, store, *dep)
 		if err != nil {
 			return
 		}
@@ -161,7 +200,7 @@ dependent:
 		}
 	}
 	if len(released) > 0 {
-		if ref, err := loadParentByID(ctx, store, next.ID); err == nil && ref != nil {
+		if ref, err := scopedIssueRef(ctx, store, next); err == nil && ref != nil {
 			out.Body.Successor, out.Body.Unblocked = ref, released
 		}
 	}

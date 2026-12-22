@@ -149,6 +149,7 @@ func TestCloseUnblocked(t *testing.T) {
 		want bool
 	}{
 		{"closed replacement", false}, {"open blocker", false}, {"replacement blocks", false},
+		{"direct cycle", false}, {"indirect cycle", false},
 		{"closed dependent", false}, {"replacement dependent", false}, {"closed blocker", true}, {"archived blocker", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,9 +163,9 @@ func TestCloseUnblocked(t *testing.T) {
 			if tc.name == "replacement dependent" {
 				dep = next
 			}
-			block := func(id int64) {
+			block := func(id, target int64) {
 				t.Helper()
-				_, err := env.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: id, ToIssueID: dep.ID, Type: "blocks", Author: "tester"})
+				_, err := env.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: id, ToIssueID: target, Type: "blocks", Author: "tester"})
 				require.NoError(t, err)
 			}
 			closeIssue := func(id int64) {
@@ -172,19 +173,25 @@ func TestCloseUnblocked(t *testing.T) {
 				_, _, _, err := env.DB.CloseIssueWithEvents(ctx, id, "done", "tester", "Completed work.", nil)
 				require.NoError(t, err)
 			}
-			block(old.ID)
+			block(old.ID, dep.ID)
 			switch tc.name {
 			case "closed replacement":
 				closeIssue(next.ID)
 			case "closed dependent":
 				closeIssue(dep.ID)
+			case "direct cycle":
+				block(dep.ID, next.ID)
+			case "indirect cycle":
+				mid := createScopedHTTPTestIssue(t, env, p.ID, "Review", nil)
+				block(dep.ID, mid.ID)
+				block(mid.ID, next.ID)
 			case "replacement blocks":
-				block(next.ID)
+				block(next.ID, dep.ID)
 			case "open blocker", "closed blocker", "archived blocker":
 				other, err := env.DB.CreateProject(ctx, "other-project")
 				require.NoError(t, err)
 				b := createScopedHTTPTestIssue(t, env, other.ID, "Review", nil)
-				block(b.ID)
+				block(b.ID, dep.ID)
 				if tc.name == "closed blocker" {
 					closeIssue(b.ID)
 				}

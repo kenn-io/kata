@@ -1292,6 +1292,10 @@ func loadParentByID(ctx context.Context, store db.Storage, id int64) (*api.Issue
 	if err != nil {
 		return nil, err
 	}
+	return scopedIssueRef(ctx, store, parent)
+}
+
+func scopedIssueRef(ctx context.Context, store db.Storage, parent db.Issue) (*api.IssueRef, error) {
 	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
