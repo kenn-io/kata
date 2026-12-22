@@ -23,8 +23,8 @@ If a different remote already holds that name, the new project takes a longer on
 such as `work-co-api` instead of `api`.
 A repository without a remote takes its folder name, or a longer name with parent folders, such as `personal-api`, when another repository holds it.
 A repository without a remote is identified by its absolute path, so identical paths from different machines on one daemon share a project.
-So is one whose origin is a local folder, as after `git clone /path`; run `kata init --project <name>` in it to use an existing project.
 This requires daemon API 0.133.0 or newer; an older daemon prompts you to upgrade.
+A repository whose origin is a local folder, as after `git clone /path`, is treated the same way; run `kata init --project <name>` in it to use an existing project.
 
 To choose the name yourself, pass `--project`:
 
