@@ -458,7 +458,7 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		RepoID:      fetched.ID,
 		TitlePrefix: &titlePrefix,
 	}
-	if previous != nil && previous.Host == host && existing.RemoteID == fetched.NodeID {
+	if previous != nil && previous.Host == host {
 		ghConfig.ParentLinksVersion = previous.ParentLinksVersion
 	}
 	configJSON, err := githubsync.EncodeConfig(ghConfig)
