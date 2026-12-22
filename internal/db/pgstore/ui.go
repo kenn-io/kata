@@ -685,6 +685,10 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 			WHERE strpos(LOWER(i.title), word) = 0
 				AND strpos(LOWER(i.body), word) = 0
 				AND strpos(LOWER(i.short_id), word) = 0
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND strpos(LOWER(c.body), word) > 0
+				)
 		)`, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)

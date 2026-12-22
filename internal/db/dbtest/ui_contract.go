@@ -1254,12 +1254,25 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 	milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
 	createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
 	createCursorIssue(ctx, t, store, project.ID, "Warm milk")
+	safari := createCursorIssue(ctx, t, store, project.ID, "Safari login callback fails")
+	_, _, err := store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: safari.ID, Author: "user-a", Body: "root cause is the stale nonce cookie",
+	})
+	require.NoError(t, err)
+	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
+	screen := createCursorIssue(ctx, t, store, project.ID, "Écran noir au démarrage")
 	for _, tc := range []struct {
 		query string
 		want  []string
 	}{
 		{"buy milk", []string{milk.UID}},
 		{"milk oat", []string{milk.UID}},
+		{"nonce", []string{safari.UID}},
+		{"safari nonce", []string{safari.UID}},
+		{"Ошибка", []string{login.UID}},
+		{"ошибка", []string{login.UID}},
+		{"Écran", []string{screen.UID}},
+		{"écran", []string{screen.UID}},
 		{"buy oat_milk", nil},
 		{"buy oat%milk", nil},
 		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
