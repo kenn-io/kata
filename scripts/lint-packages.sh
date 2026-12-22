@@ -12,7 +12,7 @@ base=$(git rev-parse --verify --quiet "$1^{commit}") || {
     echo "lint-packages: base commit not found: '$1'" >&2
     exit 1
 }
-tracked=$(git diff --name-only --diff-filter=d "$base")
+tracked=$(git diff --name-only --no-renames "$base")
 untracked=$(git ls-files --others --exclude-standard)
 
 dirs=()
@@ -28,7 +28,7 @@ while IFS= read -r file; do
 done <<<"$tracked"$'\n'"$untracked"
 if ((${#dirs[@]} == 0)); then exit 0; fi
 
-# go list prints nothing for a directory without files for this GOOS.
+# go list prints nothing for a deleted directory, or one without files for this GOOS.
 sorted=$(printf '%s\n' "${dirs[@]}" | sort -u)
 while IFS= read -r dir; do
     go list -e -f "{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}$dir{{end}}" "$dir"

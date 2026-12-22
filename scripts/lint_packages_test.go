@@ -115,6 +115,16 @@ func TestLintPackagesSelectsEverythingForLinterChanges(t *testing.T) {
 	}
 }
 
+func TestLintPackagesSelectsEverythingWhenLinterConfigIsDeleted(t *testing.T) {
+	repo := newLintRepo(t)
+	repo.write(t, ".golangci.yml", "version: \"2\"\n")
+	repo.commit(t)
+	repo.git(t, "rm", "-q", ".golangci.yml")
+	got, err := repo.packages(t, "HEAD", "linux")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"./..."}, got)
+}
+
 func TestLintPackagesSelectsNothingWithoutGoChanges(t *testing.T) {
 	repo := newLintRepo(t)
 	repo.write(t, "README.md", "Example\n")
