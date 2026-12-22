@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/embedding"
@@ -1360,6 +1361,26 @@ func redactRuntimeDSN(dsn string) string {
 	return dsn
 }
 
+func watchAutostartPaths(ctx context.Context, paths map[string]os.FileInfo, shutdown func()) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for path, original := range paths {
+				current, err := os.Stat(path)
+				// A new SQLite connection can recreate the deleted file between checks.
+				if errors.Is(err, os.ErrNotExist) || (err == nil && original != nil && !os.SameFile(original, current)) {
+					shutdown()
+					return
+				}
+			}
+		}
+	}
+}
+
 func newAutostartIdleController(
 	dcfg config.DaemonConfig,
 	autostart bool,
@@ -1599,9 +1620,10 @@ func runDaemonProcess(
 			restart.webAddr = webEndpoint.Endpoint.Address
 		}
 	}
+	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
 	idleController, idleIneligible, err := newAutostartIdleController(
 		*dcfg,
-		os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1",
+		autostarted,
 		runtimeEndpoint,
 		webEndpoint,
 		func(timeout time.Duration) {
@@ -1709,7 +1731,7 @@ func runDaemonProcess(
 	rec := kitdaemon.NewRuntimeRecord("kata", version.Version, runtimeEndpoint)
 	rec.Address = runtimeEndpoint.ConfigAddress()
 	rec.Metadata = map[string]string{"db_path": redactRuntimeDSN(dbPath)}
-	if os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1" {
+	if autostarted {
 		rec.Metadata[daemonruntime.RuntimeAutoStartKey] = "1"
 	}
 	for key, source := range dcfg.Sources {
@@ -1752,6 +1774,16 @@ func runDaemonProcess(
 		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
 	}
 	workers.Hold()
+	if autostarted {
+		paths := map[string]os.FileInfo{startup.KataHome: nil}
+		if sqlite, ok := store.(*sqlitestore.Store); ok {
+			paths[sqlite.Path()] = nil
+		}
+		for path := range paths {
+			paths[path], _ = os.Stat(path)
+		}
+		workers.Go(func() { watchAutostartPaths(ctx, paths, shutdownTrigger.Call) })
+	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
 	publisher := daemon.NewEventPublisher(broadcaster, disp)

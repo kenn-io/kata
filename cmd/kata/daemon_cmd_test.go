@@ -1994,6 +1994,41 @@ func launchDaemon(t *testing.T) string {
 
 func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string {
 	t.Helper()
+	url, _ := launchDaemonUntilExit(t, startupTimeout)
+	return url
+}
+
+func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows locks open database files")
+	}
+	for _, target := range []string{"home", "database"} {
+		t.Run(target, func(t *testing.T) {
+			resetFlags(t)
+			home := setupKataEnv(t)
+			path := filepath.Join(t.TempDir(), "kata.db")
+			t.Setenv("KATA_DB", path)
+			t.Setenv("PORT", "")
+			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+			t.Setenv("KATA_AUTOSTART_IDLE_TIMEOUT", "")
+			_, exited := launchDaemonUntilExit(t, 10*time.Second)
+			if target == "home" {
+				require.NoError(t, os.RemoveAll(home))
+			} else {
+				require.NoError(t, os.Remove(path))
+			}
+			select {
+			case <-exited:
+			case <-time.After(8 * time.Second):
+				t.Fatal("daemon still running after removal")
+			}
+		})
+	}
+}
+
+func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, <-chan struct{}) {
+	t.Helper()
+	exited := make(chan struct{})
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &fakeTelemetryReporter{}
@@ -2003,6 +2038,7 @@ func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
+		defer close(exited)
 		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
 	}()
 	t.Cleanup(func() {
@@ -2026,7 +2062,7 @@ func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string 
 		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
 		return readErr == nil && json.Unmarshal(body, &record) == nil
 	}, startupTimeout, 10*time.Millisecond)
-	return "http://" + record.Address
+	return "http://" + record.Address, exited
 }
 
 func readDaemonFederationHealth(t *testing.T, baseURL string) daemonFederationHealth {
