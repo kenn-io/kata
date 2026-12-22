@@ -253,6 +253,10 @@ For what to work on next, use kata ready or kata next instead.`,
 						ref = i.QualifiedID
 					}
 					successor := listSuccessor(i.Successor, i.QualifiedID, i.ShortID, all)
+					var blocked agentField
+					if i.Blocked {
+						blocked = agentRowField("blocked", "true")
+					}
 					if err := writeAgentKVRow(out,
 						agentRowField("issue", ref),
 						agentRowField("status", i.Status),
@@ -261,6 +265,7 @@ For what to work on next, use kata ready or kata next instead.`,
 						agentRowListField("labels", i.Labels),
 						agentRowField("title", i.Title),
 						agentRowField("revision", fmt.Sprint(i.Revision)),
+						blocked,
 						agentOptionalRowField("reason", i.ClosedReason),
 						agentOptionalRowField("successor", &successor),
 					); err != nil {

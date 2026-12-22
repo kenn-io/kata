@@ -390,6 +390,21 @@ func findLineContaining(t *testing.T, out, substr string) string {
 	return matches[0]
 }
 
+func TestList_AgentMarksOnlyBlockedRows(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	blocker := createIssue(t, env, pid, "Check artifact")
+	blocked := createIssue(t, env, pid, "Publish artifact")
+	createLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
+
+	for _, out := range []string{
+		runCLI(t, env, dir, "list", "--agent"),
+		requireCmdOutput(t, env, "list", "--agent", "--all"),
+	} {
+		assert.Contains(t, findLineContaining(t, out, "Publish artifact"), " blocked=true")
+		assert.NotContains(t, findLineContaining(t, out, "Check artifact"), " blocked=")
+	}
+}
+
 func TestList_AgentOutputRowsOmitAbsentOwner(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	createIssue(t, env, pid, "unowned task")
