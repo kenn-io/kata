@@ -344,19 +344,20 @@ func TestStatusRunnerRetainsClaimWhenAmbiguityFollowsOrdinaryFailure(t *testing.
 
 type locatorTestRun struct {
 	*statusTestRun
-	pages       *[]int
+	pages       *[]LocatorCursor
 	locatorPage []db.IssueStatusLocator
 }
 
-func (r *locatorTestRun) Locators(_ context.Context, page int) ([]db.IssueStatusLocator, int, error) {
-	*r.pages = append(*r.pages, page)
+func (r *locatorTestRun) Locators(_ context.Context, cursor LocatorCursor) ([]db.IssueStatusLocator, LocatorCursor, error) {
+	page := cursor.Page
+	*r.pages = append(*r.pages, cursor)
 	if page == 1 {
 		if r.locatorPage != nil {
-			return r.locatorPage, 2, nil
+			return r.locatorPage, LocatorCursor{Page: 2}, nil
 		}
-		return []db.IssueStatusLocator{{ExternalID: "issue-id:123", LegacyExternalIDs: []string{"issue:example-node"}, Locator: "7"}}, 2, nil
+		return []db.IssueStatusLocator{{ExternalID: "issue-id:123", LegacyExternalIDs: []string{"issue:example-node"}, Locator: "7"}}, LocatorCursor{After: "opaque"}, nil
 	}
-	return nil, 0, nil
+	return nil, LocatorCursor{}, nil
 }
 func TestStatusRunnerBackfillsVerifiedLocatorBeforeDeliveryAndKeepsEnumerationProgress(t *testing.T) {
 	s, b, ms, at := statusProviderFixture(t, 1, "github")
@@ -364,7 +365,7 @@ func TestStatusRunnerBackfillsVerifiedLocatorBeforeDeliveryAndKeepsEnumerationPr
 	require.NoError(t, err)
 	_, _, _, err = s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
-	var pages []int
+	var pages []LocatorCursor
 	writes := 0
 	run := &locatorTestRun{pages: &pages, statusTestRun: &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
 		return observed("closed", at), nil
@@ -382,10 +383,10 @@ func TestStatusRunnerBackfillsVerifiedLocatorBeforeDeliveryAndKeepsEnumerationPr
 	_, err = NewRunner(config).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
 	require.Equal(t, 1, writes)
-	require.Equal(t, []int{1}, pages)
+	require.Equal(t, []LocatorCursor{{Page: 1}}, pages)
 	_, err = NewRunner(config).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
-	require.Equal(t, []int{1, 2}, pages)
+	require.Equal(t, []LocatorCursor{{Page: 1}, {After: "opaque"}}, pages)
 }
 
 func TestStatusRunnerLocatorBackfillSkipsDeletedLocalMappingsAndAdvancesPage(t *testing.T) {
@@ -396,7 +397,7 @@ func TestStatusRunnerLocatorBackfillSkipsDeletedLocalMappingsAndAdvancesPage(t *
 	}
 	_, _, _, err := s.SoftDeleteIssue(t.Context(), *ms[0].Mapping.IssueID, "worker", "")
 	require.NoError(t, err)
-	var pages []int
+	var pages []LocatorCursor
 	run := &locatorTestRun{
 		pages:       &pages,
 		locatorPage: []db.IssueStatusLocator{{ExternalID: "issue-id:deleted", LegacyExternalIDs: []string{"issue:deleted-node"}, Locator: "17"}, {ExternalID: "issue-id:active", LegacyExternalIDs: []string{"issue:active-node"}, Locator: "18"}},
@@ -418,7 +419,7 @@ func TestStatusRunnerLocatorBackfillSkipsDeletedLocalMappingsAndAdvancesPage(t *
 	}
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
-	require.Equal(t, []int{1}, pages)
+	require.Equal(t, []LocatorCursor{{Page: 1}}, pages)
 	active := privateMapping(t, s, ms[1])
 	require.Equal(t, "issue-id:active", active.ExternalID)
 	require.NotNil(t, active.RemoteLocator)
