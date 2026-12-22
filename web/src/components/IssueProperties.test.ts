@@ -388,9 +388,12 @@ describe('IssueProperties', () => {
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: null })
   })
 
-  async function clickOutside(target: Element = document.body): Promise<void> {
-    await fireEvent.mouseDown(target)
-    await fireEvent.click(target)
+  async function pressOutside(picker: string | RegExp, target: Element = document.body): Promise<void> {
+    for (const press of [fireEvent.pointerDown, fireEvent.mouseDown]) {
+      await press(target)
+      expect(screen.getByRole('button', { name: picker })).toBeTruthy()
+      expect(screen.getByRole('dialog')).toBeTruthy()
+    }
   }
 
   it.each(['Scheduled', 'Due'])(
@@ -400,7 +403,8 @@ describe('IssueProperties', () => {
       renderProperties({ issue: makeIssue(), onPatchMetadata })
 
       await fireEvent.click(screen.getByRole('button', { name }))
-      await clickOutside()
+      await pressOutside(`${name}: Pick date`)
+      await fireEvent.click(document.body)
 
       expect(screen.queryByRole('button', { name: `${name}: Pick date` })).toBeNull()
       expect(screen.getByRole('button', { name })).toBeTruthy()
@@ -415,7 +419,8 @@ describe('IssueProperties', () => {
     renderProperties()
 
     await fireEvent.click(screen.getByRole('button', { name: edit }))
-    await clickOutside()
+    await pressOutside(picker)
+    await fireEvent.click(document.body)
 
     expect(screen.queryByRole('button', { name: picker })).toBeNull()
     expect(screen.getByRole('button', { name: edit })).toBeTruthy()
@@ -425,7 +430,9 @@ describe('IssueProperties', () => {
     renderProperties({ issue: makeIssue() })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
-    await clickOutside(screen.getByRole('button', { name: /^Owner:/ }))
+    const owner = screen.getByRole('button', { name: /^Owner:/ })
+    await pressOutside('Scheduled: Pick date', owner)
+    await fireEvent.click(owner)
 
     expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
     expect(screen.getByRole('combobox', { name: 'Owner' })).toBeTruthy()
@@ -440,7 +447,9 @@ describe('IssueProperties', () => {
       await fireEvent.click(screen.getByRole('button', { name }))
       await fireEvent.click(screen.getAllByRole('gridcell')[10]!)
       expect(onPatchMetadata).toHaveBeenCalledTimes(1)
-      await clickOutside()
+      await fireEvent.pointerDown(document.body)
+      await fireEvent.mouseDown(document.body)
+      await fireEvent.click(document.body)
 
       expect(screen.getByRole('button', { name: new RegExp(`^${name}: `) })).toBeTruthy()
     },
