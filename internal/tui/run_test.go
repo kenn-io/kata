@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -324,7 +325,8 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 	var captured atomic.Bool
 	srv := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/events": func(w http.ResponseWriter, r *http.Request) {
-			captured.Store(r.URL.Query().Get("after_id") != "")
+			after, err := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
+			captured.Store(err == nil && after > 42)
 			respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": 42, "next_after_id": 42})
 		},
 		"/api/v1/projects/7/issues/abc4": func(w http.ResponseWriter, _ *http.Request) {

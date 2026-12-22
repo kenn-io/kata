@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -1284,8 +1283,10 @@ func (c *Client) currentEventID(ctx context.Context) int64 {
 	if err != nil {
 		return 0
 	}
+	// The generated query encoder passes integers through float64.
+	const maxExactCursor int64 = 1<<53 - 1
 	resp, err := apiClient.PollEventsWithResponse(ctx, &generated.PollEventsRequestOptions{
-		Query: &generated.PollEventsQuery{AfterID: new(int64(math.MaxInt64))},
+		Query: &generated.PollEventsQuery{AfterID: new(maxExactCursor)},
 	})
 	if err != nil || resp.JSON200 == nil || !resp.JSON200.ResetRequired {
 		return 0
