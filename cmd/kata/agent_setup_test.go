@@ -386,7 +386,7 @@ func TestAgentSetupAndAgentHookInstallKeepCodexHooks(t *testing.T) {
 		require.Contains(t, string(before), name)
 	}
 	before = []byte(strings.Replace(string(before), "Kata instructions", "My instructions", 1))
-	require.NoError(t, os.WriteFile(path, before, 0o600))
+	require.NoError(t, os.WriteFile(path, before, 0o600)) //nolint:gosec // G703: the hook fixture stays inside the isolated test home.
 	report, err = runAgentSetup(t, "codex", "--check")
 	require.NoError(t, err, report.Rows)
 	require.Equal(t, "ok", report.Rows[0].State)
