@@ -976,18 +976,15 @@ func twoDoneWeeklyOccurrences(t *testing.T, store db.Storage) (first db.Issue, b
 }
 
 func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
 	first, before, complete := twoDoneWeeklyOccurrences(t, store)
-	_, _, _, err := store.ReopenIssue(t.Context(), first.ID, "scheduler")
+	_, _, _, err := store.ReopenIssue(ctx, first.ID, "scheduler")
 	require.NoError(t, err)
 	after := complete(first.ID)
 	assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID)
 	assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey)
-	return nil
-}
+	assert.Equal(t, before.Revision, after.Revision)
 
-func checkReclosingAfterRuleChange(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	first, before, complete := twoDoneWeeklyOccurrences(t, store)
 	daily := "FREQ=DAILY"
 	patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
 		RecurrenceID: before.ID, Actor: "scheduler", IfMatchRev: before.Revision, Update: db.RecurrenceUpdate{Rule: &daily},
@@ -1002,7 +999,7 @@ func checkReclosingAfterRuleChange(t *testing.T, store db.Storage) error {
 		return len(issues)
 	}
 	count := tasks()
-	after := complete(first.ID)
+	after = complete(first.ID)
 	assert.Equal(t, count, tasks(), "no task for a date behind the series")
 	assert.Equal(t, patched.Recurrence.NextOccurrenceKey, after.NextOccurrenceKey)
 	assert.Equal(t, patched.Recurrence.LastMaterializedUID, after.LastMaterializedUID)

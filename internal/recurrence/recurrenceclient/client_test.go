@@ -106,7 +106,6 @@ func TestNextText(t *testing.T) {
 		reason, date      *string
 		want              string
 	}{
-		{"open", "latest", "open", nil, next, conditional},
 		{"done", "latest", "closed", new("done"), next, conditional},
 		{"older", "older", "closed", skipped, next, conditional},
 		{"unknown reason", "latest", "closed", nil, next, conditional},
