@@ -124,8 +124,7 @@ Use kata_checklist for small steps in one issue. For an owner, claim or
 close evidence, use a child issue.
 ` + call("kata_checklist", `{"ref":"spoke-project#abc4","action":"add","text":"Review logs"}`) + `
 Use the returned item_id or read issue.metadata.checklist with kata_show. When
-selecting an item from kata_show, pass issue.revision from that same result as
-kata_checklist's revision.
+editing an item from kata_show, pass that result's issue.revision as revision.
 
 Link related work with add_related; use parent for grouped work. Blocks and
 blocked_by are readiness prerequisites, not grouping. Remove parent strictly

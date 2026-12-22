@@ -281,8 +281,8 @@ Checklist:
 - id=01ARZ3NDEKTSV4RRFFQ69G5FAV done=false text="Review logs"
 ```
 
-`kata checklist` reports the affected ID as `item_id`, along with the issue
-revision and whether the edit changed the issue.
+`kata checklist <action> --agent` prints one `OK` line with `ref`, `item_id`,
+`revision`, and `changed`.
 
 #### Teams, project access, bridges and root keys
 

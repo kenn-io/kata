@@ -1724,18 +1724,19 @@ Each add generates a new 26-character item ID, even when the text matches an
 existing item. If you lose the response, check `kata show <ref>` before
 retrying to avoid adding the same step twice.
 
-With `--json`, each action returns the affected `item_id` and the updated
-`issue.metadata.checklist`. You can also copy the full ID from `kata show`,
-which lists each step with `[ ]` or `[x]` and retains the raw metadata row
-when items have extra fields, so those fields remain visible. If two items share an ID, repair
-the array with a guarded `kata meta set` before editing that ID.
+With `--json`, each action returns `item_id` and the updated
+`issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
+and its full ID. When an item has extra fields, `kata show` also keeps the raw
+`checklist` metadata row so those fields stay visible. If two items share an
+ID, repair the array with `kata meta set --if-match` before editing that ID.
 
-Each checklist command reads the current array and writes only `checklist`
-at the issue revision it read. Add `--if-match <rev>` to require a revision
-you saw earlier. On `revision_conflict`, run `kata show <ref>` and review
-the changes before retrying. On federated projects, checklist edits made on
-two daemons before they sync do not merge item by item: one checklist
-replaces the other.
+Each checklist command reads the current array, keeps unrecognized item
+fields, and writes only `checklist` using the issue revision it read. Add
+`--if-match <rev>` to require a revision you saw earlier. A stale edit fails
+with `revision_conflict` and changes nothing; run `kata show <ref>` and review
+the changes before retrying. On federated projects, checklist edits made on two
+daemons before they sync do not merge item by item. One checklist replaces the
+other.
 
 ## Issue metadata
 

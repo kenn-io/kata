@@ -863,12 +863,14 @@ claim, or close evidence.
 | `done`, `undone`, `remove` | `item_id` |
 | `rename` | `item_id` and `text` |
 
-The result includes `item_id`. Each `add` generates a fresh ID. If the
-response is lost, inspect `issue.metadata.checklist` in `kata_show` before
-adding again. Every action guards the write with the revision it read.
-To guard an earlier read too, pass its integer `revision`. Omit the field
-if you have no earlier revision. On `revision_conflict`, review the latest
-issue before retrying.
+The result includes `item_id`. Each `add` generates a new ID. If you lose the
+response, check `issue.metadata.checklist` in `kata_show` before adding again.
+
+Each action keeps unrecognized item fields and sends the issue revision it
+read; a stale edit fails with `revision_conflict` and changes nothing. To check
+an earlier read too, pass its integer `revision`. Omit the field if you have no
+earlier revision. On `revision_conflict`, review the latest issue before
+retrying.
 
 ## Scheduling and someday
 
