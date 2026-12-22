@@ -244,3 +244,23 @@ func TestApplyCodexHooksTerminalLifecyclePreservesStartIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
+
+func TestApplyCodexHooks_PreservesNameDuringTimeoutRepair(t *testing.T) {
+	dir := t.TempDir()
+	_, _, err := applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	config := readCodexHooks(t, dir)
+	groups := config["hooks"].(map[string]any)["SessionStart"].([]any)
+	handler := groups[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	handler["statusMessage"] = "My session start"
+	handler["timeout"] = 5
+	data, err := json.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".codex", "hooks.json"), data, 0o600))
+
+	_, _, err = applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	expected := expectedCodexSessionStartGroups()
+	expected[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["statusMessage"] = "My session start"
+	assert.Equal(t, expected, readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"])
+}

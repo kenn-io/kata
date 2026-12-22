@@ -13,13 +13,13 @@ import (
 	"go.kenn.io/kit/agenthook"
 )
 
-// Codex caps SessionEnd hooks at three seconds.
 const (
 	codexInstructionsName = "Kata instructions"
 	codexStartName        = "Kata session start"
 	codexEndName          = "Kata session end"
 )
 
+// Codex caps SessionEnd hooks at three seconds.
 const codexSessionEndTimeout = 3 * time.Second
 
 // Keep init's user-contract and tracked-workspace policy while publishing the
