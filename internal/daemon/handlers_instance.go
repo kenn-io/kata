@@ -11,6 +11,15 @@ import (
 	"go.kenn.io/kata/internal/version"
 )
 
+const pathInstance = "/api/v1/instance"
+
+// Preserve the active wait once the caller cancels or the advertised budget expires.
+func setInstanceProgress(ctx context.Context, leg string) {
+	if t := requestBudgetTrackerFromContext(ctx); t != nil && time.Since(t.startedAt) < t.clientBudget && ctx.Err() == nil {
+		setRequestProgress(ctx, "instance", leg, "", "", "")
+	}
+}
+
 // registerInstanceHandlers installs /api/v1/instance — the local kata
 // installation's stable identifier alongside the daemon's build version and
 // the database's schema_version. The instance UID is set by db.Open at first
@@ -21,24 +30,14 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "instance",
 		Method:      "GET",
-		Path:        "/api/v1/instance",
+		Path:        pathInstance,
 	}, func(ctx context.Context, _ *struct{}) (*api.InstanceResponse, error) {
 		uid := cfg.DB.InstanceUID()
 		if uid == "" {
 			return nil, api.NewError(503, "instance_uid_unset",
 				"meta.instance_uid not yet set", "", nil)
 		}
-		// Keep the read in progress when the budget expired, even if it succeeds.
-		tracker := requestBudgetTrackerFromContext(ctx)
-		progress := func(leg string) {
-			if tracker == nil || tracker.clientBudget <= 0 || ctx.Err() != nil {
-				return
-			}
-			if time.Since(tracker.startedAt) < tracker.clientBudget {
-				setRequestProgress(ctx, "instance", leg, "", "", "")
-			}
-		}
-		progress("schema_version")
+		setInstanceProgress(ctx, "schema_version")
 		schema, err := cfg.DB.SchemaVersion(ctx)
 		if err != nil {
 			return nil, api.NewError(500, "schema_version_unavailable",
@@ -53,12 +52,12 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.ProvenanceProtocolVersion = 1
 		out.Body.EmbeddingArtifactProtocolVersion = 1
 		out.Body.WebUIContractVersion = api.UISnapshotContractVersion
-		progress("federation_bindings")
+		setInstanceProgress(ctx, "federation_bindings")
 		policy, err := loadUIPolicy(ctx, cfg)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
-		progress("")
+		setInstanceProgress(ctx, "")
 		out.Body.WebUICapabilities = policy.Capabilities
 		out.Body.IssueSubtreeTokens = true
 		out.Body.IssueStatusSync = true

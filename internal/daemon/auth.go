@@ -189,7 +189,13 @@ func requireIdentityBearer(w http.ResponseWriter, r *http.Request, next http.Han
 			"token identity requires a database")
 		return
 	}
+	if r.URL.Path == pathInstance {
+		setInstanceProgress(r.Context(), "token_identity")
+	}
 	tok, err := tokenStore.ResolveAPIToken(r.Context(), presented)
+	if r.URL.Path == pathInstance {
+		setInstanceProgress(r.Context(), "")
+	}
 	if err != nil {
 		if !errors.Is(err, db.ErrNotFound) {
 			if api.IsClientCanceled(r.Context(), err) {

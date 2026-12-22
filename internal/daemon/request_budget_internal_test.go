@@ -390,6 +390,13 @@ type slowInstanceStore struct {
 
 func (s slowInstanceStore) InstanceUID() string { return "01ARZ3NDEKTSV4RRFFQ69G5FAV" }
 
+func (s slowInstanceStore) ResolveAPIToken(context.Context, string) (db.APIToken, error) {
+	if s.slowLeg == "token_identity" {
+		time.Sleep(time.Second)
+	}
+	return db.APIToken{Actor: "tester"}, nil
+}
+
 func (s slowInstanceStore) SchemaVersion(context.Context) (int, error) {
 	if s.slowLeg == "schema_version" {
 		time.Sleep(time.Second)
@@ -405,7 +412,7 @@ func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.Federat
 }
 
 func TestInstanceBudgetLogsSlowRead(t *testing.T) {
-	for _, leg := range []string{"schema_version", "federation_bindings"} {
+	for _, leg := range []string{"token_identity", "schema_version", "federation_bindings"} {
 		t.Run(leg, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
@@ -415,7 +422,9 @@ func TestInstanceBudgetLogsSlowRead(t *testing.T) {
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
 				req.Header.Set(api.RequestTimeoutHeader, "500")
 				rec := httptest.NewRecorder()
-				withRequestBudget(cfg, mux).ServeHTTP(rec, req)
+				req.Header.Set("Authorization", "Bearer test-token")
+				handler := requireBearer(authPolicy{RequireTokenIdentity: true}, cfg.DB)(mux)
+				withRequestBudget(cfg, handler).ServeHTTP(rec, req)
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, logs.String(), "request exceeded client budget")
 				require.Contains(t, logs.String(), "leg="+leg)

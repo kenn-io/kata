@@ -618,15 +618,19 @@ func unixClient(socket string, opts Opts) *http.Client {
 type probeRequestDoer struct{ client *http.Client }
 
 func (d probeRequestDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	budget := d.client.Timeout
-	if deadline, ok := ctx.Deadline(); ok {
+	req = req.Clone(ctx)
+	SetRequestBudget(req, d.client.Timeout)
+	return d.client.Do(req) //nolint:gosec // G704: generated probe routes use the daemon selected by local discovery.
+}
+
+// SetRequestBudget advertises the shorter of the request deadline and a positive client timeout.
+func SetRequestBudget(req *http.Request, budget time.Duration) {
+	if deadline, ok := req.Context().Deadline(); ok {
 		if remaining := time.Until(deadline); budget <= 0 || remaining < budget {
 			budget = remaining
 		}
 	}
 	if budget > 0 && req.Header.Get(api.RequestTimeoutHeader) == "" {
-		req = req.Clone(ctx)
 		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
 	}
-	return d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated probe routes use the daemon selected by local discovery.
 }
