@@ -148,6 +148,15 @@ INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,typ
 SELECT printf('01S%023d',x),$1,$2,$3,printf('01A%023d',x),'issue.created','tester',
 json_object('body',hex(randomblob($4))),x,0,$5 FROM n`, d.InstanceUID(), p.ID, p.Name, size/2, strings.Repeat("a", 64))
 		require.NoError(t, err)
+		outside, err := d.CreateProject(ctx, "outside")
+		require.NoError(t, err)
+		_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+SELECT replace(uid,'01S','01M'),origin_instance_uid,project_id,project_name,issue_uid,'issue.moved',actor,
+json_object('issue_uid',issue_uid,'from_project_uid',$1,'to_project_uid',$2,'from_short_id',substr(issue_uid,-4),'to_short_id',substr(issue_uid,-4)),hlc_physical_ms+2000,0,content_hash
+FROM events WHERE type='issue.created' AND hlc_physical_ms<=1000`, outside.UID, p.UID)
+		require.NoError(t, err)
+		_, err = d.ExecContext(ctx, `UPDATE events SET project_id=$1, project_name=$2 WHERE type='issue.created' AND hlc_physical_ms<=1000`, outside.ID, outside.Name)
+		require.NoError(t, err)
 		conn := pageCountingConn(t, d)
 		tx, err := conn.BeginTx(ctx, nil)
 		require.NoError(t, err)

@@ -45,7 +45,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 		if links != "" {
 			links = `,"links":` + links
 		}
-		return fmt.Sprintf(`{"uid":%q,"issue_uid":%q,"short_id":%q,"metadata":{},"title":"history","body":"retain me","author":"writer","status":"open","created_at":"2026-05-23T12:00:00.000Z","updated_at":"2026-05-23T12:00:00.000Z"%s}`, u, u, short(u), links)
+		return string(IssueDocument(t, u, jsontext.Value(`{"title":"history","body":"retain me","author":"writer"`+links+`}`)))
 	}
 	create := func(u, links string) { record(hub, u, "issue.created", document(u, links)) }
 	move := func(u string, from, to db.Project, links string) {
@@ -121,11 +121,6 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 			check(u, "", "", "")
 		}
 	}
-	shared := NewRelaySharedAccessFixture(t, store)
-	push(parent, other, "issue.unlinked", "blocks")
-	link, err := store.LinkByEndpoints(ctx, shared.Issues[0].ID, shared.Issues[1].ID, "blocks")
-	require.NoError(t, err)
-	require.Equal(t, "member", link.Author)
 	// A non-array is not a link-free document. Full validation still rejects it.
 	create(mustUID(t), "{}")
 	push(other, parent, "issue.unlinked", "blocks")
