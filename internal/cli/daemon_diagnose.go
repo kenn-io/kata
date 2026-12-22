@@ -372,17 +372,12 @@ func diagnosisProject(ctx context.Context, store db.Storage, workspace, name str
 }
 
 func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace string, result *daemonDiagnosis) bool {
-	if result.Project == "" {
-		if result.ExpectedProjectUID != "" {
-			result.State = "missing_project"
-			return false
-		}
-		return true
-	}
 	project, err := diagnosisProject(ctx, store, workspace, result.Project)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			result.ProjectState = "missing_project"
+			if result.Project != "" {
+				result.ProjectState = "missing_project"
+			}
 			if result.ExpectedProjectUID == "" {
 				return true
 			}

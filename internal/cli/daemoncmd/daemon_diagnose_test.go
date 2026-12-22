@@ -1243,3 +1243,22 @@ func TestDaemonDiagnoseRenamedWorkspace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
+
+func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
+	home, dir, _, uid := stoppedProfileCLI(t)
+	require.NoError(t, os.Remove(".kata.toml"))
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "remote", "add", "origin", offerOrigin)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	project, err := store.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	_, err = store.AttachAlias(t.Context(), project.ID, checkoutAlias(t, dir), "git")
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "stopped_local_profile")
+	assert.NoFileExists(t, ".kata.toml")
+}
