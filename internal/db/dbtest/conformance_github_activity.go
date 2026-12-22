@@ -28,6 +28,18 @@ func checkGitHubLocalActivity(t *testing.T, store db.Storage) error {
 		return result, issue
 	}
 	_, issue := pull()
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "agent", "Completed locally", nil)
+	require.NoError(t, err)
+	_, _, _, err = store.ReopenIssue(ctx, issue.ID, "agent")
+	require.NoError(t, err)
+	at = base.Add(time.Minute)
+	remote.State, remote.ClosedAt = "closed", new(at)
+	_, issue = pull()
+	require.Equal(t, "open", issue.Status)
+	require.Nil(t, issue.ClosedAt)
+	require.Nil(t, issue.ClosedReason)
+	remote.ID, remote.Number, remote.State, remote.ClosedAt = 2, 2, "open", nil
+	_, issue = pull()
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "local note", Author: "agent"})
 	require.NoError(t, err)
 	_, err = store.AddLabel(ctx, issue.ID, "local", "agent")
