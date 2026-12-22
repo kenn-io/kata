@@ -96,9 +96,6 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	if err != nil {
 		return "", refError(err)
 	}
-	if workspaceBound {
-		parsed.ProjectName = ""
-	}
 	httpClient := prepared.Client
 	if httpClient == nil {
 		httpClient, err = cli.HTTPClientFor(cmd.Context(), prepared.BaseURL)
@@ -107,15 +104,34 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		}
 	}
 	resolutionBaseURL := strings.TrimRight(prepared.BaseURL, "/")
+	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: prepared.BaseURL}
 	var gatewayHeaders map[string]string
+	directWorkspace := workspaceBound
 	if !prepared.ConfiguredRemote {
 		resolutionBaseURL += "/api/v1/ui/proxy"
-		if prepared.DaemonName != "" {
-			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": prepared.DaemonName}
+		name := prepared.DaemonName
+		if workspaceBound {
+			name, directWorkspace, err = uiWorkspaceDaemon(a, name)
+			if err != nil {
+				return "", err
+			}
+		}
+		if name != "" {
+			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": name}
 		}
 	}
-	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: prepared.BaseURL}
-	projectID, _, err := resolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
+	// The gateway accepts only names. Resolve local workspace aliases directly.
+	projectHeaders := gatewayHeaders
+	if directWorkspace {
+		parsed.ProjectName = ""
+		projectHeaders = nil
+	} else {
+		a.baseURL = resolutionBaseURL
+	}
+	saved := flags.Project
+	flags.Project = parsed.ProjectName
+	projectID, _, err := resolveProjectIDAndNameWithDaemonHeaders(a, start, projectHeaders)
+	flags.Project = saved
 	if err != nil {
 		return "", err
 	}
@@ -154,4 +170,35 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		return "", errors.New("daemon returned an invalid project UID")
 	}
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
+}
+
+func uiWorkspaceDaemon(a daemonAPI, name string) (string, bool, error) {
+	req, err := http.NewRequestWithContext(a.ctx, http.MethodGet, strings.TrimRight(a.baseURL, "/")+"/api/v1/ui/daemons", nil)
+	if err != nil {
+		return "", false, err
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", false, fmt.Errorf("list web daemons: %s", resp.Status)
+	}
+	var roster struct {
+		Daemons []struct {
+			ID      string `json:"id"`
+			Default bool   `json:"default"`
+			Local   bool   `json:"local"`
+		} `json:"daemons"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &roster); err != nil {
+		return "", false, err
+	}
+	for _, d := range roster.Daemons {
+		if d.ID != "" && (d.ID == name || (name == "" && d.Default)) {
+			return d.ID, d.Local, nil
+		}
+	}
+	return "", false, errors.New("selected web daemon is unavailable")
 }

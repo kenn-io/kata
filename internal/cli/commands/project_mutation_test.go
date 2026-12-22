@@ -290,7 +290,7 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 }
 
 func TestBareWorkspaceRefLookup(t *testing.T) {
-	for _, operation := range []string{"token", "ui", "archived-bridge"} {
+	for _, operation := range []string{"token", "ui", "local-ui", "archived-bridge"} {
 		t.Run(operation, func(t *testing.T) {
 			env := testenv.New(t)
 			dir, pid := initLocalBoundWorkspace(t, env, "old-project")
@@ -318,7 +318,7 @@ func TestBareWorkspaceRefLookup(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, pid, got)
 			} else {
-				path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: true}, issue.ShortID)
+				path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: operation == "ui"}, issue.ShortID)
 				require.NoError(t, err)
 				assert.Contains(t, path, issue.UID)
 			}

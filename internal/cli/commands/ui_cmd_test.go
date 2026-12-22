@@ -241,8 +241,10 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
-			assert.Empty(t, r.Header.Get("X-Kata-Web-Daemon"))
+		case r.URL.Path == "/api/v1/ui/daemons":
+			_, _ = io.WriteString(w, `{"daemons":[{"id":"example-selected","default":true,"local":false}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/ui/proxy/api/v1/projects/resolve":
+			assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
 			calls = append(calls, "resolve")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"project": map[string]any{"id": 7, "name": "example-project"},
@@ -263,15 +265,15 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	stubUICommandLaunch(t, client.PreparedWebUI{
-		BaseURL:    server.URL,
-		Client:     server.Client(),
-		DaemonName: "example-selected",
+		BaseURL: server.URL,
+		Client:  server.Client(),
 		Runtime: client.DiscoveredWebRuntime{
 			Origin: server.URL, OriginStable: true,
 			Capabilities: []string{"loopback", "sse"},
 		},
 	})
-	_, err := realdaemon.RunCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
+	workspace, _ := initLocalBoundWorkspace(t, testenv.New(t), "example-project")
+	_, err := runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"resolve", "issue"}, calls)
 }
