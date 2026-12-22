@@ -342,6 +342,9 @@ jobs:
       - name: Build kata with the embedded web UI
         run: make build
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
 
