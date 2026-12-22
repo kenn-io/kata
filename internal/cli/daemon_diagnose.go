@@ -380,9 +380,6 @@ func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace st
 		return true
 	}
 	project, err := diagnosisProject(ctx, store, workspace, result.Project)
-	if err == nil && project.DeletedAt != nil {
-		err = db.ErrNotFound
-	}
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			result.ProjectState = "missing_project"

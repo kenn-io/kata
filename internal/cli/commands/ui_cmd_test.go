@@ -8,7 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,7 +23,8 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/web"
 )
@@ -278,6 +283,42 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"issue"}, calls)
+}
+
+func TestUICommandLocalProfileUsesOwnCatalog(t *testing.T) {
+	for _, tc := range []struct{ name, entry string }{
+		{"local", "local = true"},
+		{"remote", `url = "http://127.0.0.1:1"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			workspace, id := initLocalBoundWorkspace(t, env, "example-project")
+			catalog := "[[daemon]]\nname = \"main\"\n" + tc.entry + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(catalog), 0o600))
+			target, err := url.Parse(env.URL)
+			require.NoError(t, err)
+			proxy := httputil.NewSingleHostReverseProxy(target)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.NotContains(t, r.Header, "X-Kata-Web-Daemon")
+				if r.URL.Path != "/api/v1/ui/proxy/api/v1/ui/issue-reference" {
+					proxy.ServeHTTP(w, r)
+					return
+				}
+				assert.Equal(t, strconv.FormatInt(id, 10), r.URL.Query().Get("project_id"))
+				assert.Equal(t, "abc4", r.URL.Query().Get("ref"))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"issue":{"uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EY"}}`)
+			}))
+			t.Cleanup(server.Close)
+			stubUICommandLaunch(t, client.PreparedWebUI{
+				BaseURL: server.URL, Client: server.Client(), HostCatalog: &config.DaemonConfig{},
+				Runtime: client.DiscoveredWebRuntime{Origin: server.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
+			})
+			_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
+			require.NoError(t, err)
+			assert.Equal(t, "/kata?scope=01HZNQ7VFPK1XGD8R5MABCD4EY&issue=01HZNQ7VFPK1XGD8R5MABCD4EX", openedUIReturnPath)
+		})
+	}
 }
 
 func TestUICommandMissingGatewayTarget(t *testing.T) {

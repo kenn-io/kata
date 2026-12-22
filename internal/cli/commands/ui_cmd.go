@@ -111,7 +111,7 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		resolutionBaseURL += "/api/v1/ui/proxy"
 		name := prepared.DaemonName
 		if workspaceBound {
-			name, a, err = uiWorkspaceDaemon(a, name)
+			name, a, err = uiWorkspaceDaemon(a, name, prepared.HostCatalog)
 			if err != nil {
 				return "", cliDaemonTargetError(err)
 			}
@@ -172,12 +172,18 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
 }
 
-func uiWorkspaceDaemon(a daemonAPI, name string) (string, daemonAPI, error) {
-	cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
-	if err != nil {
-		return "", a, err
+func uiWorkspaceDaemon(a daemonAPI, name string, cfg *config.DaemonConfig) (string, daemonAPI, error) {
+	if cfg == nil {
+		var err error
+		cfg, err = config.ReadDaemonCatalogAndAuthPolicy()
+		if err != nil {
+			return "", a, err
+		}
 	}
-	selected, _ := cfg.CatalogDaemon(name)
+	selected, found := cfg.CatalogDaemon(name)
+	if name != "" && !found {
+		return "", a, fmt.Errorf("%w: %q", client.ErrNamedDaemonNotFound, name)
+	}
 	if name == "" {
 		for _, d := range cfg.Daemons {
 			if (selected.Name != "" && selected.Name == cfg.ActiveDaemon) || d.Home != "" || strings.HasPrefix(d.URL, "unix://") {
@@ -192,11 +198,13 @@ func uiWorkspaceDaemon(a daemonAPI, name string) (string, daemonAPI, error) {
 	if name == "" || selected.Local {
 		return name, a, nil
 	}
-	resolved, err := client.EnsureResolvedNamed(a.ctx, name)
+	token, err := selected.ClientToken()
 	if err != nil {
 		return "", a, err
 	}
-	a.baseURL = resolved.BaseURL
-	a.client, err = httpClientForResolved(a.ctx, resolved)
+	a.baseURL = strings.TrimRight(strings.TrimSpace(selected.URL), "/")
+	a.client, err = client.NewHTTPClientForTarget(a.ctx, a.baseURL, client.TargetAuth{
+		Token: token, AllowInsecure: selected.AllowInsecure, TrustPrivateNetwork: cfg.Auth.TrustPrivateNetwork,
+	}, client.Opts{Timeout: client.DefaultHTTPTimeout})
 	return name, a, err
 }
