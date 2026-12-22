@@ -184,11 +184,14 @@ and place the `kata` binary on your `PATH`.
 
 ## Build from a clone
 
-On macOS or Linux, clone the repository and install with Make:
+On macOS or Linux, install [Bun](https://bun.com/docs/installation) 1.4.4 as
+well as Go. Clone the repository, install the web packages, then build and
+install with Make:
 
 ```sh
 git clone https://github.com/kenn-io/kata.git
 cd kata
+make web-install
 make install
 ```
 
