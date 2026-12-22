@@ -396,6 +396,17 @@ describe('IssueProperties', () => {
     }
   }
 
+  it('keeps focus on an outside input when Escape dismisses Due', async () => {
+    const { container } = renderProperties({ issue: makeIssue() })
+    const input = container.appendChild(document.createElement('input'))
+    await fireEvent.click(screen.getByRole('button', { name: 'Due' }))
+    input.focus()
+    await fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(screen.getByRole('button', { name: 'Due' })).toBeTruthy()
+    expect(document.activeElement).toBe(input)
+  })
+
   it.each(['Scheduled', 'Due'])(
     'removes an added %s row on an outside click without a date',
     async (name) => {

@@ -61,7 +61,6 @@
     function handleKeydown(event: KeyboardEvent): void {
       pressedInside = false
       if (event.key === 'Escape' && !event.defaultPrevented) {
-        buttonEl?.focus()
         dismiss()
       }
     }
