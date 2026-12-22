@@ -123,7 +123,7 @@ cross-project digest.`,
 	cmd.Flags().StringVar(&untilStr, "until", "", "window end (default: now)")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "summarize all projects")
-	cmd.Flags().StringSliceVar(&actors, "actor", nil, "limit to one or more actors (repeatable)")
+	cmd.Flags().StringArrayVar(&actors, "actor", nil, "limit to one actor (repeat for multiple actors)")
 	return cmd
 }
 
