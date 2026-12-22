@@ -22,6 +22,23 @@ func TestUISnapshotGraphReachContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotGraphStatementsContract(t *testing.T) {
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
+	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
+}
+
+func TestUISnapshotUnresolvedGraphContract(t *testing.T) {
+	ParallelTestSlot(t)
+	store := openUIStore(t)
+	_, err := store.ExecContext(t.Context(), `ALTER TABLE links DISABLE TRIGGER ALL`)
+	require.NoError(t, err)
+	dbtest.RunUISnapshotUnresolvedGraphContract(t, store, func(statement string) {
+		_, err := store.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	})
+}
+
 func TestUISnapshotMutationCursorContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotMutationCursorContract(t, func(t *testing.T) db.Storage {
