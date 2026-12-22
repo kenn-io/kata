@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -27,6 +28,17 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(503, "instance_uid_unset",
 				"meta.instance_uid not yet set", "", nil)
 		}
+		// Keep the read in progress when the budget expired, even if it succeeds.
+		tracker := requestBudgetTrackerFromContext(ctx)
+		progress := func(leg string) {
+			if tracker == nil || tracker.clientBudget <= 0 || ctx.Err() != nil {
+				return
+			}
+			if time.Since(tracker.startedAt) < tracker.clientBudget {
+				setRequestProgress(ctx, "instance", leg, "", "", "")
+			}
+		}
+		progress("schema_version")
 		schema, err := cfg.DB.SchemaVersion(ctx)
 		if err != nil {
 			return nil, api.NewError(500, "schema_version_unavailable",
@@ -41,10 +53,12 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.ProvenanceProtocolVersion = 1
 		out.Body.EmbeddingArtifactProtocolVersion = 1
 		out.Body.WebUIContractVersion = api.UISnapshotContractVersion
+		progress("federation_bindings")
 		policy, err := loadUIPolicy(ctx, cfg)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
+		progress("")
 		out.Body.WebUICapabilities = policy.Capabilities
 		out.Body.IssueSubtreeTokens = true
 		out.Body.IssueStatusSync = true

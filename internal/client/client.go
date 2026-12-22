@@ -15,12 +15,14 @@ import (
 	"net/url"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client/generated"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -616,5 +618,15 @@ func unixClient(socket string, opts Opts) *http.Client {
 type probeRequestDoer struct{ client *http.Client }
 
 func (d probeRequestDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
+	budget := d.client.Timeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); budget <= 0 || remaining < budget {
+			budget = remaining
+		}
+	}
+	if budget > 0 && req.Header.Get(api.RequestTimeoutHeader) == "" {
+		req = req.Clone(ctx)
+		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
+	}
 	return d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated probe routes use the daemon selected by local discovery.
 }

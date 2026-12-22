@@ -18,6 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -379,4 +381,45 @@ func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
 		require.Equal(t, 4*time.Second, elapsed)
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	})
+}
+
+type slowInstanceStore struct {
+	db.Storage
+	slowLeg string
+}
+
+func (s slowInstanceStore) InstanceUID() string { return "01ARZ3NDEKTSV4RRFFQ69G5FAV" }
+
+func (s slowInstanceStore) SchemaVersion(context.Context) (int, error) {
+	if s.slowLeg == "schema_version" {
+		time.Sleep(time.Second)
+	}
+	return 1, nil
+}
+
+func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
+	if s.slowLeg == "federation_bindings" {
+		time.Sleep(time.Second)
+	}
+	return nil, nil
+}
+
+func TestInstanceBudgetLogsSlowRead(t *testing.T) {
+	for _, leg := range []string{"schema_version", "federation_bindings"} {
+		t.Run(leg, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				cfg := ServerConfig{DB: slowInstanceStore{slowLeg: leg}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+				mux := http.NewServeMux()
+				registerInstanceHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
+				req.Header.Set(api.RequestTimeoutHeader, "500")
+				rec := httptest.NewRecorder()
+				withRequestBudget(cfg, mux).ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, logs.String(), "request exceeded client budget")
+				require.Contains(t, logs.String(), "leg="+leg)
+			})
+		})
+	}
 }
