@@ -242,19 +242,6 @@ func emitErrorForMode(w io.Writer, err error, mode outputMode, runEReached bool)
 }
 
 func emitRootError(w io.Writer, cmd *cobra.Command, args []string, err error, runEReached bool) {
-	// The CLI strips the project from qualified refs before sending them.
-	if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "issue_not_found" && cli.Hint != "" {
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "--") {
-				_, arg, _ = strings.Cut(arg, "=")
-			}
-			project, id, qualified := strings.Cut(arg, "#")
-			if qualified && strings.HasSuffix(cli.Message, "issue "+id+" not found in project "+strings.TrimSpace(project)) {
-				cli.Hint = ""
-				break
-			}
-		}
-	}
 	mode, modeErr := resolvedOutputModeForError(cmd, args)
 	if modeErr != nil {
 		err = modeErr

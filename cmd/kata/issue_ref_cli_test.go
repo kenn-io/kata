@@ -160,6 +160,6 @@ func TestIssueMissNamesProject(t *testing.T) {
 		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append([]string{"--workspace", dir}, args...)...)
 		assert.Equal(t, "issue_not_found", requireCLIError(t, err, ExitNotFound).Code)
 		assert.Contains(t, stderr, "not found in project kata")
-		assert.NotContains(t, stderr, "project#id")
+		assert.Contains(t, stderr, "project#id")
 	}
 }

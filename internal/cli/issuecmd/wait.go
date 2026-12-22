@@ -391,9 +391,6 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				// Preserve the exact input, including any project qualifier.
 				if project, found := strings.CutPrefix(cli.Message, "issue "+failedRef+" not found in project "); found {
 					cli.Message = "issue " + badRefs[0] + " not found in project " + project
-					if strings.Contains(badRefs[0], "#") {
-						cli.Hint = ""
-					}
 				} else {
 					cli.Message = badRefs[0] + ": " + cli.Message
 				}

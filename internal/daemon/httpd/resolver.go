@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
@@ -113,10 +112,7 @@ func issueRefNotFound(ctx context.Context, store db.Storage, projectID int64, re
 	if err != nil || !canSeeProjectDetails(ctx, project) {
 		return api.NewError(404, "issue_not_found", "issue not found", "", nil)
 	}
-	hint := ""
-	if !strings.Contains(ref, "#") {
-		hint = "Use project#id to target another project."
-	}
+	const hint = "Use project#id to target another project."
 	return api.NewError(404, "issue_not_found", fmt.Sprintf("issue %s not found in project %s", ref, project.Name), hint, nil)
 }
 
