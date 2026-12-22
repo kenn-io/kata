@@ -2259,12 +2259,14 @@ func federationFoldEventsForProjects(
 
 // Keep document clocks and ownership for move baselines and author rewrites.
 // Only link replay can discard the rest of a link-free document.
+// Probe one event at a time so unrelated documents never form a global lookup list.
 const linkHistoryPayload = `CASE
-   WHEN e.type IN ('issue.created','issue.snapshot') AND e.id NOT IN (
-     SELECT id FROM events WHERE type IN ('issue.created','issue.snapshot')
-    AND NOT (COALESCE(json_type(payload,'$.links'),'null') = 'null'
-      OR (json_type(payload,'$.links') = 'array' AND json_array_length(payload,'$.links') = 0))
-   ) THEN '{}'
+   WHEN e.type IN ('issue.created','issue.snapshot') AND (
+     SELECT d.id FROM events d INDEXED BY idx_events_link_documents
+     WHERE d.id = e.id AND d.type IN ('issue.created','issue.snapshot')
+    AND NOT (COALESCE(json_type(d.payload,'$.links'),'null') = 'null'
+      OR (json_type(d.payload,'$.links') = 'array' AND json_array_length(d.payload,'$.links') = 0))
+   ) IS NULL THEN '{}'
    ELSE (SELECT CASE
      WHEN type = 'issue.moved' AND json_type(payload,'$.snapshot') = 'object'
        AND (COALESCE(json_type(payload,'$.snapshot.links'),'null') = 'null'

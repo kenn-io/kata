@@ -211,23 +211,17 @@ func filterRelayCrossProjectLinkEvents(
 		return nil, err
 	}
 
-	authorities := map[string]string{}
 	filtered := make([]db.FoldEvent, 0, len(events))
 	for _, event := range events {
 		if !classifier.relaySourced(event) {
 			filtered = append(filtered, event)
 			continue
 		}
-		authority, ok := authorities[event.ProjectUID]
-		if !ok {
-			pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return nil, err
-			}
-			authority = pin.AuthorityUID
-			authorities[event.ProjectUID] = authority
+		pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return nil, err
 		}
-		rootOrigin := authority != "" && authority == event.OriginInstanceUID
+		rootOrigin := err == nil && pin.AuthorityUID == event.OriginInstanceUID
 		var lookupErr error
 		shared := map[string]bool{}
 		crosses := func(uid string) bool {

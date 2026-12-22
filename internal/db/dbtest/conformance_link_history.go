@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
-	"go.kenn.io/kata/internal/uid"
 )
 
 // A later, unrelated link push must replay the same edges as a full rebuild.
@@ -22,9 +21,8 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	outside, err := store.CreateProject(ctx, "source-project")
 	require.NoError(t, err)
-	id := func() string { u, err := uid.New(); require.NoError(t, err); return u }
 	short := func(u string) string { v, err := shortid.Derive(u, 10); require.NoError(t, err); return v }
-	origin := id()
+	origin := mustUID(t)
 	clock := int64(9000000000000)
 	// Seed retained history directly, including legacy non-array links that
 	// current ingest need not accept.
@@ -53,12 +51,12 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	move := func(u string, from, to db.Project, links string) {
 		record(to, u, "issue.moved", fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"to_project_uid":%q,"from_short_id":%q,"to_short_id":%q,"snapshot":%s}`, u, from.UID, to.UID, short(u), short(u), document(u, links)))
 	}
-	child, parent, other, late := id(), id(), id(), id()
+	child, parent, other, late := mustUID(t), mustUID(t), mustUID(t), mustUID(t)
 	create(child, "")
 	create(parent, fmt.Sprintf(`[{"type":"parent","incoming":true,"to_issue_uid":%q,"author":"writer"}]`, child))
 	create(other, "null")
 	blocks := fmt.Sprintf(`[{"type":"blocks","to_issue_uid":%q,"author":"original"}]`, late)
-	seeded, empty, known, returned := id(), id(), id(), id()
+	seeded, empty, known, returned := mustUID(t), mustUID(t), mustUID(t), mustUID(t)
 	move(seeded, outside, hub, blocks)
 	move(empty, outside, hub, "[]")
 	create(known, "[]")
@@ -129,7 +127,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, "member", link.Author)
 	// A non-array is not a link-free document. Full validation still rejects it.
-	create(id(), "{}")
+	create(mustUID(t), "{}")
 	push(other, parent, "issue.unlinked", "blocks")
 	check(seeded, late, "blocks", "original")
 	require.ErrorIs(t, store.MaterializeFederatedProject(ctx, hub.ID), db.ErrFederationIngestValidation)

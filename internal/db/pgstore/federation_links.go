@@ -480,11 +480,13 @@ ORDER BY id ASC`
 
 // Keep document clocks and ownership for move baselines and author rewrites.
 // Only link replay can discard the rest of a link-free document.
+// Probe one event at a time so unrelated documents never form a global lookup list.
 const linkHistoryPayload = `CASE
-   WHEN e.type IN ('issue.created','issue.snapshot') AND e.id NOT IN (
-     SELECT id FROM events WHERE type IN ('issue.created','issue.snapshot')
-    AND COALESCE(payload::jsonb->'links','null'::jsonb) NOT IN ('null'::jsonb,'[]'::jsonb)
-   ) THEN '{}'
+   WHEN e.type IN ('issue.created','issue.snapshot') AND (
+     SELECT d.id FROM events d
+     WHERE d.id = e.id AND d.type IN ('issue.created','issue.snapshot')
+    AND COALESCE(d.payload::jsonb->'links','null'::jsonb) NOT IN ('null'::jsonb,'[]'::jsonb)
+   ) IS NULL THEN '{}'
    WHEN e.type = 'issue.moved' AND jsonb_typeof(e.payload::jsonb->'snapshot') = 'object'
      AND COALESCE(e.payload::jsonb->'snapshot'->'links','null'::jsonb) IN ('null'::jsonb,'[]'::jsonb)
      THEN jsonb_set(e.payload::jsonb,'{snapshot}','{}'::jsonb)::text
