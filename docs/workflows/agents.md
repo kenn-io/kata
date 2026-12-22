@@ -892,8 +892,8 @@ recipient; `KATA_INBOX_USER` selects an inbox read rather than comment
 attribution. A notification already present at the first poll does not satisfy
 the wait, while a later slot replacement or clear can satisfy it. An answer to a
 request you sent with `--re` also satisfies it while another request fills your
-slot. `kata inbox` doesn't list that answer, so read the comment named by `re` in
-the wait's `--json` or `--agent` result. There, `kind` marks a comment reply,
+slot. `kata inbox` doesn't list that answer, so read the comment whose UID follows
+`reply` in plain output or appears as `re` in the `--json` or `--agent` result. There, `kind` marks a comment reply,
 `from=system` marks a date reminder or a notice that no open blockers remain, and
 `cleared=true` means the slot was emptied. Fast replies can arrive before the
 first poll, so inspect the inbox and the issue's comments both before waiting and

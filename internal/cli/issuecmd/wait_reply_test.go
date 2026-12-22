@@ -239,3 +239,14 @@ func TestWaitReplyOccupied(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitReplyHumanComment(t *testing.T) {
+	var out strings.Builder
+	reporter := waitReporter{w: &out}
+	target := waitTarget{arg: "abc1"}
+	target.result.Reason = "reply"
+	require.NoError(t, reporter.reportHuman(&target))
+	target.result.Re = "comment\nuid"
+	require.NoError(t, reporter.reportHuman(&target))
+	require.Equal(t, "abc1 reply\nabc1 reply comment\\nuid\n", out.String())
+}

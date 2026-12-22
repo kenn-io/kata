@@ -111,15 +111,12 @@ func commentNotificationHook() db.CommentMetadataHook {
 				in.PriorLinkers = append(in.PriorLinkers, linker.identity)
 			}
 			for key, raw := range in.Current {
-				if !strings.HasPrefix(key, notification.KeyPrefix) {
-					continue
-				}
-				var value notification.Value
-				if json.Unmarshal(raw, &value) != nil || value.Re == "" {
+				re := pendingCommentUID(key, raw)
+				if re == "" {
 					continue
 				}
 				var target string
-				err := tx.QueryRowContext(ctx, `SELECT COALESCE(c.reply_to_uid,'') FROM comments c JOIN issues i ON i.id=c.issue_id WHERE c.uid=$1 AND i.project_id=$2`, value.Re, issue.ProjectID).Scan(&target)
+				err := tx.QueryRowContext(ctx, `SELECT COALESCE(c.reply_to_uid,'') FROM comments c JOIN issues i ON i.id=c.issue_id WHERE c.uid=$1 AND i.project_id=$2`, re, issue.ProjectID).Scan(&target)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return nil, err
 				}
@@ -200,4 +197,15 @@ func commentConfirmationUsesParent(in notification.LinkInput) bool {
 	}
 	sender := notification.RecipientOf(in.Sender)
 	return sender == "" || sender != notification.RecipientOf(in.Target)
+}
+
+func pendingCommentUID(key string, raw jsontext.Value) string {
+	if !strings.HasPrefix(key, notification.KeyPrefix) || strings.Contains(key[len(notification.KeyPrefix):], ".") {
+		return ""
+	}
+	var value notification.Value
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return value.Re
 }
