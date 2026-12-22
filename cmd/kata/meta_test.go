@@ -361,11 +361,6 @@ func TestMetaValueGuardSupportsRawJSON(t *testing.T) {
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaNullValueGuardHintFitsCommand(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "metadata null guard issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir,
 		"meta", "set", "--json-value", "--if-value", "null", ref, "deck.rank", "1")
