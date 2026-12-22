@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-22
 ---
 
 # Quickstart
@@ -42,9 +42,9 @@ kata list
 kata show abc4
 ```
 
-`kata create` prints the issue's short ID, which you use in later commands.
-In the examples on this page, replace `abc4` with the short ID that kata
-returned.
+`kata create` prints the issue's ref, such as `your-repo#abc4`. Use it, or just
+its short ID, in later commands. In the examples on this page, replace `abc4`
+with the ref or short ID of your issue.
 
 Close an issue only after the work is complete and verified:
 
