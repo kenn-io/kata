@@ -8,6 +8,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -59,7 +60,7 @@ func (h toolHandlers) cronProjectResume(ctx context.Context, _ *sdkmcp.CallToolR
 			return nil, generated.ResumeCronProjectResponse{}, capErr
 		}
 		options.Query = &generated.ResumeCronProjectQuery{DiscardMissed: &in.DiscardMissed}
-		options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf(`"rev-%d"`, revision))}
+		options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(recurrenceclient.ETag(revision))}
 	}
 	return cronResult(h.options.Client.ResumeCronProject(ctx, options))
 }
