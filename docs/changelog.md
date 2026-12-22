@@ -8,6 +8,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- Find Chinese, Japanese, and Korean words inside unspaced text with
+  `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
+  searchable without a reindex. See
+  [issue lifecycle](reference/cli.md#issue-lifecycle) for the limits.
+
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in
