@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/web"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -106,23 +107,22 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	resolutionBaseURL := strings.TrimRight(prepared.BaseURL, "/")
 	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: prepared.BaseURL}
 	var gatewayHeaders map[string]string
-	directWorkspace := workspaceBound
 	if !prepared.ConfiguredRemote {
 		resolutionBaseURL += "/api/v1/ui/proxy"
 		name := prepared.DaemonName
 		if workspaceBound {
-			name, directWorkspace, err = uiWorkspaceDaemon(a, name)
+			name, a, err = uiWorkspaceDaemon(a, name)
 			if err != nil {
-				return "", err
+				return "", cliDaemonTargetError(err)
 			}
 		}
 		if name != "" {
 			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": name}
 		}
 	}
-	// The gateway accepts only names. Resolve local workspace aliases directly.
+	// The gateway accepts only names. Resolve workspace aliases directly.
 	projectHeaders := gatewayHeaders
-	if directWorkspace {
+	if workspaceBound {
 		parsed.ProjectName = ""
 		projectHeaders = nil
 	} else {
@@ -172,33 +172,31 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
 }
 
-func uiWorkspaceDaemon(a daemonAPI, name string) (string, bool, error) {
-	req, err := http.NewRequestWithContext(a.ctx, http.MethodGet, strings.TrimRight(a.baseURL, "/")+"/api/v1/ui/daemons", nil)
+func uiWorkspaceDaemon(a daemonAPI, name string) (string, daemonAPI, error) {
+	cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {
-		return "", false, err
+		return "", a, err
 	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return "", false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("list web daemons: %s", resp.Status)
-	}
-	var roster struct {
-		Daemons []struct {
-			ID      string `json:"id"`
-			Default bool   `json:"default"`
-			Local   bool   `json:"local"`
-		} `json:"daemons"`
-	}
-	if err := json.UnmarshalRead(resp.Body, &roster); err != nil {
-		return "", false, err
-	}
-	for _, d := range roster.Daemons {
-		if d.ID != "" && (d.ID == name || (name == "" && d.Default)) {
-			return d.ID, d.Local, nil
+	selected, _ := cfg.CatalogDaemon(name)
+	if name == "" {
+		for _, d := range cfg.Daemons {
+			if (selected.Name != "" && selected.Name == cfg.ActiveDaemon) || d.Home != "" || strings.HasPrefix(d.URL, "unix://") {
+				continue
+			}
+			if d.Name == cfg.ActiveDaemon || selected.Name == "" || (d.Local && !selected.Local) {
+				selected = d
+			}
 		}
+		name = selected.Name
 	}
-	return "", false, errors.New("selected web daemon is unavailable")
+	if name == "" || selected.Local {
+		return name, a, nil
+	}
+	resolved, err := client.EnsureResolvedNamed(a.ctx, name)
+	if err != nil {
+		return "", a, err
+	}
+	a.baseURL = resolved.BaseURL
+	a.client, err = httpClientForResolved(a.ctx, resolved)
+	return name, a, err
 }

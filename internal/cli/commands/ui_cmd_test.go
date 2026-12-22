@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -237,21 +238,23 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 }
 
 func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("fixture-token"))
+	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
+	_, err := env.DB.RenameProject(t.Context(), id, "current-project")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	selectProjectResolutionRemote(t, env, workspace, env.URL, "active")
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/ui/daemons":
-			_, _ = io.WriteString(w, `{"daemons":[{"id":"example-selected","default":true,"local":false}]}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/ui/proxy/api/v1/projects/resolve":
-			assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
-			calls = append(calls, "resolve")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"project": map[string]any{"id": 7, "name": "example-project"},
-			})
+			t.Error("unexpected daemon health probes")
+			_, _ = io.WriteString(w, `{"daemons":[{"id":"example-remote","default":true,"local":false}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/ui/proxy/api/v1/ui/issue-reference" &&
-			r.URL.Query().Get("project_id") == "7" && r.URL.Query().Get("ref") == "abc4":
-			assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
+			r.URL.Query().Get("project_id") == strconv.FormatInt(id, 10) && r.URL.Query().Get("ref") == "abc4":
+			assert.Equal(t, "example-remote", r.Header.Get("X-Kata-Web-Daemon"))
 			calls = append(calls, "issue")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"issue": map[string]any{
@@ -272,10 +275,20 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 			Capabilities: []string{"loopback", "sse"},
 		},
 	})
-	workspace, _ := initLocalBoundWorkspace(t, testenv.New(t), "example-project")
-	_, err := runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
+	_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"resolve", "issue"}, calls)
+	assert.Equal(t, []string{"issue"}, calls)
+}
+
+func TestUICommandMissingGatewayTarget(t *testing.T) {
+	workspace, _ := initLocalBoundWorkspace(t, testenv.New(t), "example-project")
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: server.URL, Client: server.Client(), DaemonName: "missing"})
+	_, err := runCmdOutput(t, nil, "--workspace", workspace, "ui", "abc4")
+	var targetErr *cliError
+	require.ErrorAs(t, err, &targetErr)
+	assert.Equal(t, kindValidation, targetErr.Kind)
 }
 
 var (
