@@ -288,8 +288,8 @@ live claim event payloads. Lease renewal does not create a history event.
 `kata_restore`, and `kata_notify` accept an optional `transcript: {agent, session_id}` that
 records the calling session on the events they write, under the
 [close transcript settings](configuration.md#sessions-on-other-issue-events).
-A per-call value wins. Otherwise, standalone `kata mcp serve` uses the session in its own
-environment, such as `CLAUDE_CODE_SESSION_ID`, over both stdio and HTTP.
+Over HTTP, only a per-call value records a session. Over stdio, if the call omits
+`transcript`, `kata mcp serve` uses its own environment, such as `CLAUDE_CODE_SESSION_ID`.
 It reads that session and the close transcript settings once at
 startup, so after the agent session is resumed or cleared it keeps recording the
 earlier session until restarted, unless a call passes `transcript`.

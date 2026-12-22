@@ -329,7 +329,7 @@ func TestMCPServeListsNoEventsWhenTheDaemonHasEventsDisabled(t *testing.T) {
 	assert.Equal(t, "Unavailable", refusal["message"])
 }
 
-func TestMCPServeHTTPTranscriptFallback(t *testing.T) {
+func TestMCPServeHTTPIgnoresLauncherTranscript(t *testing.T) {
 	env := testenv.New(t)
 	t.Setenv("KATA_AUTHOR", "worker")
 	t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "true")
@@ -344,5 +344,5 @@ func TestMCPServeHTTPTranscriptFallback(t *testing.T) {
 	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.labeled"}, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	require.Contains(t, events[0].Payload, `"session_id":"fallback"`)
+	require.NotContains(t, events[0].Payload, `"transcript"`)
 }

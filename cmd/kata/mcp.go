@@ -159,7 +159,7 @@ func newMCPServeCmd() *cobra.Command {
 			// server never registers or advertises it.
 			admission := mcpserver.NewToolAdmission()
 			transcriptConfig, _ := config.ReadCloseTranscriptConfig()
-			transcriptDefault, _, _ := transcript.Discover(os.Getenv, transcriptConfig.SessionIDEnv)
+			transcriptDefault := mcpTranscriptDefault(httpAddress, transcriptConfig)
 			newServer := func(events bool) (*sdkmcp.Server, error) {
 				return mcpserver.New(mcpserver.Options{
 					StartupSections:   mcpserver.ServeStartupSections(),
@@ -391,6 +391,14 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 		return readCloser
 	}
 	return io.NopCloser(reader)
+}
+
+func mcpTranscriptDefault(httpAddress string, cfg config.CloseTranscriptConfig) *transcript.Transcript {
+	if strings.TrimSpace(httpAddress) != "" {
+		return nil
+	}
+	session, _, _ := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
+	return session
 }
 
 // mcpCreateProjectHook resolves the startup workspace for local stdio creates.
