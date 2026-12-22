@@ -37,9 +37,9 @@ func TestLinkHistoryBodyBudget(t *testing.T) {
 		// Use independent chunks so TOAST cannot compress the long bodies away.
 		_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  SELECT '01S'||lpad(x::text,23,'0'),$1,$2,$3,'01A'||lpad(x::text,23,'0'),'issue.created','tester',
- CASE WHEN x > 2000 THEN $5::text
+ CASE WHEN x > 200 THEN $5::text
  ELSE json_build_object('body',(SELECT string_agg(md5(random()::text||x::text||y::text),'') FROM generate_series(1,$4::int) g(y)))::text END,x,0,repeat('a',64)
- FROM generate_series(1,6000) n(x)`, d.InstanceUID(), p.ID, p.Name, size/32, linked)
+ FROM generate_series(1,900) n(x)`, d.InstanceUID(), p.ID, p.Name, size/32, linked)
 		require.NoError(t, err)
 		_, err = d.ExecContext(ctx, "ANALYZE events")
 		require.NoError(t, err)
@@ -54,9 +54,9 @@ func TestLinkHistoryBodyBudget(t *testing.T) {
 			}
 			var bytes int
 			require.NoError(t, d.QueryRowContext(ctx, "SELECT sum(octet_length(payload)) FROM ("+q.SQL+") history", q.Args...).Scan(&bytes))
-			require.Less(t, bytes, 4000*len(linked)+20000)
-			// With little work memory a global list of linked documents
-			// spills and gets scanned once per link-free creation.
+			require.Less(t, bytes, 700*len(linked)+20000)
+			// Keep work memory small to bound temporary reads if a
+			// global list of linked documents spills.
 			tx, err := d.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback()) }()
@@ -73,7 +73,7 @@ func TestLinkHistoryBodyBudget(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(raw, &plans))
 			require.Len(t, plans, 1)
-			require.Less(t, plans[0].Plan.TempReads, 2000)
+			require.Less(t, plans[0].Plan.TempReads, 100)
 			blocks := plans[0].Plan.Hits + plans[0].Plan.Reads
 			require.Positive(t, blocks)
 			return blocks
@@ -81,6 +81,6 @@ func TestLinkHistoryBodyBudget(t *testing.T) {
 		t.Fatal("missing group read")
 		return 0
 	}
-	short, long := measure(32), measure(8192)
+	short, long := measure(32), measure(16384)
 	require.InDelta(t, short, long, 500)
 }
