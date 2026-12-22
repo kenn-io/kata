@@ -34,7 +34,7 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 
 	move := db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"}
 	_, err = store.MoveIssueProject(ctx, move)
-	require.ErrorContains(t, err, binding.SourceKey)
+	require.EqualError(t, err, "cannot move issue: it is synced with Example tasks (notion:example-source) through its current project; after a move, that sync would lose track of it and could import a second copy")
 
 	// Without a binding, the mapping can move but its sync state must stay behind.
 	_, err = sqlStore.ExecContext(ctx, `DELETE FROM issue_sync_bindings WHERE id=$1`, binding.ID)

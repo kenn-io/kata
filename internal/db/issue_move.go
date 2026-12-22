@@ -17,7 +17,7 @@ type IssueMoveSyncError struct {
 }
 
 func (e *IssueMoveSyncError) Error() string {
-	return fmt.Sprintf("cannot move issue: moving it would break sync with %s (%s)", e.DisplayName, e.SourceKey)
+	return fmt.Sprintf("cannot move issue: it is synced with %s (%s) through its current project; after a move, that sync would lose track of it and could import a second copy", e.DisplayName, e.SourceKey)
 }
 
 // CheckIssueMoveSync keeps mappings with their source binding, even while sync is disabled.

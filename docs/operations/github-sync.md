@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # GitHub sync
@@ -420,6 +420,13 @@ kata sync github disable
 ```
 
 When you want polling again, re-enable with `kata sync github enable ...`.
+
+Kata refuses to move a synced issue to another project, whether you move it
+directly or as part of a parent's subtree. Sync tracks each issue in the project
+where you enabled it. After a move, the next GitHub change would import a second
+copy into the original project, and two-way status would no longer send your
+closes and reopens to GitHub. Disabling sync does not lift this restriction,
+because the binding and import mappings remain.
 
 ## What v1 imports
 

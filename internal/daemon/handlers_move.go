@@ -159,7 +159,8 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 			parentErr.Error(), "the job and parent must stay in the same project", nil)
 	}
 	if syncErr, ok := errors.AsType[*db.IssueMoveSyncError](err); ok {
-		return api.NewError(409, "issue_move_sync_conflict", syncErr.Error(), "", nil)
+		return api.NewError(409, "issue_move_sync_conflict",
+			syncErr.Error(), "disabling sync does not make the issue movable", nil)
 	}
 	if collision, ok := errors.AsType[*db.ProjectMergeImportMappingCollisionError](err); ok {
 		return api.NewError(409, "issue_move_import_mapping_collision",
