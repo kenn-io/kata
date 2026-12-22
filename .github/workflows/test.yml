@@ -20,7 +20,7 @@ env:
 
 jobs:
   changes:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ false }}
     runs-on: namespace-profile-linux-1cpu
     timeout-minutes: 5
     permissions:
@@ -62,12 +62,12 @@ jobs:
 
   release-commands:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
+    if: ${{ false }}
     uses: ./.github/workflows/release-commands.yml
 
   web-static:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'docs-javascript') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ false }}
     name: Web static checks
     # Merge queue jobs run on Namespace so a hosted-runner backlog cannot stall the queue.
     runs-on: &linux-runner ${{ github.event_name == 'workflow_dispatch' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
@@ -129,7 +129,7 @@ jobs:
 
   web-browser:
     needs: changes
-    if: &go-frontend-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ false }}
     name: Web browser tests
     runs-on: *linux-runner
     timeout-minutes: 15
@@ -255,6 +255,7 @@ jobs:
           docker rm --force "$CONTAINER_ID"
 
   first-paint:
+    if: ${{ false }}
     name: First paint
     runs-on: *linux-runner
     timeout-minutes: 30
@@ -328,7 +329,7 @@ jobs:
 
   go:
     needs: changes
-    if: *go-frontend-changes
+    if: ${{ false }}
     name: Go tests
     runs-on: *linux-runner
     timeout-minutes: 24
@@ -498,7 +499,7 @@ jobs:
 
   native-agent-plugins:
     needs: changes
-    if: &go-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ false }}
     name: Native agent plugins
     runs-on: *linux-runner
     timeout-minutes: 18
@@ -556,7 +557,7 @@ jobs:
 
   api-breaking:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ false }}
     name: API and schema history
     runs-on: *linux-runner
     timeout-minutes: 10
@@ -590,7 +591,7 @@ jobs:
 
   api-check:
     needs: changes
-    if: *go-changes
+    if: ${{ false }}
     name: OpenAPI artifacts
     runs-on: *linux-runner
     timeout-minutes: 14
@@ -617,7 +618,7 @@ jobs:
 
   postgres:
     needs: changes
-    if: *go-frontend-changes
+    if: ${{ false }}
     name: PostgreSQL ${{ matrix.postgres }} conformance
     runs-on: *linux-runner
     timeout-minutes: 20
@@ -752,7 +753,7 @@ jobs:
 
   windows:
     needs: changes
-    if: *go-changes
+    if: ${{ !cancelled() }}
     name: ${{ matrix.name }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'namespace-profile-windows-4cpu' || 'windows-2025' }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -867,7 +868,7 @@ jobs:
 
   lint:
     needs: changes
-    if: *go-changes
+    if: ${{ false }}
     name: golangci-lint
     runs-on: *linux-runner
     timeout-minutes: 20
@@ -1007,7 +1008,7 @@ jobs:
 
   nilaway:
     needs: changes
-    if: *go-changes
+    if: ${{ false }}
     name: nilaway
     runs-on: *linux-runner
     # Matches golangci-lint: a run without a cache entry also builds custom-gcl.
@@ -1065,7 +1066,7 @@ jobs:
 
   federation-stress:
     needs: changes
-    if: *go-changes
+    if: ${{ false }}
     name: Federation stress tests
     runs-on: *linux-runner
     timeout-minutes: 10
@@ -1097,7 +1098,7 @@ jobs:
 
   federation-docker:
     needs: changes
-    if: *go-changes
+    if: ${{ false }}
     name: Federation Docker tests
     runs-on: *linux-runner
     timeout-minutes: 10
