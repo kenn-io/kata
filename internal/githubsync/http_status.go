@@ -54,17 +54,24 @@ func (s *httpFetcherBindingSession) ReadStatus(ctx context.Context, cfg Config, 
 		return zero, err
 	}
 	if err := s.verifyStatusRepository(ctx, cfg); err != nil {
-		return zero, err
+		return zero, statusReadError(number, err)
 	}
 	endpoint := repositoryEndpoint(s.binding) + "/issues/" + strconv.Itoa(number)
 	var wire statusIssue
 	if err := s.statusRequest(ctx, http.MethodGet, endpoint, nil, &wire, nil); err != nil {
-		return zero, err
+		return zero, statusReadError(number, err)
 	}
 	if err := s.validateStatusIssue(wire, id, number); err != nil {
 		return zero, err
 	}
 	return statusObservation(wire.Issue), nil
+}
+
+func statusReadError(number int, err error) error {
+	if failure, ok := err.(*issuesync.StatusError); ok && failure.HTTPStatus != 0 && issuesync.IsBlockedStatusWarning(failure) {
+		failure.Message = fmt.Sprintf("GitHub refused to read the status of issue #%d (HTTP %d).", number, failure.HTTPStatus)
+	}
+	return err
 }
 
 func statusObservation(issue Issue) issuesync.StatusObservation {

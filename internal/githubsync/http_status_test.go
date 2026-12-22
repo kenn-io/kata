@@ -166,6 +166,35 @@ func TestGitHubStatusPreservesMatchingStateAndRejectsStaleAdmission(t *testing.T
 	}
 }
 
+func TestGitHubStatusReopenForbidden(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPatch} {
+		t.Run(method, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/repos/example-owner/example-repo" {
+					require.NoError(t, json.MarshalWrite(w, map[string]any{"id": 123, "full_name": "example-owner/example-repo"}))
+					return
+				}
+				if r.Method == method {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				require.NoError(t, json.MarshalWrite(w, statusIssueWire("closed")))
+			}))
+			defer server.Close()
+			f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+			raw, err := f.ForBinding(t.Context(), statusConfig().Binding())
+			require.NoError(t, err)
+			_, err = raw.(StatusSession).WriteStatus(t.Context(), statusConfig(), "issue-id:456", 7, "open", func() error { return nil })
+			require.True(t, issuesync.IsBlockedStatusWarning(err))
+			if method == http.MethodGet {
+				require.EqualError(t, err, "GitHub refused to read the status of issue #7 (HTTP 403).")
+			} else {
+				require.EqualError(t, err, "GitHub issue #7 was not reopened because GitHub refused the change (HTTP 403). Check that the token has Issues: write permission.")
+			}
+		})
+	}
+}
+
 func TestGitHubStatusRejectsRedirectsAndSanitizesFailures(t *testing.T) {
 	for _, code := range []int{302, 401, 403, 404, 409, 429, 503} {
 		t.Run(http.StatusText(code), func(t *testing.T) {

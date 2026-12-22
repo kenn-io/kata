@@ -343,7 +343,7 @@ func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
 		"GitHub sync ran: created=%d updated=%d unchanged=%d comments=%d links=%d status_updated=%d\n",
 		body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.Import.Comments, body.Import.Links, body.StatusUpdated)
 	if err == nil && body.Status.LastError != "" {
-		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Line(body.Status.LastError))
+		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Block(body.Status.LastError))
 	}
 	return err
 }

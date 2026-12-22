@@ -43,7 +43,7 @@ func issueSyncPrintOnce(w io.Writer, raw []byte, provider string) error {
 	}
 	_, err := fmt.Fprintf(w, "%s sync ran: created=%d updated=%d unchanged=%d status_updated=%d\n", issueSyncLabel(provider), body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.StatusUpdated)
 	if err == nil && body.Status.LastError != nil && *body.Status.LastError != "" {
-		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Line(*body.Status.LastError))
+		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Block(*body.Status.LastError))
 	}
 	return err
 }

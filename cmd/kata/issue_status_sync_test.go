@@ -149,7 +149,7 @@ func TestIssueStatusSyncOnceOutputCountsInwardTransitions(t *testing.T) {
 				env, dir := statusSyncCLIHTTP(t, true, func(w http.ResponseWriter, _ *http.Request) {
 					response := cliNotionResponse()
 					response["status_updated"] = 1
-					response["status"].(map[string]any)["last_error"] = "status write blocked"
+					response["status"].(map[string]any)["last_error"] = "issue #7 blocked\nissue #8 blocked"
 					require.NoError(t, json.NewEncoder(w).Encode(response))
 				})
 				args := []string{"sync", provider, "once"}
@@ -159,7 +159,7 @@ func TestIssueStatusSyncOnceOutputCountsInwardTransitions(t *testing.T) {
 				out := runCLI(t, env, dir, args...)
 				require.Contains(t, out, "status_updated=1")
 				if mode == "human" {
-					require.Contains(t, out, "Warning: status write blocked")
+					require.Contains(t, out, "Warning: issue #7 blocked\nissue #8 blocked")
 				}
 			})
 		}
