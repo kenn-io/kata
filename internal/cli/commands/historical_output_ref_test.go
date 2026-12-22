@@ -164,3 +164,28 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 		}
 	}
 }
+
+func TestQualifiedOutputRoundTrip(t *testing.T) {
+	env, dir, target, issue, _ := historicalOutputFixture(t)
+	ref := target.Name + "#" + issue.ShortID
+	for _, args := range [][]string{
+		{"show", ref},
+		{"meta", "set", ref, "x.check", "new"},
+		{"meta", "unset", ref, "x.check"},
+		{"claim", ref},
+		{"label", "add", ref, "example-label"},
+	} {
+		t.Run(strings.Join(args[:2], "_"), func(t *testing.T) {
+			output := runCLI(t, env, dir, append(args, "--agent")...)
+			got := strings.Fields(output)[2]
+			if args[0] == "meta" {
+				got = strings.Fields(output)[3]
+			}
+			var shown struct {
+				Issue issueIdentityForOutput `json:"issue"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", got, "--json")), &shown))
+			require.Equal(t, issue.UID, shown.Issue.UID, output)
+		})
+	}
+}

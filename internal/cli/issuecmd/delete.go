@@ -151,7 +151,7 @@ func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs
 	if mode == cli.OutputAgent {
 		displayRef := ref
 		if project, shortID, qualified := strings.Cut(ref, "#"); qualified && project == requestedProject {
-			displayRef = shortID
+			displayRef = currentIssueOutputRef(project, shortID)
 		}
 		if verb == "delete" {
 			var m cli.AgentIssueMutation
