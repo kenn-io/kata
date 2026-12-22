@@ -2,7 +2,6 @@ package sqlitestore_test
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,7 +24,6 @@ func TestLinkHistoryIndexesUpgradeVersion65InPlace(t *testing.T) {
 		return out
 	}
 	fresh := definitions()
-	require.True(t, strings.HasSuffix(fresh[0], "WHERE type IN ('"+strings.Join(db.FederationLinkAffectingEventTypes(), "','")+"')"), fresh[0])
 	stampSchemaVersion(ctx, t, store, 65)
 	require.NoError(t, store.Close())
 

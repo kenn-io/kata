@@ -24,8 +24,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	short := func(u string) string { v, err := shortid.Derive(u, 10); require.NoError(t, err); return v }
 	origin := mustUID(t)
 	clock := int64(9000000000000)
-	// Seed retained history directly, including legacy non-array links that
-	// current ingest need not accept.
+	// Seed retained history directly.
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
@@ -120,7 +119,8 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 			check(u, "", "", "")
 		}
 	}
-	// A non-array is not a link-free document. Full validation still rejects it.
+	// An incremental unlink can replay past malformed history, but full
+	// materialization must still reject a non-array links field.
 	create(mustUID(t), "{}")
 	push(other, parent, "issue.unlinked", "blocks")
 	check(seeded, late, "blocks", "original")

@@ -167,5 +167,7 @@ FROM events WHERE type='issue.created' AND hlc_physical_ms<=1000`, outside.UID, 
 		return int(cronPullPageFetches(t, conn, false))
 	}
 	short, long := measure(16), measure(8192)
-	require.Less(t, long-short, 2000)
+	// Reading either half of the 2,000 bodies costs at least 2,000 extra
+	// pages. Allow less than one extra page per issue in either half.
+	require.Less(t, long-short, 1000)
 }
