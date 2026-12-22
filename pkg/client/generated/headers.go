@@ -141,6 +141,10 @@ type CreateIssueHeaders struct {
 	IdempotencyKey        *string `json:"Idempotency-Key,omitempty"`
 }
 
+type ClearIssueFederationHistoryHeaders struct {
+	XKataConfirm *string `json:"X-Kata-Confirm,omitempty"`
+}
+
 type EditIssueHeaders struct {
 	// XKataProjectAlias Workspace alias identity; requires a name: selector
 	XKataProjectAlias *string `json:"X-Kata-Project-Alias,omitempty"`

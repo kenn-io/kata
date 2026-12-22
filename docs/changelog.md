@@ -44,6 +44,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (`work-co-api` when another remote holds `api`), so clients that named the
   project from the alias could join another repository's project. See
   [HTTP API errors](reference/http-api.md#errors).
+
+- `kata federation status` shows where ordinary replay starts. On a direct
+  spoke, `kata federation history fetch`, `show` and `clear` let you inspect
+  [older changes to one issue](operations/federation.md#operator-commands)
+  without changing its state. Requires daemon API `0.147.0` and schema 69.
+
 - `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
   the collection's issues in one read, across projects and whatever the view's
   filters, so a client can nest a filtered list such as `label=epic` under its

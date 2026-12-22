@@ -27,9 +27,9 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 63 it drops the claim
-// violation index, below 62 the close idempotency index, below 61 the cron
-// access tables, below 60 the
+// stampSchemaVersion marks schema as at version. Below 69 it removes the audit
+// history tables, below 63 the claim violation index, below 62 the close
+// idempotency index, below 61 the cron access tables, below 60 the
 // schema 60 cron summary indexes, and below 59 it returns cron_runs to its shape
 // before schema 59 (the status constraint a fresh schema no longer has, and no
 // skipped-run index), so a fixture cannot leave a newer shape behind an older
@@ -37,6 +37,10 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // cron_runs step is skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 69 {
+		_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %[1]s.federation_history_events, %[1]s.federation_history_transfers`, schema)) // #nosec G201 -- fixed test schema
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 63 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_claim_violated`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)

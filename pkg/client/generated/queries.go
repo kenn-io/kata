@@ -598,6 +598,20 @@ func (l ListIssuesQuery) Validate() error {
 	return errors
 }
 
+type GetIssueFederationHistoryQuery struct {
+	// AfterHubEventID Return retained events after this hub event ID.
+	AfterHubEventID *int64 `json:"after_hub_event_id,omitempty" validate:"omitempty,gte=0"`
+	Limit           *int64 `json:"limit,omitempty"`
+}
+
+func (g GetIssueFederationHistoryQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type FetchIssueFederationHistoryQuery struct {
+	Limit *int64 `json:"limit,omitempty"`
+}
+
 type ShowIssueQuery struct {
 	Thread         *string             `json:"thread,omitempty"`
 	Inbound        *string             `json:"inbound,omitempty"`

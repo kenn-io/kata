@@ -3369,6 +3369,47 @@ components:
         - reopen_requests
         - paused
       type: object
+    FederationAuditHistoryBody:
+      additionalProperties: true
+      properties:
+        events:
+          items:
+            $ref: "#/components/schemas/EventEnvelope"
+          type: array
+        transfer:
+          $ref: "#/components/schemas/FederationAuditHistoryTransfer"
+      required:
+        - transfer
+        - events
+      type: object
+    FederationAuditHistoryClearResponseBody:
+      additionalProperties: true
+      properties:
+        cleared:
+          type: boolean
+      required:
+        - cleared
+      type: object
+    FederationAuditHistoryTransfer:
+      additionalProperties: true
+      properties:
+        acknowledged_through_event_id:
+          format: int64
+          type: integer
+        complete:
+          description: The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded.
+          type: boolean
+        horizon_event_id:
+          format: int64
+          type: integer
+        issue_uid:
+          type: string
+      required:
+        - issue_uid
+        - horizon_event_id
+        - acknowledged_through_event_id
+        - complete
+      type: object
     FederationBindingOut:
       additionalProperties: true
       properties:
@@ -3961,6 +4002,10 @@ components:
         relay_checkpoint_error:
           description: Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set.
           type: string
+        replay_horizon_event_id:
+          description: "Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. Omitted when zero and for entries without a direct spoke binding."
+          format: int64
+          type: integer
         reset_blocker:
           type: string
         role:
@@ -10103,7 +10148,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.146.0
+  version: 0.147.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -14569,6 +14614,113 @@ paths:
               schema:
                 description: Canonical project name
                 type: string
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issues/{issue_uid}/federation/history:
+    delete:
+      operationId: clearIssueFederationHistory
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: issue_uid
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: X-Kata-Confirm
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FederationAuditHistoryClearResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+    get:
+      operationId: getIssueFederationHistory
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: issue_uid
+          required: true
+          schema:
+            type: string
+        - description: Return retained events after this hub event ID.
+          explode: false
+          in: query
+          name: after_hub_event_id
+          schema:
+            description: Return retained events after this hub event ID.
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FederationAuditHistoryBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+    post:
+      operationId: fetchIssueFederationHistory
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: issue_uid
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FederationAuditHistoryBody"
+          description: OK
         default:
           content:
             application/json:

@@ -1209,6 +1209,14 @@ var storageScenarios = []scenario{
 		run: checkFederationControlLifecycle,
 	},
 	{
+		name:    "federation history",
+		methods: []string{"FederationHistory", "PutFederationHistoryPage", "ClearFederationHistory"},
+		runWithBackend: func(t *testing.T, store db.Storage, _ Backend) error {
+			RunFederationHistory(t, store)
+			return nil
+		},
+	},
+	{
 		name: "federation binding endpoint rebind",
 		methods: []string{
 			"CreateProject", "FederationBindingByProject", "RebindFederationBinding",

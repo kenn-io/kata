@@ -354,6 +354,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 		"push-enabled: true",
 		"pull cursor: 12",
 		"push cursor: 0",
+		"replay horizon: hub event 9",
 		"pending push: 1",
 		"last successful sync: 2026-05-23T12:05:00Z",
 		"last error: 2026-05-23T12:07:00Z hub offline",
@@ -3851,4 +3852,73 @@ func TestFederationEnableCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, enabled.Load(), "enable mutation must reach the daemon")
 	assert.Contains(t, out, "hub-project")
+}
+
+func TestFederationHistoryCommands(t *testing.T) {
+	env, p := setupFederationStatusCLIState(t)
+	ctx := t.Context()
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "History", Author: "tester"})
+	require.NoError(t, err)
+	start := db.FederationHistoryPage{Transfer: db.FederationHistoryTransfer{ProjectID: p.ID, IssueUID: issue.UID, HorizonEventID: 9}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, start))
+	page, err := env.DB.FederationHistory(ctx, p.ID, issue.UID, 0, 1)
+	require.NoError(t, err)
+	page.Events = []db.FederationHistoryEvent{{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4H1", HubEventID: 3, ContentHash: "hash", Envelope: []byte(`{"event_id":3,"type":"issue.edited","actor":"alice","project_id":42,"created_at":"2026-10-05T10:00:00Z","payload":{}}`)}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, page))
+	page, err = env.DB.FederationHistory(ctx, p.ID, issue.UID, 0, 1)
+	require.NoError(t, err)
+	page.Transfer.Complete = true
+	page.Events = []db.FederationHistoryEvent{{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4H2", HubEventID: 7, ContentHash: "hash2", Envelope: []byte(`{"event_id":7,"type":"issue.edited","actor":"bob","project_id":42,"created_at":"2026-10-05T10:00:00Z","payload":{}}`)}}
+	require.NoError(t, env.DB.PutFederationHistoryPage(ctx, page))
+	run := func(args ...string) string {
+		t.Helper()
+		return requireCmdOutput(t, env, append([]string{"--project", p.Name, "federation", "history"}, args...)...)
+	}
+	human := run("fetch", issue.UID)
+	require.NotContains(t, human, "alice")
+	require.Contains(t, human, "complete=true")
+	require.Contains(t, run("show", issue.UID, "--after-hub-event-id", "0"), "alice")
+	require.Contains(t, run("show", issue.UID, "--agent"), "hub_event_id=3")
+	require.Contains(t, run("show", issue.UID, "--limit", "1"), "--after-hub-event-id 3")
+	require.Contains(t, run("show", issue.UID, "--limit", "1", "--agent"), "next_after_hub_event_id=3")
+	require.NotContains(t, run("show", issue.UID, "--limit", "1", "--after-hub-event-id", "3"), "Next page:")
+	require.NotContains(t, run("show", issue.UID, "--limit", "1", "--after-hub-event-id", "3", "--agent"), "next_after_hub_event_id=")
+	var filtered api.FederationAuditHistoryBody
+	require.NoError(t, json.Unmarshal([]byte(run("show", issue.UID, "--json", "--after-hub-event-id", "3")), &filtered))
+	require.Len(t, filtered.Events, 1)
+	require.Equal(t, int64(7), filtered.Transfer.AcknowledgedThroughEventID)
+	require.Contains(t, run("clear", issue.UID, "--confirm", "CLEAR FEDERATION AUDIT HISTORY"), "cleared=true")
+}
+
+func TestFederationHistoryShowClampedPage(t *testing.T) {
+	const issueUID = "01J00000000000000000000001"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"uid":"01J00000000000000000000002","name":"spoke-project"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/7/issues/"+issueUID+"/federation/history":
+			assert.Equal(t, "1500", r.URL.Query().Get("limit"))
+			// Model a server that clamps the requested page to one saved event.
+			_, _ = io.WriteString(w, `{"transfer":{"horizon_event_id":9,"acknowledged_through_event_id":7},"events":[{"event_id":3,"type":"issue.edited","actor":"alice","created_at":"2026-10-05T10:00:00Z","payload":{}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	env := &testenv.Env{URL: server.URL}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "human", want: "Next page: --after-hub-event-id 3"},
+		{name: "agent", args: []string{"--agent"}, want: "next_after_hub_event_id=3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"--project", "spoke-project", "federation", "history", "show", issueUID, "--limit", "1500"}, tc.args...)
+			out := requireCmdOutput(t, env, args...)
+			require.Contains(t, out, tc.want)
+		})
+	}
 }

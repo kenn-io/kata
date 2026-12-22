@@ -121,6 +121,7 @@ func rejectRelayCredentialOnLegacyEvents(principal federationPrincipal) error {
 }
 
 func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
+	registerFederationHistoryHandlers(humaAPI, cfg)
 	huma.Register(humaAPI, huma.Operation{OperationID: "searchFederationProject", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/search"}, func(ctx context.Context, in *api.FederationSearchRequest) (*api.FederationSearchResponse, error) {
 		ctx, principal, err := authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", federationTransportOperation("searchFederationProject"))
 		if err != nil {
@@ -1796,6 +1797,11 @@ func federationProjectStatus(
 		lastError = &formatted
 		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
+	// Only direct spokes replay from the stored hub horizon.
+	var replayHorizon int64
+	if binding.IsDirectSpoke() {
+		replayHorizon = binding.ReplayHorizonEventID
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1815,6 +1821,7 @@ func federationProjectStatus(
 		CredentialStatus:            credentialMetadata.Status,
 		ProviderStatus:              credentialMetadata.ProviderStatus,
 		CredentialExpiresAt:         credentialMetadata.ExpiresAt,
+		ReplayHorizonEventID:        replayHorizon,
 		PullCursorEventID:           binding.PullCursorEventID,
 		PushCursorEventID:           binding.PushCursorEventID,
 		PendingPushCount:            pendingPush,

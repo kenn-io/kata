@@ -40,7 +40,7 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	}
 	fresh := definition(d)
 	require.NotEmpty(t, fresh)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency`)
+	_, err = d.ExecContext(ctx, `DROP TABLE federation_history_events; DROP TABLE federation_history_transfers; DROP INDEX idx_events_close_idempotency`)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='61' WHERE key='schema_version'`)
 	require.NoError(t, err)

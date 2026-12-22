@@ -695,3 +695,12 @@ for the event log. Existing runtime grants remain sufficient; runtime
 credentials cannot migrate. Start the matching schema 63 binary after
 migration. Older binaries cannot open schema 63; rollback requires a
 pre-upgrade backup and matching older binary.
+
+## Schema 69: local federation audit history
+
+The 63→69 migration creates two empty tables, `federation_history_transfers`
+and `federation_history_events`. It reads no historical events. Stop daemons
+and imports, take a backup and run `kata storage postgres migrate` as the
+schema owner. The foreign keys take brief locks on `federation_bindings` and
+`issues`. Apply the usual runtime grants to both tables before restarting
+with the matching binary. To roll back, restore the backup and older binary.

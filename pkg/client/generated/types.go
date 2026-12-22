@@ -3767,6 +3767,51 @@ func (e ExternalRootRunOut) Validate() error {
 	return errors
 }
 
+type FederationAuditHistoryBody struct {
+	Events   []EventEnvelope                `json:"events" validate:"required"`
+	Transfer FederationAuditHistoryTransfer `json:"transfer"`
+}
+
+func (f FederationAuditHistoryBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.Events, "required"); err != nil {
+		errors = errors.Append("Events", err)
+	}
+	for i, item := range f.Events {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Events[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(f.Transfer).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Transfer", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type FederationAuditHistoryClearResponseBody struct {
+	Cleared bool `json:"cleared"`
+}
+
+type FederationAuditHistoryTransfer struct {
+	AcknowledgedThroughEventID int64 `json:"acknowledged_through_event_id"`
+
+	// Complete The hub replay-visible feed for this issue has been scanned below the replay horizon; move lineage retired behind a baseline is excluded.
+	Complete       bool   `json:"complete"`
+	HorizonEventID int64  `json:"horizon_event_id"`
+	IssueUID       string `json:"issue_uid" validate:"required"`
+}
+
+func (f FederationAuditHistoryTransfer) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type FederationBindingOut struct {
 	Actor                *string    `json:"actor,omitempty"`
 	CreatedAt            time.Time  `json:"created_at" validate:"required"`
@@ -4224,7 +4269,10 @@ type FederationProjectStatus struct {
 	RelayCheckpointCapacityBytes *int64 `json:"relay_checkpoint_capacity_bytes,omitempty"`
 
 	// RelayCheckpointError Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set.
-	RelayCheckpointError     *string                                `json:"relay_checkpoint_error,omitempty"`
+	RelayCheckpointError *string `json:"relay_checkpoint_error,omitempty"`
+
+	// ReplayHorizonEventID Stored replay horizon: the event ID before which this binding takes baseline snapshots instead of ordinary replay. On a spoke it is a hub event ID; ordinary project replay starts there, so history before it may be incomplete on the spoke. Pulling an issue move also requests that issue's history from its first event, so older events can be present for moved issues. Omitted when zero and for entries without a direct spoke binding.
+	ReplayHorizonEventID     *int64                                 `json:"replay_horizon_event_id,omitempty"`
 	ResetBlocker             *string                                `json:"reset_blocker,omitempty"`
 	Role                     string                                 `json:"role" validate:"required"`
 	RootSigningKey           *FederationProjectStatusRootSigningKey `json:"root_signing_key,omitempty"`

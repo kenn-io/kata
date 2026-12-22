@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "d7e30b0e2a16a96bcace31618683856f5dc8caaf70aa8ba944932a3948b6c8b0"
-	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
-	canonicalIndexFingerprint      = "ff95d31f9ca149078f7f3f7e9ca0514fce333923c4303c8f2047dc6cd7757d85"
+	canonicalColumnFingerprint     = "c2b8fe71a9748c542002677321229397418bdba19bfd8c0ff33243358230e258"
+	canonicalConstraintFingerprint = "213396abb063cacb48b29ba46f4ef516bf6b6e30aec1cf8b1029d982c46f8916"
+	canonicalIndexFingerprint      = "54f606eb20a29d3562d7163378d0e9e8932ad56d2b538eb1794f28c212593698"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
@@ -29,6 +29,8 @@ var canonicalTableColumns = map[string]string{
 	"cron_workflows":                 "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
 	"cron_jobs":                      "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
 	"federation_embedding_artifacts": "project_uid,digest,issue_uid,input_hash,recipe_fingerprint,vector_byte_size,manifest,artifact,staging_expires_at",
+	"federation_history_transfers":   "project_id,issue_uid,horizon_event_id,acknowledged_through_event_id,complete,started_at",
+	"federation_history_events":      "project_id,issue_uid,event_uid,hub_event_id,content_hash,envelope",
 	"federation_relay_outbox":        "id,project_uid,binding_uid,stream,reset_epoch,source_uid,source_hash,envelope,emitted,acknowledged",
 	"federation_relay_inbox":         "project_uid,binding_uid,stream,reset_epoch,sequence,source_uid,source_hash,envelope_digest,envelope,accepted",
 	"federation_relay_cursors":       "project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through,emitted_through,acknowledged_through",
