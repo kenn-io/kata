@@ -321,13 +321,18 @@ func TestResolveInitialIssue_RequiresProjectScope(t *testing.T) {
 	assert.Empty(t, api.ref)
 }
 
+func respondEventReset(t *testing.T, w http.ResponseWriter, id int64) {
+	t.Helper()
+	respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": id, "next_after_id": id})
+}
+
 func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 	var captured atomic.Bool
 	srv := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/events": func(w http.ResponseWriter, r *http.Request) {
 			after, err := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
 			captured.Store(err == nil && after > 42)
-			respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": 42, "next_after_id": 42})
+			respondEventReset(t, w, 42)
 		},
 		"/api/v1/projects/resolve": func(w http.ResponseWriter, _ *http.Request) {
 			respondJSON(t, w, map[string]any{"project": map[string]any{"id": 7, "name": "example-project"}})
@@ -556,7 +561,7 @@ func TestRunSSEStartsBeforePickerReadsAndResumesOnSwitch(t *testing.T) {
 		srv := mockDaemon(t, map[string]http.HandlerFunc{
 			"/api/v1/events": func(w http.ResponseWriter, _ *http.Request) {
 				captured.Store(true)
-				respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": id, "next_after_id": id})
+				respondEventReset(t, w, id)
 			},
 			"/api/v1/projects/resolve": projectNotInitializedHandler,
 			"/api/v1/projects": func(w http.ResponseWriter, _ *http.Request) {
