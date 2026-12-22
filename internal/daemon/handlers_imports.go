@@ -186,13 +186,11 @@ func importItemFederatedClaimState(
 	if err != nil {
 		return importClaimItemState{}, internalAPIError(err)
 	}
-	if issue.DeletedAt != nil {
-		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
-	}
+
 	return importClaimItemState{
 		issue:       issue,
 		mapped:      true,
-		sourceNewer: item.UpdatedAt.After(issue.UpdatedAt),
+		sourceNewer: issue.DeletedAt == nil && item.UpdatedAt.After(issue.UpdatedAt),
 	}, nil
 }
 
@@ -331,9 +329,7 @@ func importLinkClaimTarget(
 	if err != nil {
 		return db.Issue{}, false, internalAPIError(err)
 	}
-	if issue.DeletedAt != nil {
-		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q is deleted", externalID), "", nil)
-	}
+
 	return issue, true, nil
 }
 

@@ -281,10 +281,6 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 				matches, err := importLinkMappingMatches(
 					ctx, tx, params, issue, importLink, states, mapping.linkID.Int64,
 				)
-				if errors.Is(err, errImportTargetDeleted) {
-					delete(desired, mapping.externalID)
-					continue
-				}
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
@@ -350,9 +346,6 @@ func (s *Store) addImportLinks(
 			continue
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, params, issue, importLink, states)
-		if errors.Is(err, errImportTargetDeleted) {
-			continue
-		}
 		if err != nil {
 			return nil, 0, err
 		}
@@ -485,8 +478,6 @@ func importLinkMappingMatches(
 	return link.FromIssueID == fromID && link.ToIssueID == toID && link.Type == importLink.Type, nil
 }
 
-var errImportTargetDeleted = errors.New("import link target deleted locally")
-
 func importLinkEndpoints(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -498,9 +489,6 @@ func importLinkEndpoints(
 	target, err := resolveImportLinkTarget(ctx, tx, params, states, importLink.TargetExternalID)
 	if err != nil {
 		return 0, 0, err
-	}
-	if target.DeletedAt != nil {
-		return 0, 0, errImportTargetDeleted
 	}
 	fromID, toID := issue.ID, target.ID
 	if importLink.Type == "related" && fromID > toID {
@@ -531,8 +519,7 @@ func resolveImportLinkTarget(
 	if mapping.IssueID == nil {
 		return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
 	}
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1`, *mapping.IssueID))
+	issue, err := atomicIssueByIDTx(ctx, tx, *mapping.IssueID, true)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)

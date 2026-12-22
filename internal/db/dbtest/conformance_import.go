@@ -1049,13 +1049,15 @@ func checkImportDeletedIssue(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "import-deleted")
 	require.NoError(t, err)
-	at := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second)
 	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "github:example/app", Actor: "sync", Items: []db.ImportItem{
 		{ExternalID: "a", Title: "A", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{ExternalID: "b", Title: "B", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
 	}}
-	_, _, err = store.ImportBatch(ctx, batch)
+	batch.Items[1].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "a"}}
+	result, _, err := store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
+	require.Equal(t, 1, result.Links)
 	mapping, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "a")
 	require.NoError(t, err)
 	_, _, _, err = store.SoftDeleteIssue(ctx, *mapping.IssueID, "alice", "")
@@ -1067,20 +1069,27 @@ func checkImportDeletedIssue(t *testing.T, store db.Storage) error {
 		item.UpdatedAt = at.Add(time.Hour)
 		item.Comments = []db.ImportComment{{ExternalID: "comment-" + item.ExternalID, Author: "alice", Body: "reply", CreatedAt: item.UpdatedAt}}
 	}
-	batch.Items[0].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "b"}}
-	batch.Items[1].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "a"}}
-	result, _, err := store.ImportBatch(ctx, batch)
+	result, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	require.Equal(t, 1, result.Updated)
-	require.Equal(t, 1, result.Comments)
+	require.Equal(t, 2, result.Updated)
+	require.Equal(t, 2, result.Comments)
 	require.Zero(t, result.Links)
-	_, err = store.ImportMappingBySource(ctx, project.ID, batch.Source, "comment", "comment-b")
+	hidden, err := store.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
+	require.NotNil(t, hidden.DeletedAt)
 
 	batch.Items = batch.Items[1:]
 	batch.Items[0].UpdatedAt = at.Add(2 * time.Hour)
 	result, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	require.Zero(t, result.Links)
+
+	restored, _, _, err := store.RestoreIssue(ctx, *mapping.IssueID, "alice")
+	require.NoError(t, err)
+	require.Equal(t, "A edited", restored.Title)
+	comments, err := store.CommentsByIssue(ctx, restored.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "reply", comments[0].Body)
 	return nil
 }

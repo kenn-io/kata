@@ -799,3 +799,34 @@ func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode,
 		"large import body rejected (status=%d body=%s)", resp.StatusCode, string(raw))
 }
+
+func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	_, err := env.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	post := func(item map[string]any) {
+		t.Helper()
+		envPostJSON(t, env, importEndpointPath(project.ID), map[string]any{
+			"actor": "importer", "source": "beads", "items": []map[string]any{item},
+		}, &struct{}{})
+	}
+	parent := map[string]any{
+		"external_id": "parent", "title": "Parent", "author": "alice", "status": "open",
+		"created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:00:00Z",
+	}
+	post(parent)
+	mapping, err := env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "parent")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.SoftDeleteIssue(ctx, *mapping.IssueID, "alice", "")
+	require.NoError(t, err)
+	parent["title"] = "Edited"
+	parent["updated_at"] = "2026-05-02T10:00:00Z"
+	post(parent)
+	post(map[string]any{
+		"external_id": "child", "title": "Child", "author": "alice", "status": "open",
+		"created_at": "2026-05-02T10:00:00Z", "updated_at": "2026-05-02T10:00:00Z",
+		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},
+	})
+}
