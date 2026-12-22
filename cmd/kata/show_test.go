@@ -281,6 +281,16 @@ func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 	assert.NotContains(t, out, "Owner:")
 }
 
+func TestShow_AgentOutputOmitsMissingContentRevision(t *testing.T) {
+	var response showResponseForCLI
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"short_id":"abc4","revision":2}}`), &response))
+
+	var out bytes.Buffer
+	require.NoError(t, printShowAgent(&out, response, "example-workspace", "show", showView{}))
+	assert.Contains(t, out.String(), "Revision: 2\n")
+	assert.NotContains(t, out.String(), "Content-Revision:")
+}
+
 func TestShow_AgentOutputIncludesRevision(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "revision task")
