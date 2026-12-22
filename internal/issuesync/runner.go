@@ -144,17 +144,12 @@ func (r *Runner) runOnce(
 	return result, nil
 }
 
-// Run processes currently due bindings serially, then repeats on Interval when
-// configured. With Interval <= 0 it performs one admitted due scan and returns;
+// Run processes due bindings serially. Interval caps the wait between scans
+// unless a settings change wakes the runner sooner. With Interval <= 0 it runs once;
 // reversible admission denial waits for reopening before that one scan.
 func (r *Runner) Run(ctx context.Context) error {
 	if err := r.validate(); err != nil {
 		return err
-	}
-	var ticker *time.Ticker
-	if r.config.Interval > 0 {
-		ticker = time.NewTicker(r.config.Interval)
-		defer ticker.Stop()
 	}
 	for {
 		retry, denied, err := r.runDue(ctx)
@@ -162,7 +157,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if ticker == nil {
+			if r.config.Interval <= 0 {
 				return err
 			}
 			r.config.Logger.Warn("issue sync due pass failed", "error", err)
@@ -176,22 +171,44 @@ func (r *Runner) Run(ctx context.Context) error {
 			}
 		}
 		if denied {
-			if ticker == nil {
+			if r.config.Interval <= 0 {
 				return nil
 			}
 			<-ctx.Done()
 			return ctx.Err()
 		}
-		if ticker == nil {
+		if r.config.Interval <= 0 {
 			return nil
+		}
+		delay := r.config.Interval
+		next, scheduleErr := r.nextDue(ctx)
+		if scheduleErr != nil {
+			r.config.Logger.Warn("issue sync scheduling failed", "error", scheduleErr)
+		} else if !next.IsZero() {
+			delay = min(delay, next.Sub(r.now()))
+			if delay <= 0 && err != nil {
+				// A failed claim can leave the same binding due indefinitely.
+				delay = min(r.config.Interval, time.Second)
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-time.After(delay):
 		case <-r.config.Wake:
 		}
 	}
+}
+
+func (r *Runner) nextDue(ctx context.Context) (time.Time, error) {
+	if r.config.DrainAdmission != nil {
+		scan, admitted, _ := r.config.DrainAdmission()
+		if !admitted {
+			return r.now(), nil
+		}
+		defer scan.Release()
+	}
+	return r.config.Store.NextIssueSyncDue(ctx, r.config.Adapter.Provider(), r.now().Add(-r.staleLockTTL()))
 }
 
 func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {

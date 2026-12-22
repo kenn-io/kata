@@ -1023,7 +1023,7 @@ var storageScenarios = []scenario{
 		name: "issue sync lifecycle",
 		methods: []string{
 			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBinding", "IssueSyncBindingByID",
-			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "ListDueIssueSyncBindings",
+			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "ListDueIssueSyncBindings", "NextIssueSyncDue",
 			"RecordIssueSyncError", "RecordIssueSyncSuccess", "RefreshIssueSyncBinding", "UpsertIssueSyncBinding",
 		},
 		run: checkIssueSyncLifecycle,

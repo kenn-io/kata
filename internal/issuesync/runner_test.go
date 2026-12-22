@@ -501,3 +501,32 @@ func TestRunnerOutcomeObserver(t *testing.T) {
 	require.ErrorIs(t, outcomes[4], context.Canceled)
 	require.ErrorIs(t, outcomes[5], warning)
 }
+
+func TestRunnerSchedulesFromLastAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testStore(t)
+		b := testBinding(t, s, "example", "synthetic")
+		wake := make(chan struct{}, 1)
+		var attempts []time.Time
+		a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, at time.Time) (Prepared, error) {
+			attempts = append(attempts, at)
+			time.Sleep(2 * time.Second)
+			return testPrepared(binding, at), nil
+		}}
+		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Interval: 5 * time.Minute, Wake: wake})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now().UTC()
+		go func() { _ = r.Run(ctx) }()
+		time.Sleep(15 * time.Second)
+		_, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 60})
+		require.NoError(t, err)
+		wake <- struct{}{}
+		time.Sleep(108 * time.Second)
+		synctest.Wait()
+		require.Len(t, attempts, 3)
+		for i, at := range attempts {
+			require.WithinDuration(t, start.Add(time.Duration(i)*time.Minute), at, 10*time.Millisecond)
+		}
+	})
+}
