@@ -2238,25 +2238,40 @@ func federationFoldEventsQueryWithScope(projectID int64, eventTypes []string, sc
 	if len(scope.issueUIDs) > 0 {
 		return federationFoldEventsScopedQuery(projectID, eventTypes, scope)
 	}
-	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes)
+	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes, false)
 }
 
 func federationFoldEventsForProjects(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectIDs []int64,
-	eventTypes []string,
 ) ([]db.FoldEvent, error) {
 	if len(projectIDs) == 0 {
 		return nil, nil
 	}
-	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes)
+	query, args := federationFoldEventsForProjectsQuery(projectIDs, nil, true)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list federated events: %w", err)
 	}
 	return scanFederationFoldEvents(rows)
 }
+
+// Keep document clocks and ownership for move baselines and author rewrites.
+// Only link replay can discard the rest of a link-free document.
+const linkHistoryPayload = `CASE
+   WHEN e.type IN ('issue.created','issue.snapshot') AND e.id NOT IN (
+     SELECT id FROM events WHERE type IN ('issue.created','issue.snapshot')
+    AND NOT (COALESCE(json_type(payload,'$.links'),'null') = 'null'
+      OR (json_type(payload,'$.links') = 'array' AND json_array_length(payload,'$.links') = 0))
+   ) THEN '{}'
+   ELSE (SELECT CASE
+     WHEN type = 'issue.moved' AND json_type(payload,'$.snapshot') = 'object'
+       AND (COALESCE(json_type(payload,'$.snapshot.links'),'null') = 'null'
+         OR (json_type(payload,'$.snapshot.links') = 'array' AND json_array_length(payload,'$.snapshot.links') = 0))
+       THEN json_set(payload,'$.snapshot',json('{}'))
+     ELSE payload END FROM events WHERE id = e.id)
+ END`
 
 // federationFoldEventsForProjectsQuery reads own history for the target
 // projects through idx_events_project and external moved/relocated issue
@@ -2270,10 +2285,15 @@ func federationFoldEventsForProjects(
 // project's own pull may accept it. An issue with a retained move already joins
 // every project's history through the moved clause, so this gate never applies
 // to it.
-func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string) (string, []any) {
+func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string, linksOnly bool) (string, []any) {
 	args := []any{encodeFederationProjectIDArray(projectIDs)}
 	typeFilter := ""
-	if len(eventTypes) > 0 {
+	payload, order := "e.payload", " ORDER BY id ASC"
+	if linksOnly {
+		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
+		// SQLite matches the partial index only with literal event types.
+		typeFilter = " AND e.type IN ('" + strings.Join(db.FederationLinkAffectingEventTypes(), "','") + "')"
+	} else if len(eventTypes) > 0 {
 		placeholders := make([]string, 0, len(eventTypes))
 		for _, eventType := range eventTypes {
 			placeholders = append(placeholders, fmt.Sprintf("?%d", len(args)+1))
@@ -2319,14 +2339,14 @@ SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
        type, actor, payload, hlc_physical_ms, hlc_counter, created_at
 FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
-         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM target_projects tp
     CROSS JOIN events e ON e.project_id = tp.id
     JOIN projects p ON p.id = e.project_id
    WHERE 1=1` + typeFilter + `
   UNION ALL
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
-         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM ext_uids u
     CROSS JOIN events e ON e.issue_uid = u.uid
     JOIN projects p ON p.id = e.project_id
@@ -2340,8 +2360,7 @@ FROM (
                  WHERE back.issue_uid = e.issue_uid AND back.move_project_id = e.project_id
                    AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
                    AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid))))))` + typeFilter + `
-)
-ORDER BY id ASC`
+)` + order
 	return query, args
 }
 
@@ -3422,11 +3441,11 @@ func federationGroupFoldProjection(
 	// Only Links is read from this projection, so the fold is restricted to the
 	// events that can affect it. Reading all group projects in one indexed pass
 	// avoids repeating a full-table scan for every project in the group.
-	events, err := federationFoldEventsForProjects(ctx, tx, projectIDs, db.FederationLinkAffectingEventTypes())
+	events, err := federationFoldEventsForProjects(ctx, tx, projectIDs)
 	if err != nil {
 		return db.FoldProjection{}, err
 	}
-	events, _, err = filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events)
+	events, _, err = filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events, false)
 	if err != nil {
 		return db.FoldProjection{}, err
 	}

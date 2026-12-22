@@ -344,6 +344,9 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_link_documents ON events(id)
+  WHERE type IN ('issue.created','issue.snapshot')
+    AND COALESCE(payload::jsonb->'links','null'::jsonb) NOT IN ('null'::jsonb,'[]'::jsonb);
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;

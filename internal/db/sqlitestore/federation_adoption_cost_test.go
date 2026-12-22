@@ -104,7 +104,7 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
-			query, args := federationFoldEventsForProjectsQuery(groupIDs, db.FederationLinkAffectingEventTypes())
+			query, args := federationFoldEventsForProjectsQuery(groupIDs, nil, true)
 			planRows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			var details []string
@@ -135,4 +135,28 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 			require.LessOrEqual(t, pages, 350, "group link fold must read each group project once without full-scanning events")
 		})
 	}
+}
+
+func TestLinkHistoryBodyPageBudget(t *testing.T) {
+	measure := func(size int) int {
+		d, p, _ := seedFederationAdoptionSiblings(t, 0, 0)
+		ctx := t.Context()
+		binding, err := d.EnableProjectFederation(ctx, p.ID, "tester")
+		require.NoError(t, err)
+		_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
+INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+SELECT printf('01S%023d',x),$1,$2,$3,printf('01A%023d',x),'issue.created','tester',
+json_object('body',hex(randomblob($4))),x,0,$5 FROM n`, d.InstanceUID(), p.ID, p.Name, size/2, strings.Repeat("a", 64))
+		require.NoError(t, err)
+		conn := pageCountingConn(t, d)
+		tx, err := conn.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, tx.Rollback()) }()
+		m := federationMaterialization{binding: binding}
+		cronPullPageFetches(t, conn, true)
+		require.NoError(t, m.foldLinks(ctx, tx, nil, true, nil))
+		return int(cronPullPageFetches(t, conn, false))
+	}
+	short, long := measure(16), measure(8192)
+	require.Less(t, long-short, 2000)
 }

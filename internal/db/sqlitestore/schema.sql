@@ -233,6 +233,14 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');
+CREATE INDEX idx_events_link_documents ON events(id)
+  WHERE type IN ('issue.created','issue.snapshot')
+    AND NOT (COALESCE(json_type(payload,'$.links'),'null') = 'null'
+      OR (json_type(payload,'$.links') = 'array' AND json_array_length(payload,'$.links') = 0));
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;

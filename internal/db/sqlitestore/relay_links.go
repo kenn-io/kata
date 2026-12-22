@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"slices"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -115,7 +114,7 @@ func (c relayOriginClassifier) relaySourced(event db.FoldEvent) bool {
 	return ok
 }
 
-func loadRelayOriginClassifier(ctx context.Context, tx *sql.Tx, projectIDs []int64) (relayOriginClassifier, error) {
+func loadRelayOriginClassifier(ctx context.Context, tx *sql.Tx, projectIDs []int64, events []db.FoldEvent) (relayOriginClassifier, error) {
 	c := relayOriginClassifier{relaySpokes: map[string]struct{}{}, receipts: map[string]struct{}{}}
 	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&c.instanceUID); err != nil {
 		return c, fmt.Errorf("read instance uid: %w", err)
@@ -133,13 +132,39 @@ func loadRelayOriginClassifier(ctx context.Context, tx *sql.Tx, projectIDs []int
 	if err := scanRelayClassifierKeys(spokeRows, c.relaySpokes, 1); err != nil {
 		return c, fmt.Errorf("scan relay spoke projects: %w", err)
 	}
-	//nolint:gosec // The IN clause contains only count-derived placeholders; project IDs stay bound.
-	receiptRows, err := tx.QueryContext(ctx, `
+	// Full-history preparation compares all receipts with the later writer snapshot.
+	var receiptRows *sql.Rows
+	if events == nil {
+		//nolint:gosec // The IN clause contains only count-derived placeholders; project IDs stay bound.
+		receiptRows, err = tx.QueryContext(ctx, `
 		SELECT r.project_uid, r.event_uid
 		  FROM federation_event_provenance r
 		 WHERE r.project_uid IN (SELECT p.uid FROM projects p WHERE p.id IN (`+placeholders+`))
 		   AND json_extract(r.receipt,'$.ingress_instance_uid')<>?`,
-		append(append([]any(nil), args...), c.instanceUID)...)
+			append(append([]any(nil), args...), c.instanceUID)...)
+	} else {
+		var keys [][2]string
+		for _, event := range events {
+			if event.OriginInstanceUID != c.instanceUID && string(event.Payload) != "{}" {
+				keys = append(keys, [2]string{event.ProjectUID, event.UID})
+			}
+		}
+		if len(keys) == 0 {
+			return c, nil
+		}
+		raw, errEncode := json.Marshal(keys)
+		if errEncode != nil {
+			return c, errEncode
+		}
+		//nolint:gosec // Only count-derived placeholders enter the IN clause.
+		receiptRows, err = tx.QueryContext(ctx, `
+			SELECT r.project_uid, r.event_uid
+			FROM json_each(?) k
+			CROSS JOIN federation_event_provenance r
+			ON r.project_uid=json_extract(k.value,'$[0]') AND r.event_uid=json_extract(k.value,'$[1]')
+			WHERE r.project_uid IN (SELECT uid FROM projects WHERE id IN (`+placeholders+`))
+			AND json_extract(r.receipt,'$.ingress_instance_uid')<>?`, append(append([]any{string(raw)}, args...), c.instanceUID)...)
+	}
 	if err != nil {
 		return c, fmt.Errorf("list relay receipts: %w", err)
 	}
@@ -182,18 +207,31 @@ func filterRelayCrossProjectLinkEvents(
 	tx *sql.Tx,
 	projectIDs []int64,
 	events []db.FoldEvent,
+	fullHistory bool,
 ) ([]db.FoldEvent, relayOriginClassifier, error) {
 	if len(projectIDs) == 0 {
 		return events, relayOriginClassifier{}, nil
 	}
-	classifier, err := loadRelayOriginClassifier(ctx, tx, projectIDs)
+	candidates := events
+	if fullHistory {
+		candidates = nil
+	} else if len(events) == 0 {
+		return events, relayOriginClassifier{}, nil
+	}
+	classifier, err := loadRelayOriginClassifier(ctx, tx, projectIDs, candidates)
 	if err != nil {
 		return nil, classifier, err
 	}
-	if !slices.ContainsFunc(events, classifier.relaySourced) {
+	var relayed []db.FoldEvent
+	for _, event := range events {
+		if classifier.relaySourced(event) {
+			relayed = append(relayed, event)
+		}
+	}
+	if len(relayed) == 0 {
 		return events, classifier, nil
 	}
-	issueProjects, err := relayLinkEndpointProjects(ctx, tx, events)
+	issueProjects, err := relayLinkEndpointProjects(ctx, tx, relayed)
 	if err != nil {
 		return nil, classifier, err
 	}
@@ -202,17 +240,23 @@ func filterRelayCrossProjectLinkEvents(
 }
 
 func filterRelayLinkEvents(ctx context.Context, tx *sql.Tx, events []db.FoldEvent, classifier relayOriginClassifier, issueProjects map[string]string) ([]db.FoldEvent, error) {
+	authorities := map[string]string{}
 	filtered := make([]db.FoldEvent, 0, len(events))
 	for _, event := range events {
 		if !classifier.relaySourced(event) {
 			filtered = append(filtered, event)
 			continue
 		}
-		pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return nil, err
+		authority, ok := authorities[event.ProjectUID]
+		if !ok {
+			pin, err := rootPinTx(ctx, tx, event.ProjectUID, "")
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				return nil, err
+			}
+			authority = pin.AuthorityUID
+			authorities[event.ProjectUID] = authority
 		}
-		rootOrigin := err == nil && pin.AuthorityUID == event.OriginInstanceUID
+		rootOrigin := authority != "" && authority == event.OriginInstanceUID
 		var lookupErr error
 		shared := map[string]bool{}
 		crosses := func(uid string) bool {

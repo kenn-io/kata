@@ -240,9 +240,14 @@ read-only tokens; see the
 Schema 65 indexes `issue_claims` and `pending_claim_requests` by `issue_id`, so
 purging or pruning issues no longer scans both tables once per issue; see the
 [schema 65 migration requirements](../development/postgres-migrations.md#schema-65-claim-issue-indexes).
+
+Schema 66 indexes creation and snapshot events that may contain links. Allow
+time for the index build to scan events while writes wait. See the
+[schema 66 migration requirements](../development/postgres-migrations.md#schema-66-link-documents).
+
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schemas 62 through 65 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62 through 66 add no new tables,
 sequences, or functions.
 
 Once the schema is prepared, grant the runtime role DML access and set default
