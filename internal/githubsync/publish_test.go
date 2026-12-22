@@ -69,7 +69,6 @@ func TestPublishGitHubTitleBodyAndRecovery(t *testing.T) {
 			require.Equal(t, "7", remote.Locator)
 			require.Equal(t, "open", remote.Status)
 			require.NotNil(t, remote.SourceUpdatedAt)
-			require.Equal(t, new(string), remote.SourceSnapshot.Assignee)
 			restored, err := session.ReadCreated(t.Context(), remote)
 			require.NoError(t, err)
 			require.Equal(t, remote.ExternalID, restored.ExternalID)

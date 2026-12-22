@@ -2207,10 +2207,9 @@ func TestRunnerPublishedIssueKeepsClaimOnFirstPull(t *testing.T) {
 	pending, err := h.db.BeginIssuePublication(h.ctx, claim.Guard, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	require.NoError(t, err)
 	version := h.now.Add(-time.Hour)
-	remote := db.IssuePublicationRemote{ExternalID: "issue-id:101", Locator: "1", Status: "open", RawStatus: new("open"), Version: version, SourceUpdatedAt: &version, SourceSnapshot: db.SnapshotImport(BuildImportBatch(h.binding.SourceKey, []Issue{testIssue(101, 1, "Native", version)}, nil, version).Items[0])}
-	mapping, _, err := h.db.AttachIssuePublication(h.ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
+	remote := db.IssuePublicationRemote{ExternalID: "issue-id:101", Locator: "1", Status: "open", RawStatus: new("open"), Version: version, SourceUpdatedAt: &version}
+	_, _, err = h.db.AttachIssuePublication(h.ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
 	require.NoError(t, err)
-	require.Equal(t, remote.SourceSnapshot, mapping.SourceSnapshot)
 	require.NoError(t, h.db.ReleaseIssuePublication(h.ctx, claim.Guard))
 	_, err = h.db.ClaimOwner(h.ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "agent"})
 	require.NoError(t, err)
@@ -2222,6 +2221,6 @@ func TestRunnerPublishedIssueKeepsClaimOnFirstPull(t *testing.T) {
 	updated, err := h.db.IssueByID(h.ctx, issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, new("agent"), updated.Owner)
-	require.Equal(t, "Native", updated.Title)
-	require.Equal(t, "Local body", updated.Body)
+	require.Equal(t, "[GitHub #1] Native", updated.Title)
+	require.Equal(t, "body\n---\nImported from GitHub: https://github.com/example-owner/example-repo/issues/1", updated.Body)
 }

@@ -368,8 +368,8 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 			return err
 		}
 		if !found {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id,source_updated_at,source_snapshot) VALUES($1,$2,'issue',$3,$4,$5,$6) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`,
-				b.SourceKey, remote.ExternalID, g.ProjectID, g.IssueID, publishedSourceVersion(p, issue, remote), remote.SourceSnapshot); err != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id,source_updated_at) VALUES($1,$2,'issue',$3,$4,$5) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`,
+				b.SourceKey, remote.ExternalID, g.ProjectID, g.IssueID, publishedSourceVersion(p, issue, remote)); err != nil {
 				return err
 			}
 			if mapping, err = a.MappingBySource(ctx, tx, g.ProjectID, b.SourceKey, remote.ExternalID); err != nil {

@@ -32,7 +32,7 @@ kata sync github status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. GitHub then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes replace local edits to the same field; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer GitHub version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon credential needs **Issues: write** permission in the bound
@@ -410,7 +410,7 @@ Because GitHub parent changes can happen without advancing a child issue's
 scanned children even when the incremental issue fetch does not return the issue
 body itself.
 
-Kata compares the title, body, one-way status, and first assignee with the last values it saw on GitHub. A GitHub comment leaves a local retitle or claim in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins.
+Kata compares the title, body, one-way status, and first assignee with the last values it saw on GitHub. Once Kata has imported those values, a GitHub comment leaves a local retitle, close, or claim in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins.
 
 After upgrading to schema 66, the first newer GitHub version supplies the title, body, and one-way status, including any changes missed before the upgrade. If you claimed an issue over a GitHub assignee before upgrading, that first update can restore the GitHub assignee.
 
