@@ -131,6 +131,7 @@ func (s *githubPublishSession) observation(wire statusIssue, id int64, number in
 	remote.RawStatus = &wire.State
 	remote.Version = wire.UpdatedAt.UTC()
 	remote.SourceUpdatedAt = &remote.Version
+	remote.SourceSnapshot = db.SnapshotImport(BuildImportBatchWithConfig("", s.config, []Issue{wire.Issue}, nil, ParentData{}, remote.Version).Items[0])
 	if wire.State == "closed" {
 		remote.ClosedReason = issueClosedReason(wire.Issue)
 	}

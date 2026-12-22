@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql/driver"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -203,6 +204,97 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 	return string(encoded), nil
 }
 
+// SourceSnapshot records the last observed values, including an empty assignee for unassigned issues.
+type SourceSnapshot struct {
+	Title    *string `json:"title,omitzero"`
+	Body     *string `json:"body,omitzero"`
+	State    *string `json:"state,omitzero"`
+	Assignee *string `json:"assignee,omitzero"`
+}
+
+func (s SourceSnapshot) Value() (driver.Value, error) {
+	b, err := json.Marshal(s)
+	return string(b), err
+}
+
+func (s *SourceSnapshot) Scan(value any) error {
+	raw, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("unexpected source snapshot type %T", value)
+	}
+	return json.Unmarshal([]byte(raw), s)
+}
+
+func SnapshotImport(item ImportItem) *SourceSnapshot {
+	owner := NormalizeImportOwner(item.Owner)
+	if owner == nil {
+		owner = new(string)
+	}
+	state := item.Status
+	if item.ClosedReason != nil {
+		state += ":" + *item.ClosedReason
+	}
+	if item.ClosedAt != nil {
+		state += ":" + item.ClosedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return &SourceSnapshot{Title: &item.Title, Body: &item.Body, State: &state, Assignee: owner}
+}
+
+// ImportPresentationTitle refreshes a prefix only while the local title still matches the source.
+func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) (bool, *SourceSnapshot) {
+	if incoming == nil {
+		return ImportOwnsSameSourceVersionTitle(mapping, existing, item), nil
+	}
+	if mapping.SourceSnapshot == nil || mapping.SourceSnapshot.Title == nil {
+		if !ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
+			return false, nil
+		}
+		snapshot := &SourceSnapshot{Title: incoming.Title}
+		if mapping.SourceSnapshot != nil {
+			snapshot.Assignee = mapping.SourceSnapshot.Assignee
+		}
+		return true, snapshot
+	}
+	previous := *mapping.SourceSnapshot
+	if mapping.SourceUpdatedAt == nil || mapping.SourceUpdatedAt.After(item.UpdatedAt) || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || existing.Title != *previous.Title || item.Title == existing.Title {
+		return false, nil
+	}
+	previous.Title = incoming.Title
+	return true, &previous
+}
+
+func ImportedContent(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) (ImportItem, bool) {
+	if incoming == nil {
+		return item, item.UpdatedAt.After(existing.UpdatedAt)
+	}
+	if mapping.SourceUpdatedAt != nil && (!item.UpdatedAt.After(*mapping.SourceUpdatedAt) || SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt)) {
+		return item, false
+	}
+	previous := mapping.SourceSnapshot
+	if previous == nil {
+		previous = &SourceSnapshot{}
+	}
+	if equalImportOptionalString(previous.Title, incoming.Title) {
+		item.Title = existing.Title
+	}
+	if equalImportOptionalString(previous.Body, incoming.Body) {
+		item.Body = existing.Body
+	}
+	if equalImportOptionalString(previous.State, incoming.State) {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	if equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "") {
+		item.Owner = existing.Owner
+	} else {
+		item.ClearAssignmentExpiry = true
+	}
+	item.Priority = existing.Priority
+	if existing.UpdatedAt.After(item.UpdatedAt) {
+		item.UpdatedAt = existing.UpdatedAt
+	}
+	return item, true
+}
+
 // ImportedIssueUpdatedPayload builds the scalar diff folded by import update events.
 func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item ImportItem) (string, error) {
 	payload := map[string]any{
@@ -231,7 +323,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if !equalImportOptionalTime(existing.ClosedAt, item.ClosedAt) {
 		payload["closed_at"] = optionalFormattedTime(item.ClosedAt)
 	}
-	if item.Status == "closed" && existing.AssignmentExpiresOn != nil {
+	if (item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil {
 		payload["assignment_expires_on"] = nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {

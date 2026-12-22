@@ -24,6 +24,7 @@ func BuildImportBatch(sourceKey string, issues []Issue, comments map[int][]Comme
 func BuildImportBatchWithConfig(sourceKey string, config Config, issues []Issue, comments map[int][]Comment, parentData ParentData, syncStartedAt time.Time) db.ImportBatchParams {
 	batch := db.ImportBatchParams{
 		Source:                      sourceKey,
+		SourceOwnsContent:           true,
 		ReconcileLabelsForUnchanged: map[string][]string{},
 		Actor:                       actorGitHubSync,
 		Items:                       make([]db.ImportItem, 0, len(issues)),

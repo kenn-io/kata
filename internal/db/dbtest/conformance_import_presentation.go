@@ -147,7 +147,7 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 					assertLabels(want...)
 				}
 				// A newly observed source version may still predate local scalar edits.
-				// Its presentation tag applies immediately without importing remote labels.
+				// GitHub also imports labels from the new version.
 				pendingAt := sourceAt.Add(time.Minute)
 				pending := build(false, pendingAt, []string{"pending-remote"})
 				if collision == "upstream" {
@@ -160,6 +160,9 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				require.True(t, pendingIssue.UpdatedAt.After(pendingAt))
 				require.Equal(t, localTitle, pendingIssue.Title)
 				require.Equal(t, localBody, pendingIssue.Body)
+				if provider == "github" && collision != "upstream" {
+					expected = []string{"local", "pending-remote"}
+				}
 				assertLabels(append(expected, provider)...)
 				// Repeating an older true-prefix observation cannot remove that tag.
 				_, staleEvents, err := store.ImportBatch(ctx, build(true, sourceAt, upstream))
@@ -175,8 +178,13 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				require.Equal(t, 1, result.Updated)
 				refreshed, err := store.IssueByID(ctx, issueID)
 				require.NoError(t, err)
-				require.Equal(t, "Source task", refreshed.Title)
-				require.Equal(t, newer.Items[0].Body, refreshed.Body)
+				if provider == "github" {
+					require.Equal(t, localTitle, refreshed.Title)
+					require.Equal(t, localBody, refreshed.Body)
+				} else {
+					require.Equal(t, "Source task", refreshed.Title)
+					require.Equal(t, newer.Items[0].Body, refreshed.Body)
+				}
 				want := []string{"local", provider}
 				if provider == "github" {
 					want = append(want, "new-remote")

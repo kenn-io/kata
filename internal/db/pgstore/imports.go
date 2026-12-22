@@ -305,6 +305,11 @@ func (s *Store) importIssue(
 	if err != nil {
 		return nil, nil, err
 	}
+	_, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
+	var incoming *db.SourceSnapshot
+	if params.SourceOwnsContent && observedPresentation {
+		incoming = db.SnapshotImport(item)
+	}
 	if !found {
 		issue, event, err := s.insertImportedIssue(ctx, tx, params, item, project)
 		if err != nil {
@@ -312,7 +317,7 @@ func (s *Store) importIssue(
 		}
 		createdMapping, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
 			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &issue.ID, SourceUpdatedAt: &item.UpdatedAt,
+			ProjectID: params.ProjectID, IssueID: &issue.ID, SourceSnapshot: incoming, SourceUpdatedAt: &item.UpdatedAt,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -351,18 +356,18 @@ func (s *Store) importIssue(
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
 	sourceUpdatedAt := item.UpdatedAt
-	_, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
 	if mapping.SourceUpdatedAt != nil && (sourceBehind || ((params.ReconcileLabelsForUnchanged != nil || params.ReconcileStatusForUnchanged) &&
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (params.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
+	var record *db.SourceSnapshot
 	updateMapping := func(issueID int64) error {
 		mappingParams := db.ImportMappingParams{
 			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt,
+			ProjectID: params.ProjectID, IssueID: &issueID, SourceSnapshot: record, SourceUpdatedAt: &sourceUpdatedAt,
 		}
 		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
-			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) && record == nil {
 			return validateImportMappingAccessTx(ctx, tx, mappingParams, false)
 		}
 		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
@@ -382,8 +387,9 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
-	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, item, existing, project)
+	if content, newer := db.ImportedContent(mapping, existing, item, incoming); !sourceBehind && newer {
+		record = incoming
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, content, existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -422,7 +428,8 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
-	if db.ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
+	if refreshTitle, snapshot := db.ImportPresentationTitle(mapping, existing, item, incoming); refreshTitle {
+		record = snapshot
 		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err
@@ -514,23 +521,22 @@ func (s *Store) updateImportedIssue(
 		bump = `,content_revision=content_revision+1`
 	}
 	owner := db.NormalizeImportOwner(item.Owner)
-	if item.Status != existing.Status || !equalStringPointers(owner, existing.Owner) || !equalIntPointers(item.Priority, existing.Priority) || (item.Status == "closed" && existing.AssignmentExpiresOn != nil) {
+	if item.Status != existing.Status || !equalStringPointers(owner, existing.Owner) || !equalIntPointers(item.Priority, existing.Priority) || ((item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil) {
 		bump += `,revision=revision+1`
 	}
 	var closedAt any
 	if item.ClosedAt != nil {
 		closedAt = formatStoredTime(*item.ClosedAt)
 	}
-	// Preserve a timed owner while it is open, but make ownership permanent
-	// when the source closes the issue. `owner` in the CASE reads the
-	// pre-update value.
+	// A new source assignment can make the current claimant permanent
+	// even when the owner name stays the same.
 	_, err := tx.ExecContext(ctx, `UPDATE issues SET
 title=$1,body=$2,status=$3,closed_reason=$4,owner=$5,
-assignment_expires_on=CASE WHEN owner IS DISTINCT FROM $5 OR $3='closed' THEN NULL ELSE assignment_expires_on END,
+assignment_expires_on=CASE WHEN owner IS DISTINCT FROM $5 OR $3='closed' OR $11 THEN NULL ELSE assignment_expires_on END,
 created_at=$6,
 updated_at=$7,closed_at=$8,priority=$9`+bump+` WHERE id=$10`,
 		item.Title, item.Body, item.Status, item.ClosedReason, owner,
-		formatStoredTime(createdAt), formatStoredTime(item.UpdatedAt), closedAt, item.Priority, existing.ID)
+		formatStoredTime(createdAt), formatStoredTime(item.UpdatedAt), closedAt, item.Priority, existing.ID, item.ClearAssignmentExpiry)
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("update imported issue: %w", mapSQLError(err, nil))
 	}

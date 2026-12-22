@@ -34,15 +34,16 @@ type IssuePublication struct {
 // IssuePublicationRemote is a validated provider observation. SourceUpdatedAt
 // is absent when the provider has no content modification clock.
 type IssuePublicationRemote struct {
-	ExternalID        string     `json:"external_id"`
-	LegacyExternalIDs []string   `json:"legacy_external_ids,omitempty"`
-	URL               string     `json:"url,omitempty"`
-	Locator           string     `json:"locator,omitempty"`
-	Status            string     `json:"status"`
-	RawStatus         *string    `json:"raw_status,omitempty"`
-	ClosedReason      string     `json:"closed_reason,omitempty"`
-	Version           time.Time  `json:"version"`
-	SourceUpdatedAt   *time.Time `json:"source_updated_at,omitempty"`
+	ExternalID        string          `json:"external_id"`
+	LegacyExternalIDs []string        `json:"legacy_external_ids,omitempty"`
+	URL               string          `json:"url,omitempty"`
+	Locator           string          `json:"locator,omitempty"`
+	Status            string          `json:"status"`
+	RawStatus         *string         `json:"raw_status,omitempty"`
+	ClosedReason      string          `json:"closed_reason,omitempty"`
+	Version           time.Time       `json:"version"`
+	SourceSnapshot    *SourceSnapshot `json:"source_snapshot,omitzero"`
+	SourceUpdatedAt   *time.Time      `json:"source_updated_at,omitempty"`
 	// ObservationOnly marks a provider whose imports compare repeated
 	// observations instead of a modification clock. Attachment then records the
 	// published content revision so the first import can tell whether the
