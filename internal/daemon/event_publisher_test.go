@@ -34,27 +34,6 @@ func TestNewEventMsgCarriesACopyOfTheEvent(t *testing.T) {
 		"the envelope must hold its own copy so a caller's slice element can be reused")
 }
 
-type publisherSink struct {
-	mu     sync.Mutex
-	events []db.Event
-}
-
-func (s *publisherSink) Enqueue(evt db.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, evt)
-}
-
-func (s *publisherSink) ids() []int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]int64, 0, len(s.events))
-	for _, evt := range s.events {
-		out = append(out, evt.ID)
-	}
-	return out
-}
-
 var _ hooks.Sink = (*publisherSink)(nil)
 
 type publisherForkSink struct {
@@ -114,7 +93,7 @@ func TestEventPublisherEventReachesBothSinks(t *testing.T) {
 	assert.Equal(t, daemon.StreamKindEvent, msg.Kind)
 	assert.Equal(t, int64(11), msg.Event.ID)
 	assert.Equal(t, int64(7), msg.ProjectID)
-	assert.Equal(t, []int64{11}, sink.ids())
+	assert.Equal(t, []int64{11}, sink.IDs())
 }
 
 func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
@@ -138,7 +117,7 @@ func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
 	}
 	assert.Equal(t, []int64{31, 32, 33}, broadcastIDs,
 		"multi-event emission order is contractual (issue.updated -> priority -> links_changed)")
-	assert.Equal(t, []int64{31, 32, 33}, sink.ids())
+	assert.Equal(t, []int64{31, 32, 33}, sink.IDs())
 }
 
 func TestEventPublisherEventsFromBroadcastsBeforeForkAwareHooksInOrder(t *testing.T) {
@@ -216,7 +195,7 @@ func TestEventPublisherEventsByProjectUsesEachEventProjectID(t *testing.T) {
 	require.NotNil(t, second.Event)
 	assert.Equal(t, int64(42), second.Event.ID)
 	assert.Equal(t, int64(8), second.ProjectID)
-	assert.Equal(t, []int64{41, 42}, sink.ids())
+	assert.Equal(t, []int64{41, 42}, sink.IDs())
 }
 
 func TestEventPublisherResetBroadcastsWithoutEnqueueing(t *testing.T) {
@@ -231,7 +210,7 @@ func TestEventPublisherResetBroadcastsWithoutEnqueueing(t *testing.T) {
 	msg := receiveMsg(t, sub.Ch, time.Second, "published reset")
 	assert.Equal(t, daemon.StreamKindReset, msg.Kind)
 	assert.Equal(t, int64(42), msg.ResetID)
-	assert.Empty(t, sink.ids(), "reset frames are broadcast-only by design")
+	assert.Empty(t, sink.IDs(), "reset frames are broadcast-only by design")
 }
 
 func TestEventPublisherToleratesMissingSinks(t *testing.T) {
