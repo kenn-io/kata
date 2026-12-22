@@ -635,3 +635,20 @@ func mustParseTime(t *testing.T, s string) time.Time {
 	require.NoError(t, err)
 	return ts
 }
+
+func TestBeadsDependencyTypes(t *testing.T) {
+	export := strings.NewReader(`{"id":"child","title":"Child","dependencies":[{"depends_on_id":"epic","type":"parent-child"},{"depends_on_id":"a","type":"related"},{"depends_on_id":"b","type":"discovered-from"},{"depends_on_id":"epic","type":"unknown"}]}
+{"id":"epic","title":"Epic"}
+{"id":"a","title":"A"}
+{"id":"b","title":"B"}`)
+	req, err := buildBeadsImportRequest(export, nil, "importer")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []beadsImportLinkInput{
+		{Type: "parent", TargetExternalID: "epic"},
+		{Type: "related", TargetExternalID: "a"},
+		{Type: "related", TargetExternalID: "b"},
+	}, req.Items[0].Links)
+	for _, item := range req.Items[1:] {
+		assert.Empty(t, item.Links)
+	}
+}

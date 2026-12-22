@@ -69,10 +69,11 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 
 		result, events, err := cfg.DB.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID: in.ProjectID,
-			Source:    in.Body.Source,
-			Actor:     actor,
-			Items:     items,
+			ProjectID:                    in.ProjectID,
+			Source:                       in.Body.Source,
+			Actor:                        actor,
+			Items:                        items,
+			PreserveLocalParentConflicts: in.Body.Source == "beads",
 		})
 		switch {
 		case errors.Is(err, db.ErrExternalRootContentOwned):
@@ -138,7 +139,7 @@ func requireFederatedImportClaims(
 				return err
 			}
 		}
-		if !state.reconcilesLinks() {
+		if _, reconcile := db.ImportLinkReconcileFilter(db.ImportBatchParams{Source: source}, item, !state.mapped, state.sourceNewer, state.sourceCurrent); !reconcile {
 			continue
 		}
 		peers, err := importItemLinkClaimPeers(ctx, cfg.DB, projectID, source, item, state, states)
@@ -153,13 +154,10 @@ func requireFederatedImportClaims(
 }
 
 type importClaimItemState struct {
-	issue       db.Issue
-	mapped      bool
-	sourceNewer bool
-}
-
-func (s importClaimItemState) reconcilesLinks() bool {
-	return !s.mapped || s.sourceNewer
+	issue         db.Issue
+	mapped        bool
+	sourceNewer   bool
+	sourceCurrent bool
 }
 
 func importItemFederatedClaimState(
@@ -190,9 +188,10 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
 	}
 	return importClaimItemState{
-		issue:       issue,
-		mapped:      true,
-		sourceNewer: item.UpdatedAt.After(issue.UpdatedAt),
+		issue:         issue,
+		mapped:        true,
+		sourceNewer:   item.UpdatedAt.After(issue.UpdatedAt),
+		sourceCurrent: mapping.SourceUpdatedAt != nil && (db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt)),
 	}, nil
 }
 

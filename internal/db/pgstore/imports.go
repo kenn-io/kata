@@ -144,7 +144,7 @@ func (s *Store) ImportBatch(
 				continue
 			}
 			filter, reconcile := db.ImportLinkReconcileFilter(
-				attemptParams, item, state.created, state.sourceNewer,
+				attemptParams, item, state.created, state.sourceNewer, state.sourceCurrent,
 			)
 			if !reconcile {
 				continue

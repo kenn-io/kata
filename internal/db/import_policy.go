@@ -301,9 +301,11 @@ func ImportLinkReconcileFilter(
 	params ImportBatchParams,
 	item ImportItem,
 	created bool,
-	sourceNewer bool,
+	sourceNewer, sourceCurrent bool,
 ) (map[string]bool, bool) {
-	if created || sourceNewer {
+	// Older Beads imports turned every dependency into a blocker. A current
+	// export can correct those managed links without rewriting issue content.
+	if created || sourceNewer || (params.Source == "beads" && sourceCurrent) {
 		return nil, true
 	}
 	if len(params.ReconcileLinkTypesForUnchanged) == 0 {
