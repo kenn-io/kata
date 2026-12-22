@@ -80,9 +80,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [browser endpoints](reference/http-api.md#browser-ui-endpoints).
 
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
-  reopened, `kata inbox`, `kata inbox --watch`, the TUI, and the `kata_inbox`
-  MCP tool now hide the notice at once instead of showing it for up to about 30
-  seconds more. See
+  reopened, `kata inbox`, `kata inbox --watch`, the TUI, the `kata_inbox` MCP
+  tool, and the browser's **Needs attention** list and task editor now hide the
+  notice at once instead of showing it for up to about 30 seconds more. See
   [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
 
 ## 0.27.0
