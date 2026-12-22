@@ -25,9 +25,10 @@ func TestGitHubStatusLocatorsUseBoundedIndependentPages(t *testing.T) {
 		require.Equal(t, "asc", query.Get("direction"))
 		require.Equal(t, "100", query.Get("per_page"))
 		require.Empty(t, query.Get("since"))
+		require.False(t, query.Has("after"))
 		switch query.Get("page") {
 		case "1":
-			w.Header().Set("Link", fmt.Sprintf(`<%s/repositories/123/issues?state=all&sort=created&direction=asc&per_page=100&page=2>; rel="next"`, server.URL))
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repositories/123/issues?state=all&sort=created&direction=asc&per_page=100&after=Y3Vyc29yOnYyOpIBZA%%3D%%3D&page=2>; rel="next"`, server.URL))
 			pr := statusIssueWire("open")
 			pr["id"] = 457
 			pr["number"] = 8

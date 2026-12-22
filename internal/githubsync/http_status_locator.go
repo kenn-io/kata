@@ -104,6 +104,10 @@ func (s *httpFetcherBindingSession) nextStatusLocatorPage(cfg Config, page int, 
 	}
 	allowed := map[string]string{"state": "all", "sort": "created", "direction": "asc", "per_page": "100", "page": strconv.Itoa(nextPage)}
 	for key, values := range query {
+		// GitHub includes a cursor, but we request the next page by number.
+		if key == "after" && len(values) == 1 {
+			continue
+		}
 		want, ok := allowed[key]
 		if !ok || len(values) != 1 || values[0] != want {
 			return 0, fmt.Errorf("GitHub locator pagination changes the bounded scan")
