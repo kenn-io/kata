@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
@@ -855,17 +856,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 	})
 
 	t.Run("text matches every word in any order", func(t *testing.T) {
-		store := open(t)
-		ctx := t.Context()
-		project := createCursorProject(ctx, t, store)
-		milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
-		createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
-		createCursorIssue(ctx, t, store, project.ID, "Warm milk")
-		for _, query := range []string{"buy milk", "milk oat", strings.Repeat("buy ", 1000) + "milk"} {
-			snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: query})
-			require.NoError(t, err)
-			require.Equal(t, []string{milk.UID}, uiIssueUIDs(snapshot.Issues), query)
-		}
+		checkSearchWords(t, open(t))
 	})
 
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
@@ -1254,6 +1245,29 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.NoError(t, err)
 		require.Empty(t, selected.SelectedLinks)
 	})
+}
+
+func checkSearchWords(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
+	createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
+	createCursorIssue(ctx, t, store, project.ID, "Warm milk")
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"buy milk", []string{milk.UID}},
+		{"milk oat", []string{milk.UID}},
+		{"buy oat_milk", nil},
+		{"buy oat%milk", nil},
+		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
+	} {
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: tc.query})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, tc.want, uiIssueUIDs(snapshot.Issues))
+	}
 }
 
 func createCursorLink(

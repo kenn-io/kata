@@ -677,13 +677,13 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 			uiPostgresArgs(&args, labels) + `))`
 	}
 	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
-		terms := make([]string, 0, len(words))
-		for _, word := range words {
-			needle := "%" + word + "%"
-			args = append(args, needle)
-			terms = append(terms, fmt.Sprintf(`(LOWER(i.title) LIKE $%[1]d OR LOWER(i.body) LIKE $%[1]d OR LOWER(i.short_id) LIKE $%[1]d)`, len(args)))
-		}
-		predicate := strings.Join(terms, " AND ")
+		args = append(args, words)
+		predicate := fmt.Sprintf(`NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(LOWER(i.title), word) = 0
+				AND strpos(LOWER(i.body), word) = 0
+				AND strpos(LOWER(i.short_id), word) = 0
+		)`, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))

@@ -742,9 +742,9 @@ func readUIIssues(
 		args = append(args, string(encoded))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
-			WHERE LOWER(i.title) NOT LIKE '%' || word.value || '%'
-				AND LOWER(i.body) NOT LIKE '%' || word.value || '%'
-				AND LOWER(i.short_id) NOT LIKE '%' || word.value || '%'
+			WHERE instr(LOWER(i.title), word.value) = 0
+				AND instr(LOWER(i.body), word.value) = 0
+				AND instr(LOWER(i.short_id), word.value) = 0
 		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
