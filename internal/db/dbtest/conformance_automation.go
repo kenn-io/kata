@@ -978,20 +978,6 @@ func twoDoneWeeklyOccurrences(t *testing.T, store db.Storage) (first db.Issue, b
 func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	first, before, complete := twoDoneWeeklyOccurrences(t, store)
-	_, _, _, err := store.ReopenIssue(ctx, first.ID, "scheduler")
-	require.NoError(t, err)
-	after := complete(first.ID)
-	assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID)
-	assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey)
-	assert.Equal(t, before.Revision, after.Revision)
-
-	daily := "FREQ=DAILY"
-	patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
-		RecurrenceID: before.ID, Actor: "scheduler", IfMatchRev: before.Revision, Update: db.RecurrenceUpdate{Rule: &daily},
-	})
-	require.NoError(t, err)
-	_, _, _, err = store.ReopenIssue(ctx, first.ID, "scheduler")
-	require.NoError(t, err)
 	tasks := func() int {
 		t.Helper()
 		issues, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: first.ProjectID})
@@ -999,10 +985,21 @@ func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 		return len(issues)
 	}
 	count := tasks()
-	after = complete(first.ID)
-	assert.Equal(t, count, tasks(), "no task for a date behind the series")
-	assert.Equal(t, patched.Recurrence.NextOccurrenceKey, after.NextOccurrenceKey)
-	assert.Equal(t, patched.Recurrence.LastMaterializedUID, after.LastMaterializedUID)
-	assert.Equal(t, patched.Recurrence.Revision, after.Revision)
+	for _, rule := range []string{"FREQ=WEEKLY", "FREQ=DAILY", "FREQ=MONTHLY"} {
+		if rule != before.RRule {
+			patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
+				RecurrenceID: before.ID, Actor: "scheduler", IfMatchRev: before.Revision, Update: db.RecurrenceUpdate{Rule: &rule},
+			})
+			require.NoError(t, err)
+			before = patched.Recurrence
+		}
+		_, _, _, err := store.ReopenIssue(ctx, first.ID, "scheduler")
+		require.NoError(t, err)
+		after := complete(first.ID)
+		assert.Equal(t, count, tasks(), rule)
+		assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey, rule)
+		assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID, rule)
+		assert.Equal(t, before.Revision, after.Revision, rule)
+	}
 	return nil
 }

@@ -517,7 +517,7 @@ func (s *Store) MaterializeNext(
 	var output db.MaterializeNextOut
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
+		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, "", actor)
 		return err
 	})
 	return output, err
@@ -528,6 +528,7 @@ func (s *Store) materializeNextTx(
 	tx *sql.Tx,
 	recurrenceID int64,
 	afterKey string,
+	closingUID string,
 	actor string,
 ) (db.MaterializeNextOut, error) {
 	var buffer recurrenceScanBuffer
@@ -551,6 +552,10 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
 	}
+	// A reopened task can have the same next date as the latest task after a rule change.
+	if closingUID != "" && current.LastMaterializedUID != nil && *current.LastMaterializedUID != closingUID {
+		return db.MaterializeNextOut{}, nil
+	}
 	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
 		return db.MaterializeNextOut{}, err
 	}
@@ -559,11 +564,11 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 		return db.MaterializeNextOut{}, fmt.Errorf("walk rrule: %w", err)
 	}
 	if next == nil {
-		return db.MaterializeNextOut{}, clearExhaustedCursorTx(ctx, tx, current)
-	}
-	behind := current.NextOccurrenceKey == nil || *next < *current.NextOccurrenceKey
-	if behind { // an older task's date: create nothing
-		return s.skipBehindOccurrenceTx(ctx, tx, current, projectUID, projectName, *next, actor)
+		if current.NextOccurrenceKey != nil && *current.NextOccurrenceKey != "" {
+			_, err = tx.ExecContext(ctx, `UPDATE recurrences SET next_occurrence_key=NULL,
+revision=revision+1, updated_at=$1 WHERE id=$2`, storedTime(time.Now()), current.ID)
+		}
+		return db.MaterializeNextOut{}, mapSQLError(err, nil)
 	}
 	return s.materializeOccurrenceTx(ctx, tx, current, projectUID, projectName, *next, actor)
 }
@@ -696,43 +701,6 @@ last_materialized_uid=$1, next_occurrence_key=$2, revision=revision+1, updated_a
 	); err != nil {
 		return db.MaterializeNextOut{}, mapSQLError(err, nil)
 	}
-	return s.emitMaterializeSkippedTx(ctx, tx, current, projectUID, projectName, occurrenceKey, existingUID, actor)
-}
-
-// skipBehindOccurrenceTx leaves the series as it is for a date behind its next
-// one, reporting the task that already holds that date if there is one.
-func (s *Store) skipBehindOccurrenceTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	current db.Recurrence,
-	projectUID string,
-	projectName string,
-	occurrenceKey string,
-	actor string,
-) (db.MaterializeNextOut, error) {
-	var existingUID string
-	err := tx.QueryRowContext(ctx, `SELECT uid FROM issues
-WHERE recurrence_id=$1 AND occurrence_key=$2`, current.ID, occurrenceKey).Scan(&existingUID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.MaterializeNextOut{}, nil
-	}
-	if err != nil {
-		return db.MaterializeNextOut{}, mapSQLError(err, nil)
-	}
-	return s.emitMaterializeSkippedTx(ctx, tx, current, projectUID, projectName, occurrenceKey, existingUID, actor)
-}
-
-// emitMaterializeSkippedTx records that existingUID already holds occurrenceKey.
-func (s *Store) emitMaterializeSkippedTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	current db.Recurrence,
-	projectUID string,
-	projectName string,
-	occurrenceKey string,
-	existingUID string,
-	actor string,
-) (db.MaterializeNextOut, error) {
 	payload, err := json.Marshal(map[string]string{
 		"recurrence_uid": current.UID, "occurrence_key": occurrenceKey,
 		"existing_issue_uid": existingUID, "reason": "already_exists",
@@ -749,16 +717,6 @@ func (s *Store) emitMaterializeSkippedTx(
 	return db.MaterializeNextOut{
 		NewIssueUID: existingUID, OccurrenceKey: occurrenceKey, Skipped: true,
 	}, nil
-}
-
-// clearExhaustedCursorTx nulls next_occurrence_key once the rule is used up.
-func clearExhaustedCursorTx(ctx context.Context, tx *sql.Tx, current db.Recurrence) error {
-	if current.NextOccurrenceKey == nil || *current.NextOccurrenceKey == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE recurrences SET next_occurrence_key=NULL,
-revision=revision+1, updated_at=$1 WHERE id=$2`, storedTime(time.Now()), current.ID)
-	return mapSQLError(err, nil)
 }
 
 type recurrenceScanBuffer struct {
