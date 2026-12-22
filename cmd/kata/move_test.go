@@ -180,6 +180,13 @@ func TestMoveCLI_OldReference(t *testing.T) {
 	got, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "continued work", got.Title)
+
+	_, err = env.DB.CreateProject(t.Context(), itoa(target.ID))
+	require.NoError(t, err)
+	runCLI(t, env, dir, "move", oldRef, source.Name)
+	stored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, source.ID, stored.ProjectID)
 }
 
 // Contract: subtree output names every moved issue. Previews qualify each
@@ -221,16 +228,4 @@ func TestMoveCLI_FederatedOldReferenceUsesCurrentClaim(t *testing.T) {
 	got, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "continued work", got.Title)
-}
-
-func TestMoveCLI_OldRefWithNumericProjectCollision(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	_, err := env.DB.CreateProject(t.Context(), itoa(target.ID))
-	require.NoError(t, err)
-	ref := source.Name + "#" + issue.ShortID
-	runCLI(t, env, dir, "move", ref, target.Name)
-	runCLI(t, env, dir, "move", ref, source.Name)
-	stored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	assert.Equal(t, source.ID, stored.ProjectID)
 }
