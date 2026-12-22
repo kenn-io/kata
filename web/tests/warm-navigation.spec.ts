@@ -75,8 +75,18 @@ test.describe('calendar and teammate rows', () => {
     const rows = page.locator('button.row')
     await page.goto(kata.origin + '/kata?view=today')
     await expect(rows).toHaveText([/Previous browser day/])
+    let inboxResponses = 0
+    const inboxRefresh = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      if (!url.pathname.endsWith('/ui/snapshot') || url.searchParams.get('view') !== 'all-open')
+        return false
+      inboxResponses++
+      return inboxResponses === 2
+    })
     await page.getByRole('button', { name: /^Inbox\b/ }).click()
     await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible()
+    // The live-update connection refreshes Inbox after its first snapshot.
+    await inboxRefresh
     expect(views[0]).toBe('today')
     expect(views.at(-1)).toBe('all-open')
     views.length = 0
