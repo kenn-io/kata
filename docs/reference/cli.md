@@ -1509,7 +1509,9 @@ kata close <ref> --audit-no-change \
 For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
 issue ULID to point to a target you can access in another project. A bare
 short ID resolves in the project selected for the close command.
-Kata refuses the close, even with `--dry`, if the target’s successor chain leads back to the issue you’re closing.
+Kata refuses either close if it would leave issues pointing at each other in a
+loop. For example, if B is already closed as a duplicate of A, you can't close
+A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim

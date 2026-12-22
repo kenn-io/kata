@@ -297,7 +297,10 @@ before project fanout. Paginated `kata_list` and explicit single-project
 lexical `kata_search` require API `0.27.0`, and the CLI checks that same
 version before using new list options or explicit lexical pagination.
 
-Preview and close reject a `duplicate` or `superseded` target whose successor chain leads back to the issue being closed.
+The daemon rejects a `duplicate` or `superseded` close with a `400` `validation`
+error if it would leave issues pointing at each other in a loop. For example, if
+B is already closed as a duplicate of A, closing A as a duplicate of B fails. A
+`dry_run` request returns the same error.
 
 Close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
