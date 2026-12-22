@@ -8,6 +8,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- See the title of every linked task in the web UI's **Links** section, including
+  closed tasks that the current filter leaves out of the list.
+
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in
