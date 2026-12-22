@@ -169,7 +169,7 @@ func (p *statusPass) refreshLocators(run StatusLocatorRun) error {
 	if err != nil {
 		return err
 	}
-	if len(locators) > statusPageSize || next.Page < 0 || (next.Page != 0 && next.Page != page+1) || (next.After != "" && (next.Page != 0 || next.After == p.state.LocatorAfter)) {
+	if len(locators) > statusPageSize || next.Page < 0 || (next.Page != 0 && next.Page != page+1) || (next.After != "" && next.Page != 0) {
 		return fmt.Errorf("invalid bounded status locator page")
 	}
 	if err := p.r.saveStatusLocators(p.statusCtx, p.guard, locators); err != nil {

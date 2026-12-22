@@ -11,8 +11,6 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-const maxLocatorPage = 99
-
 // StatusLocator comes only from a verified repository issue API row.
 type StatusLocator struct {
 	ExternalID        string
@@ -42,8 +40,6 @@ func (s *httpFetcherBindingSession) StatusLocators(ctx context.Context, cfg Conf
 	if cursor.After != "" {
 		query.Set("after", cursor.After)
 	} else {
-		// Recover checkpoints saved before cursor support by replaying the last numbered page GitHub accepts.
-		cursor.Page = min(cursor.Page, maxLocatorPage)
 		query.Set("page", strconv.Itoa(cursor.Page))
 	}
 	endpoint := repositoryEndpoint(binding) + "/issues?" + query.Encode()
@@ -120,7 +116,7 @@ func (s *httpFetcherBindingSession) nextStatusLocatorPage(cfg Config, cursor iss
 			return issuesync.LocatorCursor{}, fmt.Errorf("GitHub locator pagination must advance one page")
 		}
 	}
-	if after == "" && (nextPage == 0 || cursor.After != "" || nextPage > maxLocatorPage) {
+	if after == "" && (nextPage == 0 || cursor.After != "") {
 		return issuesync.LocatorCursor{}, fmt.Errorf("missing GitHub locator cursor")
 	}
 	allowed := map[string]string{"state": "all", "sort": "created", "direction": "asc", "per_page": "100", "after": after, "page": strconv.Itoa(nextPage)}
