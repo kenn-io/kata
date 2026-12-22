@@ -12,7 +12,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 **Before upgrading**
 
 - **Back up your database first.** This release upgrades the database from
-  schema 62 to schema 64 (older binaries cannot open schema 64). SQLite release
+  schema 62 to schema 65 (older binaries cannot open schema 65). SQLite release
   builds upgrade automatically at startup; on PostgreSQL, stop daemons and
   imports and run `kata storage postgres migrate` as the schema owner. See the
   [PostgreSQL upgrade guide](operations/postgres.md#upgrade-ceremony).

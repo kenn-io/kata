@@ -20,10 +20,7 @@ func TestAPITokenAccessUpgradeVersion63InPlace(t *testing.T) {
 		PlaintextToken: "legacy-token", Actor: "automation", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='63' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, d, 63)
 	require.NoError(t, d.Close())
 
 	require.True(t, sqlitestore.UpgradesInPlace(63))
