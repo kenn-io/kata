@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 )
 
@@ -44,6 +45,16 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 	if err != nil {
 		return nil, err
 	}
+	// A snapshot can supply the stored reason, so read each close's own.
+	done := make(map[string]bool)
+	for _, event := range events {
+		var payload struct {
+			Reason string `json:"reason"`
+		}
+		if event.Type == "issue.closed" && json.Unmarshal(event.Payload, &payload) == nil {
+			done[event.UID] = payload.Reason == "done"
+		}
+	}
 	issues := FoldEvents(events).Issues
 	var cursor int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&cursor); err != nil {
@@ -51,7 +62,7 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 	}
 	for _, close := range closes {
 		task, ok := eligible[close.IssueUID]
-		if !ok || issues[close.IssueUID].StatusIntentUID != close.UID {
+		if !ok || !done[close.UID] || issues[close.IssueUID].StatusIntentUID != close.UID {
 			continue
 		}
 		if _, err := next(WithoutEventTeammate(ctx), tx, task.id, task.key, close.Actor); err != nil {

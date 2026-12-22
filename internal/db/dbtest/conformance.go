@@ -170,6 +170,7 @@ var storageScenarios = []scenario{
 	{name: "adopted recurrence", methods: []string{"UpsertFederationBinding", "CloseIssueWithEvents", "SoftDeleteRecurrence"}, run: checkAdoptedRecurrence},
 	{name: "relayed recurrence", methods: []string{"AcceptRelayDeliveries", "CreateRelayEnrollment"}, run: checkRelayedRecurrence},
 	{name: "pushed recurrence", methods: []string{"IngestFederationEvents", "MaterializeNext"}, run: checkPushedRecurrence},
+	{name: "pushed recurrence close before snapshot", methods: []string{"IngestFederationEvents", "EnableProjectFederation"}, run: checkPushedCloseBeforeSnapshot},
 	{name: "recurring metadata attachment", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "DispatchRecurringCron", "CreateRecurrenceForIssue"}, runWithBackend: checkRecurringMetadataAttachment},
 	{name: "recurring owner race and fence", runWithBackend: checkRecurringOwnerRaceAndFence},
 	{name: "recurring spoke authority", run: checkRecurringSpokeAuthority},

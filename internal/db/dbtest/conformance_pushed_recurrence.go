@@ -96,6 +96,47 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	after, err = store.GetRecurrenceByID(ctx, extended.ID)
 	require.NoError(t, err)
 	require.Equal(t, extended, after)
+
+	return nil
+}
+
+// checkPushedCloseBeforeSnapshot delivers a wontfix close older than the hub's
+// own snapshot, whose done reason must not make that close advance the rule.
+func checkPushedCloseBeforeSnapshot(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	p, err := store.CreateProject(ctx, "snapshot-weekly")
+	require.NoError(t, err)
+	task := weeklyTask(t, store, p)
+	patch := func(rule string) db.Recurrence {
+		t.Helper()
+		current, err := store.GetRecurrenceByID(ctx, *task.RecurrenceID)
+		require.NoError(t, err)
+		out, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: current.ID, IfMatchRev: current.Revision, Actor: "worker", Update: db.RecurrenceUpdate{Rule: &rule}})
+		require.NoError(t, err)
+		return out.Recurrence
+	}
+	patch("FREQ=WEEKLY;COUNT=2")
+	_, closed, _, err := store.CloseIssueWithEvents(ctx, task.ID, "done", "worker", "", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, closed)
+	// This patch records an event, so the snapshot is at least two ticks later.
+	before := patch("FREQ=WEEKLY;COUNT=5")
+	_, err = store.EnableProjectFederation(ctx, p.ID, "worker")
+	require.NoError(t, err)
+	peer, err := uid.New()
+	require.NoError(t, err)
+	late := newRemoteEvent(t, p, &task.UID, "issue.closed", "worker", peer, closed[0].HLCPhysicalMS, jsontext.Value(`{"reason":"wontfix","closed_at":"2026-10-19T12:00:00Z"}`))
+	late.HLCCounter = closed[0].HLCCounter + 1
+	late.ContentHash = remoteEventHash(t, late)
+	result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer, Events: []db.FederationIngestEvent{{Event: late, SourceEventID: 1}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Accepted)
+	stored, err := store.IssueByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "done", *stored.ClosedReason)
+	after, err := store.GetRecurrenceByID(ctx, before.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 	return nil
 }
 
