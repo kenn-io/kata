@@ -222,7 +222,10 @@ func importItemLinkClaimPeers(
 	removing := make(map[int64]bool)
 	var out []db.Issue
 	for _, mapping := range mappings {
-		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, states) {
+		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, func(target string) bool {
+			peer, ok := states[target]
+			return ok && peer.sourceCurrent
+		}) {
 			continue
 		}
 		removing[*mapping.LinkID] = true

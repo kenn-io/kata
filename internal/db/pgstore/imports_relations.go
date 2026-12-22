@@ -294,7 +294,10 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, states) {
+		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, func(target string) bool {
+			peer := states[target]
+			return peer != nil && (peer.sourceCurrent || peer.sourceNewer)
+		}) {
 			continue
 		}
 		if mapping.linkID.Valid {
@@ -344,7 +347,13 @@ func (s *Store) addImportLinks(
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
-	for externalID, importLink := range desired {
+	// Preserve export order when multiple links compete for the one parent slot.
+	for _, importLink := range item.Links {
+		externalID := db.ImportLinkExternalID(item.ExternalID, importLink)
+		if _, ok := desired[externalID]; !ok {
+			continue
+		}
+		delete(desired, externalID)
 		if _, exists := mappedLinks[externalID]; exists {
 			continue
 		}

@@ -17,7 +17,7 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	ts := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	batch := db.ImportBatchParams{ProjectID: p.ID, Source: "beads", Actor: "importer", Items: []db.ImportItem{
 		{ExternalID: "epic", Title: "Epic", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts, Links: []db.ImportLink{{Type: "blocks", TargetExternalID: "child"}}},
-		{ExternalID: "child", Title: "Child", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
+		{ExternalID: "child", Title: "Child", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts.Add(time.Hour)},
 	}}
 	_, _, err = d.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -35,6 +35,13 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	require.NoError(t, err)
 	block, err := d.LinkByEndpoints(ctx, *epic.IssueID, *child.IssueID, "blocks")
 	require.NoError(t, err)
+	partial.Items = append(partial.Items, batch.Items[1])
+	partial.Items[1].UpdatedAt = ts
+	_, _, err = d.ImportBatch(ctx, partial)
+	require.NoError(t, err)
+	_, err = d.LinkByID(ctx, block.ID)
+	require.NoError(t, err)
+
 	require.NoError(t, d.DeleteLinkByID(ctx, block.ID))
 	_, _, err = d.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -48,7 +55,9 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	require.NoError(t, err)
 
 	batch.Items[0].Links = nil
-	batch.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}}
+	batch.PreserveLocalParentConflicts = true
+	batch.Items = append(batch.Items, db.ImportItem{ExternalID: "other", Title: "Other", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts})
+	batch.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}, {Type: "parent", TargetExternalID: "other"}}
 	_, _, err = d.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	_, err = d.LinkByEndpoints(ctx, *epic.IssueID, *child.IssueID, "blocks")

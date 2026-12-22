@@ -165,6 +165,9 @@ On unchanged issues, a re-import removes obsolete imported links and restores
 missing parent and related links. Blockers you removed in Kata stay removed.
 Links you added in Kata stay.
 
+If you add a blocker in Beads or change an existing link to `blocks`, Kata
+imports it only after the blocking issue also changes in Beads.
+
 Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,
 upgrade Kata, including the daemon, and run the import again from the same Beads

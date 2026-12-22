@@ -307,13 +307,12 @@ func ImportLinkCanAdd(source string, created, newer bool, kind string) bool {
 }
 
 // ImportLinkCanPrune limits Beads repairs to relationships covered by this export.
-func ImportLinkCanPrune[T any](source string, newer bool, issueID, linkID string, states map[string]T) bool {
+func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, current func(string) bool) bool {
 	if source != "beads" || newer {
 		return true
 	}
 	_, target, ok := strings.Cut(strings.TrimPrefix(linkID, issueID+":"), ":")
-	_, included := states[target]
-	return ok && included
+	return ok && current(target)
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.

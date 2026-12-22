@@ -840,7 +840,10 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, states) {
+		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, func(target string) bool {
+			peer := states[target]
+			return peer != nil && (peer.sourceCurrent || peer.sourceNewer)
+		}) {
 			continue
 		}
 		if m.linkID.Valid {
@@ -881,7 +884,13 @@ func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatch
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
-	for externalID, importLink := range desired {
+	// Preserve export order when multiple links compete for the one parent slot.
+	for _, importLink := range item.Links {
+		externalID := db.ImportLinkExternalID(item.ExternalID, importLink)
+		if _, ok := desired[externalID]; !ok {
+			continue
+		}
+		delete(desired, externalID)
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
 		}
