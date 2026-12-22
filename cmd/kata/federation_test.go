@@ -3728,7 +3728,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("shell command requires a POSIX shell")
 	}
-	binary := kataTestBinary(t, "signed-join")
+	binary := kataTestBinary(t)
 	t.Setenv("KATA_AUTH_TOKEN", "admin-token")
 	t.Setenv("TEST_HUB_TOKEN", "admin-token")
 	var hubServer *daemon.Server
