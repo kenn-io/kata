@@ -2393,16 +2393,19 @@ kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
-Use `kata events --exclude-type cron.run.` to hide cron run observations.
-Both modes accept repeatable `--type` and `--exclude-type` flags with daemon
-API `0.154.0` or newer. Each value matches a literal, case-sensitive prefix.
-For example, `kata events --tail --type issue. --type project.` follows
-either family. Exclusions take precedence. See
-[event type filters](http-api.md#event-type-filters) for cursor behavior.
+Use `kata events --exclude-type cron.run.` to hide cron run events.
+One-shot polling and `--tail` both accept repeatable `--type` and
+`--exclude-type` flags with daemon API `0.154.0` or newer; the CLI refuses to
+filter against older daemons, which ignore these parameters. Each value
+matches a literal, case-sensitive prefix. For example,
+`kata events --tail --type issue. --type project.` follows either family.
+Exclusions win. See [event type filters](http-api.md#event-type-filters) for
+cursor behavior.
 
-When a filtered poll scans past the last displayed event, human output prints
-a command to resume with the new cursor, scope, and filters. Use it even if
-the page showed no events.
+When a filtered poll advances the cursor past the last displayed event, or
+returns an empty page with a newer cursor, human output prints a command to
+resume with the new cursor, scope, and filters. Use it even when the page is
+empty.
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,
