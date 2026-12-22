@@ -112,6 +112,26 @@ func (r *apiSchemaRegistry) copySchema(source *huma.Schema) *huma.Schema {
 	schema.Extensions = maps.Clone(source.Extensions)
 	schema.Required = slices.Clone(source.Required)
 	schema.Enum = slices.Clone(source.Enum)
+	schema.Examples = slices.Clone(source.Examples)
+	schema.Minimum = clonePointer(source.Minimum)
+	schema.ExclusiveMinimum = clonePointer(source.ExclusiveMinimum)
+	schema.Maximum = clonePointer(source.Maximum)
+	schema.ExclusiveMaximum = clonePointer(source.ExclusiveMaximum)
+	schema.MultipleOf = clonePointer(source.MultipleOf)
+	schema.MinLength = clonePointer(source.MinLength)
+	schema.MaxLength = clonePointer(source.MaxLength)
+	schema.MinItems = clonePointer(source.MinItems)
+	schema.MaxItems = clonePointer(source.MaxItems)
+	schema.MinProperties = clonePointer(source.MinProperties)
+	schema.MaxProperties = clonePointer(source.MaxProperties)
+	schema.Discriminator = clonePointer(source.Discriminator)
+	if schema.Discriminator != nil {
+		schema.Discriminator.Mapping = maps.Clone(source.Discriminator.Mapping)
+	}
+	schema.DependentRequired = maps.Clone(source.DependentRequired)
+	for name, fields := range schema.DependentRequired {
+		schema.DependentRequired[name] = slices.Clone(fields)
+	}
 	if source.Properties != nil {
 		schema.Properties = make(map[string]*huma.Schema, len(source.Properties))
 		for name, property := range source.Properties {
@@ -122,6 +142,14 @@ func (r *apiSchemaRegistry) copySchema(source *huma.Schema) *huma.Schema {
 		schema.AdditionalProperties = r.copySchema(additional)
 	}
 	return &schema
+}
+
+func clonePointer[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	value := *p
+	return &value
 }
 
 func (r *apiSchemaRegistry) copySchemas(source []*huma.Schema) []*huma.Schema {
