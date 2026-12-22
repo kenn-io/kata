@@ -1254,9 +1254,12 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 	milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
 	createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
 	createCursorIssue(ctx, t, store, project.ID, "Warm milk")
-	safari := createCursorIssue(ctx, t, store, project.ID, "Safari login callback fails")
-	_, _, err := store.CreateComment(ctx, db.CreateCommentParams{
-		IssueID: safari.ID, Author: "user-a", Body: "root cause is the stale nonce cookie",
+	safari, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Safari login callback fails", Author: "user-a", Body: "Échec de connexion",
+	})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: safari.ID, Author: "user-a", Body: "Причина: stale nonce cookie",
 	})
 	require.NoError(t, err)
 	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
@@ -1269,6 +1272,8 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 		{"milk oat", []string{milk.UID}},
 		{"nonce", []string{safari.UID}},
 		{"safari nonce", []string{safari.UID}},
+		{"échec", []string{safari.UID}},
+		{"причина", []string{safari.UID}},
 		{"Ошибка", []string{login.UID}},
 		{"ошибка", []string{login.UID}},
 		{"Écran", []string{screen.UID}},
