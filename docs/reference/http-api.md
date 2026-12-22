@@ -346,10 +346,13 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
-Starting in API `0.153.0`, a duplicate or superseded close or preview can
-include `successor` (the open replacement) and `unblocked` (other open issues
-losing their last open blocker). Both contain issue references. Kata omits
-both fields on retries, unchanged closes, failed lookups, or when no issues qualify.
+Starting in API `0.153.0`, closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
 
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
@@ -479,7 +482,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.153.0` | Close and preview responses can include `successor` and `unblocked` issue references. |
+| `0.153.0` | Closing an issue as a duplicate or superseded, or previewing that close, can return `successor` and `unblocked` issue references. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |

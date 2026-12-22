@@ -6669,7 +6669,7 @@ type MutationResponseBody struct {
 	Reused        *bool                `json:"reused,omitempty"`
 	Successor     *IssueRef            `json:"successor,omitempty"`
 
-	// Unblocked Open issues losing their last open blocker in this close or preview.
+	// Unblocked Other open issues this close leaves with no open blocker; set only by a close or close preview.
 	Unblocked []IssueRef `json:"unblocked,omitempty"`
 }
 

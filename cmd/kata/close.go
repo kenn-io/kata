@@ -399,7 +399,7 @@ func runActionWithHeaders(
 				for _, dep := range body.Unblocked {
 					ref := dep.QualifiedID
 					command := "kata edit " + quoteCloseRef(ref) + " --blocked-by " + quoteCloseRef(next) + moveBatchRecoveryFlags()
-					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker, and %s is still open: to make it wait, run %s", ref, next, command), Next: command})
+					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker, and the replacement %s is still open: to make %s wait for it, run %s", ref, next, ref, command), Next: command})
 				}
 			}
 		}

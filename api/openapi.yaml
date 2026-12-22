@@ -6347,9 +6347,9 @@ components:
           type: boolean
         successor:
           $ref: "#/components/schemas/IssueRef"
-          description: Open replacement named by a close or preview that releases dependents.
+          description: Open issue that replaces the closed one; set only by a close or close preview that also returns unblocked.
         unblocked:
-          description: Open issues losing their last open blocker in this close or preview.
+          description: Other open issues this close leaves with no open blocker; set only by a close or close preview.
           items:
             $ref: "#/components/schemas/IssueRef"
           type: array

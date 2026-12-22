@@ -8,7 +8,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
-- See which issues lose their last blocker when you preview or close a duplicate or superseded issue, and how to make them wait for its open replacement.
+
+- When you close an issue as a duplicate or superseded, or preview that close,
+  `kata close` names each issue left with no open blocker while the replacement
+  is still open. It also prints the command that makes the issue wait for the
+  replacement.
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command

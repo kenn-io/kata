@@ -16,9 +16,9 @@ export interface MutationResponseBody {
   /** Open parent with no open children after this close; set only by close. */
   parent_ready?: IssueRef
   reused?: boolean
-  /** Open replacement named by a close or preview that releases dependents. */
+  /** Open issue that replaces the closed one; set only by a close or close preview that also returns unblocked. */
   successor?: IssueRef
-  /** Open issues losing their last open blocker in this close or preview. */
+  /** Other open issues this close leaves with no open blocker; set only by a close or close preview. */
   unblocked?: IssueRef[]
   [key: string]: unknown
 }

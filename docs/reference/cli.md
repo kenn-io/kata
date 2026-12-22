@@ -1492,12 +1492,14 @@ JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
 
-When you close an issue with `--duplicate-of` or `--superseded-by` and the
-replacement is open, Kata names each other open issue losing its last open
-blocker. The hint shows how to make it wait for the replacement with
-`kata edit`. Closing changes no links. `--dry-run` shows the same hints.
-JSON includes each `dependent_unblocked` hint and its command in `next`;
-`--quiet` hides only the stderr hints.
+Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
+blocked with no open blocker while the replacement is still open. Kata prints a
+hint on stderr for each one, with the `kata edit` command that makes it wait for
+the replacement. The close does not change any links, so run the command only if
+the issue still depends on that work. `--dry-run` prints the same hints before
+you close. JSON output includes a `dependent_unblocked` entry in `hints` for each
+issue, with the command in `next`; `--quiet` hides the stderr hints. An exact
+retry with the same `--idempotency-key` prints no hint.
 
 Other close reasons and verification flags:
 
