@@ -809,6 +809,30 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 
 // Contract: a descendant in an archived project refuses the subtree with a
 // conflict that names the descendant, in previews and writes.
+func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	source, target, root := seedMovePair(t, env)
+	ctx := t.Context()
+	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
+	require.NoError(t, err)
+	binding, err := env.DB.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:tasks", RemoteID: "tasks", DisplayName: "Example tasks", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &child.ID})
+	require.NoError(t, err)
+	_, err = env.DB.DisableIssueSyncBinding(ctx, source.ID)
+	require.NoError(t, err)
+	root, err = env.DB.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	for _, dry := range []bool{true, false} {
+		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
+		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+		raw := readClose(t, resp)
+		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "issue_move_sync_conflict")
+		require.Contains(t, string(raw), source.Name+"#"+child.ShortID)
+		require.Contains(t, string(raw), binding.SourceKey)
+	}
+}
+
 func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	source, target, root := seedMovePair(t, env)

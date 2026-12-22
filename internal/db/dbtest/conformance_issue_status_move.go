@@ -18,6 +18,30 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
+	t.Run("hub refuses pushed move", func(t *testing.T) {
+		source, target, issue, event := federatedRehomeFixture(t, store, "synced")
+		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:hub", RemoteID: "hub", DisplayName: "Hub tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &issue.ID})
+		require.NoError(t, err)
+		closed, _, _, err := store.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+		require.NoError(t, err)
+		readPending := func() string {
+			var pending string
+			require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1 AND project_id=$2 AND issue_id=$3`, mapping.ID, source.ID, issue.ID).Scan(&pending))
+			return pending
+		}
+		pending := readPending()
+		require.NotEmpty(t, pending)
+		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+		require.ErrorAs(t, err, new(*db.IssueMoveSyncError))
+		retained, err := store.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, closed, retained)
+		require.Equal(t, pending, readPending())
+	})
+
 	fixture, err := createIssueFixture(ctx, store, "example-source-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	target, err := store.CreateProject(ctx, "example-target-project")

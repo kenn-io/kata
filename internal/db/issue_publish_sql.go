@@ -621,14 +621,8 @@ func (a IssuePublicationSQL) ClearStatusIntent(ctx context.Context, tx Transacti
 }
 
 // EnsureMoveAllowed keeps a move from carrying the issue's mappings onto an
-// identity the target project has reserved for recovery, or away from a
-// source binding that still holds its published content revision.
+// identity the target project has reserved for recovery.
 func (a IssuePublicationSQL) EnsureMoveAllowed(ctx context.Context, tx *sql.Tx, issueID, sourceProjectID, targetProjectID int64) error {
-	binding, err := a.Binding(ctx, tx, sourceProjectID)
-	bound := err == nil
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
 	rows, err := tx.QueryContext(ctx, `SELECT source, external_id FROM import_mappings WHERE issue_id=$1 AND project_id=$2 AND object_type='issue'`, issueID, sourceProjectID)
 	if err != nil {
 		return err
@@ -645,15 +639,6 @@ func (a IssuePublicationSQL) EnsureMoveAllowed(ctx context.Context, tx *sql.Tx, 
 		return err
 	}
 	for _, m := range mappings {
-		if bound && binding.SourceKey == m.Source {
-			unimported, err := HasIssueSyncPublishedRevision(binding.Config, m.ExternalID)
-			if err != nil {
-				return err
-			}
-			if unimported {
-				return fmt.Errorf("%w: a published issue must complete its first import before it can move", ErrImportValidation)
-			}
-		}
 		if err := a.EnsureMappingAllowed(ctx, tx, m); err != nil {
 			return err
 		}

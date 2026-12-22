@@ -850,6 +850,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := lockAndRejectFreshExternalRootClaimsForIssueTx(ctx, tx, id, time.Now().UTC().Add(-db.ExternalRootClaimStaleAfter)); err != nil {
 				return err
 			}
+			if err := db.CheckIssueMoveSync(ctx, tx, id, source); err != nil {
+				return err
+			}
 			if err := rejectIssueMoveExternalRootIssueSyncTx(ctx, tx, id, source, target); err != nil {
 				return err
 			}
