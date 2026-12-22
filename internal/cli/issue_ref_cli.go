@@ -79,19 +79,23 @@ func RefError(err error) *Error {
 	return &Error{Message: err.Error(), Kind: KindValidation, ExitCode: ExitValidation, Cause: err}
 }
 
-func lookupIssueRef(
-	cmd *cobra.Command, a DaemonAPI, start, ref string, includeArchivedProject bool,
-) (int64, ResolvedIssueRef, error) {
-	// Fallback chain for bare refs: --project flag → workspace binding → "".
-	// An explicit --project must override the workspace binding so users
-	// can target a different project from outside (or inside) a workspace
-	// without needing to qualify every ref. ResolveRef errors when both
-	// sources are empty — the caller hears "no project bound".
-	bareProject := strings.TrimSpace(Flags.Project)
-	if bareProject == "" {
-		bareProject = WorkspaceProjectName(start)
+func parseCommandRef(start, ref string) (ResolvedRef, bool, error) {
+	project := strings.TrimSpace(flags.Project)
+	// ResolveRef fills ProjectName for both explicit and inherited names.
+	// Preserve the source so workspace-bound refs retain alias resolution
+	// and binding repair after a project rename or merge.
+	workspaceBound := project == "" && !strings.Contains(ref, "#")
+	if project == "" {
+		project = workspaceProjectName(start)
 	}
-	parsed, err := ResolveRef(ref, bareProject)
+	parsed, err := ResolveRef(ref, project)
+	return parsed, workspaceBound, err
+}
+
+func lookupIssueRef(
+	cmd *cobra.Command, a daemonAPI, start, ref string, includeArchivedProject bool,
+) (int64, resolvedIssueRef, error) {
+	parsed, workspaceBound, err := parseCommandRef(start, ref)
 	if err != nil {
 		return 0, ResolvedIssueRef{}, RefError(err)
 	}
@@ -102,7 +106,10 @@ func lookupIssueRef(
 	if numeric {
 		return project.ID, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
 	}
-	pid, projectName, err := ResolveProjectIDAndNameForRef(
+	if workspaceBound {
+		parsed.ProjectName = ""
+	}
+	pid, projectName, err := resolveProjectIDAndNameForRef(
 		a, start, parsed.ProjectName, includeArchivedProject,
 	)
 	if err != nil {

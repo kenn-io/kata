@@ -218,13 +218,15 @@ func DiagnoseDaemonSelection(
 		result.Message = sqliteStorageLockMessage
 		return WithDiagnosisAction(ctx, result), selection, nil
 	}
-	result.Project = strings.TrimSpace(Flags.Project)
+	var workspace string
+	result.Project = strings.TrimSpace(flags.Project)
 	if result.Project == "" {
 		start, err := ResolveStartPath(Flags.Workspace)
 		if err != nil {
 			return result, selection, err
 		}
-		result.Project = WorkspaceProjectName(start)
+		workspace = start
+		result.Project = workspaceProjectName(start)
 	}
 	var store db.Storage
 	if selection.Profile != nil {
@@ -330,7 +332,7 @@ func DiagnoseDaemonSelection(
 			result.State = "version_mismatch"
 			return report(), selection, nil
 		}
-		if !inspectDiagnosisProject(ctx, store, &result) {
+		if !inspectDiagnosisProject(ctx, store, workspace, &result) {
 			return report(), selection, nil
 		}
 	}
@@ -349,7 +351,27 @@ func DiagnoseDaemonSelection(
 	return WithDiagnosisAction(caller, result), selection, err
 }
 
-func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *DaemonDiagnosis) bool {
+// Look up the binding without attaching a first-seen alias or repairing .kata.toml.
+func diagnosisProject(ctx context.Context, store db.Storage, workspace, name string) (db.Project, error) {
+	if workspace != "" {
+		disc, err := config.DiscoverPaths(workspace)
+		if err != nil {
+			return db.Project{}, err
+		}
+		if info, err := config.ComputeAliasIdentity(ctx, disc); err == nil {
+			alias, err := store.AliasByIdentity(ctx, info.Identity)
+			if err == nil {
+				return store.ProjectByID(ctx, alias.ProjectID)
+			}
+			if !errors.Is(err, db.ErrNotFound) {
+				return db.Project{}, err
+			}
+		}
+	}
+	return store.ProjectByName(ctx, name)
+}
+
+func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace string, result *daemonDiagnosis) bool {
 	if result.Project == "" {
 		if result.ExpectedProjectUID != "" {
 			result.State = "missing_project"
@@ -357,7 +379,10 @@ func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *Daem
 		}
 		return true
 	}
-	project, err := store.ProjectByName(ctx, result.Project)
+	project, err := diagnosisProject(ctx, store, workspace, result.Project)
+	if err == nil && project.DeletedAt != nil {
+		err = db.ErrNotFound
+	}
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			result.ProjectState = "missing_project"
@@ -371,6 +396,7 @@ func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *Daem
 		}
 		return false
 	}
+	result.Project = project.Name
 	result.ProjectUID = project.UID
 	if result.ExpectedProjectUID != "" && project.UID != result.ExpectedProjectUID {
 		result.State = "wrong_project"
