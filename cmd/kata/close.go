@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 func newCloseCmd() *cobra.Command {
@@ -362,7 +364,7 @@ func runActionWithHeaders(
 		return err
 	}
 	var bs []byte
-	var parentRef string
+	var hints []cliHint
 	switch action {
 	case "close":
 		var payload generated.CloseIssueBody
@@ -391,7 +393,15 @@ func runActionWithHeaders(
 		}
 		bs = response.Body
 		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
-			parentRef = response.JSON200.ParentReady.QualifiedID
+			hints = append(hints, parentReadyHint(response.JSON200.ParentReady.QualifiedID))
+		}
+		if result := response.JSON200; result != nil && result.Changed && extra["dry_run"] != true {
+			closed := result.Issue
+			if closed.RecurrenceID != nil && closed.ClosedReason != nil && *closed.ClosedReason != "done" {
+				if hint, ok := recurrenceStoppedHint(cmd, raw, showRecurrenceFor(ctx, apiClient, bs), closed); ok {
+					hints = append(hints, hint)
+				}
+			}
 		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
@@ -444,11 +454,11 @@ func runActionWithHeaders(
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
-	if commentErr != nil && parentRef == "" {
+	if commentErr != nil && len(hints) == 0 {
 		return commentErr
 	}
-	if parentRef != "" {
-		bs, err = reportHint(cmd, bs, parentReadyHint(parentRef))
+	if len(hints) > 0 {
+		bs, err = reportHint(cmd, bs, hints...)
 		if err != nil {
 			return errors.Join(commentErr, err)
 		}
@@ -457,6 +467,21 @@ func runActionWithHeaders(
 		return errors.Join(commentErr, err)
 	}
 	return commentErr
+}
+
+func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cliHint, bool) {
+	if !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
+		return cliHint{}, false
+	}
+	commands, err := retryCommandArgs(cmd, "reopen", nil, nil, []string{raw})
+	if err != nil {
+		return cliHint{}, false
+	}
+	command := commands.POSIX
+	if runtime.GOOS == "windows" {
+		command = commands.PowerShell
+	}
+	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s: only closing as done continues this series. To resume it, run %s, then close it with --done when the work is done", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
 func parentReadyHint(ref string) cliHint {

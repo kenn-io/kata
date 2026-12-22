@@ -423,7 +423,7 @@ func printShowHuman(
 		return err
 	}
 	if b.Recurrence != nil {
-		if _, err := fmt.Fprintln(out, recurrenceLine(b.Recurrence)); err != nil {
+		if _, err := fmt.Fprintln(out, recurrenceLine(b.Recurrence, b.Issue.UID, b.Issue.Status, b.Issue.ClosedReason)); err != nil {
 			return err
 		}
 	}
@@ -825,7 +825,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 		}
 	}
 	if b.Recurrence != nil {
-		if err := writeAgentField(w, "Repeat", agentValue(recurrenceLine(b.Recurrence))); err != nil {
+		if err := writeAgentField(w, "Repeat", agentValue(recurrenceLine(b.Recurrence, b.Issue.UID, b.Issue.Status, b.Issue.ClosedReason))); err != nil {
 			return err
 		}
 	}

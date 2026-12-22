@@ -945,3 +945,34 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	assert.Equal(t, &prior, payload.Prior)
 	return nil
 }
+
+func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "weekly")
+	require.NoError(t, err)
+	first, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "scheduler"})
+	require.NoError(t, err)
+	attached, err := store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: first.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "scheduler", Rule: "FREQ=WEEKLY", DTStart: "2027-01-04", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Review"},
+	}})
+	require.NoError(t, err)
+	complete := func(id int64) db.Recurrence {
+		t.Helper()
+		_, _, changed, err := store.CloseIssueWithEvents(ctx, id, "done", "scheduler", "completed", nil)
+		require.NoError(t, err)
+		require.True(t, changed)
+		rec, err := store.GetRecurrenceByID(ctx, attached.Recurrence.ID)
+		require.NoError(t, err)
+		require.NotNil(t, rec.LastMaterializedUID)
+		return rec
+	}
+	second, err := store.IssueByUID(ctx, *complete(first.ID).LastMaterializedUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	before := complete(second.ID)
+	_, _, _, err = store.ReopenIssue(ctx, first.ID, "scheduler")
+	require.NoError(t, err)
+	after := complete(first.ID)
+	assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID)
+	assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey)
+	return nil
+}

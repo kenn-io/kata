@@ -686,15 +686,18 @@ func (s *Store) handleMaterializeCollisionTx(
 WHERE recurrence_id=$1 AND occurrence_key=$2`, current.ID, occurrenceKey).Scan(&existingUID); err != nil {
 		return db.MaterializeNextOut{}, mapSQLError(err, nil)
 	}
-	next, err := recurrence.Walk(current.RRule, current.DTStart, current.Timezone, occurrenceKey)
-	if err != nil {
-		return db.MaterializeNextOut{}, fmt.Errorf("walk after conflict: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE recurrences SET
+	// Reclosing an older issue must not move the series back.
+	if current.NextOccurrenceKey != nil && occurrenceKey >= *current.NextOccurrenceKey {
+		next, err := recurrence.Walk(current.RRule, current.DTStart, current.Timezone, occurrenceKey)
+		if err != nil {
+			return db.MaterializeNextOut{}, fmt.Errorf("walk after conflict: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE recurrences SET
 last_materialized_uid=$1, next_occurrence_key=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
-		existingUID, next, storedTime(time.Now()), current.ID,
-	); err != nil {
-		return db.MaterializeNextOut{}, mapSQLError(err, nil)
+			existingUID, next, storedTime(time.Now()), current.ID,
+		); err != nil {
+			return db.MaterializeNextOut{}, mapSQLError(err, nil)
+		}
 	}
 	payload, err := json.Marshal(map[string]string{
 		"recurrence_uid": current.UID, "occurrence_key": occurrenceKey,

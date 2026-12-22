@@ -29,12 +29,9 @@ const (
 // block `kata show --json` adds under "recurrence".
 type recurrenceView = recurrenceclient.View
 
-func recurrenceLine(r *recurrenceView) string {
-	next := "none"
-	if r.NextOccurrenceKey != nil {
-		next = textsafe.Line(*r.NextOccurrenceKey)
-	}
-	return fmt.Sprintf("repeat: %s, start %s, timezone %s, next %s",
+func recurrenceLine(r *recurrenceView, uid, status string, reason *string) string {
+	next := r.NextText(uid, status, reason)
+	return fmt.Sprintf("repeat: %s, start %s, timezone %s, %s",
 		textsafe.Line(r.RRule), textsafe.Line(r.DTStart), textsafe.Line(r.Timezone), next)
 }
 
@@ -190,7 +187,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	if !stop {
 		result.Recurrence, _ = recurrenceclient.Active(ctx, api.Client, pid, after.RecurrenceID)
 	}
-	return printScheduleRepeat(cmd, result)
+	return printScheduleRepeat(cmd, result, after)
 }
 
 func metadataString(md map[string]jsontext.Value, key string) string {
@@ -290,7 +287,7 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 	return errRevisionConflict(message + " (the recurrence was stopped meanwhile)")
 }
 
-func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
+func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaIssueWire) error {
 	out := cmd.OutOrStdout()
 	switch currentOutputMode() {
 	case outputJSON:
@@ -330,7 +327,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
 		// The change moves the recurrence only; the issue keeps the date and
 		// zone it had, so say so rather than print them as if they were new.
 		if r.Recurrence != nil {
-			if _, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence)); err != nil {
+			if _, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason)); err != nil {
 				return err
 			}
 		}
@@ -346,7 +343,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
 	if r.Recurrence == nil {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence))
+	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
 	return err
 }
 

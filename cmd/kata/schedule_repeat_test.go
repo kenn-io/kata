@@ -477,7 +477,7 @@ func TestShowPrintsTheRecurrenceAndJSONCarriesIt(t *testing.T) {
 	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris")
 
 	text := runCLI(t, env, dir, "show", ref)
-	assert.Contains(t, text, "repeat: FREQ=WEEKLY, start 2026-11-02, timezone Europe/Paris, next 2026-11-09")
+	assert.Contains(t, text, "repeat: FREQ=WEEKLY, start 2026-11-02, timezone Europe/Paris, next 2026-11-09 once the latest task is done")
 
 	raw := runCLI(t, env, dir, "--json", "show", ref)
 	var body struct {
@@ -598,4 +598,107 @@ func TestScheduleRepeatIfMatchOnAnOlderDaemonOnlyBlocksStarting(t *testing.T) {
 	_, _, err = runCLIAgainst(t, older, dir, "schedule", "--if-match", "2", ref, "2026-11-09", "--repeat", "FREQ=WEEKLY")
 	require.NoError(t, err, "a change uses the recurrence PATCH guard that older daemons have")
 	assert.Equal(t, "FREQ=WEEKLY", listRecurrencesViaHTTP(t, env, pid)[0].RRule)
+}
+
+func TestStoppedSeries(t *testing.T) {
+	for _, flag := range []string{"--wontfix", "--duplicate-of", "--superseded-by", "--audit-no-change"} {
+		t.Run(flag, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			ref := createIssue(t, env, pid, "Weekly review")
+			schedule := []string{"schedule", ref, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC"}
+			runCLI(t, env, dir, schedule...)
+			args := []string{"close", ref, "-m", "Skipping this week because the office is closed for the holiday.", flag}
+			switch flag {
+			case "--duplicate-of", "--superseded-by":
+				args = append(args, createIssue(t, env, pid, "Replacement review"))
+			case "--audit-no-change":
+				args = append(args, "--evidence", "no-change-audit:Reviewed the weekly report")
+			}
+			_, stderr, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err)
+			assert.Contains(t, stderr, "no next task was created for 2027-01-11")
+			assert.Contains(t, stderr, "kata reopen")
+			show := runCLI(t, env, dir, "show", ref)
+			assert.Contains(t, show, "stopped: closed as")
+			assert.NotContains(t, show, "next 2027-01-11")
+			if flag == "--wontfix" {
+				assert.Contains(t, runCLI(t, env, dir, schedule...), "stopped: closed as wontfix")
+			}
+		})
+	}
+}
+
+func TestStoppedSeriesResume(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	first := createIssue(t, env, pid, "Review")
+	runCLI(t, env, dir, "schedule", first, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
+	closeTask := func(ref, flag string) string {
+		t.Helper()
+		args := []string{"close", ref, flag, "-m", "Reviewed this week's report and recorded the outcome in the team log."}
+		if flag == "--done" {
+			args = append(args, "--test", "true")
+		}
+		_, stderr, err := runCLIWithErr(t, env, dir, args...)
+		require.NoError(t, err)
+		return stderr
+	}
+	complete := func(ref string) string {
+		t.Helper()
+		assert.NotContains(t, closeTask(ref, "--done"), "no next task")
+		issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid, Status: "open"})
+		require.NoError(t, err)
+		require.Len(t, issues, 1)
+		return issues[0].ShortID
+	}
+	assert.Contains(t, closeTask(first, "--wontfix"), "no next task")
+	runCLI(t, env, dir, "reopen", first)
+	second := complete(first)
+	third := complete(second)
+	runCLI(t, env, dir, "reopen", first)
+	assert.NotContains(t, closeTask(first, "--wontfix"), "no next task")
+	runCLI(t, env, dir, "reopen", first)
+	assert.Equal(t, third, complete(first))
+	assert.Contains(t, closeTask(third, "--wontfix"), "no next task was created for 2027-01-25")
+}
+
+func TestStoppedSeriesWithParentReady(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	parent := createIssue(t, env, pid, "Reports")
+	child := createIssue(t, env, pid, "Weekly review")
+	runCLI(t, env, dir, "edit", child, "--parent", parent)
+	runCLI(t, env, dir, "schedule", child, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
+	out := runCLI(t, env, dir, "close", child, "--json", "--wontfix", "-m", "Skipping this week's report because the office is closed for the holiday.")
+	var result struct {
+		Hints []cliHint `json:"hints"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Len(t, result.Hints, 2)
+	assert.Equal(t, "parent_ready", result.Hints[0].Code)
+	assert.Equal(t, "recurrence_stopped", result.Hints[1].Code)
+}
+
+func TestNoStoppedSeriesHint(t *testing.T) {
+	for _, mode := range []string{"plain", "ended", "exhausted", "dry-run"} {
+		t.Run(mode, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			ref := createIssue(t, env, pid, "Review")
+			rule := "FREQ=WEEKLY"
+			if mode == "exhausted" {
+				rule += ";COUNT=1"
+			}
+			if mode != "plain" {
+				runCLI(t, env, dir, "schedule", ref, "2027-01-04", "--repeat", rule, "--timezone", "UTC")
+			}
+			if mode == "ended" {
+				runCLI(t, env, dir, "schedule", ref, "--repeat", "-")
+			}
+			args := []string{"close", ref, "--wontfix", "-m", "Skipping the review because the office is closed for the winter holiday."}
+			if mode == "dry-run" {
+				args = append(args, "--dry-run")
+			}
+			_, stderr, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err)
+			assert.NotContains(t, stderr, "no next task")
+		})
+	}
 }

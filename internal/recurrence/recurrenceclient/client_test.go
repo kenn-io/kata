@@ -96,3 +96,26 @@ func TestResolveZoneDaemonDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestNextText(t *testing.T) {
+	const conditional = "next 2027-01-11 once the latest task is done"
+	skipped := new("wontfix")
+	next := new("2027-01-11")
+	for _, tc := range []struct {
+		name, uid, status string
+		reason, date      *string
+		want              string
+	}{
+		{"open", "latest", "open", nil, next, conditional},
+		{"done", "latest", "closed", new("done"), next, conditional},
+		{"older", "older", "closed", skipped, next, conditional},
+		{"unknown reason", "latest", "closed", nil, next, conditional},
+		{"exhausted", "latest", "closed", skipped, nil, "next none"},
+		{"skipped", "latest", "closed", skipped, next, "stopped: closed as wontfix; reopen it and close it as done to resume"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := View{LastMaterializedUID: new("latest"), NextOccurrenceKey: tc.date}
+			assert.Equal(t, tc.want, r.NextText(tc.uid, tc.status, tc.reason))
+		})
+	}
+}

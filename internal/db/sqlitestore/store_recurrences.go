@@ -928,29 +928,32 @@ func (d *Store) handleMaterializeCollision(
 		return out, err
 	}
 
-	// Advance cursor PAST nextKey so future materializations don't loop on the
-	// duplicate. If afterNext is nil (exhausted), set NULL.
-	afterNext, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, nextKey)
-	if err != nil {
-		return out, fmt.Errorf("walk after conflict: %w", err)
-	}
-	var nextNext *string
-	if afterNext != nil {
-		v := *afterNext
-		nextNext = &v
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE recurrences
+	// Reclosing an older issue must not move the series back.
+	if r.NextOccurrenceKey != nil && nextKey >= *r.NextOccurrenceKey {
+		// Advance cursor PAST nextKey so future materializations don't loop on the
+		// duplicate. If afterNext is nil (exhausted), set NULL.
+		afterNext, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, nextKey)
+		if err != nil {
+			return out, fmt.Errorf("walk after conflict: %w", err)
+		}
+		var nextNext *string
+		if afterNext != nil {
+			v := *afterNext
+			nextNext = &v
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE recurrences
 		    SET last_materialized_uid = ?,
 		        next_occurrence_key   = ?,
 		        revision              = revision + 1,
 		        updated_at            = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		  WHERE id = ?`,
-		existingUID, nextNext, r.ID,
-	); err != nil {
-		return out, err
-	}
+			existingUID, nextNext, r.ID,
+		); err != nil {
+			return out, err
+		}
 
+	}
 	skipPayload, mErr := json.Marshal(map[string]string{
 		"recurrence_uid":     r.UID,
 		"occurrence_key":     nextKey,
