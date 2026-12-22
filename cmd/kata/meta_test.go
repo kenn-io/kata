@@ -16,6 +16,16 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
+func TestMetaGetWorkspaceOverride(t *testing.T) {
+	env, _, _ := setupCLIWorkspace(t)
+	beta, _ := initLocalBoundWorkspace(t, env, "beta")
+	alpha, pid := initLocalBoundWorkspace(t, env, "alpha")
+	ref := createIssue(t, env, pid, "metadata")
+	t.Chdir(beta)
+	out := runCLI(t, env, alpha, "meta", "get", ref, "--agent")
+	assert.Contains(t, out, "OK meta get alpha#"+ref+" ")
+}
+
 func TestMetaGetProjectOverride(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	_, pid := initLocalBoundWorkspace(t, env, "alpha")
@@ -187,9 +197,9 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 			case "human":
 				assert.Empty(t, stdout)
 			case "agent":
-				assert.Equal(t, fmt.Sprintf("OK meta get %s count=0 revision=rev-1\n", ref), stdout)
+				assert.Equal(t, fmt.Sprintf("OK meta get %s count=0 revision=rev-1\n", "kata#"+ref), stdout)
 			case "json":
-				assert.JSONEq(t, fmt.Sprintf(`{"kata_api_version":1,"ref":%q,"revision":1,"key":"work.missing","value":null}`, ref), stdout)
+				assert.JSONEq(t, fmt.Sprintf(`{"kata_api_version":1,"ref":%q,"revision":1,"key":"work.missing","value":null}`, "kata#"+ref), stdout)
 			}
 		})
 	}
