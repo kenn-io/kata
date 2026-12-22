@@ -244,9 +244,11 @@ defaults to that repository's project when it's in scope. Otherwise, issue
 creation requires an explicit `project` in multi-project mode. Other
 project-selected writes also require an explicit `project` in multi-project mode.
 In multi-project mode, `tools/list` and `kata_search_tools` mark `project` as
-required in the input schemas of project-scoped tools (leaving `kata_create`
-optional on local stdio connections that can resolve a linked repository),
-while cross-project tools keep `project` optional.
+required in the input schemas of project-scoped tools, while cross-project
+tools keep `project` optional. Local stdio servers with repository resolution
+enabled still advertise `kata_create`'s `project` input as optional; omitting
+it succeeds only when issue creation resolves a linked repository's project
+that is in scope, and callers must supply `project` otherwise.
 Project administration (create, rename,
 metadata, merge, archive, restore, and purge) requires the `--all` daemon-wide
 scope; a scoped server can read its projects, but cannot alter or destroy the

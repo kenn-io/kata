@@ -81,13 +81,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Improve MCP multi-project and coordination workflows: `kata mcp serve --all`
   lists `kata_project_create` at startup for clients that read tools once (such
   as Codex); multi-project tool schemas mark `project` required on
-  project-scoped tools except `kata_create` on local stdio connections started
-  inside an in-scope linked repository, which defaults to that repository's
-  project; multi-project issue results return qualified `project#ref`
-  references directly; `kata_notify` adds `if_from` and `no_replace` guards;
-  and `kata_show`, `kata_list`, and `kata_search` include `closed_reason` and
-  `successor` (omitting withheld or out-of-scope successors). See
-  [Project scope](reference/mcp.md#project-scope).
+  project-scoped tools, while local stdio servers with repository resolution
+  enabled keep `kata_create`'s `project` input optional (omitting it succeeds
+  only when creation resolves an in-scope linked repository's project, and
+  requires an explicit `project` otherwise); multi-project issue results return
+  qualified `project#ref` references directly; `kata_notify` adds `if_from` and
+  `no_replace` guards; and `kata_show`, `kata_list`, and `kata_search` include
+  `closed_reason` and `successor` (omitting withheld or out-of-scope
+  successors). See [Project scope](reference/mcp.md#project-scope).
 - Turn off search by meaning from **Settings › Search by meaning** or
   `DELETE /api/v1/embeddings/local` (API `0.132.0`) while keeping saved
   provider settings (also disabling hub-forwarded search on spokes; requires
