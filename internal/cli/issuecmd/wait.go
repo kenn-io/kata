@@ -104,9 +104,8 @@ type waitJSONOutput struct {
 }
 
 // waitTargetState is a ref's position in the per-run lifecycle: pending →
-// satisfied, or pending → abandoned. One field rather than a done/abandoned
-// bool pair, which admitted the meaningless "done and abandoned" combination
-// and forced every reader to re-derive pending as !done && !abandoned.
+// satisfied or abandoned. With --recheck, satisfied refs return to pending
+// at the start of each pass.
 type waitTargetState int
 
 const (
@@ -141,6 +140,7 @@ type waitOptions struct {
 	until        string
 	timeout      time.Duration
 	pollInterval time.Duration
+	recheck      bool
 	anyMode      bool
 	allMode      bool
 }
@@ -148,6 +148,7 @@ type waitOptions struct {
 // waitRun is the immutable per-invocation plan: what each ref is waiting for,
 // how the refs join, and the single deadline every elapsed check reads.
 type waitRun struct {
+	recheck  bool
 	mode     waitMode
 	join     waitJoin
 	start    time.Time
@@ -226,6 +227,7 @@ aborts the whole wait with the daemon's exit code instead.`,
 		"maximum time to wait (0 = wait forever)")
 	cmd.Flags().Var(cli.DurationFlag{D: &opts.pollInterval}, "poll-interval",
 		"state poll cadence (must be > 0)")
+	cmd.Flags().BoolVar(&opts.recheck, "recheck", false, "")
 	cmd.Flags().BoolVar(&opts.anyMode, "any", false,
 		"return as soon as the first ref's condition is met")
 	cmd.Flags().BoolVar(&opts.allMode, "all", false,
@@ -271,10 +273,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 
 	originalCtx := cmd.Context()
 	run := waitRun{
-		mode:  mode,
-		join:  join,
-		start: time.Now(),
-		poll:  opts.pollInterval,
+		recheck: opts.recheck,
+		mode:    mode,
+		join:    join,
+		start:   time.Now(),
+		poll:    opts.pollInterval,
 	}
 	ctx := originalCtx
 	var cancel context.CancelFunc
@@ -289,7 +292,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		defer cmd.SetContext(originalCtx)
 	}
 
-	reporter := &waitReporter{mode: cli.CurrentOutputMode(), w: cmd.OutOrStdout()}
+	reporter := &waitReporter{hold: run.recheck, mode: currentOutputMode(), w: cmd.OutOrStdout()}
 	targets := make([]*waitTarget, 0, len(args))
 	var baseURL string
 	for _, arg := range args {
@@ -402,6 +405,16 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		return err
 	}
 
+	if run.recheck {
+		reporter.hold = false
+		for _, t := range targets {
+			if t.state == targetSatisfied {
+				if err := reporter.report(t); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	timedOut := !waitComplete(targets, run.join)
 
 	if reporter.mode == cli.OutputJSON {
@@ -535,6 +548,14 @@ func waitPollLoop(
 		}
 		if stopped, err := run.pollStopped(ctx); stopped {
 			return err
+		}
+		if run.recheck {
+			// Reset the whole pass before a failed or interrupted read can leave stale matches.
+			for _, t := range targets {
+				if t.state == targetSatisfied {
+					t.state = targetPending
+				}
+			}
 		}
 		for _, t := range targets {
 			if t.state != targetPending {
@@ -746,11 +767,15 @@ func firstAbandonErr(targets []*waitTarget) error {
 // modes. The JSON mode collects a single object at the end instead, so report
 // is a no-op there.
 type waitReporter struct {
-	mode cli.OutputMode
+	hold bool
+	mode outputMode
 	w    io.Writer
 }
 
 func (r *waitReporter) report(t *waitTarget) error {
+	if r.hold {
+		return nil
+	}
 	switch r.mode {
 	case cli.OutputJSON:
 		return nil

@@ -23,6 +23,17 @@ type Evaluator struct {
 
 // Eval reports whether an issue satisfies a wait condition.
 func (e *Evaluator) Eval(mode, status, attention string, reply jsontext.Value) (bool, string) {
+	var slot jsontext.Value
+	if mode == "reply" {
+		slot = metadata.NormalizeJSON(reply)
+		if len(slot) == 0 || string(slot) == "null" {
+			slot = nil
+		}
+		if !e.set {
+			e.baseline = append(jsontext.Value(nil), slot...)
+			e.set = true
+		}
+	}
 	if status == "closed" {
 		return true, "closed"
 	}
@@ -36,15 +47,6 @@ func (e *Evaluator) Eval(mode, status, attention string, reply jsontext.Value) (
 			return true, "attention"
 		}
 	case "reply":
-		slot := metadata.NormalizeJSON(reply)
-		if len(slot) == 0 || string(slot) == "null" {
-			slot = nil
-		}
-		if !e.set {
-			e.baseline = append(jsontext.Value(nil), slot...)
-			e.set = true
-			return false, ""
-		}
 		if !bytes.Equal(e.baseline, slot) {
 			return true, "reply"
 		}
