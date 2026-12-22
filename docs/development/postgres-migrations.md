@@ -709,3 +709,18 @@ matching schema 64 binary after migration. Older binaries cannot open schema
 read-only token is stored under the v1 restricted-token digest that an older
 daemon still running during the rollout does not look up, so that daemon
 refuses it instead of granting write access.
+
+## Schema 65: claim issue indexes
+
+Deleting an issue checks `issue_claims` and `pending_claim_requests` for rows
+that reference it. The 64→65 migration adds `idx_issue_claims_issue` and
+`idx_pending_claim_requests_issue`, both on `issue_id`, so each check seeks
+instead of scanning the table. Fresh PostgreSQL and SQLite databases include the
+same indexes; SQLite upgrades in place. Claim data is unchanged.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads both tables once and blocks writes to them. Existing runtime
+grants remain sufficient; runtime credentials cannot migrate. Start the
+matching schema 65 binary after migration. Older binaries cannot open schema
+65; rollback requires the pre-upgrade backup and matching older binary.

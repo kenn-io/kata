@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # PostgreSQL operations
@@ -237,9 +237,12 @@ violation lookups; see the
 Schema 64 adds the `access` column to `api_tokens`, defaulting to `write`, for
 read-only tokens; see the
 [schema 64 migration requirements](../development/postgres-migrations.md#schema-64-token-access-level).
+Schema 65 indexes `issue_claims` and `pending_claim_requests` by `issue_id`, so
+purging or pruning issues no longer scans both tables once per issue; see the
+[schema 65 migration requirements](../development/postgres-migrations.md#schema-65-claim-issue-indexes).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schemas 62 through 64 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62 through 65 add no new tables,
 sequences, or functions.
 
 Once the schema is prepared, grant the runtime role DML access and set default

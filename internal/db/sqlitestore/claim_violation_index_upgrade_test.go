@@ -20,7 +20,7 @@ func TestClaimViolationIndexUpgradeVersion62InPlace(t *testing.T) {
 	require.NoError(t, store.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name='idx_events_claim_violated'`).Scan(&fresh))
 	_, err = store.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
 	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='62' WHERE key='schema_version'`)
+	_, err = store.ExecContext(ctx, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue; DROP INDEX idx_events_claim_violated; UPDATE meta SET value='62' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))

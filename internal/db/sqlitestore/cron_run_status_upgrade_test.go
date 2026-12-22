@@ -101,7 +101,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	require.Error(t, err, "schema 58 rejects skipped")
 	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue; DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -142,7 +142,7 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 	prepare(ctx, d)
 	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue; DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	return path
