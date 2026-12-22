@@ -260,6 +260,31 @@ func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 	_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", issue.ShortID)
 	require.NoError(t, err)
 	assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
+
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "example-remote", r.Header.Get("X-Kata-Web-Daemon"))
+		r.Header.Set("Authorization", "Bearer worker-token")
+		http.StripPrefix("/api/v1/ui/proxy", proxy).ServeHTTP(w, r)
+	}))
+	t.Cleanup(gateway.Close)
+	fresh := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(fresh, project.Name))
+	for label, dir := range map[string]string{"renamed": workspace, "unregistered": fresh} {
+		t.Run(label, func(t *testing.T) {
+			stubUICommandLaunch(t, client.PreparedWebUI{
+				BaseURL: gateway.URL, Client: gateway.Client(), DaemonName: "example-remote",
+				Runtime: client.DiscoveredWebRuntime{Origin: gateway.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
+			})
+			_, err := runCmdOutput(t, nil, "--workspace", dir, "ui", issue.ShortID)
+			require.NoError(t, err)
+			assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
+		})
+	}
+	_, err = env.DB.AliasByIdentity(t.Context(), "local://"+fresh)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {

@@ -81,8 +81,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "POST",
 		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
-		if httpd.IssueScopeFromContext(ctx) != nil {
-			if strings.TrimSpace(in.Body.Name) == "" {
+		if issueScopeFromContext(ctx) != nil {
+			name := strings.TrimSpace(in.Body.Name)
+			if name == "" && in.Body.Alias == nil {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 					"operation is not available to an issue-scoped credential", "", nil)
 			}
@@ -94,10 +95,12 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 					project, err = cfg.DB.ProjectByID(ctx, alias.ProjectID)
 				} else if !errors.Is(lookupErr, db.ErrNotFound) {
 					return nil, internalAPIError(lookupErr)
+				} else if name == "" {
+					return nil, api.NewError(404, "project_not_initialized", "project not initialized", "", nil)
 				}
 			}
 			if project.ID == 0 && err == nil {
-				project, err = cfg.DB.ProjectByName(ctx, strings.TrimSpace(in.Body.Name))
+				project, err = cfg.DB.ProjectByName(ctx, name)
 			}
 			if errors.Is(err, db.ErrNotFound) {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
