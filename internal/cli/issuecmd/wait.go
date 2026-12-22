@@ -391,7 +391,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// rather than failing on them. --all is unaffected (any bad ref still
 	// fails fast); in --any, bad refs still fail fast when the join is not
 	// yet satisfied.
-	if len(badMessages) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
+	if firstFetchErr != nil && (run.join == joinAll || !waitComplete(targets, run.join)) {
 		if len(badMessages) == 1 {
 			return firstFetchErr
 		}
