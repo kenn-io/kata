@@ -402,6 +402,31 @@ func TestForm_BodyEdit_KeepsTabsAndLineEndings(t *testing.T) {
 	}
 }
 
+func TestForm_Body_PasteKeepsTabsAndLineEndings(t *testing.T) {
+	const paste = "target:\r\n\tgo build"
+	for _, tc := range []struct{ body, saved string }{
+		{"", paste},
+		{"end", paste + "end"},
+		{"a\nb", "target:\n\tgo builda\nb"},
+		{"a\r\nb", paste + "a\r\nb"},
+	} {
+		m := formFixture()
+		api := &undoTestAPI{}
+		m.api = api
+		m.detail.issue.Body = tc.body
+		m = m.openBodyEditForm()
+		m.input.fields[0].area.MoveToBegin()
+		pasted, _ := m.Update(tea.PasteMsg{Content: paste})
+		_, cmd := pasted.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		cmd()
+		require.Equal(t, []string{"body " + tc.saved}, api.writes)
+	}
+
+	s := focusNewIssueField(newNewIssueForm(), fieldBody)
+	s, _ = s.delegateToField(tea.PasteMsg{Content: paste})
+	require.Equal(t, paste, s.fieldValue(fieldBody))
+}
+
 // TestForm_BodyEdit_SendsContentRevisionItOpenedAt: the body editor
 // dispatches the save with the content_revision the detail pane held when
 // the form opened, including 0, so a title or body edit that lands while

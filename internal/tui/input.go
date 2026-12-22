@@ -278,21 +278,40 @@ func (s *inputState) activeFieldIs(id fieldID) bool {
 func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
-		if f.id == fieldBody {
-			f.crlf = strings.Contains(s, "\r\n")
-			s = strings.ReplaceAll(s, "\r\n", "\n")
-			// A body that already holds ⇥ keeps it, and its tabs become spaces.
-			f.tabMarks = !strings.Contains(s, "⇥")
-			if f.tabMarks {
-				s = strings.ReplaceAll(s, "\t", "⇥")
-			}
-		}
-		f.area.SetValue(s)
+		f.area.Reset()
+		// A body that already holds ⇥ keeps it, and its tabs become spaces.
+		f.crlf, f.tabMarks = false, f.id == fieldBody && !strings.Contains(s, "⇥")
+		f.area.SetValue(f.encode(s))
 	case fieldRadio:
 		f.radio.set(s)
 	default:
 		f.input.SetValue(s)
 	}
+}
+
+// encode converts body text to the form the textarea holds. A body with no
+// line breaks yet takes the line endings of the text added to it.
+func (f *inputField) encode(s string) string {
+	if f.id != fieldBody {
+		return s
+	}
+	if strings.Contains(s, "\r\n") && !strings.Contains(f.area.Value(), "\n") {
+		f.crlf = true
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if f.tabMarks {
+		s = strings.ReplaceAll(s, "\t", "⇥")
+	}
+	return s
+}
+
+// encodePaste applies encode to a paste before the textarea normalizes it.
+func (f *inputField) encodePaste(msg tea.Msg) tea.Msg {
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = f.encode(paste.Content)
+		return paste
+	}
+	return msg
 }
 
 // focus / blur delegate to the bubbles model so cursor visibility +
@@ -785,7 +804,7 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 	switch f.kind {
 	case fieldMultiLine:
 		var cmd tea.Cmd
-		f.area, cmd = f.area.Update(msg)
+		f.area, cmd = f.area.Update(f.encodePaste(msg))
 		_ = cmd
 	case fieldRadio:
 		// no bubbles model to delegate to.
@@ -1073,10 +1092,9 @@ func newNewIssueFormWithParent(parentShortID string) inputState {
 func newNewIssueFormBase(title string) inputState {
 	ti := textinput.New()
 	ti.Prompt = ""
-	body := textarea.New()
-	body.ShowLineNumbers = false
-	body.Prompt = ""
-	body.Blur()
+	body := newFormTextarea(fieldBody, "")
+	body.label = "Body"
+	body.blur()
 	labels := textinput.New()
 	labels.Prompt = ""
 	labels.Blur()
@@ -1092,7 +1110,7 @@ func newNewIssueFormBase(title string) inputState {
 		title: title,
 		fields: []inputField{
 			{id: fieldTitle, kind: fieldSingleLine, input: ti, label: "Title", required: true},
-			{id: fieldBody, kind: fieldMultiLine, area: body, label: "Body"},
+			body,
 			{id: fieldLabels, kind: fieldSingleLine, input: labels, label: "Labels"},
 			{id: fieldOwner, kind: fieldSingleLine, input: owner, label: "Owner"},
 			{id: fieldParent, kind: fieldSingleLine, input: parent, label: "Parent"},
