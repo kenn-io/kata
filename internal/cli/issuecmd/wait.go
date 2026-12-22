@@ -345,6 +345,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// loop's tolerance absorbs a startup blip (e.g. a daemon restarting)
 	// instead of misreporting it as an unresolvable not-found.
 	var firstFetchErr error
+	var failedRef string
 	var badRefs []string
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
@@ -355,6 +356,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 			if classifyFetchErr(ferr) {
 				if firstFetchErr == nil {
 					firstFetchErr = ferr
+					failedRef = t.refForAPI
 				}
 				ref := t.arg
 				if reporter.mode != cli.OutputJSON {
@@ -385,9 +387,16 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// yet satisfied.
 	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
 		if len(badRefs) == 1 {
-			if cli, ok := errors.AsType[*cli.Error](firstFetchErr); ok && len(targets) > 1 {
-				// All output modes read the daemon error's Message directly.
-				cli.Message = badRefs[0] + ": " + cli.Message
+			if cli, ok := errors.AsType[*cliError](firstFetchErr); ok && len(targets) > 1 {
+				// Preserve the exact input, including any project qualifier.
+				if project, found := strings.CutPrefix(cli.Message, "issue "+failedRef+" not found in project "); found {
+					cli.Message = "issue " + badRefs[0] + " not found in project " + project
+					if strings.Contains(badRefs[0], "#") {
+						cli.Hint = ""
+					}
+				} else {
+					cli.Message = badRefs[0] + ": " + cli.Message
+				}
 			}
 			return firstFetchErr
 		}
