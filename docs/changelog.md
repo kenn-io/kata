@@ -12,9 +12,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 **Before upgrading**
 
 - **Back up your database first.** This release upgrades the database from
-  schema 62 to schema 64 (older binaries cannot open schema 64). SQLite
-  upgrades automatically at startup; on PostgreSQL, stop daemons and imports
-  and run `kata storage postgres migrate` as the schema owner. See the
+  schema 62 to schema 64 (older binaries cannot open schema 64). SQLite release
+  builds upgrade automatically at startup; on PostgreSQL, stop daemons and
+  imports and run `kata storage postgres migrate` as the schema owner. See the
   [PostgreSQL upgrade guide](operations/postgres.md#upgrade-ceremony).
 - **Named embedding servers now send model prefixes automatically.** If you
   follow a shared Nomic server by name, Kata rebuilds its search index once in
@@ -25,9 +25,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - **Duplicate-title checks on `kata create` are stricter.** Creating an issue
   with the same multi-word title as an open issue now stops as a duplicate even
   when the description differs; pass `--force-new` to create it anyway.
-- **Agent hooks owned by other tools are left alone.** `kata agent-hook install`
-  and `uninstall` no longer overwrite or remove hooks managed by another tool
-  unless you pass `--replace`.
+- **Agent hooks owned by other tools are left alone.** On
+  [supported harnesses](workflows/agents.md#contract-in-every-session),
+  `kata agent-hook install` and `uninstall` no longer overwrite or remove hooks
+  managed by another tool unless you pass `--replace`.
 
 **New features**
 
@@ -46,8 +47,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   the comment index (`--comments index`). See
   [Agent output layout](reference/configuration.md#agent-output-layout).
 - **Smarter duplicate checks on `kata create`.** Duplicate warnings now show
-  each matching issue's status, owner, and close reason, and scripts can tune
-  title-only matching, label exclusions, or report-only mode. See
+  each matching issue's status and close reason (with full details such as
+  owner and labels in `--json`), and scripts can tune title-only matching,
+  label exclusions, or report-only mode. See
   [Issue lifecycle](reference/cli.md#issue-lifecycle).
 - **More control over search by meaning.** Turn search by meaning off from
   **Settings › Search by meaning** without losing your saved provider setup
@@ -71,7 +73,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   status with `s` in `kata tui`, view the latest comment and open the
   AgentsView transcript from a run's detail pane, and keep old close
   transcript links working after moving AgentsView via
-  `[agentsview].former_urls`. See
+  `[agentsview].former_urls` (restart required). See
   [Cron reference](reference/cron.md#latest-run-per-job).
 - **Web UI improvements.** **Logbook** now pages 100 closed tasks at a time so
   large workspaces open fast, **New task** and Board **Add card** show matching
@@ -93,8 +95,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   and linked direct spokes can migrate to `kata federation bridge connect` one
   project at a time without losing prior events.
 - **Host-local `kata export` fixes.** Explicit `KATA_DSN` or `KATA_DB` exports
-  now work when a local profile is active, and a missing or negative
-  `--project-id` fails as not found instead of exporting every project.
+  (plus `KATA_POSTGRES_SCHEMA` on PostgreSQL) now work when a local profile is
+  active, and a missing or negative `--project-id` fails as not found instead
+  of exporting every project.
 
 ## 0.27.0
 <small>2026-12-14</small>
