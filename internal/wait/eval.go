@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"time"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -48,9 +49,12 @@ func (e *Evaluator) Eval(mode, status, attention, key string, reply, answer json
 		}
 	case "reply":
 		if len(answer) > 0 && !bytes.Equal(answer, e.answer) {
-			slot = answer
-			key = notification.AnswerKey(key)
-		} else if bytes.Equal(slot, e.baseline) {
+			v, invalidTeammate, err := notification.DecodeValue(answer)
+			if err == nil && !invalidTeammate && v.Re != "" && db.ValidateCommentReply("", v.Re, v.Kind) == nil {
+				return true, "reply", &Change{From: v.From, Teammate: v.Teammate, Kind: v.Kind, Re: v.Re}
+			}
+		}
+		if bytes.Equal(slot, e.baseline) {
 			return false, "", nil
 		}
 		v, _, _ := notification.DecodeValue(slot)

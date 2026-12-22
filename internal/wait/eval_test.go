@@ -103,13 +103,24 @@ func TestWaitReplyAnswer(t *testing.T) {
 			matched, _, _ := e.Eval("reply", "open", "", "", nil, old)
 			require.False(t, matched)
 		}
-		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","message":"answer","kind":"reply","re":"new"}`))
+		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","message":"answer","kind":"reply","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`))
 		require.True(t, matched)
 		require.Equal(t, "reply", reason)
-		require.Equal(t, &Change{From: "worker", Kind: "reply", Re: "new"}, change)
+		require.Equal(t, &Change{From: "worker", Kind: "reply", Re: "01HAAAAAAAAAAAAAAAAAAAAAAA"}, change)
 	}
 	var e Evaluator
 	e.Eval("reply", "open", "", "", nil, old)
 	_, _, change := e.Eval("reply", "open", "", "", request, nil)
+	require.Equal(t, &Change{From: "reader"}, change)
+}
+
+func TestWaitReplyIgnoresInvalidAnswers(t *testing.T) {
+	var e Evaluator
+	e.Eval("reply", "open", "", "", nil, nil)
+	for _, raw := range []string{`true`, `{}`, `{"from":"reader","message":"question"}`, `{"from":"reader","message":"answer","kind":"reply","re":"bad"}`, `{"from":"reader","message":"answer","kind":"other","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`} {
+		matched, _, _ := e.Eval("reply", "open", "", "", nil, jsontext.Value(raw))
+		require.False(t, matched, raw)
+	}
+	_, _, change := e.Eval("reply", "open", "", "", jsontext.Value(`{"from":"reader","message":"question"}`), jsontext.Value("true"))
 	require.Equal(t, &Change{From: "reader"}, change)
 }
