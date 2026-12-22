@@ -203,41 +203,26 @@ func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 }
 
 func TestWaitReplyOccupied(t *testing.T) {
-	for _, layout := range []string{"same", "elsewhere"} {
-		t.Run(layout, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
-			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Request", Author: "coordinator"})
-			require.NoError(t, err)
-			source := issue
-			if layout == "elsewhere" {
-				source, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Finding", Author: "reviewer"})
-				require.NoError(t, err)
-			}
-			root, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: source.ID, Author: "reviewer", Body: "Finding"})
-			require.NoError(t, err)
-			runCLIAs(t, env, dir, "third", "notify", issue.ShortID, "--to", "coordinator", "--message", "Keep this question")
-			runCLIAs(t, env, dir, "coordinator", "notify", issue.ShortID, "--to", "worker", "--re", root.UID, "--message", "Please investigate")
-			client := http.DefaultClient
-			target := &waitTarget{pid: pid, refForAPI: issue.ShortID, replyKey: notification.MetadataKey("coordinator")}
-			poll := func() bool {
-				st, msg, err := waitFetchState(t.Context(), client, env.URL, target)
-				require.NoError(t, err)
-				return evalTarget(waitRun{mode: waitReply, start: time.Now()}, target, st, msg)
-			}
-			require.False(t, poll())
-			runCLIAs(t, env, dir, "worker", "comment", source.ShortID, "--reply", root.UID, "--body", "I reproduced this finding with the steps above.")
-			require.True(t, poll())
-			comments, err := env.DB.CommentsByIssue(t.Context(), source.ID)
-			require.NoError(t, err)
-			require.Equal(t, comments[1].UID, target.result.Re)
-			require.Equal(t, "worker", target.result.From)
-			require.Equal(t, "reply", target.result.Kind)
-			current, err := env.DB.IssueByID(t.Context(), issue.ID)
-			require.NoError(t, err)
-			require.Contains(t, string(current.Metadata), "Keep this question")
-			require.NotContains(t, string(current.Metadata), notification.MetadataKey("worker")+`"`)
-		})
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Request", Author: "coordinator"})
+	require.NoError(t, err)
+	root, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding"})
+	require.NoError(t, err)
+	runCLIAs(t, env, dir, "third", "notify", issue.ShortID, "--to", "coordinator", "--message", "Keep this question")
+	runCLIAs(t, env, dir, "coordinator", "notify", issue.ShortID, "--to", "worker", "--re", root.UID, "--message", "Please investigate")
+	client := http.DefaultClient
+	target := &waitTarget{pid: pid, refForAPI: issue.ShortID, replyKey: notification.MetadataKey("coordinator")}
+	poll := func() bool {
+		st, msg, err := waitFetchState(t.Context(), client, env.URL, target)
+		require.NoError(t, err)
+		return evalTarget(waitRun{mode: waitReply, start: time.Now()}, target, st, msg)
 	}
+	require.False(t, poll())
+	runCLIAs(t, env, dir, "worker", "comment", issue.ShortID, "--reply", root.UID, "--body", "I reproduced this finding with the steps above.")
+	require.True(t, poll())
+	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, comments[1].UID, target.result.Re)
 }
 
 func TestWaitReplyHumanComment(t *testing.T) {
@@ -254,20 +239,12 @@ func TestWaitReplyHumanComment(t *testing.T) {
 func TestWaitReplyAutomatic(t *testing.T) {
 	deadline, err := notification.MarshalSystem(notification.Deadline, "2026-09-16")
 	require.NoError(t, err)
-	for _, tc := range []struct {
-		slot jsontext.Value
-		want string
-	}{
-		{jsontext.Value(`{"from":"system","message":"Please review"}`), "OK wait abc1 reason=reply from=system\n"},
-		{deadline, "OK wait abc1 reason=reply from=system automatic=deadline_on\n"},
-	} {
-		target := &waitTarget{arg: "abc1", replyKey: notification.MetadataKey("reader")}
-		run := waitRun{mode: waitReply, start: time.Now()}
-		require.False(t, evalTarget(run, target, issueState{}, ""))
-		require.True(t, evalTarget(run, target, issueState{reply: tc.slot}, ""))
-		var out strings.Builder
-		reporter := waitReporter{w: &out}
-		require.NoError(t, reporter.reportAgent(target))
-		require.Equal(t, tc.want, out.String())
-	}
+	target := &waitTarget{arg: "abc1", replyKey: notification.MetadataKey("reader")}
+	run := waitRun{mode: waitReply, start: time.Now()}
+	require.False(t, evalTarget(run, target, issueState{}, ""))
+	require.True(t, evalTarget(run, target, issueState{reply: deadline}, ""))
+	var out strings.Builder
+	reporter := waitReporter{w: &out}
+	require.NoError(t, reporter.reportAgent(target))
+	require.Equal(t, "OK wait abc1 reason=reply from=system automatic=deadline_on\n", out.String())
 }

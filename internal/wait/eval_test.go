@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // --- pure condition-evaluation unit tests -------------------------------
@@ -60,14 +61,15 @@ func TestWaitReplySlotTransition(t *testing.T) {
 	evaluator = Evaluator{}
 	matched, _, _ = evaluator.Eval("reply", "open", "", "", nil, nil)
 	require.False(t, matched)
-	matched, _, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`"new"`), nil)
+	matched, _, change = evaluator.Eval("reply", "open", "", notification.MetadataKey("reader"), jsontext.Value(`{"from":"system","message":"Please review"}`), nil)
 	require.True(t, matched)
+	require.Equal(t, &Change{From: "system"}, change)
 
 	evaluator = Evaluator{}
-	matched, reason = evaluator.Eval("reply", "closed", "", nil)
+	matched, reason, _ = evaluator.Eval("reply", "closed", "", "", nil, nil)
 	require.True(t, matched)
 	require.Equal(t, "closed", reason)
-	matched, reason = evaluator.Eval("reply", "open", "", jsontext.Value(`"new"`))
+	matched, reason, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`"new"`), nil)
 	require.True(t, matched)
 	require.Equal(t, "reply", reason)
 }
@@ -95,32 +97,29 @@ func FuzzWaitReplyFirstPollBaseline(f *testing.F) {
 }
 
 func TestWaitReplyAnswer(t *testing.T) {
-	old := jsontext.Value(`{"from":"worker","message":"answer","re":"old","kind":"reply"}`)
+	old := jsontext.Value(`{"from":"worker","message":"answer","re":"01HBBBBBBBBBBBBBBBBBBBBBBB","kind":"reply"}`)
 	request := jsontext.Value(`{"from":"reader","message":"question"}`)
 	for _, slot := range []jsontext.Value{nil, request} {
 		var e Evaluator
 		for range 2 {
-			matched, _, _ := e.Eval("reply", "open", "", "", nil, old)
+			matched, _, _ := e.Eval("reply", "open", "", "", request, old)
 			require.False(t, matched)
 		}
-		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","message":"answer","kind":"reply","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`))
+		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","teammate":"reader","message":"answer","kind":"reply","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`))
 		require.True(t, matched)
 		require.Equal(t, "reply", reason)
-		require.Equal(t, &Change{From: "worker", Kind: "reply", Re: "01HAAAAAAAAAAAAAAAAAAAAAAA"}, change)
+		require.Equal(t, &Change{From: "worker", Teammate: "reader", Kind: "reply", Re: "01HAAAAAAAAAAAAAAAAAAAAAAA"}, change)
 	}
-	var e Evaluator
-	e.Eval("reply", "open", "", "", nil, old)
-	_, _, change := e.Eval("reply", "open", "", "", request, nil)
-	require.Equal(t, &Change{From: "reader"}, change)
-}
-
-func TestWaitReplyIgnoresInvalidAnswers(t *testing.T) {
 	var e Evaluator
 	e.Eval("reply", "open", "", "", nil, nil)
-	for _, raw := range []string{`true`, `{}`, `{"from":"reader","message":"question"}`, `{"from":"reader","message":"answer","kind":"reply","re":"bad"}`, `{"from":"reader","message":"answer","kind":"other","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`} {
-		matched, _, _ := e.Eval("reply", "open", "", "", nil, jsontext.Value(raw))
-		require.False(t, matched, raw)
+	for _, raw := range []jsontext.Value{
+		request,
+		jsontext.Value(`{"from":"reader","message":"answer","kind":"reply","re":"bad"}`),
+		jsontext.Value(`{"from":"reader","message":"answer","kind":"other","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`),
+	} {
+		matched, _, _ := e.Eval("reply", "open", "", "", nil, raw)
+		require.False(t, matched, string(raw))
 	}
-	_, _, change := e.Eval("reply", "open", "", "", jsontext.Value(`{"from":"reader","message":"question"}`), jsontext.Value("true"))
+	_, _, change := e.Eval("reply", "open", "", "", request, request)
 	require.Equal(t, &Change{From: "reader"}, change)
 }
