@@ -11,185 +11,142 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 **Before upgrading**
 
-- Keep a [backup](operations/backup-restore.md) from before the upgrade. The
-  database upgrades from schema 62 to schema 64: schema 63 adds the partial
-  index `idx_events_claim_violated` on `events(project_id, id)` for
-  `claim.violated` events so `kata federation status` avoids scanning a
-  project's full event history, and schema 64 adds `api_tokens.access`
-  (defaulting to `write` so existing tokens keep write access). Older binaries
-  cannot open schema 64; rollback requires the backup and its matching binary.
-  SQLite upgrades in place at startup (development builds still require
-  `--allow-dev-migration` or `KATA_ALLOW_DEV_MIGRATION=1`). On PostgreSQL, stop
-  daemons and imports, then run `kata storage postgres migrate` with
-  schema-owner credentials; building `idx_events_claim_violated` reads `events`
-  and blocks writes to `events` while it runs, adding `api_tokens.access` takes
-  a brief table lock, and existing runtime grants remain sufficient. See the
+- **Back up your database first.** This release upgrades the database from
+  schema 62 to schema 64 (faster federation status lookups and read-only token
+  support). Older binaries cannot open schema 64, so rollback requires your
+  backup and its matching binary. SQLite upgrades in place at startup;
+  PostgreSQL operators should stop daemons and imports, then run
+  `kata storage postgres migrate` as the schema owner (existing runtime grants
+  remain sufficient). See the
   [upgrade procedure](operations/postgres.md#upgrade-ceremony),
   [schema 63](development/postgres-migrations.md#schema-63-claim-violation-lookup-index),
   and [schema 64](development/postgres-migrations.md#schema-64-token-access-level).
-- Named embedding servers known to Kit (such as Nomic, EmbeddingGemma, and
-  Nemotron) now automatically send model-specific query and document prefixes.
-  Existing Nomic users following a named server rebuild their index once in the
-  background after upgrading while keyword search stays available.
-- Turning off search by meaning writes `off = true` under `[search.embeddings]`
-  in `config.toml`; older Kata releases reject the `off` key.
-- For Kit-backed agents (Claude, Codex, Gemini, Copilot, Cursor, Qwen, and
-  Hermes), `kata agent-hook install` and `uninstall` now preserve hooks tagged
-  by another manager instead of overwriting or removing them. Pass `--replace`
-  to take over or remove foreign hooks in the selected components
-  (`--contract=false` keeps foreign contract hooks in place even with
-  `--replace`).
-- Close verification verdicts (`--confirmed`, `--refuted`, and dispute
-  rebuttals) now count only while their current text has at least 40 Unicode
-  characters after whitespace normalization; a confirmation or refutation
-  edited shorter no longer counts as close evidence or satisfies
-  `verify.required`, while a redacted objection stays open.
-- `kata create` now blocks a new issue whose normalized multi-word title matches
-  an open issue regardless of body (requiring `--force-new` / `force_new`),
-  while a single ASCII word such as `Cleanup` no longer matches on title alone
-  without body overlap unless titles-only matching is requested.
+- **Named embedding servers now send model prefixes automatically.** If you
+  follow a shared Nomic server by name, Kata rebuilds its search index once in
+  the background after upgrading while keyword search stays available.
+- **Turning off search by meaning is not backwards-compatible.** Choosing
+  **Turn off** saves `off = true` under `[search.embeddings]` in `config.toml`,
+  which older Kata releases reject.
+- **Duplicate-title checks on `kata create` are stricter.** Creating an issue
+  with the same multi-word title as an open issue now stops as a duplicate even
+  when the body differs (pass `--force-new` to create anyway). Single-word
+  titles such as `Cleanup` now require body overlap unless you compare titles
+  only.
+- **Agent hooks from other tools are now preserved.** On Claude Code, Codex,
+  Gemini, Copilot, Cursor, Qwen, and Hermes, `kata agent-hook install` and
+  `uninstall` leave hooks owned by another manager alone unless you pass
+  `--replace` (`--contract=false` still leaves foreign contract hooks in place).
+- **Shortened close verdicts no longer count.** Editing a confirmation,
+  refutation, or rebuttal down to fewer than 40 characters removes it as close
+  evidence; redacted objections still block closing until resolved.
 
 **New features**
 
-- Give viewers on a shared identity-mode daemon a read-only token with
-  `kata tokens create --actor <actor> --read-only`, or **Read-only** under
-  **Settings › Access** in the web UI (schema `64`, API `0.151.0`; existing
-  tokens keep write access). The token reads what its account can read (except
-  deleted-issue `?issue=` history and connector administration), fails writes
-  with `403 token_read_only`, shows as read-only in the TUI, web UI, and token
-  listings, and cannot be authenticated by pre-upgrade daemons. See
-  [Read-only tokens](reference/http-api.md#read-only-tokens).
-- Catch same-title duplicates in `kata create` regardless of body (closed issues
-  block only when the text is similar too; word order, repeats, endings, and
-  symbols such as version numbers, dates, and `C++` stay distinct, and a single
-  ASCII word requires body overlap unless comparing titles only). Refusals show
-  each match's status (`example-project#abc4 (open)`), sorted by score then last
-  update, with `exact_title`, `status`, `closed_reason`, `owner`, `metadata`,
-  `labels`, `holder`, and `close_message`. With daemon API `0.152.0` or newer,
-  pass CLI `--boilerplate-body` (or MCP `lookalike_body: "ignore"`) to compare
-  titles only, `--lookalike-exclude-label` to exclude labeled issues, or
-  `--lookalikes report` to create anyway and return matches. See
-  [Issue lifecycle](reference/cli.md#issue-lifecycle).
-- Hand an issue to an agent in one read-only call with `kata brief <issue-ref>`
-  and MCP `kata_brief` (requires daemon API `0.28.0` or newer), combining
-  `show` with the parent body, blocker statuses and owners, related titles,
-  `context.paths` / `context.urls` reading lists, open findings, and handoff
-  guidance. See [Issue lifecycle](reference/cli.md#issue-lifecycle),
-  [Reading lists](reference/metadata.md#reading-lists), and
-  [Progressive tool catalog](reference/mcp.md#progressive-tool-catalog).
-- Fit `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`
-  to harnesses that truncate long output: responses over 16 KiB add a
-  `Comment-Index:` after the description, and lines wrap at 720 bytes under
-  `omp` (`OMPCODE=1`). Configure with `[agent_output]` (`line_width`,
-  `index_threshold`) or `KATA_AGENT_LINE_WIDTH` / `KATA_AGENT_INDEX_THRESHOLD`.
-  `kata show` adds `--comment <handle|last>` and `--comments index|none`
-  (`--json` is unchanged), and capped `--thread` prints a `Next:` command in
-  agent output. See [Wrapped text](reference/agent-output.md#wrapped-text) and
+- **Read-only tokens.** Give viewers read-only access on a shared
+  identity-mode server with `kata tokens create --actor <name> --read-only` or
+  **Settings › Access** in the web UI (API `0.151.0`). Existing tokens keep
+  write access, and the TUI and web UI hide write controls on read-only
+  sessions. See [Read-only tokens](reference/http-api.md#read-only-tokens).
+- **One-command issue handoffs.** Run `kata brief <ref>` (or MCP `kata_brief`,
+  API `0.28.0+`) to print an issue along with its parent description, blocker
+  status and owners, reading list (`context.paths` / `context.urls`), and open
+  findings in one read-only call. See
+  [Issue lifecycle](reference/cli.md#issue-lifecycle) and
+  [Reading lists](reference/metadata.md#reading-lists).
+- **Cleaner agent output for long issues.** `kata show --agent`,
+  `kata next --full --agent`, and `kata brief --agent` now index comments on
+  long issues (over 16 KiB) and wrap long lines automatically under harnesses
+  like `omp` that truncate lines. Use `kata show --comment <handle|last>` or
+  `--comments index|none` to read only what you need, or tune layout under
+  `[agent_output]`. See
   [Agent output layout](reference/configuration.md#agent-output-layout).
-- Manage project metadata directly with
-  `kata projects meta set|unset|get <project> <key> [value]` (supporting
-  `--json-value` and `--if-match`), sort `kata ready` by priority (P0 first,
-  unset last, before `--limit`) with `kata ready --sort priority` (daemon API
-  `0.41.0+`), guard title and body edits with
-  `kata edit --expected-content-revision N` and MCP `kata_edit`'s
-  `expected_content_revision` (daemon API `0.53.0+`), record PR state (`open`,
-  `merged`, or `closed`) in `work.pr_state` beside `work.pr_url` without
-  changing issue status (`kata list --status closed --meta work.pr_state=open`),
-  and preview `kata close`, `kata move`, `kata agent-hook install|uninstall`,
-  and `kata agent-hook instructions install|uninstall` with `--dry-run`
-  alongside `--dry` (restoring the spelling removed in [0.19.0](#0190);
-  conflicting values exit 2 before writing).
-  See [Project metadata from the CLI](reference/metadata.md#project-metadata-from-the-cli),
-  [Ready work](reference/cli.md#ready-work), and
-  [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
-- Register and verify the user-level `kata mcp serve` entry for Claude Code and
-  Codex alongside hooks with `kata agent setup --mcp` and
-  `kata agent setup --mcp --check`, leaving conflicting foreign entries alone.
-  See [Use Kata through MCP](workflows/agents.md#use-kata-through-mcp).
-- Improve MCP multi-project and coordination workflows: `kata mcp serve --all`
-  lists `kata_project_create` at startup for clients that read tools once (such
-  as Codex); multi-project tool schemas mark `project` required on
-  project-scoped tools, while local stdio servers with repository resolution
-  enabled keep `kata_create`'s `project` input optional (omitting it succeeds
-  only when creation resolves an in-scope linked repository's project, and
-  requires an explicit `project` otherwise); multi-project issue results return
-  qualified `project#ref` references directly; `kata_notify` adds `if_from` and
-  `no_replace` guards; and `kata_show`, `kata_list`, and `kata_search` include
-  `closed_reason` and `successor` (omitting withheld or out-of-scope
-  successors). See [Project scope](reference/mcp.md#project-scope).
-- Turn off search by meaning from **Settings › Search by meaning** or
-  `DELETE /api/v1/embeddings/local` (API `0.132.0`) while keeping saved
-  provider settings (also disabling hub-forwarded search on spokes; requires
-  restart), switch a SQLite home with embeddings enabled to follow a recorded
-  shared server with
-  `kata daemon local-embeddings --server <url> --model <model> --dimension <n>`,
-  and index PostgreSQL `halfvec` embeddings up to 16,000 dimensions via exact
-  cosine scan (enabling 4,096-dimension models such as Nemotron 3.5 Embed 8B on
-  PostgreSQL). See [Semantic search](guide/semantic-search.md#enabling-it),
-  [Daemon and diagnostics](reference/cli.md#daemon-and-diagnostics), and
+- **Smarter duplicate checks on `kata create`.** Duplicate refusals now list
+  each match's status, owner, and close reason, sorted by match score. For
+  scripts and templates, pass `--boilerplate-body` (or MCP
+  `lookalike_body: "ignore"`) to compare titles only,
+  `--lookalike-exclude-label` to skip labeled issues, or `--lookalikes report`
+  to create anyway and return matches (API `0.152.0+`). See
+  [Issue lifecycle](reference/cli.md#issue-lifecycle).
+- **Turn off search by meaning in Settings.** Go back to keyword search from
+  **Settings › Search by meaning** without losing your saved provider settings
+  (API `0.132.0`, requires a restart). On SQLite, you can also switch an
+  enabled setup to follow a shared embedding server with
+  `kata daemon local-embeddings --server <url> --model <model> --dimension <n>`.
+  See [Semantic search](guide/semantic-search.md#enabling-it).
+- **Full-width PostgreSQL embeddings.** PostgreSQL semantic search now supports
+  up to 16,000 dimensions (up from 4,000), so full-width models such as
+  4,096-dimension Nemotron 3.5 Embed 8B work on PostgreSQL. See
   [PostgreSQL operations](operations/postgres.md#configure-the-runtime).
-- In `kata tui`, press `s` on the **Jobs** tab to filter cron jobs by latest
-  run status (requires daemon API `0.117.0` or newer; combines with `/`), view
-  the latest comment on a cron run's linked issue in run details, and open a
-  closed linked issue's recorded AgentsView transcript from run details when
-  AgentsView is configured. List previous AgentsView base URLs in
-  `[agentsview].former_urls` (API `0.136.0`, requires daemon restart) to
-  rewrite matching close-history transcript links against `browser_url` on read
-  without modifying stored events. See
-  [Latest run per job](reference/cron.md#latest-run-per-job),
-  [Issue transcript in the TUI](reference/cron.md#issue-transcript-in-the-tui),
-  and [AgentsView usage](reference/configuration.md#agentsview-usage).
-- In the Web UI, **Logbook** loads the 100 most recently closed tasks first
-  with **Show more** (+100 up to 1,000) and **Load all** for older history,
-  **New task** and Board **Add card** list matching existing tasks on
-  duplicate-title conflicts and allow adding anyway, **Today** is removed from
-  the sidebar (**Scheduled** groups today's tasks; `?view=today` links still
-  work), and connection, folder-picker, and sign-in setup errors offer
-  **Retry** or **Check again**. See
-  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
-- Extend daemon HTTP API diagnostics and projections:
+- **Faster MCP setup and smoother multi-project use.** Run
+  `kata agent setup --mcp` to register `kata mcp serve` for Claude Code and
+  Codex alongside hooks. On multi-project servers, `kata mcp serve --all`
+  exposes `kata_project_create` at startup, local stdio `kata_create` defaults
+  to the linked repository's project when in scope, issue results return
+  ready-to-use `project#ref` references, `kata_notify` adds safe send/clear
+  guards, and `kata_show`, `kata_list`, and `kata_search` include close reasons
+  and successors. See [Use Kata through MCP](workflows/agents.md#use-kata-through-mcp)
+  and [Project scope](reference/mcp.md#project-scope).
+- **Track PR state on issues.** Record a PR as `open`, `merged`, or `closed` in
+  `work.pr_state` beside `work.pr_url` without changing issue status, and find
+  closed issues whose PR is still open with
+  `kata list --status closed --meta work.pr_state=open`. See
+  [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
+- **Project metadata, priority sorting, safe edits, and `--dry-run`.** Read and
+  write project metadata with `kata projects meta get|set|unset`, sort
+  `kata ready` by priority with `--sort priority` (API `0.41.0+`), guard
+  title and body edits against concurrent changes with
+  `kata edit --expected-content-revision N` and MCP `kata_edit` (API `0.53.0+`),
+  and preview `kata close`, `kata move`, `kata agent-hook install|uninstall`,
+  and `kata agent-hook instructions install|uninstall` with `--dry-run` again
+  alongside `--dry` (restoring the spelling removed in [0.19.0](#0190)). See
+  [Project metadata](reference/metadata.md#project-metadata-from-the-cli) and
+  [Ready work](reference/cli.md#ready-work).
+- **Cron TUI filtering and transcripts.** On the `kata tui` **Jobs** tab, press
+  `s` to filter jobs by latest run status (API `0.117.0+`). Cron run details
+  now show the latest comment on the run's linked issue and let you open its
+  AgentsView transcript directly. If you move AgentsView to a new address, list
+  previous URLs in `[agentsview].former_urls` (API `0.136.0`) to keep older
+  close transcript links working. See
+  [Latest run per job](reference/cron.md#latest-run-per-job) and
+  [AgentsView usage](reference/configuration.md#agentsview-usage).
+- **Web UI updates.** **Logbook** now loads 100 closed tasks at a time with
+  **Show more** and **Load all** so large workspaces open quickly. **New task**
+  and Board **Add card** show matching existing tasks on duplicate titles and
+  let you add the task anyway. **Today** moved out of the sidebar
+  (**Scheduled** groups today's tasks; `?view=today` links still work), and
+  connection, folder, and sign-in errors now offer **Retry** or **Check again**.
+  See [Web UI](guide/web-ui.md#navigate-projects-and-collections).
+- **API and diagnostic additions.**
   `GET /api/v1/ui/snapshot?include_descendants=true` (API `0.131.0`) returns
-  subtrees under the collection's issues in one read across projects regardless
-  of view filters; `GET /api/v1/health` (API `0.146.0`) always includes
-  `docbank_config` (`unconfigured`, `local`, or `remote`) for daemon owners
-  without contacting Docbank; and `kata status` and lease status (API `0.135.0`)
-  report `timed_claim_actor` on push-enabled spokes when the hub assigns a
-  different bound actor to `kata claim --ttl`. See
-  [Browser UI endpoints](reference/http-api.md#browser-ui-endpoints) and
-  [Health diagnostics](reference/http-api.md#health-diagnostics).
+  full subtrees under a filtered list in one request, `GET /api/v1/health`
+  (API `0.146.0`) reports whether Docbank is unconfigured, local, or remote for
+  daemon owners, and `kata status` on push-enabled spokes shows the hub actor
+  assigned to timed claims (API `0.135.0`). See
+  [HTTP API schema](reference/http-api.md#version-history).
 
 **Bug fixes**
 
-- Give same-named local Git repositories without remotes their own projects
-  (for example `personal-api` instead of silently joining an existing `api`
-  project; requires daemon API `0.133.0` or newer), and include the derived
-  project name in `error.data.project` on `project_not_initialized` for
-  unregistered Git aliases so clients do not join another repository's project.
-  See [Initialize](guide/workspaces-projects.md#initialize) and
-  [HTTP API errors](reference/http-api.md#errors).
-- Run SQLite read queries, read-only transactions, and export snapshots on a
-  dedicated read-only connection pool so local reads do not time out when
-  queued writers fill the write pool.
-- Recover federation relays automatically when a root hub is restored from a
-  backup taken before a root key rotation (relays send their signed rotation
-  chain via API `0.134.0`) or several resets behind the relay (resending
-  acknowledged edits lost by the backup), allow linked local projects joined
-  with `--adopt-existing` to sync cross-project links even when the hub assigns
-  different actors per project, and allow direct spokes with cross-project
-  links on the same root hub to migrate one project at a time with
-  `kata federation leave` and `kata federation bridge connect` (bootstrapping
-  from a signed root checkpoint after a purge so the daemon recovers events it
-  previously authored). See
-  [Root signing key](operations/federation.md#root-signing-key) and
-  [Reconnect spokes after restoring a hub](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
-- Allow `kata export` with explicit host-local storage (`KATA_DSN` or
-  `KATA_DB`, plus `KATA_POSTGRES_SCHEMA` on PostgreSQL) when `active_daemon`
-  selects a local profile, and return `not_found` (exit 4) for missing or
-  negative `--project-id` values instead of failing with `internal` or
-  exporting every project. See [Backup and restore](operations/backup-restore.md).
-- Return HTTP `499 client_closed` for pure client-canceled HTTP requests
-  (including held federation watches and long polls) instead of logging false
-  `500` or `503` errors. See [HTTP API errors](reference/http-api.md#errors).
+- **Keep same-named local repositories separate.** Running `kata init` in two
+  local repositories with the same folder name and no remote (such as
+  `~/work/api` and `~/personal/api`) now gives the second its own project
+  instead of mixing their tasks (API `0.133.0+`). Unregistered Git alias errors
+  also include the derived project name so clients do not join the wrong
+  project. See [Initialize](guide/workspaces-projects.md#initialize).
+- **Stop SQLite reads from timing out behind queued writers.** Local reads and
+  exports now use a dedicated read-only connection pool so they stay responsive
+  while writes wait.
+- **Keep federated relays and spokes syncing after restores and migrations.**
+  Relays now recover automatically when a hub is restored from before a root
+  key rotation (API `0.134.0`) or several resets behind. Adopting linked local
+  projects with `--adopt-existing` keeps their cross-project links working, and
+  linked direct spokes on the same hub can migrate to
+  `kata federation bridge connect` one project at a time without losing prior
+  events. See [Root signing key](operations/federation.md#root-signing-key).
+- **Fix host-local `kata export` edge cases.** Exports with an explicit
+  `KATA_DSN` or `KATA_DB` (plus `KATA_POSTGRES_SCHEMA` on PostgreSQL) now work
+  when a local profile is active, and a missing or negative `--project-id` now
+  fails as not found instead of exporting every project. See
+  [Backup and restore](operations/backup-restore.md).
 
 ## 0.27.0
 <small>2026-12-14</small>
