@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-23
+last_edited: 2026-12-22
 ---
 
 # Model Context Protocol server
@@ -846,6 +846,14 @@ keeps that recipient if the issue moves. The first successful poll establishes
 the baseline; a later change or clear returns
 `reason: "reply"`. Existing requests, JSON property order changes, and absent
 versus null values do not wake it. Waiting never clears a request.
+
+The wait also returns when someone answers a request that recipient sent on the
+issue with `re` while another request fills the slot. `kata_inbox` doesn't list
+that answer. Upgrade the daemon that saves the reply too; an older one doesn't
+record the answer for the wait. In each state, `from` and `teammate` name the
+sender, `kind` marks a comment reply, and `re` is the linked comment's UID.
+`from: "system"` marks a date reminder or a notice that no open blockers remain.
+`cleared: true` means the slot was emptied.
 
 The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers
 setup as well as polling. Top-level `reason` remains `matched` or `timeout`.

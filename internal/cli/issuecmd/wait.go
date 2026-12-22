@@ -186,6 +186,8 @@ attention modes (you cannot wait forever on a finished issue); the reason then
 reads "closed" rather than "attention". --until reply waits for your inbox slot
 to change after the first successful poll. Existing requests are the baseline.
 KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
+It also returns when someone answers a request you sent on the issue with
+notify --re while another request fills your slot; that request stays.
 
 With multiple refs, --all (default) waits for every ref and --any returns as
 soon as the first fires. By default, wait remembers each ref's first match and
@@ -215,7 +217,10 @@ The --json output is a single object:
   }
 
 reason is "closed", "attention", or "reply"; attention/attention_msg are present only for
-attention completions; pending lists refs still unmet on timeout. abandoned
+attention completions. For reply, from and teammate name the sender, kind marks
+a comment reply, and re is the linked comment's UID. from is "system" for Kata's
+own notices, and cleared is true if your slot was emptied. --agent prints the
+same fields. pending lists refs still unmet on timeout. abandoned
 (present only when non-empty) lists refs dropped from an --any join after a
 permanent daemon error such as a deleted issue; in --all a permanent error
 aborts the whole wait with the daemon's exit code instead.`,
