@@ -458,6 +458,9 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		RepoID:      fetched.ID,
 		TitlePrefix: &titlePrefix,
 	}
+	if previous != nil && previous.Host == host && existing.RemoteID == fetched.NodeID {
+		ghConfig.ParentLinksVersion = previous.ParentLinksVersion
+	}
 	configJSON, err := githubsync.EncodeConfig(ghConfig)
 	if err != nil {
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
