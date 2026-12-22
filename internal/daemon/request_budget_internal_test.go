@@ -386,6 +386,7 @@ func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
 type slowInstanceStore struct {
 	db.Storage
 	slowLeg string
+	ready   <-chan time.Time
 }
 
 func (s slowInstanceStore) InstanceUID() string { return "01ARZ3NDEKTSV4RRFFQ69G5FAV" }
@@ -396,14 +397,14 @@ func (s slowInstanceStore) ResolveAPIToken(context.Context, string) (db.APIToken
 
 func (s slowInstanceStore) SchemaVersion(context.Context) (int, error) {
 	if s.slowLeg == "schema_version" {
-		time.Sleep(time.Second)
+		<-s.ready
 	}
 	return 1, nil
 }
 
 func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
 	if s.slowLeg == "federation_bindings" {
-		time.Sleep(time.Second)
+		<-s.ready
 	}
 	return nil, nil
 }
@@ -421,7 +422,7 @@ func TestInstanceBudgetLogsSlowRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
-				var store db.Storage = slowInstanceStore{slowLeg: tc.leg}
+				var store db.Storage = slowInstanceStore{slowLeg: tc.leg, ready: time.After(time.Second)}
 				if tc.leg == "token_identity" {
 					store = &slowAuthTokenStore{Storage: store, delay: time.Second}
 				}
