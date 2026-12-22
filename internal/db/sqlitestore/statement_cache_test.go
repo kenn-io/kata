@@ -1,7 +1,9 @@
 package sqlitestore
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -112,4 +114,52 @@ func TestStatementCacheIsBounded(t *testing.T) {
 	assert.Len(t, conn.stmts.idle, statementCacheSize)
 	assert.Len(t, conn.stmts.order, statementCacheSize)
 	assert.NotContains(t, conn.stmts.idle, `SELECT 0`)
+}
+
+// prepareCounter counts how often SQL is compiled on a real connection.
+type prepareCounter struct {
+	sqliteConn
+	prepared int
+}
+
+func (c *prepareCounter) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	c.prepared++
+	return c.sqliteConn.PrepareContext(ctx, query)
+}
+
+func TestStatementCacheCompilesRepeatedSQLOnce(t *testing.T) {
+	t.Parallel()
+	inner, err := registeredSQLiteDriver()
+	require.NoError(t, err)
+	opened, err := inner.Open("file::memory:")
+	require.NoError(t, err)
+	counter := &prepareCounter{sqliteConn: opened.(sqliteConn)}
+	conn := &queuedConn{inner: counter, queue: newWriteQueue()}
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE numbers (n INTEGER PRIMARY KEY)`, nil)
+	require.NoError(t, err)
+
+	value := func(n int64) []driver.NamedValue { return []driver.NamedValue{{Ordinal: 1, Value: n}} }
+	for n := range int64(3) {
+		_, err := conn.ExecContext(t.Context(), `INSERT INTO numbers (n) VALUES (?)`, value(n))
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 1, counter.prepared, "three inserts share one statement")
+
+	open := func(n int64) driver.Rows {
+		rows, err := conn.QueryContext(t.Context(), `SELECT n FROM numbers WHERE n = ?`, value(n))
+		require.NoError(t, err)
+		row := make([]driver.Value, 1)
+		require.NoError(t, rows.Next(row))
+		require.Equal(t, n, row[0])
+		return rows
+	}
+	counter.prepared = 0
+	require.NoError(t, open(0).Close())
+	first := open(1)
+	assert.Equal(t, 1, counter.prepared, "a finished read leaves its statement for the next one")
+	second := open(2)
+	assert.Equal(t, 2, counter.prepared, "a read in progress keeps its statement")
+	require.NoError(t, second.Close())
+	require.NoError(t, first.Close())
 }
