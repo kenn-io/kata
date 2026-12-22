@@ -1103,7 +1103,7 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 		{
 			name:            "probe falls below cosine floor",
 			wantSingleRead:  true,
-			irrelevantCount: knnDeepLimit + 1,
+			irrelevantCount: fetchCap + 1 - ceilingSurvivors,
 			irrelevantVec:   []float32{0.2, 0.9799, 0, 0},
 		},
 	}
