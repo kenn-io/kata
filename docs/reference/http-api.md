@@ -433,8 +433,10 @@ activity, use `?exclude_type=cron.run.`.
 
 Resume global and project feeds with `next_after_id`, even on an empty page.
 An unrestricted feed filters before applying `limit`. If no events match, the
-cursor advances to the captured head. Restricted feeds scan rows for resets
-before filtering, so you may need several polls to reach the next match.
+cursor advances to the captured head. Project- and issue-restricted feeds
+filter after checking access, and scan at most 1,000 events per poll. A page
+can be short or empty while later events still match, so keep polling until
+`next_after_id` stops advancing.
 When reconnecting to a stream, repeat the same filters with the last received
 event ID.
 

@@ -443,6 +443,70 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 	}
 }
 
+func TestProjectRestrictedPollScansForSparseMatches(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	private, err := store.CreateProject(t.Context(), "hidden-project")
+	require.NoError(t, err)
+	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	moving := createScopedAuthIssue(t, store, project.ID, "Moving", nil)
+	afterID, err := store.MaxEventID(t.Context())
+	require.NoError(t, err)
+	comment := func(times int) {
+		t.Helper()
+		for range times {
+			_, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
+				IssueID: root.ID, Author: "tester", Body: "Progress",
+			})
+			require.NoError(t, err)
+		}
+	}
+	comment(3)
+	_, closed, _, err := store.CloseIssueWithEvents(t.Context(), root.ID, "done", "tester", "Finished the work.", nil)
+	require.NoError(t, err)
+	require.Len(t, closed, 1)
+	comment(1)
+	// Leaving the caller's projects turns this event into a reset.
+	moved, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+		IssueID: moving.ID, FromProjectID: project.ID, ToProjectID: private.ID, IfMatchRev: moving.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	comment(5)
+	_, reopened, _, err := store.ReopenIssue(t.Context(), root.ID, "tester")
+	require.NoError(t, err)
+	require.NotNil(t, reopened)
+
+	ctx := db.WithAuthorizedProjects(t.Context(), []string{project.UID})
+	poll := func(after int64, eventType string) api.PollEventsBody {
+		t.Helper()
+		page, err := doPollEvents(ctx, ServerConfig{DB: store, scopedPollScanLimit: 4}, after,
+			api.OptionalInt{IsSet: true, Value: 1}, 0, db.EventTypeFilter{Prefixes: []string{eventType}})
+		require.NoError(t, err)
+		return page.Body
+	}
+
+	page := poll(afterID, "issue.closed")
+	require.Len(t, page.Events, 1, "a page must look past omitted rows within its budget")
+	require.Equal(t, closed[0].ID, page.Events[0].EventID)
+	require.Equal(t, closed[0].ID, page.NextAfterID, "the cursor must not pass rows after a full page")
+
+	page = poll(closed[0].ID, "issue.reopened")
+	require.True(t, page.ResetRequired, "a reset must win over the filter")
+	require.Equal(t, moved.EventID, page.ResetAfterID)
+
+	page = poll(moved.EventID, "issue.reopened")
+	require.False(t, page.ResetRequired)
+	require.Empty(t, page.Events, "the scan must stop at its budget")
+	require.Equal(t, moved.EventID+4, page.NextAfterID, "an exhausted budget must still advance the cursor")
+	page = poll(page.NextAfterID, "issue.reopened")
+	require.Len(t, page.Events, 1)
+	require.Equal(t, reopened.ID, page.Events[0].EventID)
+	require.Equal(t, reopened.ID, page.NextAfterID)
+}
+
 type reparentBeforeEventsStorage struct {
 	db.Storage
 	childID int64
@@ -517,12 +581,6 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 	t.Run("project-restricted scans count excluded rows", func(t *testing.T) {
 		restricted := db.WithAuthorizedProjects(t.Context(), []string{hiddenProject.UID})
 		filter := db.EventTypeFilter{ExcludePrefixes: []string{"issue."}}
-		page, err := doPollEvents(restricted, ServerConfig{DB: store}, event.ID, api.OptionalInt{IsSet: true, Value: 1}, hiddenProject.ID, filter)
-		require.NoError(t, err)
-		require.Empty(t, page.Body.Events)
-		require.False(t, page.Body.ResetRequired)
-		require.Equal(t, event.ID+1, page.Body.NextAfterID)
-
 		rows, _, reset, err := readVisibleEvents(restricted, store, db.EventsAfterParams{
 			AfterID: event.ID, ThroughID: through, Limit: sseDrainCap + 1, TypeFilter: filter,
 		}, 0)

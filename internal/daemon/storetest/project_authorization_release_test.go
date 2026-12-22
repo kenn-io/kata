@@ -33,18 +33,9 @@ type projectAccessReleaseStore struct {
 	afterClose         func()
 	afterRename        func()
 	afterEventsAfter   func([]db.Event)
-	afterProjectList   func()
 	beforePurge        func(issueID int64)
 	beforeMaxEventID   func(call int)
 	maxEventIDCalls    *int
-}
-
-func (s projectAccessReleaseStore) AccessibleProjectUIDs(ctx context.Context, actor string) ([]string, error) {
-	uids, err := s.Storage.AccessibleProjectUIDs(ctx, actor)
-	if err == nil && s.afterProjectList != nil {
-		s.afterProjectList()
-	}
-	return uids, err
 }
 
 func (s projectAccessReleaseStore) RenameProjectAndEvent(ctx context.Context, id int64, name, actor string) (db.Project, *db.Event, bool, error) {

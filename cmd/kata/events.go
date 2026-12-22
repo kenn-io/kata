@@ -20,7 +20,6 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/httpurl"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -386,10 +385,14 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	if err != nil {
 		return err
 	}
-	// Keep the stream's busy retry policy, but bound the health response body.
-	var versionTimeout time.Duration
 	if opts.TypeFilter.Active() {
-		versionTimeout = httpurl.TimeoutFor(baseURL, envHTTPTimeout(defaultHTTPTimeout))
+		versionClient, err := httpClientFor(ctx, baseURL)
+		if err != nil {
+			return err
+		}
+		if err := requireDaemonAPIVersion(ctx, versionClient, baseURL, apiVersionEventTypeFilter, "event type filtering"); err != nil {
+			return err
+		}
 	}
 	query, err := tailQuery(ctx, baseURL, opts)
 	if err != nil {
@@ -411,20 +414,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		if ctx.Err() != nil {
 			return struct{}{}, nil
 		}
-		// A replacement daemon may silently ignore the filter on reconnect.
-		var res streamResult
-		var sErr error
-		if versionTimeout > 0 {
-			checkCtx, cancel := context.WithTimeout(ctx, versionTimeout)
-			sErr = requireDaemonAPIVersion(checkCtx, client, baseURL, apiVersionEventTypeFilter, "event type filtering")
-			cancel()
-			if cli, ok := errors.AsType[*cliError](sErr); ok && cli.HTTPStatus < 500 && cli.HTTPStatus != http.StatusTooManyRequests {
-				return struct{}{}, backoff.Permanent(sErr)
-			}
-		}
-		if sErr == nil {
-			res, sErr = streamOnce(ctx, apiClient, query, cursor, out, mode)
-		}
+		res, sErr := streamOnce(ctx, apiClient, query, cursor, out, mode)
 		streamErr = sErr
 		if busy, ok := errors.AsType[*BusyStreamError](sErr); ok {
 			return struct{}{}, backoff.RetryAfter(busy.RetryAfter, sErr)

@@ -123,16 +123,9 @@ func doPollEvents(
 
 	// A filtered page can advance to this head. Capture it before checking
 	// resets so a later purge reserves a cursor beyond the page.
-	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
-	boundByAdmission := projectID == 0 && decision != nil && !decision.owner
-	var hwm int64
-	if boundByAdmission {
-		hwm = decision.streamCursor
-	} else {
-		hwm, err = cfg.DB.MaxEventID(ctx)
-		if err != nil {
-			return nil, internalAPIError(err)
-		}
+	hwm, err := cfg.DB.MaxEventID(ctx)
+	if err != nil {
+		return nil, internalAPIError(err)
 	}
 	resetProjectID := projectID
 	if issueScopeFromContext(ctx) != nil {
@@ -166,7 +159,7 @@ func doPollEvents(
 	}
 
 	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
-	if filter.Active() || boundByAdmission {
+	if filter.Active() {
 		// ThroughID zero means unbounded in both stores.
 		if hwm == 0 {
 			return &api.PollEventsResponse{Body: api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: afterID}}, nil
@@ -210,22 +203,16 @@ func splitEventTypeFilter(ctx context.Context, filter db.EventTypeFilter) (query
 
 // Project notifications and resolve hub-local labels only for rows we return.
 func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int) ([]db.Event, int64, int64, error) {
-	// Any event can become a reset during project-scope projection. Count
-	// the whole batch for the cursor and replay cap before filtering it.
-	var postFilter db.EventTypeFilter
-	if issueScopeFromContext(ctx) == nil {
-		params.TypeFilter, postFilter = splitEventTypeFilter(ctx, params.TypeFilter)
-	}
 	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, pollScanBudget)
 	if err != nil || reset != 0 {
 		return rows, next, reset, err
 	}
+	// Project-restricted reads return the rows the filter omits, because those
+	// rows count toward the replay cap.
 	if len(rows) == sseDrainCap+1 {
 		return nil, params.ThroughID, params.ThroughID, nil
 	}
-	if postFilter.Active() {
-		rows = slices.DeleteFunc(rows, func(e db.Event) bool { return !postFilter.Matches(e.Type) })
-	}
+	rows = slices.DeleteFunc(rows, func(e db.Event) bool { return !params.TypeFilter.Matches(e.Type) })
 	if len(rows) == 0 {
 		return rows, next, 0, nil
 	}
@@ -250,13 +237,30 @@ func readVisibleEventsWithoutNames(
 	afterID, throughID, limit := params.AfterID, params.ThroughID, params.Limit
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
+		// Any event can become a reset during project-scope projection, so a
+		// restricted read filters rows here instead of in SQL. A poll scans its
+		// whole budget for matches, not just one page of rows.
+		var postFilter db.EventTypeFilter
+		params.TypeFilter, postFilter = splitEventTypeFilter(ctx, params.TypeFilter)
+		if postFilter.Active() {
+			params.Limit = cmp.Or(pollScanBudget, limit)
+		}
 		rows, err := store.EventsAfter(ctx, params)
 		if err != nil {
 			return nil, afterID, 0, internalAPIError(err)
 		}
-		for _, event := range rows {
+		matched := 0
+		for index, event := range rows {
 			if event.Type == db.ProjectScopeResetEventType {
 				return nil, event.ID, event.ID, nil
+			}
+			if postFilter.Matches(event.Type) {
+				matched++
+			}
+			if matched == limit {
+				// The next poll reads the remaining rows, including any reset.
+				rows = rows[:index+1]
+				break
 			}
 		}
 		next := nextAfterID(rows, afterID)
