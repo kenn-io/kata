@@ -78,6 +78,7 @@ func TestMCPCoordinationWaitReplyBaseline(t *testing.T) {
 		frames                           []map[string]any
 		explicit                         bool
 	}{
+		{"answer", "startup-actor", "worker", "bound-actor", []map[string]any{{}, {notification.AnswerKey(key): map[string]any{"from": "reviewer", "message": "answer", "kind": "reply", "re": "comment", "teammate": "reader"}}}, true},
 		{"changed", "startup-actor", "worker", "bound-actor", []map[string]any{{key: map[string]any{"from": "reviewer", "message": "old"}}, {key: map[string]any{"from": "reviewer", "message": "new"}}}, true},
 		{"exact recipient", "startup-actor", "worker", "bound-actor", []map[string]any{{}, {other: map[string]any{"from": "reviewer", "message": "wrong inbox"}}, {key: map[string]any{"from": "reviewer", "message": "answer"}}}, false},
 		{"normalized default identity", "worker ", "review", "", []map[string]any{{}, {notification.MetadataKey("worker/review"): map[string]any{"from": "reviewer", "message": "answer"}}}, false},
@@ -113,6 +114,12 @@ func TestMCPCoordinationWaitReplyBaseline(t *testing.T) {
 			state := out["states"].([]any)[0].(map[string]any)
 			require.Equal(t, true, state["matched"])
 			require.Equal(t, "reply", state["reason"])
+			if tc.name == "answer" {
+				require.Equal(t, "reviewer", state["from"])
+				require.Equal(t, "reader", state["teammate"])
+				require.Equal(t, "reply", state["kind"])
+				require.Equal(t, "comment", state["re"])
+			}
 			if tc.explicit {
 				require.Zero(t, lookups.Load())
 			}

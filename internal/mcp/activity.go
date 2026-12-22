@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/internal/wait"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -140,6 +141,7 @@ type WaitInput struct {
 
 // WaitState reports one observed issue state.
 type WaitState struct {
+	wait.Change
 	Ref          string `json:"ref"`
 	Status       string `json:"status"`
 	Matched      bool   `json:"matched"`

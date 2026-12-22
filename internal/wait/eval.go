@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // MaxConsecutiveFailures bounds transient retries for each issue.
@@ -17,39 +18,59 @@ const DefaultPollInterval = 2 * time.Second
 
 // Evaluator retains the initial reply slot for one issue and recipient.
 type Evaluator struct {
-	baseline jsontext.Value
-	set      bool
+	baseline, answer jsontext.Value
+	set              bool
 }
 
 // Eval reports whether an issue satisfies a wait condition.
-func (e *Evaluator) Eval(mode, status, attention string, reply jsontext.Value) (bool, string) {
+func (e *Evaluator) Eval(mode, status, attention string, reply, answer jsontext.Value) (bool, string, *Change) {
 	var slot jsontext.Value
 	if mode == "reply" {
-		slot = metadata.NormalizeJSON(reply)
-		if len(slot) == 0 || string(slot) == "null" {
-			slot = nil
-		}
+		slot = normalizedSlot(reply)
+		answer = normalizedSlot(answer)
 		if !e.set {
-			e.baseline = append(jsontext.Value(nil), slot...)
+			e.baseline = bytes.Clone(slot)
+			e.answer = bytes.Clone(answer)
 			e.set = true
 		}
 	}
 	if status == "closed" {
-		return true, "closed"
+		return true, "closed", nil
 	}
 	switch mode {
 	case "attention":
 		if attention != "" && attention != "ok" {
-			return true, "attention"
+			return true, "attention", nil
 		}
 	case "needs-human", "stuck":
 		if attention == mode {
-			return true, "attention"
+			return true, "attention", nil
 		}
 	case "reply":
-		if !bytes.Equal(e.baseline, slot) {
-			return true, "reply"
+		if len(answer) > 0 && !bytes.Equal(answer, e.answer) {
+			slot = answer
+		} else if bytes.Equal(slot, e.baseline) {
+			return false, "", nil
 		}
+		v, _, _ := notification.DecodeValue(slot)
+		return true, "reply", &Change{Cleared: len(slot) == 0, From: v.From, Teammate: v.Teammate, Kind: v.Kind, Re: v.Re}
 	}
-	return false, ""
+	return false, "", nil
+}
+
+func normalizedSlot(raw jsontext.Value) jsontext.Value {
+	slot := metadata.NormalizeJSON(raw)
+	if string(slot) == "null" {
+		return nil
+	}
+	return slot
+}
+
+// Change describes the notification or answer that woke a reply wait.
+type Change struct {
+	Cleared  bool   `json:"cleared,omitzero"`
+	From     string `json:"from,omitempty"`
+	Teammate string `json:"teammate,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Re       string `json:"re,omitempty"`
 }
