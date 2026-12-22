@@ -385,7 +385,7 @@ func TestForm_BodyEdit_KeepsTabsAndLineEndings(t *testing.T) {
 	for _, tc := range []struct{ body, shown, saved string }{
 		{"a:\r\n\tgo build\r\n    note", "a:\n⇥go build\n    note", "\ta:\r\n\tgo build\r\n    note"},
 		{"one\r\ntwo\nend", "one\ntwo\nend", "\tone\r\ntwo\r\nend"},
-		{"key ⇥\tx", "key ⇥    x", "⇥key ⇥    x"},
+		{"key ⇥\tx", "key ⇥↹x", "⇥key ⇥\tx"},
 	} {
 		m := formFixture()
 		api := &undoTestAPI{}

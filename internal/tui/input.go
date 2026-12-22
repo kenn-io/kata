@@ -197,8 +197,9 @@ type inputField struct {
 	required bool
 	locked   bool
 	// Bubbles expands tabs and breaks on CR and LF separately, so a body is
-	// edited with ⇥ for tabs and bare LF, and value restores both.
-	tabMarks, crlf bool
+	// edited with tabMark for tabs and bare LF, and value restores both.
+	tabMark string
+	crlf    bool
 }
 
 // value returns the current text from whichever bubbles model backs f.
@@ -206,8 +207,8 @@ func (f *inputField) value() string {
 	switch f.kind {
 	case fieldMultiLine:
 		s := f.area.Value()
-		if f.tabMarks {
-			s = strings.ReplaceAll(s, "⇥", "\t")
+		if f.tabMark != "" {
+			s = strings.ReplaceAll(s, f.tabMark, "\t")
 		}
 		if f.crlf {
 			s = strings.ReplaceAll(s, "\n", "\r\n")
@@ -279,8 +280,16 @@ func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
 		f.area.Reset()
-		// A body that already holds ⇥ keeps it, and its tabs become spaces.
-		f.crlf, f.tabMarks = false, f.id == fieldBody && !strings.Contains(s, "⇥")
+		f.crlf, f.tabMark = false, ""
+		if f.id == fieldBody {
+			// Show tabs with a symbol the body doesn't already use.
+			for _, mark := range []string{"⇥", "↹", "␉"} {
+				if !strings.Contains(s, mark) {
+					f.tabMark = mark
+					break
+				}
+			}
+		}
 		f.area.SetValue(f.encode(s))
 	case fieldRadio:
 		f.radio.set(s)
@@ -299,8 +308,8 @@ func (f *inputField) encode(s string) string {
 		f.crlf = true
 	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	if f.tabMarks {
-		s = strings.ReplaceAll(s, "\t", "⇥")
+	if f.tabMark != "" {
+		s = strings.ReplaceAll(s, "\t", f.tabMark)
 	}
 	return s
 }
