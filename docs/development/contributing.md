@@ -101,9 +101,11 @@ In particular, `docs-assets` is intentionally mutable generated storage maintain
 
 ### Git hooks
 
-Install the hooks to catch common CI failures before you push:
+Install the hooks to catch common CI failures before you push. The repository
+does not pin prek, so install it once per machine, version 0.6.1 or newer:
 
 ```sh
+mise use --global prek@latest
 prek install
 ```
 
