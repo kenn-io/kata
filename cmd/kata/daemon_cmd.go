@@ -1364,7 +1364,28 @@ func redactRuntimeDSN(dsn string) string {
 
 var autostartPathInterval = 5 * time.Second
 
-func watchAutostartPaths(ctx context.Context, paths []string, shutdown func(string)) {
+func autostartPathCheck(paths []string) func() string {
+	originals := make(map[string]os.FileInfo, len(paths))
+	return func() string {
+		for _, path := range paths {
+			current, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return path
+			}
+			if err != nil {
+				continue
+			}
+			// A new SQLite connection can recreate a deleted database between checks.
+			if original, ok := originals[path]; ok && !os.SameFile(original, current) {
+				return path
+			}
+			originals[path] = current
+		}
+		return ""
+	}
+}
+
+func watchAutostartPaths(ctx context.Context, check func() string, shutdown func(string)) {
 	ticker := time.NewTicker(autostartPathInterval)
 	defer ticker.Stop()
 	for {
@@ -1372,12 +1393,9 @@ func watchAutostartPaths(ctx context.Context, paths []string, shutdown func(stri
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for _, path := range paths {
-				_, err := os.Stat(path)
-				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-					shutdown(path)
-					return
-				}
+			if path := check(); path != "" {
+				shutdown(path)
+				return
 			}
 		}
 	}
@@ -1781,12 +1799,16 @@ func runDaemonProcess(
 		if sqlite, ok := store.(*sqlitestore.Store); ok {
 			paths = append(paths, sqlite.Path())
 		}
-		workers.Go(func() {
-			watchAutostartPaths(ctx, paths, func(path string) {
-				daemonLog.Printf("%s was removed; shutting down", path)
-				shutdownTrigger.Call()
-			})
-		})
+		check := autostartPathCheck(paths)
+		shutdown := func(path string) {
+			daemonLog.Printf("%s was removed or replaced; shutting down", path)
+			shutdownTrigger.Call()
+		}
+		if path := check(); path != "" {
+			shutdown(path)
+		} else {
+			workers.Go(func() { watchAutostartPaths(ctx, check, shutdown) })
+		}
 	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()

@@ -1971,7 +1971,7 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		var removed string
-		watchAutostartPaths(ctx, []string{path}, func(p string) { removed = p })
+		watchAutostartPaths(ctx, autostartPathCheck([]string{path}), func(p string) { removed = p })
 		require.Equal(t, path, removed)
 	})
 	t.Run("ignore symlink loop", func(t *testing.T) {
@@ -1981,10 +1981,10 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		var removed string
-		watchAutostartPaths(ctx, []string{path, missing}, func(p string) { removed = p })
+		watchAutostartPaths(ctx, autostartPathCheck([]string{path, missing}), func(p string) { removed = p })
 		require.Equal(t, missing, removed)
 	})
-	for _, target := range []string{"home", "database", "explicit start"} {
+	for _, target := range []string{"home", "database", "replacement", "explicit start"} {
 		t.Run(target, func(t *testing.T) {
 			resetFlags(t)
 			home := setupKataEnv(t)
@@ -2001,6 +2001,9 @@ func TestAutostartDaemonExitsAfterRemoval(t *testing.T) {
 			switch target {
 			case "home":
 				require.NoError(t, os.RemoveAll(home))
+			case "replacement":
+				require.NoError(t, os.WriteFile(path+".new", nil, 0o600))
+				require.NoError(t, os.Rename(path+".new", path))
 			case "explicit start":
 				require.NoError(t, os.Remove(path))
 				select {
