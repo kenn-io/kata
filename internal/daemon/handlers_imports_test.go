@@ -829,17 +829,33 @@ func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
 	require.NoError(t, err)
 	parent["title"] = "Edited"
 	parent["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
-	edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), edit, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
-	stored, err := env.DB.IssueByID(ctx, *mapping.IssueID)
-	require.NoError(t, err)
-	assert.Equal(t, "Parent", stored.Title)
-	edit["actor"] = "other"
-	envPostJSON(t, env, importEndpointPath(pid), edit, &struct{}{})
-	stored, err = env.DB.IssueByID(ctx, *mapping.IssueID)
-	require.NoError(t, err)
-	assert.Equal(t, "Edited", stored.Title)
+	stored := func() db.Issue {
+		t.Helper()
+		issue, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+		require.NoError(t, err)
+		return issue
+	}
+	onlyHolderCanImport := func() {
+		t.Helper()
+		before := stored()
+		edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
+		resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), edit, nil)
+		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+		assert.Equal(t, before, stored())
+		edit["actor"] = "other"
+		envPostJSON(t, env, importEndpointPath(pid), edit, &struct{}{})
+	}
+	onlyHolderCanImport()
+	assert.Equal(t, "Edited", stored().Title)
+	// Corrections that keep the source timestamp.
+	parent["title"] = "Corrected"
+	onlyHolderCanImport()
+	assert.Equal(t, "Corrected", stored().Title)
+	created := stored().CreatedAt.Add(-time.Hour)
+	parent["created_at"] = created.Format(time.RFC3339)
+	onlyHolderCanImport()
+	assert.Equal(t, created.Unix(), stored().CreatedAt.Unix())
+	postFederatedImport(t, env, pid, parent) // unchanged
 	postFederatedImport(t, env, pid, importEndpointItem(map[string]any{
 		"external_id": "child", "title": "Child",
 		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},

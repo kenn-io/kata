@@ -133,7 +133,7 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && state.sourceNewer {
+		if state.needsClaim {
 			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
 			refresh := state.issue.DeletedAt == nil
 			if err := requireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
@@ -158,6 +158,7 @@ type importClaimItemState struct {
 	issue       db.Issue
 	mapped      bool
 	sourceNewer bool
+	needsClaim  bool // the import would edit the issue itself
 }
 
 func (s importClaimItemState) reconcilesLinks() bool {
@@ -188,10 +189,13 @@ func importItemFederatedClaimState(
 	if err != nil {
 		return importClaimItemState{}, internalAPIError(err)
 	}
+	sourceNewer := item.UpdatedAt.After(issue.UpdatedAt)
 	return importClaimItemState{
 		issue:       issue,
 		mapped:      true,
-		sourceNewer: item.UpdatedAt.After(issue.UpdatedAt),
+		sourceNewer: sourceNewer,
+		needsClaim: sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
+			db.ImportOwnsSameSourceVersionTitle(mapping, issue, item),
 	}, nil
 }
 
