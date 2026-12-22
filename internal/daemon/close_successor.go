@@ -112,7 +112,7 @@ func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target d
 				return err
 			}
 			start := issueRefFromDB(closing, name).QualifiedID
-			return fmt.Errorf("successor loop: %s -> %s -> %s", start, strings.Join(path, " -> "), start)
+			return fmt.Errorf("this close would leave closed issues pointing to each other in a loop: %s -> %s -> %s", start, strings.Join(path, " -> "), start)
 		}
 		current = next
 	}
