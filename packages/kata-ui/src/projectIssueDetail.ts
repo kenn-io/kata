@@ -71,6 +71,34 @@ function validAttachment(value: unknown): value is KataAttachment {
   )
 }
 
+function projectComment(
+  comment: NonNullable<KataIssueDetailWire['comments']>[number],
+): KataIssueDetailModel['comments'][number] {
+  return {
+    id: String(comment.id),
+    ...(comment.uid === undefined ? {} : { uid: comment.uid }),
+    ...(comment.handle === undefined ? {} : { handle: comment.handle }),
+    ...(comment.finding_severity === undefined ? {} : { findingSeverity: comment.finding_severity }),
+    ...(comment.finding_scope === undefined ? {} : { findingScope: comment.finding_scope }),
+    ...(comment.reply === undefined ? {} : { reply: { ...comment.reply } }),
+    ...(comment.backlinks === undefined
+      ? {}
+      : { backlinks: comment.backlinks.map((link) => ({ ...link })) }),
+    ...(comment.edited_at === undefined ? {} : { editedAt: comment.edited_at }),
+    ...(comment.backlinks_truncated === undefined
+      ? {}
+      : { backlinksPartial: comment.backlinks_truncated }),
+    author: comment.author,
+    ...creationFor(comment),
+    ...(comment.teammate === undefined ? {} : { teammate: comment.teammate }),
+    ...(comment.attributed_teammate == null
+      ? {}
+      : { attributedTeammate: comment.attributed_teammate }),
+    body: comment.body,
+    createdAt: comment.created_at,
+  }
+}
+
 export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailModel {
   const { issue } = wire
   const labels = issue.labels ?? wire.labels?.map((label) => label.label) ?? []
@@ -122,27 +150,7 @@ export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailMo
       labels: [...labels],
       ...(issue.updated_at === undefined ? {} : { updatedAt: issue.updated_at }),
     },
-    comments: (wire.comments ?? []).map((comment) => ({
-      id: String(comment.id),
-      ...(comment.uid === undefined ? {} : { uid: comment.uid }),
-      ...(comment.handle === undefined ? {} : { handle: comment.handle }),
-      ...(comment.reply === undefined ? {} : { reply: { ...comment.reply } }),
-      ...(comment.backlinks === undefined
-        ? {}
-        : { backlinks: comment.backlinks.map((link) => ({ ...link })) }),
-      ...(comment.edited_at === undefined ? {} : { editedAt: comment.edited_at }),
-      ...(comment.backlinks_truncated === undefined
-        ? {}
-        : { backlinksPartial: comment.backlinks_truncated }),
-      author: comment.author,
-      ...creationFor(comment),
-      ...(comment.teammate === undefined ? {} : { teammate: comment.teammate }),
-      ...(comment.attributed_teammate == null
-        ? {}
-        : { attributedTeammate: comment.attributed_teammate }),
-      body: comment.body,
-      createdAt: comment.created_at,
-    })),
+    comments: (wire.comments ?? []).map(projectComment),
     links,
     children,
     pendingClaims: (wire.pending_claims ?? []).map((claim) => ({

@@ -800,8 +800,9 @@ func importIssueEmbedding(_ context.Context, _ *sql.Tx, _ *db.IssueEmbeddingExpo
 
 func importComment(ctx context.Context, tx *sql.Tx, c *db.CommentExport) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO comments(id, uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, edited_at) VALUES(?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))`,
-		c.ID, c.UID, c.IssueID, c.Author, c.Body, c.CreatedAt, c.Teammate, c.ReplyToUID, c.ReplyKind, c.EditedAt)
+		`INSERT INTO comments(id, uid, issue_id, author, body, created_at, teammate, reply_to_uid, reply_kind, edited_at, finding_severity, finding_scope, finding_key) VALUES(?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))`,
+		c.ID, c.UID, c.IssueID, c.Author, c.Body, c.CreatedAt, c.Teammate, c.ReplyToUID, c.ReplyKind, c.EditedAt,
+		c.FindingSeverity, c.FindingScope, c.FindingKey)
 	return wrapImportErr(db.ImportKindComment, err)
 }
 

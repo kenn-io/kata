@@ -939,6 +939,9 @@ type Comment struct {
 	Body               string               `json:"body" validate:"required"`
 	CreatedAt          time.Time            `json:"created_at" validate:"required"`
 	EditedAt           *time.Time           `json:"edited_at,omitempty"`
+	FindingKey         *string              `json:"finding_key,omitempty"`
+	FindingScope       *string              `json:"finding_scope,omitempty"`
+	FindingSeverity    *string              `json:"finding_severity,omitempty"`
 	ID                 int64                `json:"id"`
 	IssueID            int64                `json:"issue_id"`
 	ReplyKind          *string              `json:"reply_kind,omitempty"`
@@ -999,30 +1002,36 @@ func (c CommentLink) Validate() error {
 }
 
 type CommentOut struct {
-	AccountableActor   *string                 `json:"accountable_actor,omitempty"`
-	AttributedTeammate *string                 `json:"attributed_teammate,omitempty"`
-	Author             string                  `json:"author" validate:"required"`
-	AuthorityUID       *string                 `json:"authority_uid,omitempty"`
-	Backlinks          []CommentLink           `json:"backlinks,omitempty"`
-	BacklinksTruncated *bool                   `json:"backlinks_truncated,omitempty"`
-	Body               string                  `json:"body" validate:"required"`
-	CreatedAt          time.Time               `json:"created_at" validate:"required"`
-	EditedAt           *time.Time              `json:"edited_at,omitempty"`
-	Handle             *string                 `json:"handle,omitempty"`
-	ID                 int64                   `json:"id"`
-	IssueID            int64                   `json:"issue_id"`
-	IssueShortID       *string                 `json:"issue_short_id,omitempty"`
-	IssueUID           *string                 `json:"issue_uid,omitempty"`
-	ProjectID          *int64                  `json:"project_id,omitempty"`
-	ProjectName        *string                 `json:"project_name,omitempty"`
-	ProjectUID         *string                 `json:"project_uid,omitempty"`
-	Reply              *CommentLink            `json:"reply,omitempty"`
-	ReplyKind          *string                 `json:"reply_kind,omitempty"`
-	ReplyToUID         *string                 `json:"reply_to_uid,omitempty"`
-	SourceActor        *string                 `json:"source_actor,omitempty"`
-	Teammate           *string                 `json:"teammate,omitempty"`
-	UID                string                  `json:"uid" validate:"required"`
-	Verification       *CommentOutVerification `json:"verification,omitempty"`
+	AccountableActor   *string       `json:"accountable_actor,omitempty"`
+	AttributedTeammate *string       `json:"attributed_teammate,omitempty"`
+	Author             string        `json:"author" validate:"required"`
+	AuthorityUID       *string       `json:"authority_uid,omitempty"`
+	Backlinks          []CommentLink `json:"backlinks,omitempty"`
+	BacklinksTruncated *bool         `json:"backlinks_truncated,omitempty"`
+	Body               string        `json:"body" validate:"required"`
+	CreatedAt          time.Time     `json:"created_at" validate:"required"`
+	EditedAt           *time.Time    `json:"edited_at,omitempty"`
+	FindingKey         *string       `json:"finding_key,omitempty"`
+	FindingScope       *string       `json:"finding_scope,omitempty"`
+	FindingSeverity    *string       `json:"finding_severity,omitempty"`
+
+	// FindingStatus Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding
+	FindingStatus *CommentOutFindingStatus `json:"finding_status,omitempty"`
+	Handle        *string                  `json:"handle,omitempty"`
+	ID            int64                    `json:"id"`
+	IssueID       int64                    `json:"issue_id"`
+	IssueShortID  *string                  `json:"issue_short_id,omitempty"`
+	IssueUID      *string                  `json:"issue_uid,omitempty"`
+	ProjectID     *int64                   `json:"project_id,omitempty"`
+	ProjectName   *string                  `json:"project_name,omitempty"`
+	ProjectUID    *string                  `json:"project_uid,omitempty"`
+	Reply         *CommentLink             `json:"reply,omitempty"`
+	ReplyKind     *string                  `json:"reply_kind,omitempty"`
+	ReplyToUID    *string                  `json:"reply_to_uid,omitempty"`
+	SourceActor   *string                  `json:"source_actor,omitempty"`
+	Teammate      *string                  `json:"teammate,omitempty"`
+	UID           string                   `json:"uid" validate:"required"`
+	Verification  *CommentOutVerification  `json:"verification,omitempty"`
 }
 
 func (c CommentOut) Validate() error {
@@ -1042,6 +1051,13 @@ func (c CommentOut) Validate() error {
 	}
 	if err := typesValidator.Var(c.CreatedAt, "required"); err != nil {
 		errors = errors.Append("CreatedAt", err)
+	}
+	if c.FindingStatus != nil {
+		if v, ok := any(c.FindingStatus).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("FindingStatus", err)
+			}
+		}
 	}
 	if c.Reply != nil {
 		if v, ok := any(c.Reply).(runtime.Validator); ok {
@@ -1069,9 +1085,18 @@ func (c CommentOut) Validate() error {
 type CommentRequestBody struct {
 	Actor *string `json:"actor,omitempty"`
 	Body  string  `json:"body" validate:"required"`
-	Force *bool   `json:"force,omitempty"`
 
-	// Kind reply is a general response; confirm asserts verification or reproduction
+	// FindingKey Caller key; a finding with this key on the issue is returned instead of a new one
+	FindingKey *string `json:"finding_key,omitempty" validate:"omitempty,max=256,min=1"`
+
+	// FindingScope Path, path:L10-L20, or section the finding covers
+	FindingScope *string `json:"finding_scope,omitempty" validate:"omitempty,max=512"`
+
+	// FindingSeverity Marks a root comment as a review finding
+	FindingSeverity *CommentRequestBodyFindingSeverity `json:"finding_severity,omitempty"`
+	Force           *bool                              `json:"force,omitempty"`
+
+	// Kind reply is a general response; confirm asserts verification or reproduction, and on a review finding a verified fix that resolves it (report a reproduction with reply); accept_risk accepts a finding's risk without a fix and needs 40 characters of rationale
 	Kind     *CommentRequestBodyKind `json:"kind,omitempty"`
 	ReplyTo  *string                 `json:"reply_to,omitempty"`
 	Teammate *string                 `json:"teammate,omitempty"`
@@ -1081,6 +1106,23 @@ func (c CommentRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(c.Body, "required"); err != nil {
 		errors = errors.Append("Body", err)
+	}
+	if c.FindingKey != nil {
+		if err := typesValidator.Var(c.FindingKey, "omitempty,max=256,min=1"); err != nil {
+			errors = errors.Append("FindingKey", err)
+		}
+	}
+	if c.FindingScope != nil {
+		if err := typesValidator.Var(c.FindingScope, "omitempty,max=512"); err != nil {
+			errors = errors.Append("FindingScope", err)
+		}
+	}
+	if c.FindingSeverity != nil {
+		if v, ok := any(c.FindingSeverity).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("FindingSeverity", err)
+			}
+		}
 	}
 	if c.Kind != nil {
 		if v, ok := any(c.Kind).(runtime.Validator); ok {
@@ -6592,12 +6634,15 @@ func (m MoveIssueResponseBody) Validate() error {
 }
 
 type MutationResponseBody struct {
-	Changed       bool      `json:"changed"`
-	Event         Event     `json:"event"`
-	Issue         Issue     `json:"issue"`
-	OriginalEvent *Event    `json:"original_event,omitempty"`
-	ParentReady   *IssueRef `json:"parent_ready,omitempty"`
-	Reused        *bool     `json:"reused,omitempty"`
+	Changed bool  `json:"changed"`
+	Event   Event `json:"event"`
+	Issue   Issue `json:"issue"`
+
+	// OpenBlockerFindings Handles of unresolved blocker findings on the issue; set only by close when the open-blocker policy is warn.
+	OpenBlockerFindings []string  `json:"open_blocker_findings,omitempty"`
+	OriginalEvent       *Event    `json:"original_event,omitempty"`
+	ParentReady         *IssueRef `json:"parent_ready,omitempty"`
+	Reused              *bool     `json:"reused,omitempty"`
 }
 
 func (m MutationResponseBody) Validate() error {

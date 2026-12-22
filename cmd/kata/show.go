@@ -42,7 +42,8 @@ func newShowCmd() *cobra.Command {
 --render renders only description and comment Markdown when stdout is a terminal.
 Redirects and pipelines, including "| less -R", keep plain output.`,
 		Example: `  kata show abc4 --agent
-  kata show example-project#abc4 --json`,
+  kata show example-project#abc4 --json
+  kata show abc4 --findings open`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShow(cmd, args[0], "show", showRunOptions{
@@ -56,7 +57,11 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
 	cmd.Flags().Lookup("inbound").NoOptDefVal = "@self"
 	cmd.Flags().StringVar(&selectors.Kind, "kind", "", "filter thread or inbound by reply kind")
 	cmd.Flags().StringVar(&selectors.Since, "since", "", "show comments strictly after a comment reference")
+	cmd.Flags().StringVar(&selectors.Findings, "findings", "", "show this issue's review findings, most severe first: open or all")
 	cmd.MarkFlagsMutuallyExclusive("thread", "inbound")
+	for _, other := range []string{"thread", "inbound", "kind", "since"} {
+		cmd.MarkFlagsMutuallyExclusive("findings", other)
+	}
 	cmd.Flags().StringVar(&comments, "comments", "", "print comments in full, as an index of one row each, or not at all (all|index|none; default all)")
 	cmd.Flags().StringVar(&comment, "comment", "", "show one comment without the description: a comment reference, or last for the newest")
 	cmd.Flags().BoolVar(&render, "render", false, "render description and comment Markdown on a terminal")
@@ -88,6 +93,12 @@ type showView struct {
 }
 
 func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
+	if (cmd.Flags().Changed("findings") || opts.Selectors.Findings != "") && opts.Selectors.Findings != commentref.FindingsOpen && opts.Selectors.Findings != commentref.FindingsAll {
+		return &cliError{Message: "--findings must be open or all", Kind: kindUsage, ExitCode: ExitUsage}
+	}
+	if opts.PlanningDates && cmd.Flags().Changed("findings") {
+		return &cliError{Message: "--planning-dates cannot be combined with --findings", Kind: kindUsage, ExitCode: ExitUsage}
+	}
 	if opts.PlanningDates && (currentOutputMode() != outputJSON || opts.Render) {
 		return &cliError{Message: "--planning-dates requires --json and cannot be combined with --render", Kind: kindUsage, ExitCode: ExitUsage}
 	}
@@ -110,7 +121,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return &cliError{Message: "--comment needs a comment reference, or last for the newest", Kind: kindUsage, ExitCode: ExitUsage}
 	}
 	if opts.Comment != "" {
-		for _, other := range []string{"thread", "inbound", "kind", "since", "comments"} {
+		for _, other := range []string{"thread", "inbound", "kind", "since", "comments", "findings"} {
 			if cmd.Flags().Changed(other) {
 				return &cliError{Message: "--comment cannot be combined with --" + other, Kind: kindUsage, ExitCode: ExitUsage}
 			}
@@ -147,7 +158,11 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if opts.Selectors != (commentref.Options{}) || agentOperation == "brief" {
+	if opts.Selectors.Findings != "" {
+		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionCommentFindings, "review findings"); err != nil {
+			return err
+		}
+	} else if opts.Selectors != (commentref.Options{}) || agentOperation == "brief" {
 		feature := "comment selectors"
 		if agentOperation == "brief" {
 			feature = "brief"
@@ -454,8 +469,15 @@ func printShowHuman(
 		}
 		for _, c := range b.Comments {
 			identity := cmp.Or(commentref.HandleForIssue(c.Handle, c.IssueUID, c.IssueShortID, b.Issue.UID), c.UID)
-			if _, err := fmt.Fprintf(out, "%s  %s  %s  %d bytes  %s\n", textsafe.Line(identity),
-				textsafe.Line(authorname.Display(c.Author)), textsafe.Line(c.CreatedAt), len(c.Body), commentExcerpt(c.Body)); err != nil {
+			finding := ""
+			if c.FindingSeverity != "" {
+				finding = "  " + c.FindingSeverity + " finding"
+				if c.FindingStatus != "" {
+					finding += " · " + c.FindingStatus
+				}
+			}
+			if _, err := fmt.Fprintf(out, "%s  %s  %s  %d bytes%s  %s\n", textsafe.Line(identity),
+				textsafe.Line(authorname.Display(c.Author)), textsafe.Line(c.CreatedAt), len(c.Body), textsafe.Line(finding), commentExcerpt(c.Body)); err != nil {
 				return err
 			}
 		}
@@ -629,6 +651,10 @@ type cliShowComment struct {
 	Handle             string            `json:"handle,omitempty"`
 	IssueUID           string            `json:"issue_uid,omitempty"`
 	IssueShortID       string            `json:"issue_short_id,omitempty"`
+	FindingSeverity    string            `json:"finding_severity,omitempty"`
+	FindingScope       string            `json:"finding_scope,omitempty"`
+	FindingKey         string            `json:"finding_key,omitempty"`
+	FindingStatus      string            `json:"finding_status,omitempty"`
 	Reply              *commentref.Link  `json:"reply,omitempty"`
 	Backlinks          []commentref.Link `json:"backlinks,omitempty"`
 	BacklinksTruncated bool              `json:"backlinks_truncated,omitempty"`
@@ -642,6 +668,21 @@ func showCommentIdentity(c cliShowComment, issueUID string) string {
 	return h + " (" + c.UID + ")"
 }
 func printCommentAnnotations(w io.Writer, c cliShowComment) error {
+	if c.FindingSeverity != "" {
+		parts := []string{c.FindingSeverity + " finding"}
+		if c.FindingStatus != "" {
+			parts = append(parts, c.FindingStatus)
+		}
+		if c.FindingScope != "" {
+			parts = append(parts, "scope "+c.FindingScope)
+		}
+		if c.FindingKey != "" {
+			parts = append(parts, "key "+c.FindingKey)
+		}
+		if _, err := fmt.Fprintln(w, "  ! "+textsafe.Line(strings.Join(parts, " · "))); err != nil {
+			return err
+		}
+	}
 	if c.EditedAt != "" {
 		if _, err := fmt.Fprintln(w, "  (edited)"); err != nil {
 			return err
@@ -885,6 +926,14 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 			if c.IssueUID != "" {
 				fields = append(fields, agentRowField("issue_uid", c.IssueUID), agentRowField("issue_short_id", c.IssueShortID))
 			}
+			for _, field := range []struct{ name, value string }{
+				{"finding_severity", c.FindingSeverity}, {"finding_status", c.FindingStatus}, {"finding_scope", c.FindingScope},
+				{"finding_key", c.FindingKey},
+			} {
+				if field.value != "" {
+					fields = append(fields, agentRowField(field.name, field.value))
+				}
+			}
 			if c.EditedAt != "" {
 				fields = append(fields, agentRowField("edited_at", c.EditedAt))
 			}
@@ -982,6 +1031,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 			agentRowField("created_at", c.CreatedAt),
 			agentRowField("bytes", strconv.Itoa(len(c.Body))),
 		}
+		fields = append(fields, agentOptionalRowField("finding_severity", &c.FindingSeverity), agentOptionalRowField("finding_status", &c.FindingStatus))
 		if c.Reply != nil {
 			fields = append(fields, agentRowField("reply_kind", c.Reply.Kind), agentOptionalRowField("reply_to", &c.Reply.Handle))
 		}

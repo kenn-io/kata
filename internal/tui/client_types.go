@@ -310,11 +310,12 @@ type LinkBody struct {
 
 // MutationResp mirrors the §4.5 mutation envelope.
 type MutationResp struct {
-	Issue   *Issue         `json:"issue"`
-	Link    *LinkEntry     `json:"link,omitempty"`
-	Event   *EventEnvelope `json:"event,omitempty"`
-	Changed bool           `json:"changed"`
-	Reused  bool           `json:"reused,omitempty"`
+	OpenBlockerFindings []string       `json:"open_blocker_findings,omitempty"`
+	Issue               *Issue         `json:"issue"`
+	Link                *LinkEntry     `json:"link,omitempty"`
+	Event               *EventEnvelope `json:"event,omitempty"`
+	Changed             bool           `json:"changed"`
+	Reused              bool           `json:"reused,omitempty"`
 	// Issues lists every issue a move (or its dry run) covers, the moved
 	// issue first. NewShortID is the moved issue's id in its new project.
 	Issues     []Issue `json:"issues,omitempty"`
@@ -474,6 +475,8 @@ type ProjectSummaryWithStats struct {
 
 // CommentEntry is the per-comment projection rendered in the comments tab.
 type CommentEntry struct {
+	FindingSeverity    string `json:"finding_severity,omitempty"`
+	FindingScope       string `json:"finding_scope,omitempty"`
 	depth              int
 	leaves             []commentLeaf
 	AttributedTeammate *string `json:"attributed_teammate,omitempty"`

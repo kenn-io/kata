@@ -23,6 +23,7 @@ func TestBriefUnavailableAndFindingQueue(t *testing.T) {
 	packet.AddComment("root", nil, nil)
 	packet.AddComment("reply", &commentref.Link{Kind: "reply"}, nil)
 	packet.AddComment("confirmed", nil, []commentref.Link{{Kind: "confirm"}})
+	packet.AddComment("accepted", nil, []commentref.Link{{Kind: "accept_risk"}})
 	packet.AddComment("plain-reply", nil, []commentref.Link{{Kind: "reply"}})
 	require.Equal(t, []string{"root", "plain-reply"}, packet.Findings)
 }

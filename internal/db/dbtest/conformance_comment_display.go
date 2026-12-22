@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,8 @@ func checkCommentDisplay(t *testing.T, store db.Storage) error {
 	}
 	require.NotZero(t, snapshotID)
 	cursor := snapshotID - 1
-	oldFeatures := strings.TrimSuffix(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature)
+	features := strings.Split(db.SupportedEventFeatures, ",")
+	oldFeatures := strings.Join(slices.DeleteFunc(features, func(feature string) bool { return feature == db.CommentDisplayEventFeature }), ",")
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: oldFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	page, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: db.SupportedEventFeatures})

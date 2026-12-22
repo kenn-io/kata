@@ -742,13 +742,13 @@ Choose the reply kind explicitly:
 | Flag | Meaning | Body requirement |
 | --- | --- | --- |
 | `--reply <cref>` | Responds to or builds on the target | Explain the response |
-| `--confirm <cref>` | Reproduced or verified the target | At least 40 characters of evidence |
+| `--confirm <cref>` | Reproduced or verified the target; on a review finding, verified its fix | At least 40 characters of evidence |
 | `--refute <cref>` | Contradicts the target | At least 40 characters of evidence |
 | `--supersede <cref>` | Replaces the target; the target is outdated | Explain the replacement |
 
 ```sh
 kata comment abc4 --reply c:xbzxrq --body-stdin <<'EOF'
-This builds on the finding.
+This builds on the earlier note.
 EOF
 kata comment abc4 --confirm c:xbzxrq --body-stdin <<'EOF'
 Reproduced the result with the documented retry steps.
@@ -772,6 +772,29 @@ retries, pass `kata comment --idempotency-key <key>` and reuse that key with the
 same body, target, and kind. The receipt protects retries on one daemon, but it
 does not promise exactly-once delivery across daemons.
 
+### Record review findings
+
+A reviewer marks a root comment as a review finding with a severity, and may
+name its scope and a stable key so a later round can find it again:
+
+```sh
+kata comment abc4 --finding blocker --scope internal/parser.go:L10-L20 \
+  --finding-key review-r1-3 --body-stdin <<'EOF'
+The parser drops the last value when the input ends with a comma.
+EOF
+```
+
+A finding stays open until a `--confirm`, `--refute`, or `--supersede` reply
+targets it, or someone records `--accept-risk <cref>` with at least 40
+characters of rationale. On a finding, `--confirm` means its fix is verified, so
+name the fix commit; to report that you reproduced a finding, use `--reply`,
+which leaves it open. A `--refute` aimed at a resolving reply withdraws it and
+reopens the finding. `kata show abc4 --findings open` lists what is left,
+blockers first, and closing an issue as done with an open blocker warns or is
+refused according to
+[`[close.verification]`](../reference/configuration.md#close-verification).
+See the [CLI reference](../reference/cli.md#issue-lifecycle) for the full rules.
+
 ### Read replies and changed findings
 
 `kata show` displays each handle, its reply kind and target, and backlinks from
@@ -791,7 +814,7 @@ and states when results are truncated. `--inbound [<actor>[/<teammate>]]` finds
 comments anywhere in the project that link to that author's comments on this
 issue. The actor is optional: use `--inbound` for your own actor, or attach
 an explicit actor with `=`, for example `--inbound=coordinator`. Combine
-either view with `--kind <reply|confirm|refute|supersede>` to filter by kind.
+either view with `--kind <reply|confirm|refute|supersede|accept_risk>` to filter by kind.
 
 `--since <cref>` reads comments after that handle in `(created_at, uid)` order.
 A late federated comment can sort before the handle, so use the inbox to learn
@@ -800,7 +823,7 @@ about replies and treat `--since` as a reading aid.
 The TUI and Web UI show nonzero counts for authorized direct incoming kinds on
 original comments, placed immediately below the comment body and before expanded
 backlinks. Zero kinds are omitted, and the order stays reply, confirm, refute,
-supersede. For example:
+supersede, accept_risk. For example:
 
 ```text
 Replies 1 | Confirmations 2 | Refutations 1 | Superseding replies 1

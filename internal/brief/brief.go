@@ -94,7 +94,7 @@ func (b *Context) AddComment(uid string, reply *commentref.Link, backlinks []com
 	}
 	for _, link := range backlinks {
 		switch link.Kind {
-		case "confirm", "refute", "supersede":
+		case "confirm", "refute", "supersede", "accept_risk":
 			return
 		}
 	}

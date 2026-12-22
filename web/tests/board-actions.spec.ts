@@ -160,6 +160,60 @@ test('Closed closes a card with no note or evidence in a local session', async (
     .toBe('closed')
 })
 
+test('a board close warns about the original card after selection changes', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, { title: 'Write the board docs' })
+  const other = await kata.seedIssue(page, credentials, { title: 'Check the examples' })
+  const finding = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${issue.project_id}/issues/${issue.uid}/comments`,
+    { actor: 'reviewer', body: 'The example is incomplete.', finding_severity: 'blocker' },
+  )
+  expect(finding.ok()).toBe(true)
+  const { comment } = (await finding.json()) as { comment: { uid: string } }
+  await openBoard(page, kata)
+
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/actions/close', async (route) => {
+    await pending
+    await route.continue()
+  })
+  await page.getByRole('button', { name: `Actions for ${issue.title}` }).click()
+  await page.getByRole('menuitem', { name: 'Move to Closed' }).click()
+  const closing = page.waitForRequest('**/actions/close')
+  try {
+    await page
+      .getByRole('dialog', { name: 'Complete task' })
+      .getByRole('button', { name: 'Complete' })
+      .click()
+    await closing
+    await page.evaluate((uid) => {
+      history.pushState(null, '', `/kata?issue=${uid}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, other.uid)
+    await expect(page.getByRole('heading', { name: other.title })).toBeVisible()
+  } finally {
+    release()
+  }
+
+  const warning = page.getByRole('status').filter({
+    hasText: `Closed ${issue.short_id}; open blocker findings: c:${comment.uid.slice(-6).toLowerCase()}`,
+  })
+  await expect(warning).toBeVisible()
+  await page.getByRole('button', { name: 'Switch Kata daemon: example-local' }).click()
+  await page.getByRole('menuitemradio', { name: /example-remote/ }).click()
+  await expect(page.getByRole('button', { name: /Remote daemon task/ })).toBeVisible()
+  await expect(warning).toHaveCount(0)
+})
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`the board has no accessibility violations in ${colorScheme} mode`, async ({
     page,

@@ -228,6 +228,24 @@ func (d *Store) LookupCommentIdempotency(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	receipt, err := db.LookupCommentReuseReceipt(ctx, tx, issueUID, key, since)
+	if err != nil {
+		return nil, err
+	}
+	if receipt != nil {
+		comment, err := scanComment(tx.QueryRowContext(ctx,
+			`SELECT `+commentColumns+` FROM comments WHERE uid = ? AND issue_id = (SELECT id FROM issues WHERE uid = ?)`, receipt.CommentUID, issueUID))
+		if err != nil {
+			return nil, fmt.Errorf("comment reuse receipt comment: %w", err)
+		}
+		if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, func(int) string { return "?" }, db.SQLiteCommentUIDExpr); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return &db.CommentIdempotencyMatch{Comment: comment, IssueUID: issueUID, Fingerprint: receipt.Fingerprint}, nil
+	}
 	const q = `
 		SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, p.uid, e.project_name,
 		       e.issue_id, e.issue_uid,

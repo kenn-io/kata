@@ -278,6 +278,7 @@ it('opens a comment endpoint and starts a typed reply from its canonical UID', a
     issueUID: '01TASK',
     commentUID: 'reply-comment',
   })
+  expect(screen.getByText(/verified the fix.*Use Reply to report reproduction/)).toBeDefined()
   await fireEvent.click(screen.getByRole('button', { name: 'Refute' }))
   expect(onReplyComment).toHaveBeenCalledWith('reply-comment', 'refute')
 })
@@ -596,4 +597,33 @@ it('shows federated authors by name in comments, replies, evidence, and creation
   const evidence = screen.getByRole('region', { name: 'Confirmation replies' })
   expect(within(evidence).getByText('Dee')).toBeTruthy()
   expect(document.body.textContent).not.toContain('member:')
+})
+
+it('keeps finding labels on their own comments in a mixed thread', async () => {
+  const comment = { author: 'Ana', created_at: '2026-08-01T12:00:00Z' }
+  const detail = projectIssueDetail({
+    issue: { uid: 'task', title: 'Parser', status: 'open' },
+    comments: [
+      { ...comment, id: 1, handle: 'c:aaaaaa', body: 'Discussion' },
+      {
+        ...comment,
+        id: 2,
+        uid: 'root',
+        handle: 'c:abc123',
+        body: 'Missing value',
+        finding_severity: 'blocker',
+        finding_scope: 'parser.go:12',
+      },
+      { ...comment, id: 3, handle: 'c:bbbbbb', body: 'Unclear example', finding_severity: 'nit' },
+    ],
+  })
+  const onReplyComment = vi.fn()
+  render(IssueDetail, { props: { detail, onReplyComment } })
+  const row = (handle: string) => within(screen.getByText(handle).closest('li')!)
+  expect(row('c:aaaaaa').queryByText(/^Finding:/)).toBeNull()
+  expect(row('c:bbbbbb').getByText('Finding: nit')).toBeTruthy()
+  const blocker = row('c:abc123')
+  expect(blocker.getByText('Finding: blocker · scope: parser.go:12')).toBeTruthy()
+  await fireEvent.click(blocker.getByRole('button', { name: 'Confirm' }))
+  expect(onReplyComment).toHaveBeenCalledWith('root', 'confirm')
 })

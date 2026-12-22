@@ -236,8 +236,10 @@ violation lookups; see the
 [schema 63 migration requirements](../development/postgres-migrations.md#schema-63-claim-violation-lookup-index).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schemas 62 and 63 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62, 63 and 68 add no new tables,
 sequences, or functions.
+Schema 68 adds nullable review finding columns to `comments`; see the
+[schema 68 migration requirements](../development/postgres-migrations.md#schema-68-comment-review-findings).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

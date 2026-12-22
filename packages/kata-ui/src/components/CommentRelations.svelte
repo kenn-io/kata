@@ -11,30 +11,34 @@
   }
   let { links, partial = false, onOpen }: Props = $props()
   let selectedKind = $state<KataReplyKind | undefined>()
-  const kinds = ['reply', 'confirm', 'refute', 'supersede'] as const
+  const kinds = ['reply', 'confirm', 'refute', 'supersede', 'accept_risk'] as const
   const labels = {
     reply: 'Replies',
     confirm: 'Confirmations',
     refute: 'Refutations',
     supersede: 'Superseding replies',
+    accept_risk: 'Accepted risks',
   }
   const evidenceLabels = {
     reply: 'Replies',
     confirm: 'Confirmation replies',
     refute: 'Refutation replies',
     supersede: 'Superseding replies',
+    accept_risk: 'Accepted-risk replies',
   }
   const singular = {
     reply: 'reply',
     confirm: 'confirmation reply',
     refute: 'refutation reply',
     supersede: 'superseding reply',
+    accept_risk: 'accepted-risk reply',
   }
   const tones = {
     reply: 'neutral',
     confirm: 'success',
     refute: 'danger',
     supersede: 'workflow',
+    accept_risk: 'info',
   } as const
   // The API sorts backlinks by instant and UID; keep that order because
   // timestamp strings with different fractional precision do not sort correctly.

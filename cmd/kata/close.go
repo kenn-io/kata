@@ -363,6 +363,7 @@ func runActionWithHeaders(
 	}
 	var bs []byte
 	var parentRef string
+	var hints []cliHint
 	switch action {
 	case "close":
 		var payload generated.CloseIssueBody
@@ -393,6 +394,9 @@ func runActionWithHeaders(
 		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
 			parentRef = response.JSON200.ParentReady.QualifiedID
 		}
+		if response.JSON200 != nil && len(response.JSON200.OpenBlockerFindings) > 0 {
+			hints = append(hints, openBlockerFindingsHint(response.JSON200.OpenBlockerFindings, extra["dry_run"] == true))
+		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
 		if err := json.Unmarshal(encoded, &payload); err != nil {
@@ -412,7 +416,7 @@ func runActionWithHeaders(
 		return fmt.Errorf("unknown issue action %q", action)
 	}
 	if extra["dry_run"] == true {
-		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+		return printActionResult(cmd, bs, issue.ProjectName, nil, hints)
 	}
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
@@ -444,19 +448,39 @@ func runActionWithHeaders(
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
-	if commentErr != nil && parentRef == "" {
+	if commentErr != nil && parentRef == "" && len(hints) == 0 {
 		return commentErr
 	}
 	if parentRef != "" {
-		bs, err = reportHint(cmd, bs, parentReadyHint(parentRef))
-		if err != nil {
-			return errors.Join(commentErr, err)
-		}
+		hints = append(hints, parentReadyHint(parentRef))
 	}
-	if err := printMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
+	return printActionResult(cmd, bs, issue.ProjectName, commentErr, hints)
+}
+
+func printActionResult(cmd *cobra.Command, bs []byte, project string, commentErr error, hints []cliHint) error {
+	bs, err := reportHint(cmd, bs, hints...)
+	if err != nil {
+		return errors.Join(commentErr, err)
+	}
+	if err := printMutationWithApplied(cmd, bs, nil, project); err != nil {
 		return errors.Join(commentErr, err)
 	}
 	return commentErr
+}
+
+func openBlockerFindingsHint(handles []string, dryRun bool) cliHint {
+	return cliHint{Code: "open_blocker_findings", Message: fmt.Sprintf(
+		"%d open blocker finding(s): %s; %s --confirm, --refute, --supersede, or --accept-risk",
+		len(handles), strings.Join(handles, ", "), blockerReplyAction(dryRun))}
+}
+
+// blockerReplyAction names where a finding reply works: a dry run leaves the
+// issue open, while a completed close needs a reopen first.
+func blockerReplyAction(dryRun bool) string {
+	if dryRun {
+		return "reply from the open issue with"
+	}
+	return "reopen the issue and reply with"
 }
 
 func parentReadyHint(ref string) cliHint {

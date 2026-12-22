@@ -61,7 +61,7 @@
   const kinds: KataReplyKind[] = ['reply', 'confirm', 'refute', 'supersede']
   function linkLabel(link: KataCommentLink): string {
     const contribution = link.attributed_teammate ?? link.teammate
-    return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.author ? ` (${authorName(link.author)}${contribution ? ` / ${contribution}` : ''})` : ''}${link.status && link.handle ? ` (${link.status})` : ''}`
+    return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes', accept_risk: 'Accepts risk of' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.author ? ` (${authorName(link.author)}${contribution ? ` / ${contribution}` : ''})` : ''}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
   function open(link: KataCommentLink, sourceUID?: string): void {
     if (link.issue_uid && link.uid)
@@ -82,6 +82,12 @@
   {:else if comments.length === 0}
     <p>No comments.</p>
   {:else}
+    {#if onReplyComment && comments.some((comment) => comment.uid && comment.handle)}
+      <p>
+        On a finding, Confirm means you verified the fix and resolves the finding. Use Reply to
+        report reproduction.
+      </p>
+    {/if}
     <ol bind:this={listElement}>
       {#each comments as comment (comment.id)}
         {@const contribution = comment.attributedTeammate ?? comment.teammate}
@@ -102,6 +108,11 @@
             >
           </header>
           <CreationAttribution creation={comment.creation} />
+          {#if comment.findingSeverity}
+            <p>
+              {`Finding: ${comment.findingSeverity}${comment.findingScope ? ` · scope: ${comment.findingScope}` : ''}`}
+            </p>
+          {/if}
           {#if comment.reply}
             <div class="comment-link">
               ↳ <Button

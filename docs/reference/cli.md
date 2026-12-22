@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-20
 ---
 
 # CLI reference
@@ -847,10 +847,11 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
               [--priority N | --max-priority N | --priority-unset]
               [--owner NAME | --unowned]
               [--label LABEL] [--no-label LABEL] [--meta key[=value]]
-kata show <issue-ref> [--render]
+kata show <issue-ref> [--render] [--comments all|index|none]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
-                     [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--kind reply|confirm|refute|supersede|accept_risk] [--since COMMENT]
                      [--comments all|index|none]
+kata show <issue-ref> --findings open|all [--comments all|index|none]
 kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
@@ -866,13 +867,15 @@ close and handoff guidance to the issue. It follows links one level and
 marks failed lookups as `unavailable`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
-`context` object identifies open findings by comment UID. These are root
-comments in the result without a visible confirm, refute, or supersede reply.
-A plain reply leaves a finding open. These are reading hints, distinct from
-the verification verdict. They cover only the comments returned by `show`;
-check `comments_truncated` for an incomplete window.
+`context` object lists root comment UIDs as reading hints. A visible typed
+answer (`confirm`, `refute`, `supersede`, or `accept_risk`) removes the root
+from this list, even if someone later withdraws the answer. A plain reply
+leaves the root on the list. These hints cover only the returned comments
+and are separate from the verification verdict. Check `comments_truncated`
+for an incomplete window. Use `kata show <ref> --findings open` to see
+which review findings still lack a standing resolution.
 The daemon redacts the reply link when its target is invisible to the caller,
-so the visible reply can appear as an open finding. `kata brief` requires
+so the visible reply can appear as a root in the reading hints. `kata brief` requires
 daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
 does not have this requirement.
 
@@ -956,6 +959,17 @@ then UID order. All selectors and backlinks respect your read scope. Backlink
 evidence keeps the newest 50 replies per kind, marks incomplete results with
 `backlinks_truncated` in JSON and agent output, and notes in human output that
 more replies may be available.
+
+On daemon API `0.147.0` or newer, pass `--findings open` to list only the
+issue's unresolved review findings, or `--findings all` to include resolved
+ones. Findings sort blocker, major, then nit, and oldest first within a
+severity; plain comments and findings on other issues stay out. Each finding
+shows its severity, status (`open` or `resolved`), scope, and key. Other
+comment views retain finding fields and `accept_risk` replies, but omit
+`finding_status` in `--agent` and `--json` output. A reply on another issue in the project can resolve a finding.
+The status counts replies outside your token scope without showing their contents. `--findings` cannot be combined with `--thread`,
+`--inbound`, `--kind`, or `--since`. See [Comment](#issue-lifecycle) for what
+resolves a finding.
 
 `kata status` reports the issue status and revision, daemon identity, local
 actor, issue owner, and federation lease. Its `hold` value is `active`,
@@ -1257,6 +1271,9 @@ kata comment <ref> --reply COMMENT [--idempotency-key KEY] [--force] --body TEXT
 kata comment <ref> --confirm COMMENT --body TEXT
 kata comment <ref> --refute COMMENT --body TEXT
 kata comment <ref> --supersede COMMENT --body TEXT
+kata comment <ref> --finding blocker|major|nit [--scope SCOPE] \
+  [--finding-key KEY] --body TEXT
+kata comment <ref> --accept-risk COMMENT --body TEXT
 kata comment edit <ref> <comment-uid-or-handle> \
   [--body TEXT | --body-file PATH | --body-stdin]
 ```
@@ -1270,7 +1287,8 @@ request fingerprint checks, and does not change comment editing.
 
 Typed replies require daemon API `0.28.0` or newer. Pass one of `--reply`,
 `--confirm`, `--refute`, or `--supersede`. `--reply` is a general response, and
-`--confirm` asserts verification or reproduction. Confirm and refute bodies must
+`--confirm` asserts verification or reproduction (on a review finding, a
+verified fix). Confirm and refute bodies must
 have at least 40 Unicode characters after whitespace normalization. The target
 must be visible and in the same project, and a comment cannot link to itself.
 You cannot post a reply from a closed issue, though a target on a closed issue
@@ -1291,6 +1309,34 @@ Pass `--force` to post another. Pass `--idempotency-key` for a retryable write:
 identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
+
+Review findings require daemon API `0.147.0` or newer. `--finding` marks a new
+root comment as a finding with severity `blocker`, `major`, or `nit`; it cannot
+be combined with a reply flag. `--scope` names what the finding covers, such as a
+path, `path:L10-L20`, or a section such as `docs/design.md#Storage`; Kata stores
+it as text of at most 512 characters. `--finding-key` is a stable key without
+whitespace, such as `reviewer-r1-3`; when the issue already holds a finding with
+that key, Kata returns the existing finding instead of adding a second one, and
+prints `finding already recorded with this key as <severity>`, naming the stored
+severity and leaving the finding unchanged. Check its status with
+`kata show <ref> --findings all`; refute the resolution to reopen it. The new
+request's severity, scope, and body are not kept. `--scope` and `--finding-key`
+require `--finding`.
+
+A finding stays open until a `--confirm`, `--refute`, or `--supersede` reply
+targets it, or until someone accepts its risk. On a finding, `--confirm`
+asserts that its fix is verified, so name the fix commit in the body; to say
+that you reproduced a finding, use `--reply`, which leaves it open.
+`--accept-risk COMMENT` posts an `accept_risk` reply to the finding that
+records the decision to keep the risk without a fix; its body is the rationale and needs at
+least 40 Unicode characters after whitespace normalization. The same minimum
+applies to edits of that rationale. Other replies leave the finding open. A `--refute` aimed at a resolving reply withdraws it, so a fix that
+does not hold reopens the finding until a new resolving reply targets the
+finding; a refute aimed at that refute restores the fix. Confirming the same
+finding again from the same actor needs `--force`, as any repeated reply does.
+To refine a finding, post a new finding and `--supersede` the old one. Like any
+reply, a resolving reply must come from an open issue; reopen a closed issue,
+or answer from another open issue in the project.
 
 `KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
 An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
@@ -1410,6 +1456,15 @@ the parent. An exact retry with the same `--idempotency-key` prints no hint.
 JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
+
+Closing an issue as `done` or `audit-no-change` while it still has unresolved
+`blocker` review findings follows the daemon's [`[close.verification]`](configuration.md#close-verification) policy.
+By default the close succeeds and prints a hint on stderr naming each open
+blocker's handle; JSON output adds an `open_blocker_findings` entry to `hints`,
+and `--quiet` hides the stderr hint. Hints appear on a close, dry-run, and
+idempotent replay when the current advisory lookup succeeds. In `block` mode the close fails with
+`open_blocker_findings` until each blocker has a confirm, refute, or supersede
+reply, or an `--accept-risk` reply.
 
 Other close reasons and verification flags:
 
@@ -2871,7 +2926,7 @@ duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
 `]` to select a reply target or backlink evidence kind, then press `Enter` to
 open its issue and focus that comment. Back returns to the original selection.
 Originals show nonzero direct counts for Replies, Confirmations, Refutations,
-and Superseding replies, and the selected kind shows each visible reply's
+Superseding replies, and Accepted risks, and the selected kind shows each visible reply's
 author, time, and evidence. Conflicting assertions stay visible, and superseding
 replies never hide the original body. Typed replies require daemon API `0.28.0`
 or newer and follow the comment rules above.

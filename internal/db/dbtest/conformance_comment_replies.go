@@ -134,14 +134,22 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 		require.Equal(t, editedAt, comments[0].EditedAt.UTC().Format(time.RFC3339Nano))
 	}
 	assertReply()
-	target := newRemoteEvent(t, p, &issue.UID, "issue.commented", "worker", snapshot.OriginInstanceUID, 2, jsontext.Value(`{"comment_uid":"`+targetUID+`","author":"worker","body":"Finding","created_at":"2026-10-07T11:01:00Z"}`))
+	target := newRemoteEvent(t, p, &issue.UID, "issue.commented", "worker", snapshot.OriginInstanceUID, 2, jsontext.Value(`{"comment_uid":"`+targetUID+`","author":"worker","body":"Finding","created_at":"2026-10-07T11:01:00Z","finding_severity":"major","finding_scope":"parser.go:L10","finding_key":"review-one"}`))
 	_, err = store.InsertRemoteEvent(ctx, p.ID, target)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
+	assertFinding := func() {
+		comments, err := store.CommentsByIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Len(t, comments, 2)
+		require.Equal(t, db.CommentFinding{FindingSeverity: "major", FindingScope: "parser.go:L10", FindingKey: "review-one"}, comments[1].CommentFinding)
+	}
 	assertReply()
+	assertFinding()
 	for range 2 {
 		require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
 		assertReply()
+		assertFinding()
 	}
 	edit := newRemoteEvent(t, p, &issue.UID, "issue.comment_edited", "worker", snapshot.OriginInstanceUID, 3, jsontext.Value(`{"comment_uid":"`+commentUID+`","body":"Updated reply","edited_at":"2026-10-07T13:00:00.987654321Z"}`))
 	_, err = store.InsertRemoteEvent(ctx, p.ID, edit)
@@ -152,6 +160,7 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 	require.Equal(t, "Updated reply", comments[0].Body)
 	require.Equal(t, "2026-10-07T13:00:00.987654321Z", comments[0].EditedAt.UTC().Format(time.RFC3339Nano))
 	require.Equal(t, targetUID, comments[0].ReplyToUID)
+	assertFinding()
 	return nil
 }
 

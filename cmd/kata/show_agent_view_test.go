@@ -124,3 +124,18 @@ func TestThreadNextSinceSkipsARootSortedLast(t *testing.T) {
 	}
 	assert.Equal(t, "c:bbbbbb", threadNextSince(b, "old-project", "new-project#abc4:cccccc"))
 }
+
+func TestFindingIndexesShowSeverityAndStatus(t *testing.T) {
+	b := agentViewFixture()
+	b.Comments[0].FindingSeverity, b.Comments[0].FindingStatus = "blocker", "resolved"
+	b.Comments[2].FindingSeverity, b.Comments[2].FindingStatus = "major", "open"
+	for _, view := range []showView{{comments: "index"}, {agent: agentOutputSettings{indexThreshold: 1}}} {
+		out := renderAgentView(t, b, view)
+		assert.Contains(t, out, "finding_severity=blocker finding_status=resolved")
+		assert.Contains(t, out, "finding_severity=major finding_status=open")
+	}
+	var human strings.Builder
+	require.NoError(t, printShowHuman(&human, b, "example-project", nil, showView{comments: "index"}))
+	assert.Contains(t, human.String(), "blocker finding · resolved")
+	assert.Contains(t, human.String(), "major finding · open")
+}

@@ -249,6 +249,13 @@ func renderFilterFormFooter(s inputState) string {
 	return subtleStyle.Render(hint)
 }
 
+func confirmReplyHint(s inputState, width int) []string {
+	if s.kind != inputCommentForm || s.target.replyKind != "confirm" {
+		return nil
+	}
+	return termtext.Wrap("On a finding, Confirm means you verified the fix and resolves the finding. Use Reply to report reproduction.", width)
+}
+
 // renderSingleFieldForm renders the M4 single-textarea forms
 // (inputBodyEditForm, inputCommentForm). Title strip on top, the
 // active textarea filling the interior, optional status line, footer
@@ -259,14 +266,13 @@ func renderSingleFieldForm(s inputState, innerW, innerH int) string {
 		return ""
 	}
 	f.area.SetWidth(innerW - 2)
-	f.area.SetHeight(innerH - 2 /* title + footer */)
+	hint := confirmReplyHint(s, innerW-2)
+	f.area.SetHeight(innerH - len(hint) - 2 /* title + footer */)
 	body := f.area.View()
 	footer := renderFormFooter(s, innerW, true /* allowEditor */)
 	statusLine := renderFormStatus(s)
-	parts := []string{
-		titleStyle.Render(s.title),
-		body,
-	}
+	parts := append([]string{titleStyle.Render(s.title)}, hint...)
+	parts = append(parts, body)
 	if statusLine != "" {
 		parts = append(parts, statusLine)
 	}
@@ -384,7 +390,10 @@ func renderTinyFormFallback(s inputState, width int) string {
 	if f == nil {
 		return ""
 	}
-	return strings.Join(termtext.Wrap(sanitizeForLine(s.title), max(width, 1)), "\n") + "\n" + strings.Join(termtext.Wrap(f.value(), max(width, 1)), "\n")
+	width = max(width, 1)
+	lines := termtext.Wrap(sanitizeForLine(s.title), width)
+	lines = append(lines, confirmReplyHint(s, width)...)
+	return strings.Join(append(lines, termtext.Wrap(f.value(), width)...), "\n")
 }
 
 // formInnerWidth picks the centered form's interior width. ~70% of

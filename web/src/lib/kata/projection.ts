@@ -400,6 +400,10 @@ function normalizeSelectedDetail(
       : {}),
     comments: (selected.comments ?? []).map((comment) => ({
       id: comment.id,
+      ...(comment.finding_severity === undefined
+        ? {}
+        : { finding_severity: comment.finding_severity }),
+      ...(comment.finding_scope === undefined ? {} : { finding_scope: comment.finding_scope }),
       ...(comment.uid === undefined ? {} : { uid: comment.uid }),
       ...(comment.handle === undefined ? {} : { handle: comment.handle }),
       ...(comment.reply === undefined ? {} : { reply: { ...comment.reply } }),

@@ -27,6 +27,7 @@ type CommentOut struct {
 	ProjectName        string `json:"project_name,omitempty"`
 	ProjectID          int64  `json:"project_id,omitempty"`
 	Handle             string `json:"handle,omitempty"`
+	FindingStatus      string `json:"finding_status,omitempty" enum:"open,resolved" doc:"Set only in findings views: resolved when a standing confirm, refute, supersede, or accept_risk reply targets the finding"`
 	Reply              *Link  `json:"reply,omitempty"`
 	Backlinks          []Link `json:"backlinks,omitempty"`
 	BacklinksTruncated bool   `json:"backlinks_truncated,omitempty"`
@@ -209,6 +210,8 @@ type Options struct {
 	Inbound string
 	Kind    string
 	Since   string
+	// Findings lists this issue's review findings, open or all.
+	Findings string
 }
 
 // Selection contains ordered visible comments and the thread truncation marker.
@@ -219,6 +222,19 @@ type Selection struct {
 
 // Select filters an authorized graph and makes its handles usable from issueUID.
 func Select(records []Record, issueUID string, opts Options) (Selection, error) {
+	return SelectResolved(records, issueUID, opts, nil)
+}
+
+// SelectResolved is Select with finding resolutions the caller computed, so a
+// caller who sees part of the project gets the status the close guard uses
+// without seeing the replies behind it. A nil resolved reads them from records.
+func SelectResolved(records []Record, issueUID string, opts Options, resolved map[string]bool) (Selection, error) {
+	if opts.Findings != "" {
+		if resolved == nil {
+			resolved = ResolvedFindings(records)
+		}
+		return selectFindings(records, issueUID, opts, resolved)
+	}
 	if opts.Thread != "" && opts.Inbound != "" {
 		return Selection{}, fmt.Errorf("thread and inbound are mutually exclusive")
 	}
@@ -303,18 +319,8 @@ func Select(records []Record, issueUID string, opts Options) (Selection, error) 
 		if since != nil && compareRecords(r, *since) <= 0 {
 			continue
 		}
-		r.Handle = HandleForIssue(r.Handle, r.IssueUID, r.IssueShortID, issueUID)
-		if r.Reply != nil {
-			link := *r.Reply
-			link.Handle = HandleForIssue(link.Handle, link.IssueUID, link.IssueShortID, issueUID)
-			r.Reply = &link
-		}
-		r.Backlinks = slices.Clone(r.Backlinks)
-		for i := range r.Backlinks {
-			link := &r.Backlinks[i]
-			link.Handle = HandleForIssue(link.Handle, link.IssueUID, link.IssueShortID, issueUID)
-		}
-		result.Comments = append(result.Comments, r)
+		r.FindingStatus = ""
+		result.Comments = append(result.Comments, localHandles(r, issueUID))
 	}
 	slices.SortFunc(result.Comments, compareRecords)
 	if opts.Thread != "" && len(result.Comments) > 50 {
@@ -331,6 +337,23 @@ func Select(records []Record, issueUID string, opts Options) (Selection, error) 
 		result.Truncated = true
 	}
 	return result, nil
+}
+
+// localHandles makes a record's own, reply, and backlink handles usable from
+// issueUID without sharing backlink storage with the input graph.
+func localHandles(r Record, issueUID string) Record {
+	r.Handle = HandleForIssue(r.Handle, r.IssueUID, r.IssueShortID, issueUID)
+	if r.Reply != nil {
+		link := *r.Reply
+		link.Handle = HandleForIssue(link.Handle, link.IssueUID, link.IssueShortID, issueUID)
+		r.Reply = &link
+	}
+	r.Backlinks = slices.Clone(r.Backlinks)
+	for i := range r.Backlinks {
+		link := &r.Backlinks[i]
+		link.Handle = HandleForIssue(link.Handle, link.IssueUID, link.IssueShortID, issueUID)
+	}
+	return r
 }
 
 // HandleForIssue makes a projected handle usable from the issue being shown.
@@ -352,7 +375,7 @@ func HandleForIssue(handle, endpointIssue, shortID, shownIssue string) string {
 
 // ValidKind reports whether kind names a supported typed reply.
 func ValidKind(kind string) bool {
-	return kind == "reply" || kind == "confirm" || kind == "refute" || kind == "supersede"
+	return db.ValidCommentReplyKind(kind)
 }
 func compareRecords(a, b Record) int {
 	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.UID, b.UID))

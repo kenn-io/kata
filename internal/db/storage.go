@@ -276,6 +276,7 @@ type Storage interface {
 	CommentBodyByID(ctx context.Context, id int64) (string, error)
 	CommentIssueIDsByUIDs(ctx context.Context, uids []string) (map[string]int64, error)
 	CommentsByIssue(ctx context.Context, issueID int64) ([]Comment, error)
+	HasBlockerFindings(ctx context.Context, issueID int64) (bool, error)
 	ReadCommentGraph(ctx context.Context, query CommentGraphQuery) (CommentGraphData, error)
 
 	// labels

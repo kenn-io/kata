@@ -43,6 +43,20 @@ func TestTypedReplyFormCapturesTarget(t *testing.T) {
 	require.Contains(t, m.input.err, "Confirm and refute replies need at least 40 characters of evidence")
 }
 
+func TestTypedReplyFormExplainsConfirm(t *testing.T) {
+	m := Model{view: viewDetail, detail: detailModel{activeTab: tabComments, issue: &Issue{Status: "open"}, comments: []CommentEntry{{UID: "target-comment"}}}}
+	m = m.openTypedReplyForm("reply")
+	m, _ = m.routeInputKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	m.input.fields[0].area.SetValue("I reproduced the parser failure twice. The last value is still missing.")
+	for _, width := range []int{100, 35} {
+		form := stripANSI(renderCenteredForm(m.input, width, 30, time.Now()))
+		// The hint wraps inside the form border.
+		text := strings.Join(strings.Fields(strings.ReplaceAll(form, "│", " ")), " ")
+		require.Contains(t, text, "verified the fix and resolves the finding")
+		require.Contains(t, text, "Use Reply to report reproduction")
+	}
+}
+
 func forcedReplyDraft(t *testing.T, body string) Model {
 	t.Helper()
 	m := Model{view: viewDetail, detail: detailModel{scopePID: 7, activeTab: tabComments, issue: &Issue{UID: "source-issue", Status: "open"}, comments: []CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}}
@@ -271,4 +285,27 @@ func TestCommentNavigationWaitsForBothFetchesAndRevealsTarget(t *testing.T) {
 				"the selected comment must be in the visible viewport")
 		})
 	}
+}
+
+func TestFindingMetadataRendered(t *testing.T) {
+	var c CommentEntry
+	require.NoError(t, json.Unmarshal([]byte(`{"uid":"f","body":"Finding","finding_severity":"blocker","finding_scope":"parser.go:12"}`), &c))
+	rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 100, 30, 0, tabState{}))
+	require.Contains(t, rendered, "Finding: blocker · scope: parser.go:12")
+	require.NotContains(t, rendered, "status:")
+}
+
+func TestCloseWarningStatus(t *testing.T) {
+	var resp MutationResp
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"short_id":"abcd"},"open_blocker_findings":["c:abc123"]}`), &resp))
+	for _, text := range []string{mutationSuccessText(mutationDoneMsg{kind: "close", resp: &resp}, nil), listMutationSuccessText(mutationDoneMsg{kind: "close", resp: &resp})} {
+		require.Contains(t, text, "closed")
+		require.Contains(t, text, "c:abc123")
+	}
+}
+
+func TestBlockerCloseErrorIsActionable(t *testing.T) {
+	err := decodeError([]byte(`{"error":{"code":"open_blocker_findings","message":"issue has open blocker finding: c:abc123","hint":"resolve the finding, then close again"}}`), 409, "POST", "/close")
+	require.Contains(t, err.Error(), "c:abc123")
+	require.Contains(t, err.Error(), "resolve the finding")
 }

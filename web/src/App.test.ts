@@ -4127,6 +4127,13 @@ describe('App', () => {
     )
     const accepted = snapshot()
     Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const other = {
+      ...accepted.collection[0]!,
+      uid: '01J00000000000000000000003',
+      short_id: 'b2',
+      qualified_id: 'example-project#b2',
+      title: 'Another issue',
+    }
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
@@ -4138,7 +4145,65 @@ describe('App', () => {
           return Response.json({
             issue: { ...accepted.collection[0], status: 'closed' },
             changed: true,
+            open_blocker_findings: ['c:abc123'],
           })
+        }
+        const refreshed = writes.length
+          ? { ...accepted, selected: availableSelection(other) }
+          : accepted
+        return new Response(JSON.stringify(refreshed), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowRight', altKey: true })
+    const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: 'Finished the parser and its tests; the suite passes.' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(await screen.findByText(/Closed a1; open blocker findings: c:abc123/)).toBeTruthy()
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/actions/close`)
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    // The daemon requires the close retry protocol whenever If-Match is sent.
+    expect(await writes[0]!.json()).toMatchObject({ retry_protocol: 'close-v1' })
+  })
+
+  it('explains a blocked board close', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request.clone())
+          return Response.json(
+            {
+              error: {
+                code: 'open_blocker_findings',
+                message: 'issue has open blocker findings: c:abc123',
+              },
+            },
+            { status: 409 },
+          )
         }
         return new Response(JSON.stringify(accepted), {
           status: 200,
@@ -4161,6 +4226,10 @@ describe('App', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
     await waitFor(() => expect(writes).toHaveLength(1))
+    expect(
+      (await screen.findAllByText(/issue has open blocker findings: c:abc123/)).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/Closed a1; open blocker findings/)).toBeNull()
     expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/actions/close`)
     expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
     // The daemon requires the close retry protocol whenever If-Match is sent.
@@ -5294,6 +5363,93 @@ describe('App', () => {
     expect(JSON.parse(localStorage.getItem(preferencesStorageKey) ?? '{}')).toEqual(
       expect.objectContaining({ theme: 'system', splitDirection: 'horizontal', splitSize: 520 }),
     )
+  })
+
+  it.each([
+    {
+      scenario: 'keeps blocker warnings when a detail close drops the selection',
+      replay: false,
+      renew: false,
+    },
+    { scenario: 'replays a detail close without advice', replay: true, renew: false },
+    {
+      scenario: 'drops blocker warnings when the close refresh renews the session',
+      replay: false,
+      renew: true,
+    },
+  ])('$scenario', async ({ replay, renew }) => {
+    history.replaceState(
+      null,
+      '',
+      '/kata?scope=01J00000000000000000000002&issue=01J00000000000000000000001#direct=1',
+    )
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    const accepted = { ...base, selected: availableSelection(base.collection[0]) }
+    let writes = 0
+    let renewed = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path.endsWith('/actions/close')) {
+          writes++
+          return Response.json({
+            issue: { ...base.collection[0], status: 'closed' },
+            changed: !replay,
+            ...(replay ? {} : { open_blocker_findings: ['c:abc123'] }),
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path.endsWith('/references')) return Response.json({ statuses: [] })
+        if (path.endsWith('/session/local')) {
+          renewed = true
+          return Response.json({
+            session: 'renewed-session',
+            csrf: 'renewed-csrf',
+            return_path: '/kata',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (path.endsWith('/snapshot') && writes && renew && !renewed) {
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'loopback' },
+          })
+        }
+        return Response.json(writes && !renew ? { ...base, collection: [] } : accepted, {
+          headers: { ETag: `"snapshot-${writes}"` },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: 'Finished the parser and its tests; the suite passes.' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+    const notice = /Closed example-project#a1; open blocker findings: c:abc123/
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    expect(writes).toBe(1)
+    expect(renewed).toBe(renew)
+    if (renew || replay) {
+      expect(screen.queryByText(notice)).toBeNull()
+      return
+    }
+    const warning = await screen.findByText(notice)
+    await fireEvent.click(within(warning).getByRole('button', { name: 'Dismiss' }))
+    expect(warning.isConnected).toBe(false)
   })
 
   it('counts linked open tasks outside the filtered collection when completing a task', async () => {

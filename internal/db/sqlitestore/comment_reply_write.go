@@ -14,9 +14,10 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 	}
 	var target *db.Issue
 	var duplicate *db.Comment
+	targetSeverity := ""
 	if p.ReplyToUID != "" {
 		var issue db.Issue
-		err := tx.QueryRowContext(ctx, `SELECT i.id,i.uid,i.project_id,i.status FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE c.uid=? AND i.project_id=? AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, p.ReplyToUID, source.ProjectID).Scan(&issue.ID, &issue.UID, &issue.ProjectID, &issue.Status)
+		err := tx.QueryRowContext(ctx, `SELECT i.id,i.uid,i.project_id,i.status,COALESCE(c.finding_severity,'') FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE c.uid=? AND i.project_id=? AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, p.ReplyToUID, source.ProjectID).Scan(&issue.ID, &issue.UID, &issue.ProjectID, &issue.Status, &targetSeverity)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -33,5 +34,15 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 			}
 		}
 	}
-	return db.ValidateLocalCommentReply(uid, p, source, target, duplicate)
+	existingFinding, err := db.LookupFindingKey(ctx, tx,
+		`SELECT `+commentColumns+` FROM comments WHERE issue_id=? AND finding_key=? LIMIT 2`,
+		source.ID, p.FindingKey, func(rows *sql.Rows) (db.Comment, error) { return scanComment(rows) },
+		func(int) string { return "?" }, db.SQLiteCommentUIDExpr)
+	if err != nil {
+		return err
+	}
+	if err := db.ValidateLocalCommentReply(uid, p, source, target, duplicate); err != nil {
+		return err
+	}
+	return db.ValidateLocalCommentFinding(p, targetSeverity, existingFinding)
 }

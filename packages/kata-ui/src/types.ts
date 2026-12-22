@@ -60,7 +60,7 @@ export interface KataIssueReferenceWire {
   status?: string | undefined
 }
 
-export type KataReplyKind = 'reply' | 'confirm' | 'refute' | 'supersede'
+export type KataReplyKind = 'reply' | 'confirm' | 'refute' | 'supersede' | 'accept_risk'
 export interface KataCommentLink {
   attributed_teammate?: string | null | undefined
   uid?: string | undefined
@@ -87,6 +87,8 @@ export interface KataIssueDetailWire {
           id: number
           uid?: string | undefined
           handle?: string | undefined
+          finding_severity?: string | undefined
+          finding_scope?: string | undefined
           reply?: KataCommentLink | undefined
           backlinks?: KataCommentLink[] | undefined
           backlinks_truncated?: boolean | undefined
@@ -160,6 +162,8 @@ export interface KataIssueDetailModel {
     id: string
     uid?: string
     handle?: string
+    findingSeverity?: string
+    findingScope?: string
     reply?: KataCommentLink
     backlinksPartial?: boolean
     backlinks?: KataCommentLink[]

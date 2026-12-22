@@ -101,6 +101,9 @@ WHERE project_uid = $1 AND ((kind = 'issue' AND entity_uid = $2)
 		if err := deleteIssuePendingCreationTx(ctx, tx, issue); err != nil {
 			return fmt.Errorf("delete pending creation intent: %w", err)
 		}
+		if err := db.DeleteCommentReceipts(ctx, tx, issue.UID); err != nil {
+			return fmt.Errorf("delete comment receipts: %w", err)
+		}
 		for _, statement := range []string{
 			`DELETE FROM comments WHERE issue_id = $1`,
 			`DELETE FROM links WHERE from_issue_id = $1 OR to_issue_id = $1`,

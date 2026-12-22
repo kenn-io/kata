@@ -36,6 +36,10 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		finding := db.CommentFinding{
+			FindingSeverity: in.Body.FindingSeverity, FindingScope: strings.TrimSpace(in.Body.FindingScope),
+			FindingKey: in.Body.FindingKey,
+		}
 		var issue db.Issue
 		resolved := false
 		fingerprint := ""
@@ -77,7 +81,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			if match != nil {
-				return replayComment(ctx, cfg, in.ProjectID, in.Ref, match, actor, in.Body.Body, handle, in.Body.ReplyTo, in.Body.Kind)
+				return replayComment(ctx, cfg, in.ProjectID, in.Ref, match, actor, in.Body.Body, handle, finding, in.Body.ReplyTo, in.Body.Kind)
 			}
 		}
 		if !resolved {
@@ -105,7 +109,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			replyUID = target.UID
 		}
 		if in.IdempotencyKey != "" {
-			fingerprint = commentIdempotencyFingerprint(issue.UID, actor, in.Body.Body, handle, replyUID, in.Body.Kind)
+			fingerprint = commentIdempotencyFingerprint(issue.UID, actor, in.Body.Body, handle, finding, replyUID, in.Body.Kind)
 		}
 		var committedEvents []db.Event
 		ctx = db.WithCommentMetadataHook(ctx, commentNotificationHook(), &committedEvents)
@@ -115,6 +119,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Teammate:   handle,
 			Body:       in.Body.Body,
 			ReplyToUID: replyUID, ReplyKind: in.Body.Kind, ValidateReply: true, Force: in.Body.Force,
+			CommentFinding:         finding,
 			IdempotencyKey:         in.IdempotencyKey,
 			IdempotencyFingerprint: fingerprint,
 		})
@@ -122,7 +127,19 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, event := range committedEvents {
 			cfg.Publish().Event(event.ProjectID, event)
 		}
+		if duplicate, ok := errors.AsType[*db.DuplicateFindingError](err); ok {
+			// The key names a finding this issue already holds, so the request
+			// is answered with that finding rather than a second one.
+			current, err := cfg.DB.IssueByID(ctx, issue.ID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			return existingCommentResponse(ctx, cfg, current, duplicate.Comment)
+		}
 		if err != nil {
+			if errors.Is(err, db.ErrAmbiguousFindingKey) {
+				return nil, api.NewError(409, "ambiguous_finding_key", err.Error(), "inspect findings and choose a distinct key", nil)
+			}
 			if duplicate, ok := errors.AsType[*db.DuplicateCommentReplyError](err); ok {
 				data := map[string]any{}
 				const duplicateMessage = "a reply of this kind already exists for this author and teammate"
@@ -216,7 +233,12 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			CommentUID: resolved.UID,
 			Actor:      actor,
 			Body:       in.Body.Body,
+
+			ValidateFinding: true,
 		})
+		if errors.Is(err, db.ErrCommentReplyInvalid) {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "comment_not_found", "comment not found", "", nil)
 		}
@@ -266,6 +288,7 @@ func replayComment(
 	routeRef string,
 	match *db.CommentIdempotencyMatch,
 	actor, body, teammate string,
+	finding db.CommentFinding,
 	links ...string,
 ) (*api.CommentResponse, error) {
 	current, err := cfg.DB.IssueByID(ctx, match.Comment.IssueID)
@@ -321,20 +344,24 @@ func replayComment(
 			replyUID = match.Comment.ReplyToUID
 		}
 	}
-	if match.Fingerprint != commentIdempotencyFingerprint(match.IssueUID, actor, body, teammate, replyUID, kind) {
+	if match.Fingerprint != commentIdempotencyFingerprint(match.IssueUID, actor, body, teammate, finding, replyUID, kind) {
 		return nil, api.NewError(409, "idempotency_mismatch",
 			"idempotency key matched a prior comment with a different fingerprint",
 			"use a fresh key or send the exact original comment", nil)
 	}
-	comment, err := projectCommentMutationResponse(ctx, cfg.DB, match.Comment)
+	return existingCommentResponse(ctx, cfg, current, match.Comment)
+}
+
+// existingCommentResponse answers a create with a comment the issue already
+// holds, reporting no change.
+func existingCommentResponse(ctx context.Context, cfg ServerConfig, current db.Issue, existing db.Comment) (*api.CommentResponse, error) {
+	comment, err := projectCommentMutationResponse(ctx, cfg.DB, existing)
 	if err != nil {
 		return nil, err
 	}
 	out := &api.CommentResponse{}
 	out.Body.Issue = current
 	out.Body.Comment = comment
-	out.Body.Event = nil
-	out.Body.Changed = false
 	return out, nil
 }
 
@@ -422,7 +449,7 @@ func receiptIssueUID(
 	return match.IssueUID, nil
 }
 
-func commentIdempotencyFingerprint(issueUID, actor, body, teammate string, links ...string) string {
+func commentIdempotencyFingerprint(issueUID, actor, body, teammate string, finding db.CommentFinding, links ...string) string {
 	replyUID, kind := "", ""
 	if len(links) > 0 {
 		replyUID, kind = links[0], links[1]
@@ -434,7 +461,8 @@ func commentIdempotencyFingerprint(issueUID, actor, body, teammate string, links
 		Teammate string `json:"teammate,omitempty"`
 		ReplyTo  string `json:"reply_to_uid,omitempty"`
 		Kind     string `json:"reply_kind,omitempty"`
-	}{ReplyTo: replyUID, Kind: kind, IssueUID: issueUID, Actor: actor, Body: body, Teammate: teammate})
+		db.CommentFinding
+	}{ReplyTo: replyUID, Kind: kind, IssueUID: issueUID, Actor: actor, Body: body, Teammate: teammate, CommentFinding: finding})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

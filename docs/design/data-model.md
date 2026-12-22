@@ -253,6 +253,8 @@ partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 schema 62 adds the partial index `idx_events_close_idempotency`, and schema 63
 adds the partial index `idx_events_claim_violated`.
+Schema 68 adds nullable severity, scope and key columns for
+review findings on comments. Existing comments keep their original meaning.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

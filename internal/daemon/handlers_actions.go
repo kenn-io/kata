@@ -110,7 +110,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				idempotencyFingerprint = closeIdempotencyFingerprint(
 					issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
 					in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
-				return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
+				return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint, in.Body.Reason)
 			}
 		}
 		if issue.DeletedAt != nil {
@@ -166,6 +166,20 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if hint, err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, parentCloseRefusal(ctx, err, hint)
 		}
+		blockerOnlyFence := false
+		if verificationFenceID == nil && cfg.CloseVerification.OpenBlockers == OpenBlockersBlock &&
+			(in.Body.Reason == "done" || in.Body.Reason == "audit-no-change") {
+			fence, err := db.CloseVerificationFence(ctx, cfg.DB, issue.ProjectID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			verificationFenceID = &fence
+			blockerOnlyFence = true
+		}
+		openBlockers, err := checkOpenBlockerFindings(ctx, cfg, issue, in.Body.Reason)
+		if err != nil {
+			return nil, err
+		}
 		now := time.Now()
 		if _, err := db.ResolveAttachmentEvidence(issue, dbEvidence); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
@@ -219,6 +233,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.DryRun {
 			out := &api.MutationResponse{}
 			out.Body.Issue = issue
+			out.Body.OpenBlockerFindings = openBlockers
 			return out, nil
 		}
 		recordedTranscript := in.Body.Transcript
@@ -241,6 +256,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IdempotencyKey:            in.IdempotencyKey,
 				IdempotencyFingerprint:    idempotencyFingerprint,
 				VerificationFenceEventID:  verificationFenceID,
+				BlockerOnlyFence:          blockerOnlyFence,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
@@ -268,7 +284,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 						cfg.Publish().EventsByProject(events)
 						captureCoreAction(ctx, cfg, "issue_closed", in.Surface)
 					}
-					return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
+					return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint, in.Body.Reason)
 				}
 			}
 			if errors.Is(err, db.ErrAttachmentEvidence) {
@@ -323,7 +339,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// before returning a plain no-op response.
 		if !changed && in.IdempotencyKey != "" {
 			reuse, err := tryCloseIdempotencyMatch(
-				ctx, cfg, issue, in.IdempotencyKey, idempotencyFingerprint)
+				ctx, cfg, issue, in.IdempotencyKey, idempotencyFingerprint, in.Body.Reason)
 			if err != nil {
 				return nil, err
 			}
@@ -342,6 +358,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = updated
 		out.Body.Event = evt
 		out.Body.Changed = changed
+		out.Body.OpenBlockerFindings = openBlockers
 		return out, nil
 	}))
 
@@ -424,7 +441,7 @@ func tryCloseIdempotencyMatch(
 	ctx context.Context,
 	cfg ServerConfig,
 	issue db.Issue,
-	key, fingerprint string,
+	key, fingerprint, reason string,
 ) (*api.MutationResponse, error) {
 	match, err := lookupCloseIdempotencyMatchForIssue(ctx, cfg, issue, key)
 	if err != nil {
@@ -433,7 +450,7 @@ func tryCloseIdempotencyMatch(
 	if match == nil {
 		return nil, nil
 	}
-	return closeIdempotencyResponse(ctx, cfg, match, fingerprint)
+	return closeIdempotencyResponse(ctx, cfg, match, fingerprint, reason)
 }
 
 // lookupCloseIdempotencyMatchForIssue prioritizes this issue's stable receipt,
@@ -465,7 +482,7 @@ func lookupCloseIdempotencyMatch(
 }
 
 func closeIdempotencyResponse(
-	ctx context.Context, cfg ServerConfig, match *db.IdempotencyMatch, fingerprint string,
+	ctx context.Context, cfg ServerConfig, match *db.IdempotencyMatch, fingerprint, reason string,
 ) (*api.MutationResponse, error) {
 	current, err := cfg.DB.IssueByID(ctx, match.IssueID)
 	if err != nil {
@@ -501,6 +518,14 @@ func closeIdempotencyResponse(
 	out.Body.Issue = current
 	out.Body.OriginalEvent = original
 	out.Body.Reused = true
+	// The receipt is authoritative. Advisory lookup failures must not fail a
+	// committed close, and block mode must not enforce the guard on a retry.
+	if cfg.CloseVerification.OpenBlockers != OpenBlockersOff && authorizeCommentEndpoint(ctx, current.ProjectID) == nil {
+		cfg.CloseVerification.OpenBlockers = OpenBlockersWarn
+		if findings, err := checkOpenBlockerFindings(ctx, cfg, current, reason); err == nil {
+			out.Body.OpenBlockerFindings = findings
+		}
+	}
 	return out, nil
 }
 
