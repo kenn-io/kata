@@ -45,12 +45,21 @@
   $effect(() => {
     if (!open) return
 
+    // A drag out of the calendar ends in a click outside it, so remember where
+    // the press began.
+    let pressedInside = false
+
+    function handlePointerdown(event: PointerEvent): void {
+      pressedInside = rootEl?.contains(event.target as Node) ?? false
+    }
+
     function handleClick(event: MouseEvent): void {
-      if (rootEl?.contains(event.target as Node)) return
+      if (pressedInside || rootEl?.contains(event.target as Node)) return
       dismiss()
     }
 
     function handleKeydown(event: KeyboardEvent): void {
+      pressedInside = false
       if (event.key === 'Escape') {
         buttonEl?.focus()
         dismiss()
@@ -59,10 +68,14 @@
 
     // Capture the click, not the mousedown: dismissing can remove the row, which
     // would move the pressed control away before its click and undo its action.
-    document.addEventListener('click', handleClick, true)
+    // Right and middle buttons send no click.
+    const clickEvents = ['click', 'auxclick', 'contextmenu'] as const
+    for (const type of clickEvents) document.addEventListener(type, handleClick, true)
+    document.addEventListener('pointerdown', handlePointerdown, true)
     document.addEventListener('keydown', handleKeydown)
     return () => {
-      document.removeEventListener('click', handleClick, true)
+      for (const type of clickEvents) document.removeEventListener(type, handleClick, true)
+      document.removeEventListener('pointerdown', handlePointerdown, true)
       document.removeEventListener('keydown', handleKeydown)
     }
   })

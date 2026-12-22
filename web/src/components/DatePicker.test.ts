@@ -166,6 +166,31 @@ describe('DatePicker', () => {
     expect(onDismiss).toHaveBeenCalledTimes(3)
   })
 
+  test('a press that starts in the calendar and ends outside keeps it open', async () => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', initiallyOpen: true, onchange: vi.fn(), onDismiss },
+    })
+
+    await fireEvent.pointerDown(screen.getByRole('button', { name: 'Next month' }))
+    await fireEvent.click(document.body)
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    await fireEvent.pointerDown(document.body)
+    await fireEvent.click(document.body)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(['contextmenu', 'auxclick'])('%s outside dismisses the calendar', async (type) => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', initiallyOpen: true, onchange: vi.fn(), onDismiss },
+    })
+
+    await fireEvent(document.body, new MouseEvent(type, { bubbles: true }))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
   test('Escape bubbles when the picker is closed and has no escape handler', async () => {
     const onDocumentKeydown = vi.fn()
     document.addEventListener('keydown', onDocumentKeydown)

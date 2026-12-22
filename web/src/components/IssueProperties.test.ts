@@ -421,14 +421,14 @@ describe('IssueProperties', () => {
     expect(screen.getByRole('button', { name: edit })).toBeTruthy()
   })
 
-  it('switches from an empty Scheduled row to Due on one click', async () => {
+  it('switches from an empty Scheduled row to the owner editor on one click', async () => {
     renderProperties({ issue: makeIssue() })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
-    await clickOutside(screen.getByRole('button', { name: 'Due' }))
+    await clickOutside(screen.getByRole('button', { name: /^Owner:/ }))
 
     expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
-    expect(screen.getByRole('dialog', { name: 'Due' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Owner' })).toBeTruthy()
   })
 
   it.each(['Scheduled', 'Due'])(
