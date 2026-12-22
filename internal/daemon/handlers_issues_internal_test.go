@@ -31,6 +31,18 @@ func (s *lookalikeQueryRecordingStore) SearchFTSAny(_ context.Context, params db
 	return s.candidates, nil
 }
 
+func TestMatchLookalikesSkipsSearchWhenHostDeniesRead(t *testing.T) {
+	ctx := context.WithValue(t.Context(), hostAccessStateContextKey{},
+		&hostAccessState{controller: denyProjectHost{deniedID: 7}, authorized: true})
+	store := &lookalikeQueryRecordingStore{}
+	in := &api.CreateIssueRequest{ProjectID: 7}
+	in.Body.Title = "Fix login race"
+	matches, err := matchLookalikes(ctx, ServerConfig{DB: store}, in)
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+	assert.Empty(t, store.query)
+}
+
 func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
 	store := &lookalikeQueryRecordingStore{}
 	in := &api.CreateIssueRequest{ProjectID: 7}

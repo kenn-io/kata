@@ -1773,6 +1773,25 @@ func (m lookalikeMatch) refuses() bool {
 // overlap alone. Matches come back highest score first, then most recently
 // updated; nil when nothing matched. Spec §3.7.
 func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
+	// A duplicate refusal itself discloses an issue. Check only the project
+	// being searched, keeping the create's scope and transaction fence intact.
+	if host, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); ok {
+		policy, ok := hostOperationPolicy("listIssues")
+		if !ok {
+			return nil, hostAccessError(ctx, nil, "access decision unavailable")
+		}
+		read := host.request
+		read.Operation = HostOperation{
+			ID: "listIssues", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/issues",
+			PathParams: map[string]string{"project_id": strconv.FormatInt(in.ProjectID, 10)},
+			ProjectIDs: []int64{in.ProjectID}, Policy: policy,
+		}
+		if _, err := host.controller.Authorize(ctx, read); errors.Is(err, ErrHostAccessDenied) {
+			return nil, nil
+		} else if err != nil {
+			return nil, hostAccessError(ctx, err, "access decision unavailable")
+		}
+	}
 	// lookalike_body=ignore: the caller's body is fixed text shared by its
 	// other issues, so it takes no part in retrieval or scoring.
 	ignoreBody := in.Body.LookalikeBody == "ignore"
@@ -1852,9 +1871,7 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 			closedUIDs = append(closedUIDs, m.issue.UID)
 		}
 	}
-	// An embedded host authorized this request as a create and may deny the
-	// same caller reads of the project's issues. It gets the reference, which
-	// carries the status, and none of the issue's other fields.
+	// Embedded hosts that allowed the lookup get only the scored reference.
 	if hostAccessGoverns(ctx) {
 		return candidates, nil
 	}

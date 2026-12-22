@@ -894,8 +894,11 @@ score first, then most recently updated. Each candidate has these fields:
 Candidates follow the caller's token. An issue-scoped token gets candidates
 only from the issues it may read, with the metadata `kata show` gives it.
 `close_message` is left out for issue-scoped and project-restricted tokens.
-An embedded host that applies its own access rules gets the issue reference,
-`score`, `exact_title`, and `status` only, with empty `labels` and `metadata`.
+If an embedded host allows creation but denies listing the project's issues,
+Kata skips the duplicate check and creates the issue without returning
+candidates, even in report mode. If the host allows listing, candidates
+include only the issue reference, `score`, `exact_title`, and `status`, with
+empty `labels` and `metadata`.
 
 With `--agent`, the error line lists each match as `ref (status)`, or
 `ref (closed: reason)` for a closed issue, for example
