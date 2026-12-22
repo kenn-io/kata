@@ -88,6 +88,11 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 			events = append(events, *evt)
 		}
 		states[item.ExternalID] = state
+		if state.issue.DeletedAt != nil {
+			result.Unchanged++
+			result.Items = append(result.Items, db.ImportItemResult{ExternalID: item.ExternalID, IssueShortID: state.issue.ShortID, Status: "unchanged", Reason: "deleted locally"})
+			continue
+		}
 		if state.created || state.revisionBumped {
 			bumpedRevisions[state.issue.ID] = struct{}{}
 		}
@@ -110,11 +115,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 
 	for _, item := range p.Items {
 		state := states[item.ExternalID]
-		// Defensive: the first loop populates an entry per item so this
-		// lookup always hits, but nilaway can't infer that — skip
-		// rather than deref a nil *importIssueState if the invariant
-		// ever drifts.
-		if state == nil {
+		if state == nil || state.issue.DeletedAt != nil {
 			continue
 		}
 		commentEvents, n, err := d.importComments(ctx, tx, p, state.issue, item, projectName)
@@ -156,7 +157,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 	var linkPlans []plannedLinks
 	for _, item := range p.Items {
 		state := states[item.ExternalID]
-		if state == nil {
+		if state == nil || state.issue.DeletedAt != nil {
 			continue
 		}
 		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
@@ -350,9 +351,12 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, *mapping.IssueID))
 	if err != nil {
 		return nil, nil, err
+	}
+	if existing.DeletedAt != nil {
+		return &importIssueState{issue: existing}, nil, nil
 	}
 	if p.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
@@ -823,6 +827,10 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 		if importLink, keep := desired[m.externalID]; keep {
 			if m.linkID.Valid {
 				matches, err := importLinkMappingMatches(ctx, tx, p, issue, importLink, states, m.linkID.Int64)
+				if errors.Is(err, errImportTargetDeleted) {
+					delete(desired, m.externalID)
+					continue
+				}
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
@@ -879,6 +887,9 @@ func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatch
 			continue
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, p, issue, importLink, states)
+		if errors.Is(err, errImportTargetDeleted) {
+			continue
+		}
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1010,10 +1021,15 @@ func importLinkMappingMatches(ctx context.Context, tx *sql.Tx, p db.ImportBatchP
 	return link.FromIssueID == fromID && link.ToIssueID == toID && link.Type == importLink.Type, nil
 }
 
+var errImportTargetDeleted = errors.New("import link target deleted locally")
+
 func importLinkEndpoints(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, importLink db.ImportLink, states map[string]*importIssueState) (int64, int64, error) {
 	targetIssue, err := resolveImportLinkTarget(ctx, tx, p, states, importLink.TargetExternalID)
 	if err != nil {
 		return 0, 0, err
+	}
+	if targetIssue.DeletedAt != nil {
+		return 0, 0, errImportTargetDeleted
 	}
 	fromID, toID := issue.ID, targetIssue.ID
 	if importLink.Type == "related" && fromID > toID {
@@ -1036,7 +1052,7 @@ func resolveImportLinkTarget(ctx context.Context, tx *sql.Tx, p db.ImportBatchPa
 	if mapping.IssueID == nil {
 		return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
 	}
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ?`, *mapping.IssueID))
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)

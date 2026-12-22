@@ -77,6 +77,11 @@ func (s *Store) ImportBatch(
 				events = append(events, *event)
 			}
 			states[item.ExternalID] = state
+			if state.issue.DeletedAt != nil {
+				result.Unchanged++
+				result.Items = append(result.Items, db.ImportItemResult{ExternalID: item.ExternalID, IssueShortID: state.issue.ShortID, Status: "unchanged", Reason: "deleted locally"})
+				continue
+			}
 			if state.created || state.revisionBumped {
 				bumpedRevisions[state.issue.ID] = struct{}{}
 			}
@@ -98,7 +103,7 @@ func (s *Store) ImportBatch(
 
 		for _, item := range attemptParams.Items {
 			state := states[item.ExternalID]
-			if state == nil {
+			if state == nil || state.issue.DeletedAt != nil {
 				continue
 			}
 			commentEvents, count, err := s.importComments(ctx, tx, attemptParams, state.issue, item, project)
@@ -140,7 +145,7 @@ func (s *Store) ImportBatch(
 		var linkPlans []plannedLinks
 		for _, item := range attemptParams.Items {
 			state := states[item.ExternalID]
-			if state == nil {
+			if state == nil || state.issue.DeletedAt != nil {
 				continue
 			}
 			filter, reconcile := db.ImportLinkReconcileFilter(
@@ -327,6 +332,14 @@ func (s *Store) importIssue(
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
+	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx,
+		issueSelect+` WHERE i.id=$1 FOR UPDATE OF i`, *mapping.IssueID))
+	if err != nil {
+		return nil, nil, err
+	}
+	if existing.DeletedAt != nil {
+		return &importIssueState{issue: existing}, nil, nil
+	}
 	newStatusObservation := false
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
@@ -334,11 +347,6 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
-	}
-	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, *mapping.IssueID))
-	if err != nil {
-		return nil, nil, err
 	}
 	if params.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
