@@ -517,7 +517,7 @@ func (s *Store) MaterializeNext(
 	var output db.MaterializeNextOut
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, "", actor)
+		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, false, actor)
 		return err
 	})
 	return output, err
@@ -528,7 +528,7 @@ func (s *Store) materializeNextTx(
 	tx *sql.Tx,
 	recurrenceID int64,
 	afterKey string,
-	closingUID string,
+	latestOnly bool,
 	actor string,
 ) (db.MaterializeNextOut, error) {
 	var buffer recurrenceScanBuffer
@@ -552,9 +552,16 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
 	}
-	// A reopened task can have the same next date as the latest task after a rule change.
-	if closingUID != "" && current.LastMaterializedUID != nil && *current.LastMaterializedUID != closingUID {
-		return db.MaterializeNextOut{}, nil
+	// Only the latest task advances the series. last_materialized_uid can name an
+	// earlier one, because older releases moved it back when that task closed again.
+	if latestOnly {
+		var superseded bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM issues WHERE recurrence_id = $1 AND occurrence_key COLLATE "C" > $2)`,
+			recurrenceID, afterKey,
+		).Scan(&superseded); err != nil || superseded {
+			return db.MaterializeNextOut{}, mapSQLError(err, nil)
+		}
 	}
 	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
 		return db.MaterializeNextOut{}, err

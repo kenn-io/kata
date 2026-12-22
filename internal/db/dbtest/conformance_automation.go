@@ -985,6 +985,17 @@ func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
 		return len(issues)
 	}
 	count := tasks()
+
+	// Older releases could move the series back to naming an earlier task as its latest.
+	latest, err := store.IssueByUID(ctx, *before.LastMaterializedUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	skipped, err := store.MaterializeNext(ctx, before.ID, "2027-01-04", "scheduler")
+	require.NoError(t, err)
+	require.True(t, skipped.Skipped)
+	before = complete(latest.ID)
+	count++
+	assert.Equal(t, count, tasks())
+
 	for _, rule := range []string{"FREQ=WEEKLY", "FREQ=DAILY", "FREQ=MONTHLY"} {
 		if rule != before.RRule {
 			patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
