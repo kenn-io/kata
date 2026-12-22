@@ -135,7 +135,7 @@ func TestEventTranscriptHeaderValidation(t *testing.T) {
 					require.Equal(t, tc.want, payload["transcript"].(map[string]any)["session_id"])
 				}
 			})
-			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 			for _, v := range tc.values {
 				req.Header.Add(transcript.Header, v)
 			}

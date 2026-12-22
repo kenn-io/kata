@@ -6,7 +6,7 @@ import (
 )
 
 func TestEventHeader(t *testing.T) {
-	stamp := Stamp{Transcript: Transcript{Agent: "worker", SessionID: "session-1", URL: "https://example.com/" + strings.Repeat("x", 2000)}, Project: "example"}
+	stamp := Stamp{Agent: "worker", SessionID: "session-1", URL: "https://example.com/" + strings.Repeat("x", 2000), Project: "example"}
 	encoded := Encode(stamp)
 	decoded := Decode(encoded)
 	if decoded.SessionID != stamp.SessionID || decoded.Project != "example" || decoded.URL != "" {

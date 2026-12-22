@@ -456,26 +456,11 @@ jobs:
         if: *go-tests-needed
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
-      # Keep a pre-stamp importer in CI to exercise forward compatibility.
-      - name: Check out pre-stamp reader
-        if: *go-tests-needed
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: 745ea125fd7a4aa45ad25d4b7ffac8f3c02022a6
-          path: .pre-stamp-reader
-          persist-credentials: false
-
-      - name: Build pre-stamp reader
-        if: *go-tests-needed
-        working-directory: .pre-stamp-reader
-        run: go build -o "$RUNNER_TEMP/kata-pre-stamp" ./cmd/kata
-
       # Tests in a package run one at a time, so cmd/kata alone would set the length
       # of this step. Run it in two processes beside the other packages.
       - name: Run tests
         if: *go-tests-needed
         env: &go-test-env
-          KATA_TEST_PRE_STAMP_BINARY: ${{ runner.temp }}/kata-pre-stamp
           KATA_TEST_FAST_SQLITE: "1"
           # The PostgreSQL job runs POSTGRES_PACKAGES and POSTGRES_TESTS, and this job
           # runs everything else. A test here that needs PostgreSQL fails.

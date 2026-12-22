@@ -9,7 +9,7 @@ import (
 
 func TestTranscriptHeaderScope(t *testing.T) {
 	ctx := WithTranscriptProject(WithTranscriptPolicy(t.Context(), func(project string) string {
-		return transcript.Encode(transcript.Stamp{Transcript: transcript.Transcript{Agent: "worker", SessionID: "one"}, Project: project})
+		return transcript.Encode(transcript.Stamp{Agent: "worker", SessionID: "one", Project: project})
 	}), "example")
 	for _, tc := range []struct {
 		method, url string

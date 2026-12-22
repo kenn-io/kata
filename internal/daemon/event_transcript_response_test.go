@@ -2,12 +2,13 @@ package daemon
 
 import (
 	"encoding/json"
-	"github.com/danielgtaylor/huma/v2"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
 )
 
 type projectionBase interface{ huma.Context }

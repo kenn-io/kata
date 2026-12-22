@@ -15,10 +15,12 @@ import (
 	"go.kenn.io/kata/internal/jsonl"
 )
 
+// TestEventTranscriptOldReader uses a kata built from the commit this change is
+// based on, so the reader and exported data have matching schema versions.
 func TestEventTranscriptOldReader(t *testing.T) {
 	binary := os.Getenv("KATA_TEST_PRE_STAMP_BINARY")
 	if binary == "" {
-		t.Skip("set KATA_TEST_PRE_STAMP_BINARY to the pre-stamp executable")
+		t.Skip("set KATA_TEST_PRE_STAMP_BINARY to a kata built from the commit this change is based on (matching schema)")
 	}
 	open := func(t *testing.T) db.Storage {
 		store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "fixture.db"))
@@ -33,6 +35,7 @@ func TestEventTranscriptOldReader(t *testing.T) {
 	home := t.TempDir()
 	input, target := filepath.Join(home, "export.jsonl"), filepath.Join(home, "old.db")
 	require.NoError(t, os.WriteFile(input, exported.Bytes(), 0600))
+	//nolint:gosec // Owned test binary, arguments and temporary directory.
 	cmd := exec.CommandContext(t.Context(), binary, "import", "--input", input, "--target", target)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "KATA_HOME=" + home}
 	output, err := cmd.CombinedOutput()

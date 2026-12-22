@@ -8,7 +8,7 @@ import (
 )
 
 func TestStampEventTranscript(t *testing.T) {
-	stamp := transcript.Stamp{Transcript: transcript.Transcript{Agent: "worker", SessionID: "session-1"}, Project: "example"}
+	stamp := transcript.Stamp{Agent: "worker", SessionID: "session-1", Project: "example"}
 	ctx := WithEventTranscript(t.Context(), stamp)
 	got, err := StampEventTranscript(ctx, "issue.updated", "example", `{"x":1}`)
 	if err != nil || !strings.Contains(got, `"session_id":"session-1"`) {
