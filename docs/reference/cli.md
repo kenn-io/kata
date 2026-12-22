@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # CLI reference
@@ -1720,7 +1720,12 @@ Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
 nothing. Because a stopped recurrence leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
-instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
+instead. The daemon refuses issue-scoped tokens.
+
+On a federated spoke, the daemon refuses to start or change a recurrence. A
+push-enabled spoke can stop one it held before joining. See
+[federation](../operations/federation.md) for which daemon creates the next
+occurrence.
 
 Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause

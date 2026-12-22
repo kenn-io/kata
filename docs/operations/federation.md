@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Federation
@@ -37,7 +37,18 @@ and durable offline queues. Each participant can use SQLite or PostgreSQL
 independently, without backend-specific federation flags.
 
 Workspace aliases and per-issue recurrence schedules stay local, while issues
-created by a recurrence synchronize as ordinary content.
+created by a recurrence synchronize as ordinary content. The daemon holding a
+recurrence creates its next occurrence:
+
+- If the hub holds it, closing the current occurrence as done on a push-enabled
+  spoke makes the hub create the next one when the close arrives.
+- If a spoke held it before joining with `--adopt-existing`, closing the current
+  occurrence as done on that spoke creates the next one there and pushes it to
+  the hub. A close made on the hub or another spoke creates nothing.
+
+A push-enabled spoke can stop a recurrence it held before joining with
+`kata schedule <ref> --repeat -`. Spokes cannot start or change one.
+
 [Cron](../reference/cron.md) job and workflow definitions and run evidence
 synchronize, and only the owning hub delivers their recurring child issues.
 Local catalog, scheduling, and claim audit records stay on their source daemon.

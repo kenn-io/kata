@@ -591,10 +591,20 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrences remain hub-owned for federated projects. Spoke recurrence mutation
-is blocked rather than partially synchronized. Project merge refuses projects
-with federation bindings because local integer identities, remote UIDs, and
-federation cursors would otherwise become ambiguous.
+Recurrence rules never synchronize. The daemon holding a rule creates its next
+occurrence, which synchronizes as an ordinary issue. When a push reaches the
+hub, directly or over a bridge, the hub advances its rule in the same
+transaction if a fresh close leaves the occurrence closed as done. Retries,
+closes of an already closed occurrence, and closes undone by a reopen in the
+same push do not advance it.
+
+A push-enabled spoke keeps advancing a rule it held before adoption when the
+occurrence is closed on that spoke, and authors the new issue as its joined
+actor. It can also stop that rule. A close pulled from the hub does not advance
+it. Spokes cannot start or change a rule.
+
+Project merge refuses projects with federation bindings because local integer
+identities, remote UIDs, and federation cursors would otherwise become ambiguous.
 
 Federation does not add a global user registry. Actor strings remain audit
 metadata. Origin instance UIDs disambiguate daemon identity.
@@ -715,9 +725,9 @@ exclusivity, never as proof that exclusivity still holds.
 
 Hard purge of federated history is hub-admin-only and establishes a reset
 boundary rather than being routine, because deleting replay history fights
-event-truth. Recurrence materialization stays hub-only: running the scheduler on
-multiple spokes would each materialize duplicate occurrences, since the
-occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
+event-truth. Only the daemon holding a recurrence rule materializes its
+occurrences: running one rule on several daemons would create duplicates, since
+the occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
 Cross-project issue moves are supported within one active hub federation group.
 Spokes join both projects and use their existing project credentials to prove
 push authority at both endpoints. Fresh events authored under a former project
@@ -732,7 +742,7 @@ known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
 element-level array CRDTs for metadata,
 HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
-federated authoring of recurrences from spokes.
+starting or changing recurrences from spokes.
 
 ## Consistency Limitations
 
