@@ -121,7 +121,7 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
+	path := cutoverFilePath(filepath.Join(t.TempDir(), "kata.db"))
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
@@ -278,6 +278,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{62, []string{"idx_events_close_idempotency"}, nil},
 		{63, []string{"idx_events_claim_violated"}, nil},
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
+		{66, []string{"idx_events_link_history", "idx_events_link_documents"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
