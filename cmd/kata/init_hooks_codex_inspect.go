@@ -191,6 +191,9 @@ func codexAttentionHookCurrent(parsed map[string]any) bool {
 					continue
 				}
 				owned++
+				if label, ok := handler["statusMessage"].(string); ok {
+					expected["statusMessage"] = label
+				}
 				current = event == string(agenthook.EventSessionStart) &&
 					group["matcher"] == codexSessionStartMatcher && reflect.DeepEqual(handler, expected)
 			}

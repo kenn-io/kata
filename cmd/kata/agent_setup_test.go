@@ -382,6 +382,14 @@ func TestAgentSetupAndAgentHookInstallKeepCodexHooks(t *testing.T) {
 	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated hook fixture under TempDir.
 	require.NoError(t, err)
 
+	for _, name := range []string{"Kata instructions", "Kata session start", "Kata session end"} {
+		require.Contains(t, string(before), name)
+	}
+	before = []byte(strings.Replace(string(before), "Kata instructions", "My instructions", 1))
+	require.NoError(t, os.WriteFile(path, before, 0o600))
+	report, err = runAgentSetup(t, "codex", "--check")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
 	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "codex")
 	require.NoError(t, err, stderr)
 	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated hook fixture under TempDir.
