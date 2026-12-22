@@ -7,7 +7,6 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
 // inputKind discriminates which input shell is active. Plan 7 §"Input
@@ -194,20 +193,26 @@ type inputField struct {
 	kind     fieldKind
 	input    textinput.Model // populated when kind == fieldSingleLine
 	area     textarea.Model  // populated when kind == fieldMultiLine
-	bodyText *bodyText
-	radio    radioField // populated when kind == fieldRadio
+	radio    radioField      // populated when kind == fieldRadio
 	required bool
 	locked   bool
+	// Bubbles expands tabs and breaks on CR and LF separately, so a body is
+	// edited with ⇥ for tabs and bare LF, and value restores both.
+	tabMarks, crlf bool
 }
 
 // value returns the current text from whichever bubbles model backs f.
 func (f *inputField) value() string {
 	switch f.kind {
 	case fieldMultiLine:
-		if f.bodyText != nil {
-			return f.bodyText.restore(f.area.Value())
+		s := f.area.Value()
+		if f.tabMarks {
+			s = strings.ReplaceAll(s, "⇥", "\t")
 		}
-		return f.area.Value()
+		if f.crlf {
+			s = strings.ReplaceAll(s, "\n", "\r\n")
+		}
+		return s
 	case fieldRadio:
 		return f.radio.value()
 	}
@@ -273,9 +278,14 @@ func (s *inputState) activeFieldIs(id fieldID) bool {
 func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
-		if f.bodyText != nil {
-			f.bodyText = newBodyText(s)
-			s = f.bodyText.display
+		if f.id == fieldBody {
+			f.crlf = strings.Contains(s, "\r\n")
+			s = strings.ReplaceAll(s, "\r\n", "\n")
+			// A body that already holds ⇥ keeps it, and its tabs become spaces.
+			f.tabMarks = !strings.Contains(s, "⇥")
+			if f.tabMarks {
+				s = strings.ReplaceAll(s, "\t", "⇥")
+			}
 		}
 		f.area.SetValue(s)
 	case fieldRadio:
@@ -877,87 +887,6 @@ func newBodyEditForm(target formTarget, current string) inputState {
 	}
 }
 
-// Bubbles treats CR and LF as separate breaks and expands tabs. Record
-// where each expansion belongs so literal spaces and mixed endings survive.
-type bodyText struct {
-	display  string
-	original []bodySpan
-	newline  string
-}
-
-type bodySpan struct {
-	start, end int
-	raw        string
-}
-
-func newBodyText(raw string) *bodyText {
-	var display strings.Builder
-	b := &bodyText{newline: "\n"}
-	if i := strings.IndexAny(raw, "\r\n"); i >= 0 && strings.HasPrefix(raw[i:], "\r\n") {
-		b.newline = "\r\n"
-	}
-	for {
-		i := strings.IndexAny(raw, "\r\t")
-		if i < 0 {
-			display.WriteString(raw)
-			break
-		}
-		display.WriteString(raw[:i])
-		raw = raw[i:]
-		start := display.Len()
-		n := 1
-		if raw[0] == '\t' {
-			display.WriteString("    ")
-		} else {
-			if strings.HasPrefix(raw, "\r\n") {
-				n++
-			}
-			display.WriteByte('\n')
-		}
-		b.original = append(b.original, bodySpan{start: start, end: display.Len(), raw: raw[:n]})
-		raw = raw[n:]
-	}
-	b.display = display.String()
-	return b
-}
-
-func (b *bodyText) restore(edited string) string {
-	if len(b.original) == 0 {
-		return edited
-	}
-	dmp := diffmatchpatch.New()
-	// A timed-out diff can treat unchanged text between distant edits as replaced.
-	dmp.DiffTimeout = 0
-	var out strings.Builder
-	spans := b.original
-	pos := 0
-	for _, run := range dmp.DiffMain(b.display, edited, false) {
-		switch run.Type {
-		case diffmatchpatch.DiffInsert:
-			out.WriteString(strings.ReplaceAll(run.Text, "\n", b.newline))
-			continue
-		case diffmatchpatch.DiffEqual:
-			end := pos + len(run.Text)
-			written := pos
-			for len(spans) > 0 && spans[0].start < end {
-				span := spans[0]
-				spans = spans[1:]
-				// Restore only whole expansions; a partially edited tab stays spaces.
-				if span.start < pos || span.end > end {
-					continue
-				}
-				out.WriteString(b.display[written:span.start])
-				out.WriteString(span.raw)
-				written = span.end
-			}
-			out.WriteString(b.display[written:end])
-		}
-		// Equal and deleted runs both consume bytes in the original display.
-		pos += len(run.Text)
-	}
-	return out.String()
-}
-
 // newCommentForm is the centered multi-line comment editor opened
 // by `c` on the detail view. esc cancels (no comment posted);
 // ctrl+o dispatches AddComment (ctrl+s remains compatible); empty content
@@ -1021,11 +950,7 @@ func newFormTextarea(id fieldID, current string) inputField {
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	f := inputField{id: id, kind: fieldMultiLine, area: ta}
-	if id == fieldBody {
-		f.bodyText = newBodyText(current)
-		current = f.bodyText.display
-	}
-	f.area.SetValue(current)
+	f.setValue(current)
 	return f
 }
 

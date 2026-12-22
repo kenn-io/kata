@@ -36,7 +36,6 @@ require (
 	github.com/netresearch/go-cron v0.16.1
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/sergi/go-diff v1.4.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0

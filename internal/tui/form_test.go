@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -373,58 +374,31 @@ func TestForm_CtrlO_OnEmptyBodyEdit_AllowedToCommit(t *testing.T) {
 type bodyEditRecorder struct {
 	KataAPI
 	expected []*int64
-	body     string
 }
 
-func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, body, _ string, expected *int64) (*MutationResp, error) {
-	r.body = body
+func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, _, _ string, expected *int64) (*MutationResp, error) {
 	r.expected = append(r.expected, expected)
 	return &MutationResp{}, nil
 }
 
-func TestForm_BodyEdit_DistantChanges(t *testing.T) {
-	const body = "steps:\r\n\tgo build\r\nend"
-	f := newFormTextarea(fieldBody, body)
-	added := strings.Repeat("x", 60)
-	f.area.SetValue(added + f.area.Value() + added)
-	if got, want := f.value(), added+body+added; got != want {
-		t.Fatalf("saved %q, want %q", got, want)
-	}
-}
-
-func TestForm_BodyEdit_Enter(t *testing.T) {
-	m := formFixture()
-	m.detail.issue.Body = "one\r\ntwo"
-	m = m.openBodyEditForm()
-	m.input.fields[0].area.MoveToBegin()
-	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if got, want := next.(Model).input.fields[0].value(), "\r\none\r\ntwo"; got != want {
-		t.Fatalf("saved %q, want %q", got, want)
-	}
-}
-
-func TestForm_BodyEdit_PreservesWhitespace(t *testing.T) {
-	const body = "steps:\r\n\tgo build\n    note\r\n\tgo test"
-	for _, prefix := range []string{"", "✓"} {
+func TestForm_BodyEdit_KeepsTabsAndLineEndings(t *testing.T) {
+	for _, tc := range []struct{ body, shown, saved string }{
+		{"a:\r\n\tgo build\r\n    note", "a:\n⇥go build\n    note", "\ta:\r\n\tgo build\r\n    note"},
+		{"one\r\ntwo\nend", "one\ntwo\nend", "\tone\r\ntwo\r\nend"},
+		{"key ⇥\tx", "key ⇥    x", "⇥key ⇥    x"},
+	} {
 		m := formFixture()
-		api := &bodyEditRecorder{}
+		api := &undoTestAPI{}
 		m.api = api
-		m.detail.issue.Body = body
+		m.detail.issue.Body = tc.body
 		m = m.openBodyEditForm()
 		area := &m.input.fields[0].area
-		if got := area.Value(); got != "steps:\n    go build\n    note\n    go test" {
-			t.Fatalf("editor shows %q", got)
-		}
-		if prefix != "" {
-			area.MoveToBegin()
-			next, _ := m.Update(tea.KeyPressMsg{Code: '✓', Text: prefix})
-			m = next.(Model)
-		}
-		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		require.Equal(t, tc.shown, area.Value())
+		area.MoveToBegin()
+		typed, _ := m.Update(tea.KeyPressMsg{Code: '⇥', Text: "⇥"})
+		_, cmd := typed.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 		cmd()
-		if api.body != prefix+body {
-			t.Fatalf("saved %q, want %q", api.body, prefix+body)
-		}
+		require.Equal(t, []string{"body " + tc.saved}, api.writes)
 	}
 }
 
