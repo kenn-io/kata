@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep creating, commenting on, and completing tasks in the browser while
+  Kata reloads the current list during a sync.
+
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.

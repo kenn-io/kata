@@ -183,7 +183,7 @@ describe('SnapshotController', () => {
     expect(controller.state.canMutate).toBe(true)
   })
 
-  it('withdraws write authority while a full reload or another intent loads', async () => {
+  it('keeps writes enabled for a full reload but not for another intent', async () => {
     const pending: Array<ReturnType<typeof deferredSnapshot>> = []
     const request: SnapshotRequest<TestIntent, TestSnapshot> = () => {
       const deferred = deferredSnapshot()
@@ -196,9 +196,21 @@ describe('SnapshotController', () => {
     await first
 
     void controller.load({ key: 'same-route' }, { full: true })
-    expect(controller.state).toMatchObject({ loading: true, canMutate: false })
+    expect(controller.state).toMatchObject({ loading: true, canMutate: true })
     void controller.load({ key: 'other-route' })
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
+  })
+
+  it('withdraws write authority when a full reload fails', async () => {
+    const request: SnapshotRequest<TestIntent, TestSnapshot> = async (_, options) => {
+      if (options.full) throw new Error('offline')
+      return { status: 200, etag: '"first"', snapshot: snapshot('first', 3) }
+    }
+    const controller = new SnapshotController(request, (intent) => intent.key)
+    await controller.load({ key: 'same-route' })
+    expect(controller.state.canMutate).toBe(true)
+    await controller.load({ key: 'same-route' }, { full: true })
+    expect(controller.state).toMatchObject({ stale: true, canMutate: false })
   })
 
   it('keeps write authority while a selection in the shown list loads', async () => {

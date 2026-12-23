@@ -5843,7 +5843,66 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
   })
 
-  it('refreshes and fences authority when live updates disconnect', async () => {
+  it('submits a completion note while a disconnect reloads the shown list', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const live = snapshot()
+    live.capabilities.updates = 'sse'
+    const selected = { ...live, selected: availableSelection(live.collection[0]) }
+    const writes: Request[] = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    let reads = 0
+    const reload = Promise.withResolvers<Response>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path.endsWith('/references')) return Response.json({ statuses: [] })
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path === '/api/v1/events/stream') {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }
+        if (path.endsWith('/actions/close')) {
+          writes.push(request)
+          return Response.json({ issue: live.collection[0], changed: true })
+        }
+        if (path === '/api/v1/ui/snapshot' && ++reads === 2) return reload.promise
+        return Response.json(selected, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Complete task' }))
+    await fireEvent.input(dialog.getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    const message = 'Completed the requested work and checked the result.'
+    await fireEvent.input(dialog.getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: message },
+    })
+    stream!.close()
+    await waitFor(() => expect(reads).toBe(2))
+    await fireEvent.click(dialog.getByRole('button', { name: 'Complete' }))
+    expect(screen.queryByText(/Can't make changes/)).toBeNull()
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.method).toBe('POST')
+    expect(await writes[0]!.json()).toMatchObject({ message })
+    reload.resolve(Response.json(selected))
+  })
+
+  it('refreshes without blocking edits when live updates disconnect', async () => {
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5921,9 +5980,9 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests).toHaveLength(2))
     expect(snapshotRequests[1]?.headers.has('If-None-Match')).toBe(false)
-    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
     expect(screen.queryByRole('button', { name: /Previously existing shared issue/ })).toBeNull()
 
     completeRefresh?.(Response.json(refreshed, { headers: { ETag: '"snapshot-2"' } }))
@@ -6289,9 +6348,9 @@ describe('App', () => {
     )
     await waitFor(() => expect(snapshotRequests).toHaveLength(3))
     expect(snapshotRequests[2]?.headers.has('If-None-Match')).toBe(false)
-    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
     expect(screen.queryByRole('button', { name: /Previously existing shared issue/ })).toBeNull()
 
     completeReconnectRefresh?.(Response.json(refreshed, { headers: { ETag: '"snapshot-3"' } }))

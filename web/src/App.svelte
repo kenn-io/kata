@@ -1480,8 +1480,8 @@
 
   async function refreshMutationAuthority(): Promise<boolean> {
     const accepted = await refreshSnapshot(true)
-    // A live update can replace this reload or queue another behind it, which
-    // leaves authority withdrawn until the last one finishes.
+    // A live update can replace this reload or queue another behind it.
+    // Wait for the final snapshot so the first task's project is available.
     do await snapshots.settled()
     while (await invalidations.settled())
     return accepted && authority?.stale === false && authority.canMutate
