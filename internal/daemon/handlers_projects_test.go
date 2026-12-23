@@ -1651,19 +1651,19 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)
-	newScopedTokens(t, env, f.public, f.visible)
-	_, err := env.DB.AttachAlias(t.Context(), f.public.ID, "github.com/example/public", "git")
+	newScopedTokens(t, env, f.Public, f.Visible)
+	_, err := env.DB.AttachAlias(t.Context(), f.Public.ID, "github.com/example/public", "git")
 	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(t.Context(), f.private.ID, "github.com/example/private", "git")
+	_, err = env.DB.AttachAlias(t.Context(), f.Private.ID, "github.com/example/private", "git")
 	require.NoError(t, err)
 
 	// Issue-scoped token gets only the restricted projection without aliases.
-	status, _, body := f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	status, _, body := f.Request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), `"aliases"`)
 
 	// Nonmember HTTP response exposes public project aliases and omits hidden projects.
-	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
+	status, _, body = f.Request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), "github.com/example/public")
 	assert.NotContains(t, string(body), "github.com/example/private")
@@ -2008,12 +2008,12 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	f := newProjectAccessFixture(t, env.DB)
 	alias := map[string]any{"identity": "github.com/work-co/restricted-project", "kind": "git"}
 
-	status, _, body := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
+	status, _, body := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
 		map[string]any{"alias": alias}, nil)
 	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
 
-	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
+	status, _, body = f.Request(t, http.MethodPost, "/api/v1/projects", "nonmember",
 		map[string]any{"alias": alias}, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	created, err := env.DB.ProjectByName(t.Context(), "work-co-restricted-project")

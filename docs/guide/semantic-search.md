@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Semantic search
@@ -60,6 +60,13 @@ If **Settings** shows no **Restart Kata…** button, run `kata daemon restart` o
 host or restart it through its service manager. Reopen `kata ui` to watch
 indexing progress and any retry errors.
 
+To return to word matching, open **Settings › Search by meaning** and choose
+**Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
+under `[search.embeddings]` while keeping your saved provider settings so
+turning search by meaning back on skips re-downloading built-in files; on a
+direct federation spoke, it stops hub-forwarded search by meaning too. Older
+Kata releases reject the `off` key.
+
 If you use PostgreSQL, prepare pgvector and Kata's semantic-search tables first
 by following the [PostgreSQL setup guide](../operations/postgres.md), then
 choose **Turn on** again.
@@ -107,6 +114,11 @@ Run the command again to switch a configured Ollama home to the built-in
 server. It asks before starting the server, even when the shared files are
 already installed. If no Ollama is running and the shared files are installed,
 a fresh home enables the built-in server without a prompt.
+
+On a SQLite home where search by meaning is already enabled, pass `--server`,
+`--model`, and `--dimension` matching a recorded shared server to comment out
+Kata's own provider settings and follow that shared choice instead. See the
+[CLI reference](../reference/cli.md#daemon-and-diagnostics) for details.
 
 The built-in default uses Granite with 384 dimensions. A saved stock Nomic
 configuration moves to Granite in the background. Automatic search returns

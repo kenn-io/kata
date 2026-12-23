@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -19,30 +17,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
-	"go.kenn.io/kata/internal/testfix"
 )
-
-const (
-	replicaHubProjectUID   = "01HZNQ7VFPK1XGD8R5MABCD4EX"
-	replicaLocalProjectUID = "01HZNQ7VFPK1XGD8R5MABCD4EA"
-)
-
-type replicaCredentialStore struct {
-	mu                  sync.Mutex
-	credentials         map[string]config.FederationCredential
-	readErr             error
-	storeErr            error
-	deleteErr           error
-	rekeyErr            error
-	replaceErr          error
-	readCalls           int
-	listCalls           int
-	storeCalls          int
-	deleteCalls         int
-	rekeyCalls          int
-	replaceCalls        int
-	managedReplaceCalls int
-}
 
 // baseCredentialStore deliberately exposes only the public credential CRUD
 // surface so capability-requirement tests do not accidentally inherit managed
@@ -67,228 +42,6 @@ func (s baseCredentialStore) DeleteFederationCredential(
 	ctx context.Context, projectUID string,
 ) error {
 	return s.delegate.DeleteFederationCredential(ctx, projectUID)
-}
-
-func newReplicaCredentialStore() *replicaCredentialStore {
-	return &replicaCredentialStore{credentials: make(map[string]config.FederationCredential)}
-}
-
-func (s *replicaCredentialStore) FederationCredential(
-	_ context.Context, projectUID string,
-) (config.FederationCredential, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.readCalls++
-	if s.readErr != nil {
-		return config.FederationCredential{}, false, s.readErr
-	}
-	credential, ok := s.credentials[projectUID]
-	return credential, ok, nil
-}
-
-func (s *replicaCredentialStore) PendingRelayCredentialMetadata(
-	_ context.Context,
-	projectName string,
-) (string, config.FederationCredentialMetadata, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var projectUID string
-	var metadata config.FederationCredentialMetadata
-	for uid, credential := range s.credentials {
-		if !credential.RelayEnrollmentPending || credential.SpokeProjectName != projectName {
-			continue
-		}
-		if projectUID != "" {
-			return "", config.FederationCredentialMetadata{}, false, config.ErrFederationCredentialConflict
-		}
-		projectUID = uid
-		metadata = credential.Metadata()
-	}
-	return projectUID, metadata, projectUID != "", nil
-}
-
-func (s *replicaCredentialStore) StoreFederationCredential(
-	_ context.Context, projectUID string, credential config.FederationCredential,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.storeCalls++
-	if s.storeErr != nil {
-		return s.storeErr
-	}
-	s.credentials[projectUID] = credential
-	return nil
-}
-
-func (s *replicaCredentialStore) DeleteFederationCredential(_ context.Context, projectUID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleteCalls++
-	if s.deleteErr != nil {
-		return s.deleteErr
-	}
-	delete(s.credentials, projectUID)
-	return nil
-}
-
-func (s *replicaCredentialStore) RekeyFederationCredential(
-	_ context.Context, rekey config.FederationCredentialRekey,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rekeyCalls++
-	if s.rekeyErr != nil {
-		return s.rekeyErr
-	}
-	source, sourceFound := s.credentials[rekey.FromProjectUID]
-	target, targetFound := s.credentials[rekey.ToProjectUID]
-	if !sourceFound {
-		if targetFound && target == rekey.Replacement {
-			return nil
-		}
-		return config.ErrFederationCredentialConflict
-	}
-	if source != rekey.Expected ||
-		(targetFound && target != rekey.Expected && target != rekey.Replacement) {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[rekey.ToProjectUID] = rekey.Replacement
-	delete(s.credentials, rekey.FromProjectUID)
-	return nil
-}
-
-func (s *replicaCredentialStore) ReserveManagedFederationCredential(
-	_ context.Context, reservation config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if existing, found := s.credentials[reservation.ProjectUID]; found &&
-		existing != reservation.Credential {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[reservation.ProjectUID] = reservation.Credential
-	return nil
-}
-
-func (s *replicaCredentialStore) FindManagedFederationCredential(
-	_ context.Context, projectName string,
-) (config.FederationManagedCredentialReservation, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var match config.FederationManagedCredentialReservation
-	found := false
-	for projectUID, credential := range s.credentials {
-		if !credential.ManagedByConfig || credential.SpokeProjectName != projectName {
-			continue
-		}
-		if found {
-			return config.FederationManagedCredentialReservation{}, false,
-				config.ErrFederationCredentialConflict
-		}
-		match = config.FederationManagedCredentialReservation{
-			ProjectUID: projectUID,
-			Credential: credential,
-		}
-		found = true
-	}
-	return match, found, nil
-}
-
-func (s *replicaCredentialStore) ListManagedFederationCredentials(_ context.Context) ([]config.FederationManagedCredentialReservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.listCalls++
-	var result []config.FederationManagedCredentialReservation
-	for uid, credential := range s.credentials {
-		if credential.ManagedByConfig {
-			result = append(result, config.FederationManagedCredentialReservation{ProjectUID: uid, Credential: credential})
-		}
-	}
-	return result, nil
-}
-
-func (s *replicaCredentialStore) DeleteManagedFederationCredential(
-	_ context.Context, reservation config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current, found := s.credentials[reservation.ProjectUID]
-	if !found {
-		return nil
-	}
-	if current != reservation.Credential || !current.ManagedByConfig {
-		return config.ErrFederationCredentialConflict
-	}
-	delete(s.credentials, reservation.ProjectUID)
-	return nil
-}
-
-func (s *replicaCredentialStore) ReplaceManagedFederationCredential(
-	_ context.Context,
-	expected config.FederationManagedCredentialReservation,
-	replacement config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.managedReplaceCalls++
-	current, found := s.credentials[expected.ProjectUID]
-	if !found || current != expected.Credential ||
-		replacement.ProjectUID != expected.ProjectUID {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[expected.ProjectUID] = replacement.Credential
-	return nil
-}
-
-func (s *replicaCredentialStore) ReplaceFederationCredential(
-	_ context.Context,
-	replacement config.FederationCredentialReplacement,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.replaceCalls++
-	if s.replaceErr != nil {
-		return s.replaceErr
-	}
-	current, found := s.credentials[replacement.ProjectUID]
-	if found && current == replacement.Replacement {
-		return nil
-	}
-	if !found || current != replacement.Expected {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[replacement.ProjectUID] = replacement.Replacement
-	return nil
-}
-
-func (s *replicaCredentialStore) put(projectUID string, credential config.FederationCredential) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.credentials[projectUID] = credential
-}
-
-func (s *replicaCredentialStore) storeCallCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.storeCalls
-}
-
-func (s *replicaCredentialStore) managedReplaces() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.managedReplaceCalls
-}
-
-func (s *replicaCredentialStore) setDeleteError(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleteErr = err
-}
-
-func (s *replicaCredentialStore) deleteCallCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.deleteCalls
 }
 
 type replicaCredentialStoreBarrier struct {
@@ -360,27 +113,27 @@ type managedCleanupConflictCredentialStore struct {
 func (s *managedCleanupConflictCredentialStore) DeleteManagedFederationCredential(
 	_ context.Context, reservation config.FederationManagedCredentialReservation,
 ) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	s.managedDeleteCalls++
 	if s.conflictOnDelete {
 		s.conflictOnDelete = false
-		s.credentials[reservation.ProjectUID] = s.replacement
+		s.Credentials[reservation.ProjectUID] = s.replacement
 	}
-	current, found := s.credentials[reservation.ProjectUID]
+	current, found := s.Credentials[reservation.ProjectUID]
 	if !found {
 		return nil
 	}
 	if current != reservation.Credential || !current.ManagedByConfig {
 		return config.ErrFederationCredentialConflict
 	}
-	delete(s.credentials, reservation.ProjectUID)
+	delete(s.Credentials, reservation.ProjectUID)
 	return nil
 }
 
 func (s *managedCleanupConflictCredentialStore) managedDeleteCallCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	return s.managedDeleteCalls
 }
 
@@ -415,7 +168,7 @@ func TestEnsureFederationReplicaCreatesProjectBindingAndCredential(t *testing.T)
 	assert.Empty(t, stored.HubCatalog)
 	assert.Empty(t, stored.HubProjectName)
 	assert.Empty(t, stored.RequestedActor)
-	assert.Equal(t, 1, credentials.storeCallCount())
+	assert.Equal(t, 1, credentials.StoreCallCount())
 }
 
 func TestEnsureFederationReplicaPreservesHubURLPathPrefix(t *testing.T) {
@@ -585,7 +338,7 @@ func TestEnsureFederationReplicaRejectsMalformedHubOrigins(t *testing.T) {
 			projects, listErr := store.ListProjects(t.Context())
 			require.NoError(t, listErr)
 			assert.Empty(t, projects)
-			assert.Zero(t, credentials.storeCallCount())
+			assert.Zero(t, credentials.StoreCallCount())
 		})
 	}
 }
@@ -598,7 +351,7 @@ func TestLeaveFederationReplicaCredentialCleanupFailureResumesWithoutExtraWake(t
 		ctx, store, credentials, nil, replicaServiceParams(),
 	)
 	require.NoError(t, err)
-	credentials.setDeleteError(errors.New("credential cleanup unavailable"))
+	credentials.SetDeleteError(errors.New("credential cleanup unavailable"))
 	wakes := 0
 
 	_, err = daemon.LeaveFederationReplica(
@@ -612,10 +365,10 @@ func TestLeaveFederationReplicaCredentialCleanupFailureResumesWithoutExtraWake(t
 	_, found, credentialErr := credentials.FederationCredential(ctx, created.Project.UID)
 	require.NoError(t, credentialErr)
 	assert.True(t, found)
-	assert.Equal(t, 1, credentials.deleteCallCount())
+	assert.Equal(t, 1, credentials.DeleteCallCount())
 	assert.Zero(t, wakes)
 
-	credentials.setDeleteError(nil)
+	credentials.SetDeleteError(nil)
 	resumed, err := daemon.LeaveFederationReplica(
 		ctx, store, credentials, func() { wakes++ }, created.Project.ID,
 	)
@@ -625,7 +378,7 @@ func TestLeaveFederationReplicaCredentialCleanupFailureResumesWithoutExtraWake(t
 	_, found, credentialErr = credentials.FederationCredential(ctx, created.Project.UID)
 	require.NoError(t, credentialErr)
 	assert.False(t, found)
-	assert.Equal(t, 2, credentials.deleteCallCount())
+	assert.Equal(t, 2, credentials.DeleteCallCount())
 	assert.Equal(t, 1, wakes)
 }
 
@@ -902,7 +655,7 @@ func TestLeaveFederationReplicaRequiresManagedStoreForMarkedProject(t *testing.T
 	reservation := replicaServiceParams().Credential
 	reservation.ManagedByConfig = true
 	reservation.SpokeProjectName = project.Name
-	delegate.put(project.UID, reservation)
+	delegate.Put(project.UID, reservation)
 	credentials := baseCredentialStore{delegate: delegate}
 
 	_, err = daemon.LeaveFederationReplica(
@@ -1108,7 +861,7 @@ func TestEnsureFederationReplicaRejectsDistinctCredentialAtAdoptionSource(t *tes
 	credentials := newReplicaCredentialStore()
 	source := replicaServiceParams().Credential
 	source.Token = "token-a"
-	credentials.put(project.UID, source)
+	credentials.Put(project.UID, source)
 	params := replicaServiceParams()
 	params.ProjectName = project.Name
 	params.AdoptExisting = true
@@ -1145,7 +898,7 @@ func TestEnsureFederationReplicaRejectsManualAdoptionConflictingWithManagedReser
 	reservation.Token = "pending-token-a"
 	reservation.ManagedByConfig = true
 	reservation.SpokeProjectName = project.Name
-	delegate.put(replicaHubProjectUID, reservation)
+	delegate.Put(replicaHubProjectUID, reservation)
 	credentials := delegate
 	params := replicaServiceParams()
 	params.HubProjectID = 43
@@ -1184,7 +937,7 @@ func TestEnsureFederationReplicaAcceptsManagedReservationAtCanonicalEndpoint(t *
 	reservation.HubURL = "HTTP://HUB.EXAMPLE:00080/configured/base"
 	reservation.ManagedByConfig = true
 	reservation.SpokeProjectName = "hub-project"
-	delegate.put(replicaHubProjectUID, reservation)
+	delegate.Put(replicaHubProjectUID, reservation)
 	credentials := delegate
 	params := replicaServiceParams()
 	params.HubURL = "http://hub.example/configured/base/"
@@ -1237,7 +990,7 @@ func TestEnsureFederationReplicaRejectsRemovedManagedReservation(t *testing.T) {
 	_, found, readErr := credentials.FederationCredential(ctx, replicaHubProjectUID)
 	require.NoError(t, readErr)
 	assert.False(t, found)
-	assert.Zero(t, credentials.storeCallCount())
+	assert.Zero(t, credentials.StoreCallCount())
 }
 
 func TestEnsureFederationReplicaAcceptsUnchangedManagedReservation(t *testing.T) {
@@ -1291,7 +1044,7 @@ func TestEnsureFederationReplicaRekeysCredentialBeforeAdoption(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	source := replicaServiceParams().Credential
 	source.Token = "token-a"
-	credentials.put(project.UID, source)
+	credentials.Put(project.UID, source)
 	replacement := source
 	replacement.Actor = "identity-user"
 	replacement.ManagedByConfig = true
@@ -1320,7 +1073,7 @@ func TestEnsureFederationReplicaRekeysCredentialBeforeAdoption(t *testing.T) {
 	require.NoError(t, credentialErr)
 	require.True(t, ok)
 	assert.Equal(t, wantReplacement, stored)
-	assert.Equal(t, 1, credentials.rekeyCalls)
+	assert.Equal(t, 1, credentials.RekeyCalls)
 }
 
 func TestEnsureFederationReplicaValidatesBindingBeforeCredentialRekey(t *testing.T) {
@@ -1340,7 +1093,7 @@ func TestEnsureFederationReplicaValidatesBindingBeforeCredentialRekey(t *testing
 	require.NoError(t, err)
 	credentials := newReplicaCredentialStore()
 	source := replicaServiceParams().Credential
-	credentials.put(project.UID, source)
+	credentials.Put(project.UID, source)
 	params := replicaServiceParams()
 	params.ProjectName = project.Name
 	params.AdoptExisting = true
@@ -1359,7 +1112,7 @@ func TestEnsureFederationReplicaValidatesBindingBeforeCredentialRekey(t *testing
 	_, found, readErr = credentials.FederationCredential(ctx, replicaHubProjectUID)
 	require.NoError(t, readErr)
 	assert.False(t, found)
-	assert.Zero(t, credentials.rekeyCalls)
+	assert.Zero(t, credentials.RekeyCalls)
 }
 
 func TestEnsureFederationReplicaClassifiesAtomicRekeyConflictWithoutMutation(t *testing.T) {
@@ -1370,8 +1123,8 @@ func TestEnsureFederationReplicaClassifiesAtomicRekeyConflictWithoutMutation(t *
 	credentials := newReplicaCredentialStore()
 	source := replicaServiceParams().Credential
 	source.Token = "source-token"
-	credentials.put(project.UID, source)
-	credentials.rekeyErr = config.ErrFederationCredentialConflict
+	credentials.Put(project.UID, source)
+	credentials.RekeyErr = config.ErrFederationCredentialConflict
 	params := replicaServiceParams()
 	params.ProjectName = project.Name
 	params.AdoptExisting = true
@@ -1399,8 +1152,8 @@ func TestEnsureFederationReplicaClassifiesAtomicRekeyConflictWithoutMutation(t *
 	_, found, credentialErr = credentials.FederationCredential(ctx, replicaHubProjectUID)
 	require.NoError(t, credentialErr)
 	assert.False(t, found)
-	assert.Equal(t, 1, credentials.rekeyCalls)
-	assert.Zero(t, credentials.storeCallCount())
+	assert.Equal(t, 1, credentials.RekeyCalls)
+	assert.Zero(t, credentials.StoreCallCount())
 	assert.Zero(t, wakes)
 }
 
@@ -1413,7 +1166,7 @@ func TestEnsureFederationReplicaRejectsReplacementOfManagedTargetCredential(t *t
 	managed.ManagedByConfig = true
 	managed.HubCatalog = "primary"
 	managed.HubProjectName = "hub-project"
-	credentials.put(replicaHubProjectUID, managed)
+	credentials.Put(replicaHubProjectUID, managed)
 	params := replicaServiceParams()
 	params.Credential.Token = "token-b"
 	wakes := 0
@@ -1671,7 +1424,7 @@ func TestEnsureFederationReplicaRejectsPushCredentialBeforeBindingMutation(t *te
 	beforeCredential, ok, err := credentials.FederationCredential(ctx, created.Project.UID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	beforeStoreCalls := credentials.storeCallCount()
+	beforeStoreCalls := credentials.StoreCallCount()
 	wakes = 0
 	invalid := replicaServiceParams()
 	invalid.HubURL = "HTTP://HUB.EXAMPLE:80/"
@@ -1692,7 +1445,7 @@ func TestEnsureFederationReplicaRejectsPushCredentialBeforeBindingMutation(t *te
 	require.NoError(t, credentialErr)
 	require.True(t, ok)
 	assert.Equal(t, beforeCredential, afterCredential)
-	assert.Equal(t, beforeStoreCalls, credentials.storeCallCount())
+	assert.Equal(t, beforeStoreCalls, credentials.StoreCallCount())
 	assert.Zero(t, wakes)
 }
 
@@ -1701,7 +1454,7 @@ func TestEnsureFederationReplicaCredentialReadFailureDoesNotMutate(t *testing.T)
 	store := openReplicaServiceStore(t)
 	credentials := newReplicaCredentialStore()
 	injected := errors.New("injected credential read failure")
-	credentials.readErr = injected
+	credentials.ReadErr = injected
 	wakes := 0
 
 	_, err := daemon.EnsureFederationReplica(
@@ -1713,7 +1466,7 @@ func TestEnsureFederationReplicaCredentialReadFailureDoesNotMutate(t *testing.T)
 	projects, listErr := store.ListProjects(ctx)
 	require.NoError(t, listErr)
 	assert.Empty(t, projects)
-	assert.Zero(t, credentials.storeCallCount())
+	assert.Zero(t, credentials.StoreCallCount())
 	assert.Zero(t, wakes)
 }
 
@@ -1722,7 +1475,7 @@ func TestEnsureFederationReplicaCredentialWriteFailureRetriesBinding(t *testing.
 	store := openReplicaServiceStore(t)
 	credentials := newReplicaCredentialStore()
 	injected := errors.New("injected credential write failure")
-	credentials.storeErr = injected
+	credentials.StoreErr = injected
 	wakes := 0
 
 	_, err := daemon.EnsureFederationReplica(
@@ -1741,7 +1494,7 @@ func TestEnsureFederationReplicaCredentialWriteFailureRetriesBinding(t *testing.
 	assert.False(t, ok)
 	assert.Zero(t, wakes)
 
-	credentials.storeErr = nil
+	credentials.StoreErr = nil
 	result, err := daemon.EnsureFederationReplica(
 		ctx, store, credentials, func() { wakes++ }, replicaServiceParams(),
 	)
@@ -1808,7 +1561,7 @@ func TestEnsureFederationReplicaCredentialWriteFailureRetriesAdoption(t *testing
 	params.ProjectName = project.Name
 	params.AdoptExisting = true
 	injected := errors.New("injected adoption credential write failure")
-	credentials.storeErr = injected
+	credentials.StoreErr = injected
 	wakes := 0
 
 	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, func() { wakes++ }, params)
@@ -1829,7 +1582,7 @@ func TestEnsureFederationReplicaCredentialWriteFailureRetriesAdoption(t *testing
 	require.Len(t, events, 1)
 	assert.Zero(t, wakes)
 
-	credentials.storeErr = nil
+	credentials.StoreErr = nil
 	result, err := daemon.EnsureFederationReplica(ctx, store, credentials, func() { wakes++ }, params)
 
 	require.NoError(t, err)
@@ -1973,7 +1726,7 @@ func TestEnsureFederationReplicaRejectsBindingConflictsWithoutWaking(t *testing.
 			params := replicaServiceParams()
 			params.Credential.Token = ""
 			storedBefore := replicaServiceParams().Credential
-			credentials.put(replicaHubProjectUID, storedBefore)
+			credentials.Put(replicaHubProjectUID, storedBefore)
 			wakes := 0
 
 			_, err = daemon.EnsureFederationReplica(ctx, store, credentials, func() { wakes++ }, params)
@@ -2039,7 +1792,7 @@ func TestEnsureFederationReplicaZeroTokenRetryRejectsStaleStoredCredentialTarget
 			credentialBefore := replicaServiceParams().Credential
 			credentialBefore.HubURL = tc.storedURL
 			credentialBefore.AllowInsecure = tc.storedAllowInsecure
-			credentials.put(replicaHubProjectUID, credentialBefore)
+			credentials.Put(replicaHubProjectUID, credentialBefore)
 			params := replicaServiceParams()
 			params.HubURL = tc.bindingURL
 			params.Credential.HubURL = tc.bindingURL
@@ -2130,7 +1883,7 @@ func TestEnsureFederationReplicaDoesNotOverwriteConflictingCredential(t *testing
 		Actor:          "manual-agent",
 		HubProjectName: "other-project",
 	}
-	credentials.credentials[project.UID] = original
+	credentials.Credentials[project.UID] = original
 	wakes := 0
 
 	_, err = daemon.EnsureFederationReplica(
@@ -2139,8 +1892,8 @@ func TestEnsureFederationReplicaDoesNotOverwriteConflictingCredential(t *testing
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
-	assert.Equal(t, original, credentials.credentials[project.UID])
-	assert.Zero(t, credentials.storeCallCount())
+	assert.Equal(t, original, credentials.Credentials[project.UID])
+	assert.Zero(t, credentials.StoreCallCount())
 	assert.Zero(t, wakes)
 }
 
@@ -2173,7 +1926,7 @@ func TestEnsureFederationReplicaRejectsInvalidCanonicalOriginsBeforeMutation(t *
 			HubProjectID: 42,
 			Token:        "original-token",
 		}
-		credentials.credentials[replicaHubProjectUID] = original
+		credentials.Credentials[replicaHubProjectUID] = original
 
 		_, err := daemon.EnsureFederationReplica(
 			t.Context(), store, credentials, nil, replicaServiceParams(),
@@ -2181,8 +1934,8 @@ func TestEnsureFederationReplicaRejectsInvalidCanonicalOriginsBeforeMutation(t *
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
-		assert.Equal(t, original, credentials.credentials[replicaHubProjectUID])
-		assert.Zero(t, credentials.storeCallCount())
+		assert.Equal(t, original, credentials.Credentials[replicaHubProjectUID])
+		assert.Zero(t, credentials.StoreCallCount())
 	})
 }
 
@@ -2438,14 +2191,14 @@ func TestRecordFederationReplicaPendingEnrollment(t *testing.T) {
 			ctx, credentials, project.Name, 71,
 		)
 		require.NoError(t, err)
-		writes := credentials.managedReplaces()
+		writes := credentials.ManagedReplaces()
 
 		pendingFound, err := daemon.RecordFederationReplicaPendingEnrollment(
 			ctx, credentials, project.Name, 71,
 		)
 		require.NoError(t, err)
 		assert.True(t, pendingFound)
-		assert.Equal(t, writes, credentials.managedReplaces(),
+		assert.Equal(t, writes, credentials.ManagedReplaces(),
 			"an unchanged stamp must not rewrite the credential store")
 	})
 
@@ -2457,56 +2210,13 @@ func TestRecordFederationReplicaPendingEnrollment(t *testing.T) {
 		)
 		require.NoError(t, err)
 		assert.False(t, pendingFound)
-		assert.Zero(t, credentials.managedReplaces())
+		assert.Zero(t, credentials.ManagedReplaces())
 		current, found, err := credentials.FederationCredential(ctx, replicaHubProjectUID)
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.False(t, current.LeavePending)
 		assert.Zero(t, current.PendingEnrollmentID,
 			"a pending enrollment without a pending leave is a rejected credential state")
-	})
-}
-
-func replicaServiceParams() daemon.EnsureFederationReplicaParams {
-	return daemon.EnsureFederationReplicaParams{
-		HubURL:               "http://hub.example",
-		HubProjectID:         42,
-		HubProjectUID:        replicaHubProjectUID,
-		ProjectName:          "hub-project",
-		ReplayHorizonEventID: 9,
-		Credential: config.FederationCredential{
-			HubURL:         "http://hub.example",
-			HubProjectID:   42,
-			Token:          "enrollment-token",
-			Capabilities:   " push, pull, push ",
-			Actor:          "sync-agent",
-			AllowInsecure:  false,
-			HubProjectName: "",
-		},
-		PushEnabled: true,
-	}
-}
-
-func openReplicaServiceStore(t *testing.T) *sqlitestore.Store {
-	t.Helper()
-	unsetReplicaAuthToken(t)
-	ctx := t.Context()
-	store, err := testfix.OpenSQLite(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	return store
-}
-
-func unsetReplicaAuthToken(t *testing.T) {
-	t.Helper()
-	value, existed := os.LookupEnv("KATA_AUTH_TOKEN")
-	require.NoError(t, os.Unsetenv("KATA_AUTH_TOKEN"))
-	t.Cleanup(func() {
-		if existed {
-			require.NoError(t, os.Setenv("KATA_AUTH_TOKEN", value))
-			return
-		}
-		require.NoError(t, os.Unsetenv("KATA_AUTH_TOKEN"))
 	})
 }
 

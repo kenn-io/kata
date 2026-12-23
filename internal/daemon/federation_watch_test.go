@@ -76,12 +76,12 @@ func (f watchFixture) otherCursor(t *testing.T) int64 {
 // goroutine, and returns once the hub has finished reads reads of it.
 func (f watchFixture) startWatch(t *testing.T, afterID int64, entries []watchEntryForTest, wait string, reads int) <-chan watchResultForTest {
 	t.Helper()
-	before := f.reads.readsReturned()
+	before := f.reads.ReadsReturned()
 	done := make(chan watchResultForTest, 1)
 	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, projectPath(f.project.ID), wait)
 	body := map[string]any{"after_id": afterID, "projects": entries}
 	go func() { done <- sendWatch(t.Context(), f.env.HTTP, url, body) }()
-	f.reads.waitForReads(t, before+reads)
+	f.reads.WaitForReads(t, before+reads)
 	return done
 }
 
@@ -134,22 +134,22 @@ func awaitWatch(t *testing.T, done <-chan watchResultForTest) watchResultForTest
 func TestFederationPollAdvertisesWatch(t *testing.T) {
 	f := newLongPollFixture(t)
 	result := f.poll(t, 0, "")
-	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-	assert.Equal(t, "256", result.header.Get("X-Kata-Federation-Watch-Max"))
+	require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+	assert.Equal(t, "256", result.Header.Get("X-Kata-Federation-Watch-Max"))
 }
 
 func TestFederationPollCursorAhead(t *testing.T) {
 	f := newLongPollFixture(t)
 	cursor := f.cursor(t) + 100
 	poll := f.poll(t, cursor, "")
-	require.Equal(t, http.StatusConflict, poll.status, "%s", poll.raw)
+	require.Equal(t, http.StatusConflict, poll.Status, "%s", poll.Raw)
 	var body struct {
 		Error struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
+	require.NoError(t, json.Unmarshal(poll.Raw, &body), "%s", poll.Raw)
 	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
 	assert.Equal(t, "this project last synced with newer data than the server currently has", body.Error.Message)
 }
