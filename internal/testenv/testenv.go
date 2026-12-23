@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
@@ -43,6 +44,18 @@ type Env struct {
 // uses any testenv helper depend on every daemon handler.
 var NewServer = func(httpd.Config) *httpd.Server {
 	panic("testenv.NewServer is not set: assign daemon.NewServer in an init function of this test package")
+}
+
+// Routes returns a NewServer that serves only the given route groups. A request
+// for any other route gets a 404.
+func Routes(groups ...httpd.RegisterRoutes) func(httpd.Config) *httpd.Server {
+	return func(cfg httpd.Config) *httpd.Server {
+		return httpd.New(cfg, func(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+			for _, register := range groups {
+				register(humaAPI, mux, cfg)
+			}
+		})
+	}
 }
 
 // Option configures the test daemon. Applied to a httpd.Config before

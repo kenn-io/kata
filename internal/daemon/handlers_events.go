@@ -18,6 +18,12 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// registerEventRoutes adds the event history, the event stream, and MCP event subscriptions.
+func registerEventRoutes(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+	registerEventsHandlers(humaAPI, mux, cfg)
+	registerMCPEventsHandlers(humaAPI, cfg)
+}
+
 const (
 
 	// sseDrainCap is the max number of events the drain phase replays. Spec §4.8

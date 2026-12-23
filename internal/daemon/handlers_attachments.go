@@ -23,6 +23,11 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+// registerAttachmentRoutes adds the routes for attachments, including the ones a spoke uses on its hub.
+func registerAttachmentRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerAttachmentHandlers(humaAPI, cfg)
+}
+
 const attachmentPath = "/api/v1/projects/{project_id}/issues/{ref}/attachments"
 
 type attachmentUploadContextKey struct{}

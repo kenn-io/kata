@@ -18,6 +18,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// registerCronRoutes adds the routes for cron jobs, runs, and runtimes.
+func registerCronRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerCronDefinitionHandlers(humaAPI, cfg)
+	registerCronRunHandlers(humaAPI, cfg)
+	registerCronRuntimeHandlers(humaAPI, cfg)
+}
+
 func registerCronDefinitionHandlers(h huma.API, cfg httpd.Config) {
 	registerCronValidationHandlers(h, cfg)
 	registerCronAccessHandlers(h, cfg)

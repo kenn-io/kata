@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -238,7 +237,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 					if transport == nil {
 						transport = http.DefaultTransport
 					}
-					client.Transport = daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
+					client.Transport = daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 						if tc.unreachable {
 							return nil, errors.New("hub unreachable")
 						}

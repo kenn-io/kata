@@ -8,10 +8,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
+
+// registerSyncRoutes adds the routes that sync issues with other trackers.
+func registerSyncRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	cfg = withDefaultSyncFetchers(cfg)
+	registerIssueSyncHandlers(humaAPI, cfg)
+	registerIssuePublishHandlers(humaAPI, cfg)
+}
 
 func issueSyncEnableAuthority(ctx context.Context, store db.Storage, projectID int64, provider string) error {
 	binding, err := store.FederationBindingByProject(ctx, projectID)

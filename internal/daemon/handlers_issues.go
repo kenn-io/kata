@@ -28,6 +28,28 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+// registerIssueRoutes adds the routes for issues and everything recorded on them.
+func registerIssueRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerIssuesHandlers(humaAPI, cfg)
+	registerImportsHandlers(humaAPI, cfg)
+	registerCommentsHandlers(humaAPI, cfg)
+	registerActionsHandlers(humaAPI, cfg)
+	registerLinksHandlers(humaAPI, cfg)
+	registerLabelsHandlers(humaAPI, cfg)
+	registerOwnershipHandlers(humaAPI, cfg)
+	registerPriorityHandlers(humaAPI, cfg)
+	registerReadyHandlers(humaAPI, cfg)
+	registerSearchHandlers(humaAPI, cfg)
+	registerDestructiveHandlers(humaAPI, cfg)
+	registerRecurrencesHandlers(humaAPI, cfg)
+	registerMetadataHandlers(humaAPI, cfg)
+	registerNotificationHandlers(humaAPI, cfg)
+	registerFileEvidenceHandlers(humaAPI, cfg)
+	registerMoveHandlers(humaAPI, cfg)
+	registerDigestHandlers(humaAPI, cfg)
+	registerAuditHandlers(humaAPI, cfg)
+}
+
 const minIssueUIDPrefixLen = 8
 
 // validateCreateMetadata rejects invalid create-metadata before any write.

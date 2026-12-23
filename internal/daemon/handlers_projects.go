@@ -22,6 +22,14 @@ import (
 	"go.kenn.io/kata/internal/shellquote"
 )
 
+// registerProjectRoutes adds the routes for projects, their members, and API tokens.
+func registerProjectRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerTokenHandlers(humaAPI, cfg)
+	registerProjectAccessHandlers(humaAPI, cfg)
+	registerProjectsHandlers(humaAPI, cfg)
+	registerAuthorRewriteHandlers(humaAPI, cfg)
+}
+
 // projectOutForCaller gives an issue-scoped credential the restricted project
 // projection that the project read returns, and everyone else the full one.
 func projectOutForCaller(ctx context.Context, p db.Project) api.ProjectOut {

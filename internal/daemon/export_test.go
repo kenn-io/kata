@@ -12,6 +12,3 @@ func SetShowClaimStatusRefreshTimeoutForTest(t testing.TB, timeout time.Duration
 	showClaimStatusRefreshTimeout = timeout
 	t.Cleanup(func() { showClaimStatusRefreshTimeout = previous })
 }
-
-// OutcomeTransport shares the functional HTTP transport with external daemon tests.
-type OutcomeTransport = outcomeTransport

@@ -25,6 +25,17 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+// registerWebRoutes adds the routes that only the web UI uses.
+func registerWebRoutes(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+	registerInstanceHandlers(humaAPI, cfg)
+	registerUIHandlers(humaAPI, cfg)
+	registerUILaunchHandler(humaAPI, cfg)
+	if cfg.WebSessions != nil {
+		registerUISessionHandlers(mux, cfg.WebSessions)
+	}
+	registerWebDaemonHandlers(mux, cfg)
+}
+
 const (
 	uiSnapshotLimitDefault   = 0
 	uiSnapshotLimitMax       = 1000

@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -30,7 +29,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
-					return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
+					return &http.Client{Transport: daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 						calls++
 						if !available && mode == "offline" {
 							return nil, errors.New("fixture offline")
@@ -128,7 +127,7 @@ func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
-			return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Client{Transport: daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				if inject != nil {
 					inject()
 				}
@@ -280,7 +279,7 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 					if transport == nil {
 						transport = http.DefaultTransport
 					}
-					client.Transport = daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
+					client.Transport = daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 						resp, err := transport.RoundTrip(r)
 						if err == nil && strings.HasSuffix(r.URL.Path, "/federation/metadata") {
 							resp.Header.Set(db.EventFeaturesHeader, tc.hubSupport)

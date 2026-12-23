@@ -38,3 +38,9 @@ func DoReq(t *testing.T, ts *httptest.Server, method, path string, body any, hea
 	require.NoError(t, err)
 	return resp, bs
 }
+
+// OutcomeTransport answers HTTP requests with a function.
+type OutcomeTransport func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls the function.
+func (rt OutcomeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }

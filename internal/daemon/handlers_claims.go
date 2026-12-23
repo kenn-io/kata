@@ -34,6 +34,11 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
+// registerClaimRoutes adds the routes for issue claims.
+func registerClaimRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerClaimHandlers(humaAPI, cfg)
+}
+
 // projectScopedClaimActionEvent rewrites the lease action response's event
 // through the typed issue-scoped projection. Unscoped callers are untouched.
 func projectScopedClaimActionEvent(

@@ -24,6 +24,12 @@ import (
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
+// registerFederationRoutes adds the routes for hubs, spokes, relays, and external roots.
+func registerFederationRoutes(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerFederationHandlers(humaAPI, cfg)
+	registerExternalRootHandlers(humaAPI, cfg)
+}
+
 func requireLegacyFederationEnrollmentAuthority(ctx context.Context) error {
 	principal, ok := httpd.PrincipalFromContext(ctx)
 	if ok {
