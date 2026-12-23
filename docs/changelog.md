@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See what `kata edit` and `kata reopen` did to an issue. `kata edit --agent`
+  lists only the fields that changed, including a body read from a file or
+  stdin. Setting `--owner` on a timed claim makes it permanent even if the
+  owner is unchanged, and the result now says so. `kata reopen` shows the owner
+  it kept and that the assignment has no expiry. See
+  [Mutations](reference/agent-output.md#mutations).
 - See which issues are blocked in `kata list --agent`: their rows end with
   `blocked=true`.
 - See why a task that repeats, or once did, can't move to another project, and
