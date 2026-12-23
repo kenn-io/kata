@@ -676,15 +676,19 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiPostgresArgs(&args, labels) + `))`
 	}
-	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+	if words := strings.Fields(query.Text); len(words) > 0 {
 		slices.Sort(words)
 		words = slices.Compact(words)
 		args = append(args, words)
 		predicate := fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
-			WHERE strpos(LOWER(i.title), word) = 0
-				AND strpos(LOWER(i.body), word) = 0
-				AND strpos(LOWER(i.short_id), word) = 0
+			WHERE strpos(LOWER(i.title), LOWER(word)) = 0
+				AND strpos(LOWER(i.body), LOWER(word)) = 0
+				AND strpos(LOWER(i.short_id), LOWER(word)) = 0
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND strpos(LOWER(c.body), LOWER(word)) > 0
+				)
 		)`, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)

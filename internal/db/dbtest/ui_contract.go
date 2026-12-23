@@ -1369,6 +1369,20 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 	})
 }
 
+func createSearchIssueWithComment(t *testing.T, store db.Storage, projectID int64) db.Issue {
+	t.Helper()
+	ctx := t.Context()
+	safari, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: projectID, Title: "Safari login callback fails", Author: "user-a", Body: "Échec de connexion",
+	})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: safari.ID, Author: "user-a", Body: `Причина: stale nonce cookie in cache\login_100%`,
+	})
+	require.NoError(t, err)
+	return safari
+}
+
 func checkSearchWords(t *testing.T, store db.Storage) {
 	t.Helper()
 	ctx := t.Context()
@@ -1376,12 +1390,23 @@ func checkSearchWords(t *testing.T, store db.Storage) {
 	milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
 	createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
 	createCursorIssue(ctx, t, store, project.ID, "Warm milk")
+	safari := createSearchIssueWithComment(t, store, project.ID)
+	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
+	city := createCursorIssue(ctx, t, store, project.ID, "İstanbul")
 	for _, tc := range []struct {
 		query string
 		want  []string
 	}{
 		{"buy milk", []string{milk.UID}},
 		{"milk oat", []string{milk.UID}},
+		{"safari nonce", []string{safari.UID}},
+		{"причина", []string{safari.UID}},
+		{`échec cache\login_100%`, []string{safari.UID}},
+		{"échec milk", nil},
+		{"Ошибка", []string{login.UID}},
+		{"ошибка", []string{login.UID}},
+		{"İstanbul", []string{city.UID}},
+		{strings.Repeat("x", 50000), nil},
 		{"buy oat_milk", nil},
 		{"buy oat%milk", nil},
 		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
