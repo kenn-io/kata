@@ -130,6 +130,7 @@ type UISnapshotResponse struct {
 type UIReferencesRequest struct {
 	IfNoneMatch string      `header:"If-None-Match"`
 	Query       string      `query:"q"`
+	Status      string      `query:"status,omitempty" enum:"open,closed" doc:"Issue status; omit to search open and closed issues"`
 	ProjectUID  string      `query:"project_uid"`
 	IssueUID    []string    `query:"issue_uid"`
 	Limit       OptionalInt `query:"limit"`
