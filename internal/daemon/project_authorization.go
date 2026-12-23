@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -256,7 +257,7 @@ func (d *ProjectAccessDecision) refreshProjects(ctx context.Context, rejectLoss 
 	return gained, true, true, nil
 }
 
-func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, transportRoutes selfAuthenticatedRouteMatcher, noProjectRoutes noProjectDataRouteMatcher, next http.Handler) http.Handler {
+func withProjectAuthorization(logger *slog.Logger, store db.Storage, hosted, trustedCaller bool, transportRoutes selfAuthenticatedRouteMatcher, noProjectRoutes noProjectDataRouteMatcher, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), projectHostedContextKey{}, hosted))
 		r = r.WithContext(context.WithValue(r.Context(), projectTrustedCallerContextKey{}, trustedCaller && !hosted))
@@ -271,7 +272,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 			return
 		}
-		fixedUIDs, scopeErr := requestProjectScope(r.Context(), store, r.Header)
+		fixedUIDs, scopeErr := requestProjectScope(logger, r, store)
 		if scopeErr != nil {
 			api.WriteEnvelope(w, scopeErr.Status, scopeErr.Code, scopeErr.Message)
 			return
@@ -297,13 +298,13 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			// either admitted now or recognized later as new to the stream.
 			decision.streamCursor, err = store.MaxEventID(r.Context())
 			if err != nil {
-				api.WriteEnvelope(w, 500, "internal", "internal error")
+				writeProjectAuthorizationError(logger, w, r, "read event cursor", err)
 				return
 			}
 		}
 		revision, err := store.ProjectAccessRevision(r.Context())
 		if err != nil {
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeProjectAuthorizationError(logger, w, r, "read project access revision", err)
 			return
 		}
 		decision.PolicyRevision = revision
@@ -323,7 +324,7 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 			decision.ProjectUIDs, err = accessibleProjectUIDs(r.Context(), store, principal.Actor)
 		}
 		if err != nil {
-			api.WriteEnvelope(w, 500, "internal", "internal error")
+			writeProjectAuthorizationError(logger, w, r, "admit projects", err)
 			return
 		}
 		decision.ProjectUIDs = narrowProjectUIDs(decision.ProjectUIDs, fixedUIDs)
@@ -379,7 +380,14 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 		defer func() { _ = response.close() }()
 		next.ServeHTTP(response, r)
 		if err := response.prepare(); err != nil {
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			writeAuthorizationInternalError(logger, w, r, "prepare project response", err)
+			return
+		}
+		// A canceled-request error response carries no protected data; emit
+		// the cancellation envelope without running a doomed revision query on
+		// the already-canceled context.
+		if api.IsRequestCanceledContext(ctx) && response.status == api.NewRequestCanceledError(ctx).Status {
+			api.WriteRequestCanceled(ctx, w)
 			return
 		}
 		// One rule for every response: the caller must still hold each project
@@ -393,11 +401,27 @@ func withProjectAuthorization(store db.Storage, hosted, trustedCaller bool, tran
 				api.WriteEnvelope(w, http.StatusNotFound, "not_found", "resource not found")
 				return
 			}
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+			if api.IsRequestCanceled(ctx, err) {
+				if response.status < http.StatusInternalServerError {
+					api.WriteRequestCanceled(ctx, w)
+				} else {
+					api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+				}
+				return
+			}
+			writeAuthorizationInternalError(logger, w, r, "revalidate project response", err)
 			return
 		}
 		response.writeTo(w)
 	})
+}
+
+func writeProjectAuthorizationError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, operation string, err error) {
+	if api.IsRequestCanceled(r.Context(), err) {
+		api.WriteRequestCanceled(r.Context(), w)
+		return
+	}
+	writeAuthorizationInternalError(logger, w, r, operation, err)
 }
 
 func (d *ProjectAccessDecision) revalidateRelease(ctx context.Context) error {
@@ -473,6 +497,11 @@ func withProjectOperationAuthorization(humaAPI huma.API, store db.Storage) {
 		if valid {
 			project, err := store.ProjectByID(ctx.Context(), id)
 			if err != nil {
+				if api.IsRequestCanceled(ctx.Context(), err) {
+					canceled := api.NewRequestCanceledError(ctx.Context())
+					writeHostAccessError(ctx, canceled.Status, canceled.Code, canceled.Message)
+					return
+				}
 				writeHostAccessError(ctx, 404, "not_found", "resource not found")
 				return
 			}

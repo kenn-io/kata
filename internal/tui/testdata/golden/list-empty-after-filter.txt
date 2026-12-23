@@ -1,4 +1,4 @@
- [kata] カタ jobs runs workflows                                                                 Project: kata · v0.1.0
+ [kata カタ] jobs runs workflows                                                                 Project: kata · v0.1.0
  /no-match-anywhere                                                                        open: 1 · closed: 1 · all: 3
     #     prio status    title                                                           kids    owner         updated
   no issues match. press c to clear filters or n to create one.

@@ -22,6 +22,14 @@ func checkDueNotificationTimezones(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "planning-timezone-project")
 	require.NoError(t, err)
+	readMetadata := func(t *testing.T, issueID int64) map[string]jsontext.Value {
+		t.Helper()
+		got, err := store.IssueByID(ctx, issueID)
+		require.NoError(t, err)
+		var values map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal([]byte(got.Metadata), &values))
+		return values
+	}
 	for _, test := range []struct {
 		name, field, value, recurrenceTimezone, issueTimezone, now string
 		wantDue                                                    bool
@@ -67,13 +75,63 @@ func checkDueNotificationTimezones(t *testing.T, store db.Storage) error {
 				IssueID: issue.ID, Now: now, DefaultTimezone: "UTC",
 			})
 			require.NoError(t, err)
-			got, err := store.IssueByID(ctx, issue.ID)
-			require.NoError(t, err)
-			var values map[string]jsontext.Value
-			require.NoError(t, json.Unmarshal([]byte(got.Metadata), &values))
+			values := readMetadata(t, issue.ID)
 			_, notified := values[notification.MetadataKey("worker-a")]
 			assert.Equal(t, test.wantDue, notified)
 		})
+	}
+	for _, field := range []string{"scheduled_on", "deadline_on"} {
+		for _, clear := range []string{"system withdrawal", "manual clear"} {
+			t.Run(field+"/"+clear, func(t *testing.T) {
+				issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: project.ID, Title: field + " " + clear, Author: "worker-a",
+					Metadata: map[string]jsontext.Value{
+						field:      jsontext.Value(`"2026-09-16T09:00:00"`),
+						"timezone": jsontext.Value(`"Europe/Paris"`),
+					},
+				})
+				require.NoError(t, err)
+				key := notification.MetadataKey("worker-a")
+				want := `{"from":"system","message":"Scheduled date reached: 2026-09-16T09:00:00"}`
+				if field == "deadline_on" {
+					want = `{"from":"system","message":"Deadline reached: 2026-09-16T09:00:00"}`
+				}
+				reconcile := func(now time.Time, wantChanged, wantRequest bool) {
+					t.Helper()
+					out, err := store.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{
+						IssueID: issue.ID, Now: now, DefaultTimezone: "UTC",
+					})
+					require.NoError(t, err)
+					assert.Equal(t, wantChanged, out.Changed)
+					values := readMetadata(t, issue.ID)
+					if wantRequest {
+						require.JSONEq(t, want, string(values[key]), "at %s", now)
+					} else {
+						require.NotContains(t, values, key, "at %s", now)
+					}
+				}
+
+				dueUTC := time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
+				before := dueUTC.Add(-time.Hour) // Already past 09:00 in Paris.
+				reconcile(before, true, true)
+				unread := clear == "system withdrawal"
+				if !unread {
+					_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+						IssueID: issue.ID, Actor: "worker-a",
+						Patch: map[string]jsontext.Value{key: jsontext.Value(`null`)},
+					})
+					require.NoError(t, err)
+				}
+				_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+					IssueID: issue.ID, Actor: "worker-a",
+					Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"UTC"`)},
+				})
+				require.NoError(t, err)
+				reconcile(before, unread, false)
+				reconcile(dueUTC, unread, unread)
+				reconcile(dueUTC.Add(time.Minute), false, unread)
+			})
+		}
 	}
 	return nil
 }

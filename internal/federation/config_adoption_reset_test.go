@@ -25,8 +25,8 @@ func TestConfiguredAdoptionPublishesFormerProjectResetBeforeCredentialFailure(t 
 		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 		require.NoError(t, err)
 		credentials := newFakeCredentialStore()
-		credentials.storeErr = errors.New("credential persistence unavailable")
-		credentials.failStoreAt = 1
+		credentials.StoreErr = errors.New("credential persistence unavailable")
+		credentials.FailStoreAt = 1
 		broadcaster := daemon.NewEventBroadcaster()
 		subscription := broadcaster.Subscribe(daemon.SubFilter{ProjectID: source.ID})
 		defer subscription.Unsub()

@@ -65,13 +65,14 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 	})
 
 	t.Run("active project with correct confirm returns 409", func(t *testing.T) {
-		h, pid := bootstrapProject(t)
+		h, pid := newServerWithLocalWorkspace(t, "review notes")
 		ts := h.ts.(*httptest.Server)
 
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
-			map[string]string{"X-Kata-Confirm": "PURGE kata"},
+			map[string]string{"X-Kata-Confirm": "PURGE review notes"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		envelope := assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata projects remove id:%d`", pid))
 	})
 
 	t.Run("missing confirm header returns 412", func(t *testing.T) {
@@ -95,29 +96,33 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		assertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
 	})
 
-	t.Run("federated project returns 409 with role detail", func(t *testing.T) {
-		h, pid := bootstrapProject(t)
-		ts := h.ts.(*httptest.Server)
-		archiveProject(t, h, pid, false)
-		// A federation binding blocks purge with a role-aware error.
-		_, err := h.DB().ExecContext(t.Context(),
-			`INSERT INTO federation_bindings(project_id, role, hub_project_uid, enabled, push_enabled)
-			 VALUES(?, 'hub', '0000000000000000000000000A', 1, 0)`, pid)
-		require.NoError(t, err)
+	for _, tc := range []struct {
+		role         string
+		hubURL       string
+		hubProjectID int
+	}{
+		{role: "hub"},
+		{role: "spoke", hubURL: "https://hub.example", hubProjectID: 1},
+	} {
+		t.Run("federated "+tc.role, func(t *testing.T) {
+			h, pid := newServerWithLocalWorkspace(t, "review notes")
+			ts := h.ts.(*httptest.Server)
+			archiveProject(t, h, pid, false)
+			_, err := h.DB().ExecContext(t.Context(),
+				`INSERT INTO federation_bindings(project_id, role, hub_url, hub_project_id, hub_project_uid, enabled, push_enabled)
+				 VALUES(?, ?, ?, ?, '0000000000000000000000000A', 1, 0)`, pid, tc.role, tc.hubURL, tc.hubProjectID)
+			require.NoError(t, err)
 
-		resp := postWithHeader(t, ts, purgeProjectPath(pid),
-			map[string]string{"X-Kata-Confirm": "PURGE kata"},
-			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 409, "project_federated")
-
-		var envelope struct {
-			Error struct {
-				Data map[string]any `json:"data"`
-			} `json:"error"`
-		}
-		require.NoError(t, json.Unmarshal(resp.body, &envelope), string(resp.body))
-		assert.Equal(t, "hub", envelope.Error.Data["role"])
-	})
+			resp := postWithHeader(t, ts, purgeProjectPath(pid),
+				map[string]string{"X-Kata-Confirm": "PURGE review notes"},
+				map[string]any{"actor": "tester"})
+			envelope := assertAPIError(t, resp.status, resp.body, 409, "project_federated")
+			assert.Equal(t, tc.role, envelope.Error.Data["role"])
+			if tc.role == "spoke" {
+				require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata federation leave id:%d`", pid))
+			}
+		})
+	}
 }
 
 func TestPurgeProjectHandler_RequiresExternalRootsToBeUnboundFirst(t *testing.T) {

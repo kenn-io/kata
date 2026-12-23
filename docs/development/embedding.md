@@ -299,6 +299,12 @@ answers with a generic not-found envelope so the response does not confirm that
 a protected resource exists. Other controller failures return a bounded
 service-unavailable envelope without exposing the underlying error.
 
+Before checking for duplicates during `createIssue`, Kata separately asks
+for `listIssues` access to the target project. If the controller returns
+`kata.ErrAccessDenied` for that read, creation proceeds without a duplicate
+search or candidates, including in report mode. Other controller errors
+stop the create.
+
 Long-lived operations require an `AccessLease` in the successful decision.
 Kata revalidates that lease before each event or heartbeat; a failed
 revalidation closes the stream before more protected data is written. Bounded

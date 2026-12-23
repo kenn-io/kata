@@ -1229,6 +1229,21 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 		return nil, federationLeaveHubError(externalCLITransportError(callResp, callErr))
 	}
 	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		if callResp.StatusCode == http.StatusUnauthorized || callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound {
+			cli, ok := errors.AsType[*cliError](err)
+			if !ok {
+				return nil, federationLeaveHubError(err)
+			}
+			cli.Message = fmt.Sprintf("hub refused the enrollment list (%d): %s", callResp.StatusCode, cli.Message)
+			hint := "the hub may require its administrator token"
+			if strings.TrimSpace(in.hubTokenEnv) == "" {
+				hint += "; pass --hub-token-env with that token"
+			}
+			if existing := strings.TrimSpace(cli.Hint); existing != "" {
+				hint += "; " + existing
+			}
+			cli.Hint = hint
+		}
 		return nil, federationLeaveHubError(err)
 	}
 	if err := json.Unmarshal(callResp.Body, &list); err != nil {
@@ -1316,7 +1331,15 @@ func federationLeaveHubError(err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("hub revoke failed: %w; rerun `kata federation leave --local-only` to tear down locally, then revoke on the hub later", err)
+	if cli, ok := errors.AsType[*cliError](err); ok {
+		hint := "rerun the same command with `--local-only` to tear down locally, then revoke on the hub later"
+		if existing := strings.TrimSpace(cli.Hint); existing != "" {
+			hint += "; " + existing
+		}
+		cli.Hint = hint
+		return err
+	}
+	return fmt.Errorf("hub revoke failed: %w; rerun the same command with `--local-only` to tear down locally, then revoke on the hub later", err)
 }
 
 func confirmFederationLeave(cmd *cobra.Command, target spokeLeaveTarget, disposition string, localOnly, yes bool) error {
@@ -1393,8 +1416,8 @@ func printFederationLeave(cmd *cobra.Command, bs []byte) error {
 	}
 	if body.Archived {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"left federation and archived %s (restore with `kata projects restore %s`)\n",
-			textsafe.Line(body.Project.Name), textsafe.Line(body.Project.Name))
+			"left federation and archived %s (restore with `kata projects restore id:%d`)\n",
+			textsafe.Line(body.Project.Name), body.Project.ID)
 		return err
 	}
 	if !body.Detached {
@@ -2546,7 +2569,7 @@ func formatRootSigningKeyStatus(status api.FederationProjectStatus) string {
 	if status.RootSigningKey != "unavailable" {
 		return textsafe.Line(status.RootSigningKey)
 	}
-	return "unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project " + textsafe.Line(status.ProjectName)
+	return fmt.Sprintf("unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project id:%d", status.ProjectID)
 }
 
 // federationRelayCapacityLines reports how close a root hub project is to the

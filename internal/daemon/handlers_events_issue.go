@@ -19,11 +19,11 @@ import (
 // returns the purge-reset envelope: a purge removes only rows naming the purged
 // issue, and the next read omits them. Project-scope reset markers stand in for
 // rows naming a private peer; history omits them rather than ending there.
-func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawLimit api.OptionalInt, issue db.Issue, includeEffectiveCloseEventUID bool) (*api.PollEventsResponse, error) {
-	if afterID < 0 {
+func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsRequest, issue db.Issue) (*api.PollEventsResponse, error) {
+	if in.AfterID < 0 {
 		return nil, api.NewError(400, "validation", "after_id must be a non-negative integer", "", nil)
 	}
-	limit, err := resolveLimit(rawLimit)
+	limit, err := resolveLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +34,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		}
 	}
 	out := &api.PollEventsResponse{IssueUID: issue.UID}
-	if includeEffectiveCloseEventUID {
+	if in.IncludeEffectiveCloseEventUID {
 		uid, err := effectiveIssueCloseEventUID(ctx, store, issue)
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -42,13 +42,14 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		out.Body.EffectiveCloseEventUID = uid
 	}
 	out.Body.Events = make([]api.EventEnvelope, 0, limit)
-	out.Body.NextAfterID = afterID
+	out.Body.NextAfterID = in.AfterID
+	queryFilter, postFilter := splitEventTypeFilter(ctx, in.TypeFilter())
 	for len(out.Body.Events) < limit {
 		// Keep batches large enough that omitted rows do not force one
 		// membership read per event.
 		batchLimit := min(pollLimitMax, max(limit-len(out.Body.Events), 100))
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit,
+			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit, TypeFilter: queryFilter,
 		})
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -74,7 +75,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		}
 		for index, event := range rows {
 			out.Body.NextAfterID = event.ID
-			if visible[index] && event.Type != db.ProjectScopeResetEventType {
+			if visible[index] && event.Type != db.ProjectScopeResetEventType && postFilter.Matches(projected[index].Type) {
 				out.Body.Events = append(out.Body.Events, toEnvelopes(projected[index:index+1])...)
 				if len(out.Body.Events) == limit {
 					break
@@ -109,6 +110,12 @@ func effectiveIssueCloseEventUID(ctx context.Context, store db.Storage, issue db
 }
 
 func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue) (*db.Event, error) {
+	return foldIssueCloseEvent(ctx, store, issue, false)
+}
+
+// storedOnly skips response visibility checks for internal chain validation.
+// Never return the resulting event to a caller.
+func foldIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue, storedOnly bool) (*db.Event, error) {
 	scope := issueScopeFromContext(ctx)
 	projectUIDs, projectRestricted := db.AuthorizedProjects(ctx)
 	visibleProjects := make(map[string]struct{}, len(projectUIDs))
@@ -116,7 +123,9 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 		visibleProjects[projectUID] = struct{}{}
 	}
 	var allowed map[int64]struct{}
-	if scope != nil {
+	if storedOnly {
+		scope = nil
+	} else if scope != nil {
 		if err := revalidateIssueScopedPrincipal(ctx, store); err != nil {
 			return nil, err
 		}
@@ -155,7 +164,7 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 			if visible && scope != nil {
 				projected, visible = projectIssueScopedEvent(event, allowed, scope.ProjectUID)
 			}
-			if visible && event.Type == "issue.closed" {
+			if !storedOnly && visible && event.Type == "issue.closed" {
 				requiresReset, err := db.EventRequiresProjectScopeReset(
 					ctx, event, eventIssueLookup.IssueByUID, eventIssueLookup.IssueByRef,
 					eventIssueLookup.CommentIssueByUID,
@@ -194,7 +203,7 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
-	if event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+	if !storedOnly && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
 		allowed, err := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
 		if err != nil || !allowed {
 			return nil, err

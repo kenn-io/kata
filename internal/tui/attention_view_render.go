@@ -163,5 +163,10 @@ func renderAttentionRows(s attentionState, width, budget int) []string {
 }
 
 func attentionHelpRows(m Model) [][]helplayout.HelpItem {
-	return appendUndoHint([][]helplayout.HelpItem{{{Key: "↑↓", Description: "move"}, {Key: "pgup/pgdn", Description: "message"}, {Key: "↵", Description: "open"}, {Key: "c", Description: "clear"}, {Key: "r", Description: "refresh"}, {Key: "esc", Description: "back"}, {Key: "D", Description: "daemons"}, {Key: "F", Description: "federation"}, {Key: "C", Description: "credentials"}, {Key: "?", Description: "help"}, {Key: "q", Description: "quit"}}}, m.undoOffered())
+	items := []helplayout.HelpItem{{Key: "↑↓", Description: "move"}, {Key: "pgup/pgdn", Description: "message"}, {Key: "↵", Description: "open"}}
+	if m.mutationAllowed(true) {
+		items = append(items, helplayout.HelpItem{Key: "c", Description: "clear"})
+	}
+	items = append(items, helplayout.HelpItem{Key: "r", Description: "refresh"}, helplayout.HelpItem{Key: "esc", Description: "back"}, helplayout.HelpItem{Key: "D", Description: "daemons"}, helplayout.HelpItem{Key: "F", Description: "federation"}, helplayout.HelpItem{Key: "C", Description: "credentials"}, helplayout.HelpItem{Key: "?", Description: "help"}, helplayout.HelpItem{Key: "q", Description: "quit"})
+	return appendUndoHint([][]helplayout.HelpItem{items}, m.undoOffered() && !m.writesHidden())
 }

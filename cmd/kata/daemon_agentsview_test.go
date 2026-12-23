@@ -74,7 +74,7 @@ func TestAgentsViewDaemonStartupAndReloadLogs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs an isolated daemon")
 	}
-	binary := kataTestBinary(t, "agentsview-contract")
+	binary := kataTestBinary(t)
 	childEnv := daemonLifecycleEnvironment(t)
 	for _, tc := range []struct{ name, initial, startup string }{
 		{"off", "", "AgentsView usage: off"},

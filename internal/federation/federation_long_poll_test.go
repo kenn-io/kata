@@ -375,10 +375,12 @@ func TestHeldPollSendsItsBearerInsideTheEndpointGate(t *testing.T) {
 	key := federationcoord.Key(h.spokeDB.InstanceUID(), h.spokeProject.ID)
 	finishRebind, err := federationcoord.BeginRebind(t.Context(), key, h.spokeDB, h.spokeProject.ID)
 	require.NoError(t, err)
-	h.startWatcher(t, time.Hour)
+	polls := h.startWatcher(t, time.Hour)
 	//nolint:kennlint // sleeptest: gives a watcher that ignores the gate time to reach the old hub over real HTTP.
 	time.Sleep(300 * time.Millisecond)
 	moved := h.newFront(t)
+	// Closing the new front waits for requests in flight, so end the held poll first.
+	t.Cleanup(polls.stopAll)
 	h.moveTo(t, moved)
 	finishRebind()
 	//nolint:kennlint // sleeptest: the watcher holds its poll over real HTTP.
@@ -393,7 +395,8 @@ func TestCredentialRotationEndsTheSkipForTheOldHeldPoll(t *testing.T) {
 	ctx := context.WithoutCancel(t.Context())
 	var held, pulls atomic.Int64
 	hubURL := h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if isHeldPoll(r) {
+		// Only the old credential's poll is held indefinitely; the new one can receive work.
+		if isHeldPoll(r) && r.Header.Get("Authorization") == "Bearer "+h.pullToken {
 			held.Add(1)
 			<-r.Context().Done()
 			return

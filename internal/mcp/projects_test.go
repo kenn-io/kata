@@ -70,10 +70,19 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	updated := callAdministrationTool(t, session, "kata_project_update", map[string]any{"project": "created-project", "action": "rename", "name": "renamed-project"})
 	require.Equal(t, "renamed-project", updated["project"].(map[string]any)["name"])
 
-	recurrence := callAdministrationTool(t, session, "kata_recurrence_update", map[string]any{
+	createRecurrence := map[string]any{
 		"project": "renamed-project", "action": "create", "dtstart": "2026-09-01", "rrule": "FREQ=WEEKLY", "timezone": "UTC",
 		"template": map[string]any{"title": "Weekly review", "owner": "example-agent"},
-	})["recurrence"].(map[string]any)
+	}
+	refused, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_recurrence_update", Arguments: createRecurrence})
+	require.NoError(t, err)
+	require.True(t, refused.IsError)
+	require.Contains(t, refused.Content[0].(*sdkmcp.TextContent).Text, "initial_issue_ref")
+	require.Empty(t, callAdministrationTool(t, session, "kata_recurrences", map[string]any{"project": "renamed-project"})["recurrences"])
+
+	first := callAdministrationTool(t, session, "kata_create", map[string]any{"project": "renamed-project", "title": "Weekly review", "idempotency_key": "first-review"})
+	createRecurrence["initial_issue_ref"] = first["issue"].(map[string]any)["ref"]
+	recurrence := callAdministrationTool(t, session, "kata_recurrence_update", createRecurrence)["recurrence"].(map[string]any)
 	uid := recurrence["uid"].(string)
 	require.Equal(t, "example-agent", recurrence["template_owner"])
 	cleared := callAdministrationTool(t, session, "kata_recurrence_update", map[string]any{
@@ -129,9 +138,18 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	token := callAdministrationTool(t, session, "kata_token_create", map[string]any{"token_actor": "automation-agent", "name": "automation"})
 	require.NotEmpty(t, token["token"])
 	tokenID := token["record"].(map[string]any)["id"]
+	_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "viewer-token", Actor: "viewer", AdminActor: db.BootstrapActor, Access: db.APITokenAccessRead,
+	})
+	require.NoError(t, err)
 	tokens := callAdministrationTool(t, session, "kata_tokens", map[string]any{})
-	require.NotEmpty(t, tokens["tokens"])
-	require.NotContains(t, tokens["tokens"].([]any)[0].(map[string]any), "token")
+	require.Len(t, tokens["tokens"], 2)
+	access := map[string]any{}
+	for _, record := range tokens["tokens"].([]any) {
+		require.NotContains(t, record.(map[string]any), "token")
+		access[record.(map[string]any)["actor"].(string)] = record.(map[string]any)["access"]
+	}
+	require.Equal(t, map[string]any{"automation-agent": "write", "viewer": "read"}, access)
 	callAdministrationTool(t, session, "kata_token_revoke", map[string]any{"id": tokenID})
 	callAdministrationTool(t, session, "kata_project_create", map[string]any{"name": "lifecycle-project"})
 	callAdministrationTool(t, session, "kata_project_remove", map[string]any{"project": "lifecycle-project"})

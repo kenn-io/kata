@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -326,4 +327,22 @@ func TestMCPServeListsNoEventsWhenTheDaemonHasEventsDisabled(t *testing.T) {
 	require.True(t, ok, "%v", subscribed)
 	assert.InDelta(t, float64(mcpevents.CodeUnavailable), refusal["code"], 0.5)
 	assert.Equal(t, "Unavailable", refusal["message"])
+}
+
+func TestMCPServeHTTPIgnoresLauncherTranscript(t *testing.T) {
+	env := testenv.New(t)
+	t.Setenv("KATA_AUTHOR", "worker")
+	t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "true")
+	t.Setenv("KATA_TRANSCRIPT_AGENT", "worker")
+	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", "fallback")
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Example", Author: "worker"})
+	require.NoError(t, err)
+	endpoint := startMCPHTTPTestServerWithScope(t, env.URL, []string{"--project", project.Name})
+	mcpTool(t, endpoint, "set_label", map[string]any{"ref": issue.ShortID, "label": "example", "present": true})
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.labeled"}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.NotContains(t, events[0].Payload, `"transcript"`)
 }

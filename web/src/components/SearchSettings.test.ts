@@ -24,7 +24,7 @@ function renderSettings(
   } = {},
 ) {
   return render(SearchSettings, {
-    props: { canAdministerDaemon: true, postFetch: fetch, ...props },
+    props: { canAdministerDaemon: true, writable: true, postFetch: fetch, ...props },
   })
 }
 
@@ -586,7 +586,7 @@ describe('SearchSettings', () => {
         ),
       )
       render(SearchSettings, {
-        props: { canAdministerDaemon: true, postFetch: fetch, remoteHost },
+        props: { canAdministerDaemon: true, writable: true, postFetch: fetch, remoteHost },
       })
       await settle()
       expect(
@@ -682,7 +682,7 @@ describe('SearchSettings', () => {
         ),
       )
       render(SearchSettings, {
-        props: { canAdministerDaemon: true, postFetch, remoteHost },
+        props: { canAdministerDaemon: true, writable: true, postFetch, remoteHost },
       })
       await settle()
       await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))

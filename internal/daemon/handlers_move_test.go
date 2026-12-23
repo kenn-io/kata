@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -312,17 +313,12 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
 	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
-
-	var env409 struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &env409))
-	assert.Equal(t, "recurrence_pinned", env409.Error.Code)
+	raw := readClose(t, resp)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "recurrence_pinned")
+	var envelope api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	assert.Equal(t, "can't move: repeat history stays here even if repeats stop. Create a new issue in the other project. To move a parent, unlink repeating subtasks", envelope.Error.Message)
+	assert.Empty(t, envelope.Error.Hint)
 }
 
 func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {
@@ -743,7 +739,7 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	framer := newSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "initial source event must finish draining before the move")
-	require.Equal(t, "issue.created", initial.event)
+	require.Equal(t, "issue.created", initial.Event)
 
 	// A global wakeup may cover unrelated data, but the durable project filter
 	// must still omit that event from this source stream.
@@ -757,9 +753,9 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	require.Equal(t, http.StatusOK, moved.StatusCode, string(raw))
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "former-project live stream must observe the move without another source mutation")
-	require.Equal(t, "issue.moved", frame.event)
-	require.Contains(t, frame.data, issue.UID)
-	require.NotContains(t, frame.data, unrelated.UID)
+	require.Equal(t, "issue.moved", frame.Event)
+	require.Contains(t, frame.Data, issue.UID)
+	require.NotContains(t, frame.Data, unrelated.UID)
 }
 
 type projectEventReadCounter struct {
@@ -790,7 +786,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	framer := newSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
-	require.Equal(t, "issue.created", initial.event)
+	require.Equal(t, "issue.created", initial.Event)
 	before := counter.reads.Load()
 
 	_, foreign, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "unrelated", Author: "tester"})
@@ -802,9 +798,33 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	require.Equal(t, http.StatusOK, own.StatusCode, string(raw))
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "source stream must remain available for its own events")
-	require.Equal(t, "issue.created", frame.event)
-	require.Contains(t, frame.data, "source update")
+	require.Equal(t, "issue.created", frame.Event)
+	require.Contains(t, frame.Data, "source update")
 	require.Equal(t, int64(1), counter.reads.Load()-before, "unrelated wakeups must not trigger durable source-event reads")
+}
+
+func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	source, target, root := seedMovePair(t, env)
+	ctx := t.Context()
+	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
+	require.NoError(t, err)
+	binding, err := env.DB.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:tasks", RemoteID: "tasks", DisplayName: "Example tasks", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &child.ID})
+	require.NoError(t, err)
+	_, err = env.DB.DisableIssueSyncBinding(ctx, source.ID)
+	require.NoError(t, err)
+	root, err = env.DB.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	for _, dry := range []bool{true, false} {
+		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
+		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+		raw := readClose(t, resp)
+		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "issue_move_sync_conflict")
+		require.Contains(t, string(raw), source.Name+"#"+child.ShortID)
+		require.Contains(t, string(raw), binding.SourceKey)
+	}
 }
 
 // Contract: a descendant in an archived project refuses the subtree with a

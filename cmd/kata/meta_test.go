@@ -191,6 +191,30 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 	assert.Equal(t, kindNotFound, ce.Kind)
 }
 
+func TestMetaSetBooleanHint(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "boolean metadata")
+	for _, tc := range []struct{ key, value string }{
+		{"someday", "true"},
+		{"notify_on_unblock", "false"},
+		{"someday", "yes"},
+	} {
+		_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", ref, tc.key, tc.value)
+		ce := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.Contains(t, stderr, "use true --json-value or false --json-value\n")
+	}
+
+	for _, args := range [][]string{
+		{ref, "work.attention", "true"},
+		{ref, "someday", "1", "--json-value"},
+	} {
+		_, stderr, err := runCLIWithErr(t, env, dir, append([]string{"meta", "set"}, args...)...)
+		ce := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.NotContains(t, stderr, "--json-value")
+	}
+}
+
 func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "reserved metadata issue")
@@ -361,6 +385,18 @@ func TestMetaValueGuardSupportsRawJSON(t *testing.T) {
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
+
+	_, stderr, err := runCLIWithErr(t, env, dir,
+		"meta", "set", "--json-value", "--if-value", "null", ref, "deck.rank", "1")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, stderr, "use --if-absent to match a missing key")
+
+	_, stderr, err = runCLIWithErr(t, env, dir,
+		"meta", "unset", "--json-value", "--if-value", "null", ref, "deck.rank")
+	_ = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, stderr, "skip the removal if the key was absent")
+	assert.Contains(t, stderr, "pass the non-null value you observed")
+	assert.NotContains(t, stderr, "--if-absent")
 }
 
 func TestMetaSetRejectsConflictingValueGuards(t *testing.T) {

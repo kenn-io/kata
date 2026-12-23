@@ -53,7 +53,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 			return err
 		}
 		if binding.RelayConfig == nil {
-			if err := rejectRelayProjectLinksTx(ctx, tx, projectID); err != nil {
+			if err := rejectRelayProjectLinksWithConfigTx(ctx, tx, projectID, &config); err != nil {
 				return err
 			}
 		}

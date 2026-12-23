@@ -1,0 +1,1 @@
+Add api_tokens.access so an identity token can be read-only.

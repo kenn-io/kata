@@ -28,7 +28,7 @@ func withFederationIngestPreauthorization(cfg ServerConfig, next http.Handler) h
 		operation := federationTransportOperation(operationID)
 		ctx, err := preauthorizeHostFederationBody(r.Context(), cfg.HostAccess, projectID, operationID, routePath)
 		if err != nil {
-			writeFederationPreauthorizationError(w, err)
+			writeFederationPreauthorizationError(r.Context(), w, err)
 			return
 		}
 		authHeader := r.Header.Get("Authorization")
@@ -38,7 +38,7 @@ func withFederationIngestPreauthorization(cfg ServerConfig, next http.Handler) h
 		if !cached {
 			authorization, err = evaluateFederationRequest(ctx, cfg, authHeader, projectID, capability, operation)
 			if err != nil {
-				writeFederationPreauthorizationError(w, err)
+				writeFederationPreauthorizationError(ctx, w, err)
 				return
 			}
 		}
@@ -83,12 +83,8 @@ func preauthorizeHostFederationBody(
 		},
 	}
 	decision, err := controller.Authorize(ctx, request)
-	if errors.Is(err, ErrHostAccessDenied) {
-		return ctx, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
-	}
 	if err != nil || decision.TransactionFence == nil {
-		return ctx, api.NewError(http.StatusServiceUnavailable, "access_unavailable",
-			"access decision unavailable", "", nil)
+		return ctx, hostAccessError(ctx, err, "access decision unavailable")
 	}
 	state := &hostAccessState{
 		controller: controller, request: request, decision: decision, authorized: true,
@@ -140,7 +136,11 @@ func federationIngestProjectID(method, path string) (projectID int64, matched, v
 	return projectID, matched, valid
 }
 
-func writeFederationPreauthorizationError(w http.ResponseWriter, err error) {
+func writeFederationPreauthorizationError(ctx context.Context, w http.ResponseWriter, err error) {
+	if api.IsRequestCanceled(ctx, err) {
+		api.WriteRequestCanceled(ctx, w)
+		return
+	}
 	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 		if apiErr.Status == http.StatusTooManyRequests {
 			w.Header().Set("Retry-After", "5")

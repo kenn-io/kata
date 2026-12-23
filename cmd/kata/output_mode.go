@@ -384,12 +384,31 @@ func emitAgentError(w io.Writer, command string, err error) {
 	}
 }
 
+// lookalikeForCLI is the part of a look-alike candidate the CLI prints.
+type lookalikeForCLI struct {
+	QualifiedID  string `json:"qualified_id"`
+	Status       string `json:"status"`
+	ClosedReason string `json:"closed_reason"`
+}
+
+// String renders the candidate as "ref (status)", or "ref (closed: reason)"
+// for a closed issue. A daemon that sends no status gets the bare ref.
+func (c lookalikeForCLI) String() string {
+	ref := agentValue(c.QualifiedID)
+	status := textsafe.Line(c.Status)
+	if status == "" {
+		return ref
+	}
+	if reason := textsafe.Line(c.ClosedReason); status == "closed" && reason != "" {
+		status += ": " + reason
+	}
+	return ref + " (" + status + ")"
+}
+
 func appendCreateConflictRefs(message string, cli *cliError) string {
 	var data struct {
-		QualifiedID string `json:"qualified_id"`
-		Candidates  []struct {
-			QualifiedID string `json:"qualified_id"`
-		} `json:"candidates"`
+		QualifiedID string            `json:"qualified_id"`
+		Candidates  []lookalikeForCLI `json:"candidates"`
 	}
 	if json.Unmarshal(cli.Data, &data) == nil {
 		var refs []string
@@ -398,7 +417,7 @@ func appendCreateConflictRefs(message string, cli *cliError) string {
 		}
 		for _, candidate := range data.Candidates {
 			if candidate.QualifiedID != "" {
-				refs = append(refs, agentValue(candidate.QualifiedID))
+				refs = append(refs, candidate.String())
 			}
 		}
 		if len(refs) > 0 {
@@ -426,13 +445,20 @@ func writeAgentField(w io.Writer, name, value string) error {
 	return err
 }
 
-func agentFencedText(s string) string {
-	clean := textsafe.Block(s)
+// agentFencedText fences sanitized text for agent output, wrapped to width
+// bytes per line (0 leaves lines whole). Wrapped text is preceded by a
+// "Body-Wrapped: true" line.
+func agentFencedText(s string, width int) string {
+	clean, wrapped := wrapAgentText(textsafe.Block(s), width)
 	fence := "```"
 	for strings.Contains(clean, fence) {
 		fence += "`"
 	}
-	return fence + "text\n" + clean + "\n" + fence + "\n"
+	block := fence + "text\n" + clean + "\n" + fence + "\n"
+	if wrapped {
+		return "Body-Wrapped: true\n" + block
+	}
+	return block
 }
 
 func firstLine(s string) string {

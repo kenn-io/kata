@@ -27,7 +27,13 @@ func todoistSyncRemoteError(err error, message string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "todoist_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
-	return todoistSyncValidation(message)
+	if errors.Is(err, todoistsync.ErrTokenUnset) {
+		return todoistSyncValidation("Todoist token is missing; set KATA_TODOIST_TOKEN (or the variable named by [todoist_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+	}
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
+		return todoistSyncValidation("Todoist rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+	}
+	return todoistSyncValidation(message + providerHTTPStatus(err))
 }
 func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
@@ -165,7 +171,7 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	defer cancel()
 	account, err := fetcher.Account(ctx)
 	if err != nil {
-		return nil, "", todoistSyncRemoteError(err, "Todoist credentials are unavailable; configure the daemon token environment variable")
+		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account")
 	}
 	if c.AccountID != "" && c.AccountID != account {
 		return nil, "", todoistSyncValidation("Todoist credential account differs from the saved binding")
@@ -181,7 +187,7 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	}
 	session, err := fetcher.ForRun(ctx, c)
 	if err != nil {
-		return nil, "", todoistSyncRemoteError(err, "cannot validate Todoist account")
+		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account")
 	}
 	if c.StatusSync == "two-way" {
 		if _, ok := session.(todoistsync.StatusSession); !ok {

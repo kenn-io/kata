@@ -11,6 +11,20 @@ func RelayResetSupersededMetadataKey(projectUID, bindingUID string) string {
 	return RelayResetSupersededMetadataPrefix + projectUID + "." + bindingUID
 }
 
+// RelayResetBootstrapMetadataPrefix marks a root relay enrollment whose epoch 1
+// event stream was intentionally left unseeded because the project already held
+// events authored by the enrolling instance. Self-origin events cannot travel in
+// the event stream without violating hop path cycle rules, so the enrollment
+// bootstraps once from a signed root checkpoint and clears this marker on epoch
+// activation.
+const RelayResetBootstrapMetadataPrefix = "relay_reset_bootstrap."
+
+// RelayResetBootstrapMetadataKey names the bootstrap-reset marker for one
+// downstream enrollment of a project.
+func RelayResetBootstrapMetadataKey(projectUID, bindingUID string) string {
+	return RelayResetBootstrapMetadataPrefix + projectUID + "." + bindingUID
+}
+
 // RelayResetSupersededDeliveries records the event and artifact deliveries a
 // downstream had not acknowledged when its root captured or relay installed a
 // root reset. The checkpoint carries the root's authoritative state for them, so

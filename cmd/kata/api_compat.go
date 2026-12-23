@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	apiVersionEventTypeFilter           = "0.154.0"
 	apiVersionCronValidate              = api.CronValidateAPIVersion
 	apiVersionCronDelivery              = "0.119.0"
 	apiVersionSearchStatus              = "0.20.0"
@@ -37,6 +38,7 @@ const (
 	apiVersionCommentLinks              = "0.28.0"
 	apiVersionNotifyGuards              = api.NotifyGuardsAPIVersion
 	apiVersionNotifyFollowUp            = "0.120.0"
+	apiVersionLookalikeOptions          = api.LookalikeOptionsAPIVersion
 	apiVersionReadyAndSearchFilters     = "0.8.0"
 	apiVersionReadyPrioritySort         = "0.41.0"
 	apiVersionGlobalListFilters         = "0.9.0"
@@ -46,6 +48,7 @@ const (
 	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
 	apiVersionCronReap                  = "0.108.0"
 	apiVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion
+	apiVersionReadOnlyTokens            = "0.151.0"
 	// Inbox watch requires compact issue rows and complete cursor pagination.
 	apiVersionInboxWatch = "0.43.0"
 	// apiVersionMCPServer is the oldest daemon the native MCP server can

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,9 +14,19 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
+
+func init() {
+	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains_lower", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, textOK := args[0].(string)
+		word, wordOK := args[1].(string)
+		return textOK && wordOK && strings.Contains(strings.ToLower(text), word), nil
+	})
+}
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
 func (d *Store) UIEventCursor(ctx context.Context) (int64, error) {
@@ -745,10 +756,21 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if query.Text != "" {
-		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
+	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		slices.Sort(words)
+		words = slices.Compact(words)
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded))
+		predicate := `NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE NOT kata_contains_lower(i.title, word.value)
+				AND NOT kata_contains_lower(i.body, word.value)
+				AND NOT kata_contains_lower(i.short_id, word.value)
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+				)
+		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
@@ -1138,12 +1160,43 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, err
 	}
+	if err := addUILinkTitles(ctx, tx, links); err != nil {
+		return nil, err
+	}
 	db.RecordExposedUILinks(ctx, links)
 	return links, nil
 }
 
+// addUILinkTitles names both ends of links the caller is already authorized to
+// read.
+func addUILinkTitles(ctx context.Context, tx *sql.Tx, links []db.UILink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	predicate, args := uiSQLiteIssueAllowlist("id", db.UILinkEndpointIDs(links))
+	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM issues WHERE `+predicate, args...) // #nosec G202 -- the predicate uses a fixed column name and one bound value.
+	if err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	titles := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return fmt.Errorf("scan UI link title: %w", err)
+		}
+		titles[id] = title
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	db.SetUILinkTitles(links, titles)
+	return nil
+}
+
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {
-	statement := "SELECT " + recurrenceSelectFieldsAliased +
+	statement := "SELECT " + recurrenceListFields +
 		` FROM recurrences r JOIN projects p ON p.id = r.project_id
 		 WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
 	args := []any{db.SystemProjectName}
@@ -1266,6 +1319,18 @@ func readUIGraphUnresolved(
 	if err != nil {
 		return nil, nil, err
 	}
+	outside := []int64{}
+	for _, link := range links {
+		for _, id := range []int64{link.FromIssueID, link.ToIssueID} {
+			if _, ok := visible[id]; !ok {
+				outside = append(outside, id)
+			}
+		}
+	}
+	existing, err := readUIExistingIssueIDs(ctx, tx, outside)
+	if err != nil {
+		return nil, nil, err
+	}
 	edges := []db.UIGraphEdge{}
 	refs := []db.UIGraphUnresolvedRef{}
 	for _, link := range links {
@@ -1284,11 +1349,8 @@ func readUIGraphUnresolved(
 		if fromVisible {
 			missingID, missingUID, side, otherUID = toID, toUID, "to", fromUID
 		}
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE id = ?`, missingID).Scan(&exists); err == nil {
+		if _, ok := existing[missingID]; ok {
 			continue
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, fmt.Errorf("check unresolved UI graph endpoint: %w", err)
 		}
 		edges = append(edges, db.UIGraphEdge{
 			FromUID: fromUID, ToUID: toUID, Kind: link.Type, Layout: true,
@@ -1298,6 +1360,29 @@ func readUIGraphUnresolved(
 		})
 	}
 	return edges, refs, nil
+}
+
+// readUIExistingIssueIDs returns which of issueIDs still have an issue row,
+// deleted or not.
+func readUIExistingIssueIDs(ctx context.Context, tx *sql.Tx, issueIDs []int64) (map[int64]struct{}, error) {
+	existing := make(map[int64]struct{}, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return existing, nil
+	}
+	set, args := uiSQLiteIssueAllowlist("id", issueIDs)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM issues WHERE `+set, args...) // #nosec G202 -- the predicate contains only a fixed column name and a generated placeholder; values stay bound.
+	if err != nil {
+		return nil, fmt.Errorf("check unresolved UI graph endpoints: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan unresolved UI graph endpoint: %w", err)
+		}
+		existing[id] = struct{}{}
+	}
+	return existing, rows.Err()
 }
 
 func readUICollectionLinks(

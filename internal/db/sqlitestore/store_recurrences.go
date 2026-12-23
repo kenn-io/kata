@@ -557,9 +557,6 @@ func (d *Store) softDeleteRecurrence(ctx context.Context, in db.SoftDeleteRecurr
 		}
 		return db.Event{}, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, pid); err != nil {
-		return db.Event{}, err
-	}
 	if err := ensureProjectWritableTx(ctx, tx, pid); err != nil {
 		return db.Event{}, err
 	}
@@ -609,6 +606,12 @@ const recurrenceSelectFieldsAliased = `r.id, r.uid, r.project_id, r.rrule, r.dts
     r.template_labels, r.template_metadata, r.next_occurrence_key,
     r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at`
 
+// recurrenceListFields finds last_materialized_uid from the occurrence dates,
+// because older releases could leave the stored one naming an earlier task.
+var recurrenceListFields = strings.Replace(recurrenceSelectFieldsAliased, "r.last_materialized_uid", `COALESCE(
+    (SELECT i.uid FROM issues i WHERE i.recurrence_id = r.id AND i.occurrence_key IS NOT NULL
+     ORDER BY i.occurrence_key DESC LIMIT 1), r.last_materialized_uid)`, 1)
+
 // scanner is the common interface satisfied by both *sql.Row and *sql.Rows.
 type scanner interface {
 	Scan(dest ...any) error
@@ -651,7 +654,7 @@ func (d *Store) GetRecurrenceByUID(ctx context.Context, recUID string) (db.Recur
 // (archived) are excluded alongside ordinary soft-deleted recurrence rows.
 func (d *Store) ListRecurrencesByProject(ctx context.Context, projectID int64) ([]db.Recurrence, error) {
 	rows, err := d.QueryContext(ctx,
-		"SELECT "+recurrenceSelectFieldsAliased+
+		"SELECT "+recurrenceListFields+
 			" FROM recurrences r JOIN projects p ON p.id = r.project_id"+
 			" WHERE r.project_id = ? AND r.deleted_at IS NULL AND p.deleted_at IS NULL"+
 			" ORDER BY r.created_at DESC",
@@ -691,7 +694,7 @@ func (d *Store) materializeNext(
 		return db.MaterializeNextOut{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	out, err := d.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
+	out, err := d.materializeNextTx(ctx, tx, recurrenceID, afterKey, false, actor)
 	if err != nil {
 		return db.MaterializeNextOut{}, err
 	}
@@ -711,7 +714,7 @@ func (d *Store) materializeNext(
 // next_occurrence_key is set to NULL — consumers derive "exhausted" state
 // from that NULL rather than a dedicated event.
 func (d *Store) materializeNextTx(
-	ctx context.Context, tx *sql.Tx, recurrenceID int64, afterKey, actor string,
+	ctx context.Context, tx *sql.Tx, recurrenceID int64, afterKey string, latestOnly bool, actor string,
 ) (db.MaterializeNextOut, error) {
 	var out db.MaterializeNextOut
 
@@ -740,13 +743,25 @@ func (d *Store) materializeNextTx(
 	if r.DeletedAt != nil {
 		return out, nil
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, r.ProjectID); err != nil {
-		return out, err
+	// Only the latest task advances the series. last_materialized_uid can name an
+	// earlier one, because older releases moved it back when that task closed again.
+	if latestOnly {
+		var superseded bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM issues WHERE recurrence_id = ? AND occurrence_key > ?)`,
+			recurrenceID, afterKey,
+		).Scan(&superseded); err != nil || superseded {
+			return out, err
+		}
 	}
 	if err := ensureProjectWritableTx(ctx, tx, r.ProjectID); err != nil {
 		return out, err
 	}
 
+	actor, err = d.effectiveLocalMutationActorTx(ctx, tx, r.ProjectID, actor)
+	if err != nil {
+		return out, err
+	}
 	next, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, afterKey)
 	if err != nil {
 		return out, fmt.Errorf("walk rrule: %w", err)

@@ -371,6 +371,12 @@ func TestBootDaemonConnectionIgnoresUnusedInvalidWebConfig(t *testing.T) {
 	assert.Equal(t, server.URL, conn.endpoint)
 }
 
+func bootNotFoundClient() *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})}
+}
+
 func TestBootDaemonConnectionWithoutActiveKeepsRemoteAwareEnsureRunningPath(t *testing.T) {
 	oldRead := readDaemonConfigForTUI
 	oldEnsure := ensureResolvedForTUI
@@ -402,7 +408,7 @@ func TestBootDaemonConnectionWithoutActiveKeepsRemoteAwareEnsureRunningPath(t *t
 		return clientpkg.RunningDaemon{}, nil
 	}
 	newHTTPClientForTUI = func(_ context.Context, _ string, _ daemonTarget, _ clientOptsKind) (*http.Client, error) {
-		return &http.Client{}, nil
+		return bootNotFoundClient(), nil
 	}
 	var resolvedWorkspace string
 	bootResolveScopeForTUI = func(_ context.Context, _ *Client, start string) (bootInit, error) {
@@ -1167,7 +1173,7 @@ func TestLocalProfileBootUsesSharedSelectionBeforeActive(t *testing.T) {
 	newHTTPClientForTUI = func(_ context.Context, _ string, target daemonTarget, _ clientOptsKind) (*http.Client, error) {
 		require.NotNil(t, target.resolved.LocalProfile)
 		assert.Equal(t, "work", target.Name)
-		return &http.Client{}, nil
+		return bootNotFoundClient(), nil
 	}
 	conn, err := bootDaemonConnection(t.Context(), Options{Workspace: "/example-workspace", ProjectName: "spoke-project"})
 	require.NoError(t, err)
