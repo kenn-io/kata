@@ -29,9 +29,9 @@ type searchFTSRequest struct {
 // vector is costly to build, so matching comments keep theirs for every term.
 const commentWordHits = `
  UNION ALL (WITH comment_vectors AS MATERIALIZED (
- SELECT i.id AS issue_id, to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body)) AS tsv
+ SELECT i.id AS issue_id, kata_search_vector(c.body) AS tsv
  FROM comments c JOIN issues i ON i.id = c.issue_id
- WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))) @@ ANY(ARRAY(SELECT q FROM terms)) AND %s
+ WHERE kata_search_vector(c.body) @@ ANY(ARRAY(SELECT q FROM terms)) AND %s
  ) SELECT v.issue_id, terms.word, ts_rank_cd(v.tsv, terms.q), true FROM terms JOIN comment_vectors v ON v.tsv @@ terms.q)`
 
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
@@ -128,8 +128,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
-   AND (strpos(terms.q::text, '<') = 0 OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q
-        OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) || strip(to_tsvector('kata_simple_unaccent', i.body))) @@ terms.q)%s
+   AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
+        OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
  FROM hits GROUP BY issue_id, word
@@ -141,8 +141,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 )
 SELECT `+issueColumns+`,
        candidates.score,
-       EXISTS (SELECT 1 FROM terms WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) || strip(to_tsvector('kata_simple_unaccent', i.body))) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        candidates.in_comments
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key

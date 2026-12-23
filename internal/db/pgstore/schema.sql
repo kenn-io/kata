@@ -692,10 +692,19 @@ CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sq
   SELECT translate(value, $punct$!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~$punct$, repeat(' ', 32))
 $$;
 
+CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
+BEGIN
+  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
+EXCEPTION WHEN program_limit_exceeded THEN
+  -- Keep documents that fit before schema 66 searchable by their original words.
+  RETURN to_tsvector('kata_simple_unaccent', value);
+END $$;
+
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO issues_search (issue_id, tsv)
-    SELECT id, to_tsvector('kata_simple_unaccent', kata_search_text(title || ' ' || coalesce(body, ''))) || strip(to_tsvector('kata_simple_unaccent', title || ' ' || coalesce(body, '')))
+    SELECT id, kata_search_vector(title || ' ' || coalesce(body, ''))
     FROM issues WHERE id = p_issue_id
     ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
 END $$;
@@ -713,7 +722,7 @@ CREATE TRIGGER issues_search_after_issue_update
   AFTER UPDATE OF title, body ON issues
   FOR EACH ROW EXECUTE FUNCTION issues_search_trigger_on_issue();
 
-CREATE INDEX idx_comments_search ON comments USING GIN ((to_tsvector('kata_simple_unaccent', kata_search_text(body)) || strip(to_tsvector('kata_simple_unaccent', body))));
+CREATE INDEX idx_comments_search ON comments USING GIN (kata_search_vector(body));
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

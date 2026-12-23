@@ -35,22 +35,49 @@ func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
  INSERT INTO issues(uid,project_id,short_id,title,author) SELECT '00000000000000000000000002',id,'0002','auth/session.go','tester' FROM projects;
  INSERT INTO comments(uid,issue_id,author,body) SELECT '00000000000000000000000003',id,'tester','safari web/src/App.svelte' FROM issues;`)
 	require.NoError(t, err)
+	seedLargeSearchDocuments(t, tx)
 	require.NoError(t, tx.Commit())
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "search_upgrade", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
-	defer func() { _ = upgraded.Close() }()
+	t.Cleanup(func() { _ = upgraded.Close() })
 	p, err := upgraded.ProjectByName(ctx, "example-project")
 	require.NoError(t, err)
 	hits, err := upgraded.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "safari"})
 	require.NoError(t, err)
 	require.Empty(t, hits, "the migration must remove comment text from the issue search document")
-	for query, field := range map[string]string{"session.go": "title", "App.svelte": "comments"} {
-		hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: query})
+	checkCommentIndex(t, admin)
+	checkSearchFields(t, upgraded, p.ID)
+}
+
+func checkSearchFields(t *testing.T, upgraded *pgstore.Store, projectID int64) {
+	t.Helper()
+	for query, field := range map[string]string{"session.go": "title", "App.svelte": "comments", "src/file49999.go": "body", "lib/file49999.go": "comments"} {
+		hits, err := upgraded.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: projectID, Query: query})
 		require.NoError(t, err)
 		require.Len(t, hits, 1, query)
 		require.Equal(t, []string{field}, hits[0].MatchedIn, query)
 	}
+	_, err := upgraded.ExecContext(t.Context(), `UPDATE issues SET body = body || ' changed' WHERE short_id = '0004'`)
+	require.NoError(t, err)
+	_, err = upgraded.ExecContext(t.Context(), `UPDATE comments SET body = body || ' changed' WHERE uid = '00000000000000000000000005'`)
+	require.NoError(t, err)
+}
+
+func checkCommentIndex(t *testing.T, admin *sql.DB) {
+	t.Helper()
 	var indexDefinition string
-	require.NoError(t, admin.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname='search_upgrade' AND indexname='idx_comments_search'`).Scan(&indexDefinition))
-	require.Contains(t, indexDefinition, "USING gin (((to_tsvector('search_upgrade.kata_simple_unaccent'::regconfig, search_upgrade.kata_search_text(body)) || strip(to_tsvector('search_upgrade.kata_simple_unaccent'::regconfig, body)))))")
+	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE schemaname='search_upgrade' AND indexname='idx_comments_search'`).Scan(&indexDefinition))
+	require.Contains(t, indexDefinition, "USING gin (search_upgrade.kata_search_vector(body))")
+}
+
+func seedLargeSearchDocuments(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	_, err := tx.ExecContext(t.Context(), `
+ INSERT INTO issues(uid,project_id,short_id,title,author,body)
+ SELECT '00000000000000000000000004',id,'0004','paths','tester',
+   (SELECT string_agg('src/file' || n || '.go', E'\n') FROM generate_series(10000,49999) n) FROM projects;
+ INSERT INTO comments(uid,issue_id,author,body)
+ SELECT '00000000000000000000000005',id,'tester',
+   (SELECT string_agg('lib/file' || n || '.go', E'\n') FROM generate_series(10000,49999) n) FROM issues WHERE short_id='0002';`)
+	require.NoError(t, err)
 }
