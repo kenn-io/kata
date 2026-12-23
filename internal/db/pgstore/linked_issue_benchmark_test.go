@@ -10,10 +10,7 @@ import (
 
 func BenchmarkLinkedIssues(b *testing.B) {
 	b.Cleanup(pgstore.CountStatementsForTest())
-	dsn, cleanup := conformanceTemplate.NewDatabase(b, b.Context())
-	b.Cleanup(cleanup)
-	store, err := pgstore.OpenWithConfig(b.Context(), dsn, conformanceConfig())
-	require.NoError(b, err)
+	store, _ := openConformanceStore(b)
 	b.Cleanup(func() { require.NoError(b, store.Close()) })
 	testenv.BenchmarkLinkedIssues(b, store, func() {
 		// Autovacuum would do this on a database in use.

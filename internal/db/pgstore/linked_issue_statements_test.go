@@ -11,10 +11,7 @@ import (
 func TestLinkedIssueStatements(t *testing.T) {
 	// Not parallel: the test swaps a package-wide statement counting hook.
 	t.Cleanup(pgstore.CountStatementsForTest())
-	dsn, cleanup := conformanceTemplate.NewDatabase(t, t.Context())
-	t.Cleanup(cleanup)
-	store, err := pgstore.OpenWithConfig(t.Context(), dsn, conformanceConfig())
-	require.NoError(t, err)
+	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	testenv.CheckLinkedIssueStatements(t, store)
 }

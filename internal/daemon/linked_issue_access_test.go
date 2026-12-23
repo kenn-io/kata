@@ -58,17 +58,10 @@ func linkedIssuePaths(f projectAccessFixture) []string {
 // keyed by the listed issue's UID and the kind of link.
 func listedLinkedUIDs(t *testing.T, body []byte) map[string][]string {
 	t.Helper()
-	var listed struct {
-		Issues []struct {
-			UID     string         `json:"uid"`
-			Parent  *api.LinkPeer  `json:"parent"`
-			Blocks  []api.LinkPeer `json:"blocks"`
-			Related []api.LinkPeer `json:"related"`
-		} `json:"issues"`
-	}
-	require.NoError(t, json.Unmarshal(body, &listed))
+	var listed api.ListIssuesResponse
+	require.NoError(t, json.Unmarshal(body, &listed.Body))
 	linked := map[string][]string{}
-	for _, issue := range listed.Issues {
+	for _, issue := range listed.Body.Issues {
 		linked[issue.UID+" parent"] = []string{}
 		if issue.Parent != nil {
 			linked[issue.UID+" parent"] = []string{issue.Parent.UID}
