@@ -85,12 +85,13 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	// The importer created exactly one issue; look it up via the DB to get
 	// its short_id, then show it.
 	rows, err := env.DB.QueryContext(t.Context(),
-		"SELECT short_id FROM issues WHERE project_id = ? LIMIT 1", pid)
+		"SELECT short_id, owner FROM issues WHERE project_id = ? LIMIT 1", pid)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	require.True(t, rows.Next(), "imported issue not found")
-	var short string
-	require.NoError(t, rows.Scan(&short))
+	var short, owner string
+	require.NoError(t, rows.Scan(&short, &owner))
+	assert.Equal(t, "alice", owner)
 
 	show := runCLI(t, env, dir, "show", short)
 	assert.Contains(t, show, "Imported from Beads")
@@ -271,7 +272,7 @@ func installFakeBD(t *testing.T) {
 set -eu
 if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
-{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
+{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","assignee":"alice","owner":"creator@example.com","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
 JSONL
 elif [ "$1" = "comments" ] && [ "$2" = "b1" ] && [ "$3" = "--json" ]; then
 cat <<'JSON'

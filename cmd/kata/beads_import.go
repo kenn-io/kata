@@ -381,10 +381,6 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			labels = importlabels.AppendNormalized(labels, seenLabels, label)
 		}
 
-		var owner *string
-		if assignee := strings.TrimSpace(b.Assignee); assignee != "" {
-			owner = &assignee
-		}
 		author := strings.TrimSpace(b.CreatedBy)
 		if author == "" {
 			author = actor
@@ -414,7 +410,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			Title:        b.Title,
 			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
 			Author:       author,
-			Owner:        owner,
+			Owner:        nonemptyStringPointer(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
 			Status:       status,
 			ClosedReason: closedReason,
