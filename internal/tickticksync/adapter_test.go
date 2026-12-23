@@ -1396,17 +1396,23 @@ func TestRepeatCloseBeforeDateVisible(t *testing.T) {
 				return err
 			}
 			require.NoError(t, poll())
-			closeLocal := func() {
+			closeLocal := func() int64 {
 				issue := mappedIssue(t, s, b, "task-1")
 				require.Contains(t, issue.Body, "2026-03-20")
-				_, _, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+				_, events, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
 				require.NoError(t, err)
+				require.NotEmpty(t, events)
+				return events[0].ID
 			}
 			nextDay = "21"
 			if timing == "during-import" {
 				store.before = func() {
-					closeLocal()
-					time.Sleep(2 * time.Millisecond) // Separate the store's millisecond timestamps.
+					eventID := closeLocal()
+					// The runner clock trails SQLite by an hour. Put the close after
+					// the staged version but before SQLite records the import.
+					closedAt := now.Add(time.Second)
+					_, err := s.ExecContext(ctx, `UPDATE events SET created_at=? WHERE id=?`, closedAt.Format("2006-01-02T15:04:05.000Z"), eventID)
+					require.NoError(t, err)
 				}
 				require.NoError(t, poll())
 			} else {
