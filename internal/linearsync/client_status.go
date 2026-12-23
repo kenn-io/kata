@@ -67,10 +67,10 @@ func (s *clientSession) readStatusCached(ctx context.Context, c Config, id strin
 		return zero, schema, statusReadError(err)
 	}
 	if i.ID != canonical || i.Trashed {
-		return zero, schema, blockedStatus("Linear mapped issue is unavailable")
+		return zero, schema, blockedStatus("linked Linear issue is in the trash or unavailable")
 	}
 	if i.ArchivedAt != nil {
-		return zero, schema, &issuesync.StatusError{Message: "Linear issue is archived", Blocked: true, Archived: true}
+		return zero, schema, &issuesync.StatusError{Message: "linked Linear issue is archived; unarchive it in Linear to sync", Blocked: true, Archived: true}
 	}
 	typ, ok := schema.types[i.StateID]
 	if !ok {

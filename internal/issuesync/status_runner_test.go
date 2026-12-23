@@ -516,7 +516,7 @@ func TestStatusRunnerArchivedIssueOnlyBlocksPendingChange(t *testing.T) {
 	issue, event, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	result, err = r.RunOnce(t.Context(), b.ID)
-	require.ErrorContains(t, err, issue.ShortID)
-	require.Contains(t, result.Status.LastError, "remote issue is archived")
+	require.ErrorContains(t, err, "status change for "+issue.ShortID+" not sent: remote issue is archived")
+	require.Contains(t, result.Status.LastError, issue.ShortID)
 	require.Equal(t, event.UID, *privateMapping(t, s, ms[0]).PendingEventUID)
 }
