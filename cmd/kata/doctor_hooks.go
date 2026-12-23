@@ -87,26 +87,23 @@ func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client)
 
 func doctorAgentsView(state string, version *int64) diagnostics.Check {
 	result := diagnostics.Check{Status: diagnostics.StatusWarn, Details: []string{"Raw session IDs require AgentsView v0.47.0 or newer."}}
-	switch state {
-	case "off":
+	switch {
+	case state == "off":
 		result.Status = diagnostics.StatusInfo
 		result.Summary = "AgentsView usage: off"
-	case "ok":
+	case state == "ok":
 		result.Status = diagnostics.StatusOK
 		result.Summary = "AgentsView usage: ok"
-	case "unauthorized":
+	case state == "unauthorized":
 		result.Summary = "AgentsView usage: unauthorized"
 		result.Fix = "Repair the configured AgentsView token on the daemon host."
-	case "unreachable":
+	case state == "unreachable":
 		result.Summary = "AgentsView usage: unreachable"
 		result.Fix = "Check the configured AgentsView URL and connectivity from the daemon host."
-	case "unsupported_version":
-		result.Summary = "AgentsView API version is not supported"
-		if version != nil {
-			result.Summary = fmt.Sprintf("AgentsView API %d is not supported (supported: %d or newer)", *version, agentsview.MinAPIVersion)
-		}
+	case state == "unsupported_version" && version != nil:
+		result.Summary = fmt.Sprintf("AgentsView API %d is not supported (supported: %d or newer)", *version, agentsview.MinAPIVersion)
 		result.Fix = "Update AgentsView to v0.47.0 or newer."
-	case "not_agentsview":
+	case state == "not_agentsview":
 		result.Summary = "AgentsView usage: not AgentsView"
 		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or newer."
 	default:

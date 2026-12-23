@@ -151,7 +151,7 @@ func (c *Client) versionState(ctx context.Context) (string, *int) {
 	if *v.APIVersion < MinAPIVersion {
 		return "unsupported_version", v.APIVersion
 	}
-	return "", v.APIVersion
+	return "", nil
 }
 
 // Probe checks one synthetic identity through the same credential-pinned client.

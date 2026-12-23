@@ -104,24 +104,30 @@ func TestLookupSessionStates(t *testing.T) {
 }
 
 func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
+	const supported = `{"api_version":15}`
+	const notFound = `{"error":{"code":"session_not_found","message":"not found"}}`
 	for _, tc := range []struct {
-		body   string
-		status int
-		want   string
+		versionBody string
+		body        string
+		status      int
+		want        string
 	}{
-		{`{"error":{"code":"session_not_found","message":"not found"}}`, 404, "ok"},
-		{`{"error":{"code":"ambiguous_session_id","candidates":["archive~id"]}}`, 409, "ok"},
-		{`{"error":{"code":"foreign_conflict","message":"conflict"}}`, 409, "not_agentsview"},
-		{`{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":false}`, 200, "ok"},
-		{`not found`, 404, "not_agentsview"},
-		{`{}`, 401, "unauthorized"},
-		{`{}`, 500, "unreachable"},
-		{`{}`, http.StatusTooManyRequests, "unreachable"},
+		{supported, notFound, 404, "ok"},
+		{supported, `{"error":{"code":"ambiguous_session_id","candidates":["archive~id"]}}`, 409, "ok"},
+		{supported, `{"error":{"code":"foreign_conflict","message":"conflict"}}`, 409, "not_agentsview"},
+		{supported, `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":false}`, 200, "ok"},
+		{supported, `not found`, 404, "not_agentsview"},
+		{supported, `{}`, 401, "unauthorized"},
+		{supported, `{}`, 500, "unreachable"},
+		{supported, `{}`, http.StatusTooManyRequests, "unreachable"},
+		{`{}`, notFound, 404, "not_agentsview"},
+		{`{"api_version":null}`, notFound, 404, "not_agentsview"},
+		{`{"api_version":"15"}`, notFound, 404, "not_agentsview"},
 	} {
-		t.Run(tc.want+tc.body, func(t *testing.T) {
+		t.Run(tc.want+tc.versionBody+tc.body, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/version" {
-					_, _ = io.WriteString(w, `{"api_version":15}`)
+					_, _ = io.WriteString(w, tc.versionBody)
 					return
 				}
 				w.WriteHeader(tc.status)
@@ -171,20 +177,4 @@ func TestVersionCheckUsesPinnedCredentialAndRejectsRedirect(t *testing.T) {
 	state, _ := client.versionState(t.Context())
 	require.Equal(t, "unavailable", state)
 	require.Zero(t, redirected.Load())
-}
-
-func TestDoctorProbeInvalidVersion(t *testing.T) {
-	for _, body := range []string{`{}`, `{"api_version":null}`, `{"api_version":"15"}`} {
-		t.Run(body, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.WriteString(w, body)
-			}))
-			t.Cleanup(server.Close)
-			client, err := NewClient(config.ResolvedAgentsView{URL: server.URL}, false)
-			require.NoError(t, err)
-			state, version := client.Probe(t.Context())
-			require.Equal(t, "not_agentsview", state)
-			require.Nil(t, version)
-		})
-	}
 }
