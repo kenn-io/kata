@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	apiVersionEventTypeFilter           = "0.154.0"
 	apiVersionCronValidate              = api.CronValidateAPIVersion
 	apiVersionCronDelivery              = "0.119.0"
 	apiVersionSearchStatus              = "0.20.0"

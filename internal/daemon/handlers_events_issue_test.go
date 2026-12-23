@@ -295,9 +295,22 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
+	// A hidden link's type must not be inferable from an empty page's cursor.
+	history := fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after)
+	hiddenCursor := func(prefix string) int64 {
+		t.Helper()
+		resp, body := envDoRaw(t, env, http.MethodGet, history+"&type="+prefix, nil, headers)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var page api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.Empty(t, page.Events)
+		return page.NextAfterID
+	}
+	require.Equal(t, hiddenCursor("issue.linked"), hiddenCursor("issue.unlinked"))
 	_, comment, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "Visible progress"})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after), nil, headers)
+	require.Equal(t, comment.ID, hiddenCursor("issue.linked"))
+	resp, body = envDoRaw(t, env, http.MethodGet, history, nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, root.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 	var page api.PollEventsBody
