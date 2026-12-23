@@ -856,21 +856,26 @@ func TestRecurrenceWritableSpoke(t *testing.T) {
 
 	path := projectPath(p.ID) + "/recurrences"
 	headers := map[string]string{"Authorization": "Bearer tok", "If-Match": `"rev-1"`}
-	check := func(resp *http.Response, raw []byte) {
+	check := func(method, path string, body any, headers map[string]string, message, hint string) {
 		t.Helper()
+		resp, raw := envDoRaw(t, env, method, path, body, headers)
 		require.Equalf(t, http.StatusConflict, resp.StatusCode, "%s", raw)
 		var response api.ErrorEnvelope
 		require.NoError(t, json.Unmarshal(raw, &response))
 		assert.Equal(t, "federated_read_only", response.Error.Code)
-		assert.Equal(t, "repeating tasks are set up and changed on the project's owning hub", response.Error.Message)
-		assert.Contains(t, response.Error.Hint, "--daemon <hub-name>")
+		assert.Equal(t, message, response.Error.Message)
+		assert.Equal(t, hint, response.Error.Hint)
 	}
-	check(envDoRaw(t, env, http.MethodPost, path, map[string]any{
+	check(http.MethodPost, path, map[string]any{
 		"actor": "tester", "rrule": "FREQ=WEEKLY", "dtstart": "2027-02-01", "timezone": "UTC",
 		"template": map[string]string{"title": "Weekly report"},
-	}, map[string]string{"Authorization": "Bearer tok"}))
+	}, map[string]string{"Authorization": "Bearer tok"},
+		"repeating tasks are set up and changed on the project's owning hub",
+		"Run the same command against the project's owning hub, for example with --daemon <hub-name>.")
 	path += "/" + rec.UID
-	check(envDoRaw(t, env, http.MethodPatch, path, map[string]string{"actor": "tester", "rrule": "FREQ=DAILY"}, headers))
+	check(http.MethodPatch, path, map[string]string{"actor": "tester", "rrule": "FREQ=DAILY"}, headers,
+		"this repeat is held on this computer; stop it here first, then set it up on the project's owning hub",
+		"Run kata schedule <ref> --repeat - here, then set up the repeat with --daemon <hub-name>.")
 	resp, raw := envDoRaw(t, env, http.MethodDelete, path+"?actor=tester", nil, headers)
 	require.Equalf(t, http.StatusNoContent, resp.StatusCode, "%s", raw)
 }

@@ -300,8 +300,14 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		if errors.Is(err, db.ErrLabelInvalid) || errors.Is(err, db.ErrInvalidRecurrence) {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+			// The hub can't see this series, so changing it there would start a second one.
+			return nil, api.NewError(409, "federated_read_only",
+				"this repeat is held on this computer; stop it here first, then set it up on the project's owning hub",
+				"Run kata schedule <ref> --repeat - here, then set up the repeat with --daemon <hub-name>.", nil)
+		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, recurrenceWriteError(err)
+			return nil, federationReadOnlyError(err)
 		}
 		if err != nil {
 			return nil, internalAPIError(err)
