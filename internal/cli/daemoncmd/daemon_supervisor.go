@@ -62,6 +62,8 @@ func (g *DaemonWorkerGroup) Hold() {
 	}
 }
 
+// Go starts a worker, or keeps it until Start when the group is on hold. It
+// returns false when the group no longer accepts workers.
 func (g *DaemonWorkerGroup) Go(worker func()) bool {
 	if g == nil || worker == nil {
 		return false
@@ -81,6 +83,7 @@ func (g *DaemonWorkerGroup) Go(worker func()) bool {
 	return true
 }
 
+// Start starts the workers that Hold kept back.
 func (g *DaemonWorkerGroup) Start() {
 	if g == nil {
 		return
@@ -103,6 +106,8 @@ func (g *DaemonWorkerGroup) Start() {
 	}
 }
 
+// Wait stops accepting workers and waits for the running ones. It returns
+// false when ctx ends first.
 func (g *DaemonWorkerGroup) Wait(ctx context.Context) bool {
 	if g == nil {
 		return true
