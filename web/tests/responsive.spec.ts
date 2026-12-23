@@ -478,6 +478,41 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
 })
 
+test('the task filter popover stays above navigation when the sidebar is wide', async ({
+  page,
+  kata,
+}) => {
+  await page.setViewportSize({ width: 800, height: 800 })
+  await kata.launch(page)
+  await page.goto(`${kata.origin}/kata?view=all-open`)
+
+  const handle = page.getByRole('separator', { name: 'Resize sidebar' })
+  const grip = (await handle.boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2 + 400, grip.y + grip.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(async () => (await page.locator('.kata-sidebar').boundingBox())!.width).toBe(
+    600,
+  )
+
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await expect(page.locator('.filter-popover__title')).toHaveText('Filter tasks')
+
+  const popoverAboveNav = await page.evaluate(() => {
+    const pop = document.querySelector('.filter-popover')
+    const nav = document.querySelector('.desktop-navigation')
+    if (!pop || !nav) return false
+    const panel = pop.getBoundingClientRect()
+    const navigation = nav.getBoundingClientRect()
+    const sampleX = Math.min(navigation.right - 12, panel.left + panel.width / 2)
+    const sampleY = panel.top + 20
+    const hit = document.elementFromPoint(sampleX, sampleY)
+    return Boolean(hit?.closest('.filter-popover'))
+  })
+  expect(popoverAboveNav).toBe(true)
+})
+
 test('the navigation and detail handles are one pixel with no extra border beside them', async ({
   page,
   kata,

@@ -1857,6 +1857,8 @@
   }
 
   .table-body {
+    position: relative;
+    z-index: var(--z-kata-pane, 0);
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;

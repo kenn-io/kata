@@ -2144,8 +2144,8 @@
     min-height: 0;
     flex: 1;
     display: flex;
-    /* Shell stacking: navigation (1) above the content pane (0). Issue list
-       sticky/header z-index values stay inside .kata-main and must not set nav. */
+    /* Shell stacking: navigation above the issue-list scroll body. Sticky table
+       header z-index is scoped in IssueCollection (.table-body), not filters. */
     /* TODO: define and document global z-index layers for the entire UI. */
     --z-kata-pane: 0;
     --z-kata-chrome: 1;
@@ -2198,7 +2198,6 @@
 
   .kata-main {
     position: relative;
-    z-index: var(--z-kata-pane);
     flex: 1;
     min-width: 0;
     min-height: 0;
