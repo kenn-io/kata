@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -234,12 +235,12 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return err
 		})
 		if errors.Is(err, db.ErrAlreadyAssigned) {
-			if trackAttempt &&
-				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
-				result.Issue.AssignmentExpiresOn != nil {
+			expiry := result.Issue.AssignmentExpiresOn
+			ownsTimedClaim := expiry != nil && result.CurrentOwner != nil && *result.CurrentOwner == actor
+			if trackAttempt && ownsTimedClaim {
 				if committedEvents, matched := cfg.forwardedClaims.matchCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
-					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
+					*expiry, time.Now().UTC(),
 				); matched {
 					releaseClaimLock()
 					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, committedEvents)
@@ -266,20 +267,17 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if result.CurrentOwner != nil {
 				currentOwner = *result.CurrentOwner
 			}
-			message := fmt.Sprintf("issue is already assigned to %s", currentOwner)
+			message := fmt.Sprintf("issue is already assigned to %s", textsafe.Line(currentOwner))
 			details := map[string]any{"current_owner": currentOwner}
-			if expiry := result.Issue.AssignmentExpiresOn; expiry != nil {
+			if expiry != nil {
 				message += " until " + expiry.UTC().Format(time.RFC3339Nano)
 				details["assignment_expires_on"] = expiry
 			}
 			hint := "use --force to reassign"
 			if in.Body.IfUnowned {
 				hint = "choose another issue or check kata status"
-				if result.CurrentOwner != nil && *result.CurrentOwner == actor {
-					hint = "you already own this issue"
-					if result.Issue.AssignmentExpiresOn != nil {
-						hint = "omit --if-unowned and pass --ttl to renew your claim"
-					}
+				if ownsTimedClaim {
+					hint = "choose another issue; if this session made the claim, omit --if-unowned and pass --ttl to renew it"
 				}
 			}
 			return nil, api.NewError(409, "already_claimed", message, hint, details)
