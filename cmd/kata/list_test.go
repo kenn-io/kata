@@ -573,7 +573,7 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 
 	out, stderr, err := executeRootCapture(t, ctx, "list", "--project", "kata", "--workspace", workspace, "--json", "--quiet", "--as", "example-agent",
-		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--meta", "work.branch=needs review", "--limit", "1")
+		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--meta", "work.branch=needs review", "--limit", "1")
 	require.NoError(t, err, stderr)
 	assert.Empty(t, stderr)
 	var got struct {
@@ -581,9 +581,9 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Len(t, got.Hints, 1)
-	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label '\"wont,fix\"' --meta 'work.branch=needs review'"
+	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label wont-fix --meta 'work.branch=needs review'"
 	if runtime.GOOS == "windows" {
-		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' '\"wont,fix\"' '--meta' 'work.branch=needs review'"
+		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--meta' 'work.branch=needs review'"
 	}
 	assert.Equal(t, cliHint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
 

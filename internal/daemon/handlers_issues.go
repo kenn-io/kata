@@ -283,7 +283,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"cannot link an issue to itself", "", nil)
 		case errors.Is(err, db.ErrLabelInvalid):
 			return nil, api.NewError(400, "validation",
-				"label must match charset [a-z0-9._:-] and length 1..64", "", nil)
+				db.InvalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrParentAlreadySet):
 			return nil, api.NewError(409, "parent_already_set",
 				"duplicate parent in initial links", "pass at most one parent link", nil)
