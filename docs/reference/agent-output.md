@@ -306,6 +306,7 @@ Owner: agent-a
 Labels: bug
 Priority: 1
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 The callback can submit twice after the auth redirect.
@@ -382,6 +383,7 @@ OK show abc4
 Issue: abc4 "Fix login race"
 Status: open
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 Safari can double-submit the callback.
