@@ -1311,7 +1311,7 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 				{Name: "local", URL: "https://team.example"},
 			}},
 			want:   []string{"local", "local-local"},
-			header: "local-local",
+			header: "local",
 		},
 		"another home's profile": {
 			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
@@ -1325,7 +1325,16 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 				{Name: "mine", Local: true}, team,
 			}},
 			want:   []string{"mine", "team"},
-			header: "mine",
+			header: "local",
+		},
+		"local profiles with different credentials": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "reader", Local: true, Token: "reader-token"},
+				{Name: "writer", Local: true, Token: "writer-token"},
+			}},
+			resolved: clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase, Token: "global-token"},
+			want:     []string{"reader", "writer"},
+			header:   "local",
 		},
 		"active daemon": {
 			cfg: config.DaemonConfig{ActiveDaemon: "team", Daemons: []config.CatalogDaemonConfig{team}},

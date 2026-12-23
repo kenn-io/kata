@@ -138,12 +138,6 @@ func bootDaemonConnection(ctx context.Context, opts Options) (daemonConnection, 
 			return daemonConnection{}, err
 		}
 		conn.catalog = catalog
-		// Name a local connection after its row; remotes keep matching by URL.
-		if i := slices.IndexFunc(catalog, func(t daemonTarget) bool {
-			return conn.target.Local && daemonTargetsMatch(t, conn.target)
-		}); i >= 0 {
-			conn.target.Name = catalog[i].Name
-		}
 		return conn, nil
 	}
 	target.workspaceStart = workspaceStart
