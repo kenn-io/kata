@@ -93,7 +93,10 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	require.NoError(t, rows.Scan(&short))
 
 	show := runCLI(t, env, dir, "show", short)
-	assert.Contains(t, show, "Imported from Beads")
+	assert.Contains(t, show, "Body from beads\n\n## Design\n\nUse a queue\n\n## Acceptance criteria\n\nJobs finish\n\n## Notes\n\nKeep logs\n---\nImported from Beads")
+	assert.Contains(t, show, "beads_external_ref: EXT-42")
+	assert.Contains(t, show, "beads_due_at: 2026-05-10T10:00:00Z")
+	assert.Contains(t, show, "beads_defer_until: 2026-05-02T10:00:00Z")
 	assert.Contains(t, show, "beads_id: b1")
 	assert.Contains(t, show, "Comment body from beads")
 }
@@ -271,7 +274,7 @@ func installFakeBD(t *testing.T) {
 set -eu
 if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
-{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
+{"id":"b1","title":"Live bead","description":"Body from beads","design":"Use a queue","acceptance_criteria":"Jobs finish","notes":"Keep logs","external_ref":"EXT-42","due_at":"2026-05-10T10:00:00Z","defer_until":"2026-05-02T10:00:00Z","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
 JSONL
 elif [ "$1" = "comments" ] && [ "$2" = "b1" ] && [ "$3" = "--json" ]; then
 cat <<'JSON'

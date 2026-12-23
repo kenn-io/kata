@@ -25,22 +25,28 @@ const (
 )
 
 type beadsIssue struct {
-	ID           string            `json:"id"`
-	Title        string            `json:"title"`
-	Description  string            `json:"description"`
-	Status       string            `json:"status"`
-	Priority     int               `json:"priority"`
-	IssueType    string            `json:"issue_type"`
-	Owner        string            `json:"owner"`
-	Assignee     string            `json:"assignee"`
-	CreatedAt    time.Time         `json:"created_at"`
-	CreatedBy    string            `json:"created_by"`
-	UpdatedAt    time.Time         `json:"updated_at"`
-	ClosedAt     *time.Time        `json:"closed_at"`
-	CloseReason  string            `json:"close_reason"`
-	Labels       []string          `json:"labels"`
-	Dependencies []beadsDependency `json:"dependencies"`
-	CommentCount *int              `json:"comment_count"`
+	Design             string            `json:"design"`
+	AcceptanceCriteria string            `json:"acceptance_criteria"`
+	Notes              string            `json:"notes"`
+	ExternalRef        string            `json:"external_ref"`
+	DueAt              string            `json:"due_at"`
+	DeferUntil         string            `json:"defer_until"`
+	ID                 string            `json:"id"`
+	Title              string            `json:"title"`
+	Description        string            `json:"description"`
+	Status             string            `json:"status"`
+	Priority           int               `json:"priority"`
+	IssueType          string            `json:"issue_type"`
+	Owner              string            `json:"owner"`
+	Assignee           string            `json:"assignee"`
+	CreatedAt          time.Time         `json:"created_at"`
+	CreatedBy          string            `json:"created_by"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+	ClosedAt           *time.Time        `json:"closed_at"`
+	CloseReason        string            `json:"close_reason"`
+	Labels             []string          `json:"labels"`
+	Dependencies       []beadsDependency `json:"dependencies"`
+	CommentCount       *int              `json:"comment_count"`
 }
 
 type beadsDependency struct {
@@ -415,7 +421,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		item := beadsImportIssueInput{
 			ExternalID:   b.ID,
 			Title:        b.Title,
-			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
+			Body:         beadsBody(b, commentCount),
 			Author:       author,
 			Owner:        owner,
 			Priority:     mapBeadsPriority(b.Priority),
@@ -498,6 +504,26 @@ func mapBeadsStatus(raw string) string {
 	}
 }
 
+func beadsBody(b beadsIssue, commentCount int) string {
+	var body strings.Builder
+	body.WriteString(strings.TrimRight(b.Description, "\n"))
+	for _, section := range []struct{ heading, text string }{
+		{"Design", b.Design},
+		{"Acceptance criteria", b.AcceptanceCriteria},
+		{"Notes", b.Notes},
+	} {
+		if strings.TrimSpace(section.text) == "" {
+			continue
+		}
+		if body.Len() > 0 {
+			body.WriteString("\n\n")
+		}
+		fmt.Fprintf(&body, "## %s\n\n%s", section.heading, strings.TrimRight(section.text, "\r\n"))
+	}
+	body.WriteString(beadsFooter(b, commentCount))
+	return body.String()
+}
+
 func beadsFooter(b beadsIssue, commentCount int) string {
 	labels, err := json.Marshal(b.Labels)
 	if err != nil {
@@ -507,7 +533,7 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 	if b.ClosedAt != nil {
 		closedAt = b.ClosedAt.Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
+	footer := fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
 		b.ID,
 		b.IssueType,
 		string(labels),
@@ -517,6 +543,16 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 		b.CloseReason,
 		commentCount,
 	)
+	if ref := strings.TrimSpace(b.ExternalRef); ref != "" {
+		footer += "beads_external_ref: " + ref + "\n"
+	}
+	if due := strings.TrimSpace(b.DueAt); due != "" {
+		footer += "beads_due_at: " + due + "\n"
+	}
+	if deferUntil := strings.TrimSpace(b.DeferUntil); deferUntil != "" {
+		footer += "beads_defer_until: " + deferUntil + "\n"
+	}
+	return footer
 }
 
 // mapBeadsPriority maps the beads priority integer (0-N) to a kata
