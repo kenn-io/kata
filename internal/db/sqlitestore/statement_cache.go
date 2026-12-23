@@ -32,8 +32,7 @@ type sqliteRows interface {
 // kept statement by itself after a schema change. Like the connection that
 // owns it, the cache is never used concurrently.
 type statementCache struct {
-	idle       map[string]sqliteStmt
-	generation uint64 // Rows may outlive the transaction that opened them.
+	idle map[string]sqliteStmt
 }
 
 // cacheableStatement limits the cache to statements the store repeats. Schema
@@ -84,7 +83,6 @@ func (s *statementCache) close() {
 		_ = stmt.Close()
 	}
 	s.idle = nil
-	s.generation++
 }
 
 func (s *statementCache) exec(ctx context.Context, conn sqliteConn, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -125,16 +123,15 @@ func (s *statementCache) query(ctx context.Context, conn sqliteConn, query strin
 		_ = stmt.Close()
 		return nil, fmt.Errorf("sqlite driver rows %T lack column types", inner)
 	}
-	return &cachedRows{sqliteRows: rows, cache: s, generation: s.generation, query: query, stmt: stmt}, nil
+	return &cachedRows{sqliteRows: rows, cache: s, query: query, stmt: stmt}, nil
 }
 
 // cachedRows returns its statement to the cache when the reader finishes.
 type cachedRows struct {
 	sqliteRows
-	cache      *statementCache
-	generation uint64
-	query      string
-	stmt       sqliteStmt
+	cache *statementCache
+	query string
+	stmt  sqliteStmt
 }
 
 func (r *cachedRows) Close() error {
@@ -147,9 +144,6 @@ func (r *cachedRows) Close() error {
 	if err != nil {
 		_ = stmt.Close()
 		return err
-	}
-	if r.generation != r.cache.generation {
-		return stmt.Close()
 	}
 	return r.cache.put(r.query, stmt)
 }

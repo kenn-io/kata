@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,9 +17,7 @@ import (
 // one connection and so on one cache.
 func openStatementCacheTx(t *testing.T) *sql.Tx {
 	t.Helper()
-	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "cache.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	store := openUIStore(t)
 	tx, err := store.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
@@ -91,9 +88,7 @@ func (c *prepareCounter) QueryContext(ctx context.Context, q string, args []driv
 
 func countedStore(t *testing.T) (*Store, *prepareCounter) {
 	t.Helper()
-	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "count.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	d := openUIStore(t)
 	d.SetMaxOpenConns(1)
 	conn, err := d.Conn(t.Context())
 	require.NoError(t, err)
@@ -110,22 +105,30 @@ func countedStore(t *testing.T) (*Store, *prepareCounter) {
 
 func TestStatementCacheImportBatch(t *testing.T) {
 	t.Parallel()
-	count := func(n int) int {
+	count := func(n int) (int, int) {
 		d, c := countedStore(t)
-		p, err := d.CreateProject(t.Context(), "p")
-		require.NoError(t, err)
+		p := createUIProject(t, d, "p")
 		now := time.Now().UTC()
 		items := make([]db.ImportItem, n)
 		for i := range items {
 			items[i] = db.ImportItem{ExternalID: fmt.Sprint(i), Title: "issue", Author: "alice", Status: "open", CreatedAt: now, UpdatedAt: now}
 		}
 		c.prepared = 0
-		res, _, err := d.ImportBatch(t.Context(), db.ImportBatchParams{ProjectID: p.ID, Source: "github:R_example", Actor: "github-sync", Items: items})
+		params := db.ImportBatchParams{ProjectID: p.ID, Source: "github:R_example", Actor: "github-sync", Items: items}
+		res, _, err := d.ImportBatch(t.Context(), params)
 		require.NoError(t, err)
 		require.Equal(t, n, res.Created)
-		return c.prepared
+		created := c.prepared
+		c.prepared = 0
+		res, _, err = d.ImportBatch(t.Context(), params)
+		require.NoError(t, err)
+		require.Equal(t, n, res.Unchanged)
+		return created, c.prepared
 	}
-	assert.Equal(t, count(20), count(40))
+	created20, unchanged20 := count(20)
+	created40, unchanged40 := count(40)
+	assert.Equal(t, created20, created40, "first import")
+	assert.Equal(t, unchanged20, unchanged40, "unchanged import")
 }
 
 func TestStatementCacheEndsAtRollback(t *testing.T) {
