@@ -456,7 +456,7 @@ jobs:
         if: *go-tests-needed
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
-      # internal/cli/daemoncmd runs beside the other packages because it skips every test with
+      # These two CLI packages run beside the others because they skip every test with
       # Postgres in its name. Elsewhere such a test can run without a database.
       - name: Run tests
         if: *go-tests-needed
@@ -519,11 +519,11 @@ jobs:
               --rerun-fails-report "gotestsum/$name-reruns.txt" \
               --packages "$packages" -- -count=1 "$@"
           }
-          daemon_commands=$(go list ./internal/cli/daemoncmd)
+          postgres_commands=$(go list ./internal/cli/daemoncmd ./internal/cli/transfercmd)
           # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
           postgres_packages=$(go list $POSTGRES_PACKAGES)
-          packages=$(go list ./... | grep -v '/e2e$' | grep -vxF -e "$daemon_commands" -e "$postgres_packages")
-          run_tests go-cli "$daemon_commands" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli.log" 2>&1 & cli=$!
+          packages=$(go list ./... | grep -v '/e2e$' | grep -vxF -e "$postgres_commands" -e "$postgres_packages")
+          run_tests go-cli "$postgres_commands" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli.log" 2>&1 & cli=$!
           failed=0
           run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
           wait "$cli" || failed=1
@@ -808,7 +808,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # PostgreSQL tests in internal/cli/daemoncmd carry Postgres in their name or are in POSTGRES_TESTS.
+      # PostgreSQL tests in internal/cli carry Postgres in their name or are in POSTGRES_TESTS.
       - name: Run PostgreSQL CLI tests and single tests
         env: *postgres-test-env
         run: >-
@@ -816,7 +816,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages "./internal/cli/daemoncmd ./internal/client ./internal/daemon/issueapi ./internal/federation
+          --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
           ./internal/mcp ./internal/rootbridge" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results

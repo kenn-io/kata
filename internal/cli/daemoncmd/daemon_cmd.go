@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/mcpcmd"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -1160,7 +1161,7 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 		endpoint = kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: activated.Addr().String()}
 		dcfg.Sources["listen"] = "socket_activation"
 	}
-	mcpToken, err := resolveDaemonMCPStartup(ctx, dcfg, endpoint)
+	mcpToken, err := mcpcmd.ResolveDaemonMCPStartup(ctx, dcfg, endpoint)
 	if err != nil {
 		return daemonStartupPreflight{}, err
 	}
@@ -1922,10 +1923,10 @@ func runDaemonProcess(
 	docbankClient := docbank.New(dcfg.Docbank)
 	var mcpHandler http.Handler
 	if dcfg.MCP.Enabled {
-		mcpHandler, err = newDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
+		mcpHandler, err = mcpcmd.NewDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
 		rec.Metadata["mcp"] = "serving"
 		if err != nil {
-			mcpHandler = daemonMCPUnavailableHandler(err)
+			mcpHandler = mcpcmd.DaemonMCPUnavailableHandler(err)
 			rec.Metadata["mcp"] = "unavailable"
 		}
 	}
@@ -1994,7 +1995,7 @@ func runDaemonProcess(
 
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.
-	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
+	mcpEvents, mcpEventsReason := mcpcmd.StartDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
 	srv := daemon.NewServer(httpd.Config{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,

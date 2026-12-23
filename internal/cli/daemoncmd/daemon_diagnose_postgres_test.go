@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -158,4 +160,23 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	var readyResult cli.DaemonDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &readyResult))
 	assert.Equal(t, "ready", readyResult.State)
+}
+
+func TestDaemonPreflightCarriesPostgresValidationPolicy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DSN", "postgres://db.example/kata")
+	t.Setenv("KATA_DB", "")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
+[storage.postgres]
+schema = "runtime_store"
+mode = "validate"
+schema_owner = "runtime_schema_owner"
+`), 0o600))
+
+	startup, err := preflightDaemonStartup(t.Context(), "127.0.0.1:0", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, "runtime_store", startup.StoreConfig.Postgres.Schema)
+	assert.Equal(t, "validate", string(startup.StoreConfig.Postgres.SchemaMode))
+	assert.Equal(t, "runtime_schema_owner", startup.StoreConfig.Postgres.SchemaOwner)
 }

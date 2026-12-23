@@ -19,23 +19,9 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
-func deploymentHome(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	// umask 002 makes temp dirs group-writable, which the key file rules refuse.
-	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_DB", filepath.Join(home, "kata.db"))
-	for _, name := range []string{"KATA_DSN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_AUTOSTART", "KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_MCP_ACTOR", "KATA_MCP_PROJECTS", "KATA_MCP_STARTUP_SECTIONS", "KATA_MCP_TOKEN_FILE", "PORT", "KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES"} {
-		t.Setenv(name, "")
-	}
-	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
-	return home
-}
-
 func TestDeploymentStatusReportsConfigSources(t *testing.T) {
 	clitest.ResetFlags(t)
-	deploymentHome(t)
+	clitest.DeploymentHome(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
@@ -53,7 +39,7 @@ func TestDeploymentStatusReportsConfigSources(t *testing.T) {
 }
 
 func TestDeploymentConcurrentTokenCreation(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	var workers sync.WaitGroup
 	var tokens [8]string
 	var failures [8]error
@@ -80,7 +66,7 @@ func TestDeploymentConcurrentTokenCreation(t *testing.T) {
 }
 
 func TestDeploymentNoAutoTokenStopsCreation(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	_, err := preflightDaemonStartup(t.Context(), "100.64.0.5:7777", false, true)
 	require.Error(t, err)
 	_, err = os.Stat(filepath.Join(home, "auth-token"))
@@ -90,7 +76,7 @@ func TestDeploymentNoAutoTokenStopsCreation(t *testing.T) {
 // Contract: explicit non-loopback service startup mints one private persisted
 // owner token and reuses it on restart; legacy inline env still wins.
 func TestDeploymentPreflightMintsAndReusesToken(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	first, err := preflightDaemonStartup(t.Context(), "100.64.0.5:7777", false, false)
 	require.NoError(t, err)
 	require.Len(t, first.Config.Auth.Token, 64)
@@ -114,7 +100,7 @@ func TestDeploymentPreflightMintsAndReusesToken(t *testing.T) {
 func TestDeploymentPersistedTokenModeMatrix(t *testing.T) {
 	for _, mode := range []string{"loopback", "readonly", "tokenless", "autostart", "proxy", "opt-out-reuse"} {
 		t.Run(mode, func(t *testing.T) {
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			clitest.WritePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), "owner-secret\n")
 			listen, readonly := "100.64.0.5:7777", false
 			switch mode {
@@ -149,7 +135,7 @@ func TestDeploymentPersistedTokenModeMatrix(t *testing.T) {
 }
 
 func TestDeploymentNoTrustFailsBeforeTokenCreation(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	_, err := preflightDaemonStartup(t.Context(), "100.64.0.5:7777", false, false)
 	require.Error(t, err)
@@ -158,7 +144,7 @@ func TestDeploymentNoTrustFailsBeforeTokenCreation(t *testing.T) {
 }
 
 func TestDeploymentMissingInterfaceFailsBeforeTokenCreation(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	t.Setenv("KATA_LISTEN", "iface:missing-interface-example:7777")
 	_, err := preflightDaemonStartup(t.Context(), "", false, false)
 	require.ErrorContains(t, err, "interface")
@@ -167,7 +153,7 @@ func TestDeploymentMissingInterfaceFailsBeforeTokenCreation(t *testing.T) {
 }
 
 func TestDeploymentPreflightReportsSafeSources(t *testing.T) {
-	deploymentHome(t)
+	clitest.DeploymentHome(t)
 	t.Setenv("KATA_LISTEN", "100.64.0.5:7777")
 	t.Setenv("KATA_WEB_PUBLIC_ORIGIN", "https://daemon.example")
 	result, err := preflightDaemonStartup(t.Context(), "", false, false)
@@ -185,7 +171,7 @@ func TestDeploymentLoopbackIgnoresUnusedWebListener(t *testing.T) {
 	for _, listen := range []string{"127.0.0.1:7777", "127.0.0.1:0", "[::1]:7777", "localhost:7777"} {
 		for _, persisted := range []bool{false, true} {
 			t.Run(listen+"/persisted="+strconv.FormatBool(persisted), func(t *testing.T) {
-				home := deploymentHome(t)
+				home := clitest.DeploymentHome(t)
 				if persisted {
 					clitest.WritePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), "unused-owner-secret\n")
 				}
@@ -207,7 +193,7 @@ func TestDeploymentUnixBrowserPersistsAuth(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses a shared TCP endpoint")
 	}
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	t.Setenv("KATA_WEB_LISTEN", "100.64.0.5:7778")
 	result, err := preflightDaemonStartup(t.Context(), "", false, false)
 	require.NoError(t, err)
@@ -219,7 +205,7 @@ func TestDeploymentUnixBrowserPersistsAuth(t *testing.T) {
 }
 
 func TestDeploymentExternalHTTPSOriginMintsLoginToken(t *testing.T) {
-	deploymentHome(t)
+	clitest.DeploymentHome(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	t.Setenv("KATA_WEB_PUBLIC_ORIGIN", "https://daemon.example")
 
@@ -230,7 +216,7 @@ func TestDeploymentExternalHTTPSOriginMintsLoginToken(t *testing.T) {
 }
 
 func TestDeploymentExternalHTTPSOriginRequiresAuthWhenAutoTokenDisabled(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	t.Setenv("KATA_WEB_PUBLIC_ORIGIN", "https://daemon.example")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\nauto_token = false\n"), 0o600))
@@ -240,7 +226,7 @@ func TestDeploymentExternalHTTPSOriginRequiresAuthWhenAutoTokenDisabled(t *testi
 }
 
 func TestDeploymentExternalHTTPSOriginKeepsNonLoopbackBackendTrust(t *testing.T) {
-	deploymentHome(t)
+	clitest.DeploymentHome(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	if runtime.GOOS == "windows" {
 		// Windows serves the web UI on the shared daemon TCP endpoint.
@@ -257,7 +243,7 @@ func TestDeploymentExternalHTTPSOriginKeepsNonLoopbackBackendTrust(t *testing.T)
 func TestDeploymentEmptyTokenFileEnvironmentPreservesCredential(t *testing.T) {
 	for _, value := range []string{"", " \t "} {
 		t.Run(value, func(t *testing.T) {
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			file := filepath.Join(home, "mounted-token")
 			clitest.WritePrivateCredentialFixture(t, file, "operator-secret\n")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
@@ -276,7 +262,7 @@ func TestDeploymentEmptyTokenFileEnvironmentPreservesCredential(t *testing.T) {
 }
 
 func TestDeploymentDanglingTokenSymlinkFails(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	if err := os.Symlink(filepath.Join(home, "missing-token"), filepath.Join(home, "auth-token")); err != nil {
 		if runtime.GOOS == "windows" {
 			t.Skipf("symlink privilege unavailable: %v", err)
@@ -295,7 +281,7 @@ func TestDeploymentDanglingTokenSymlinkFails(t *testing.T) {
 func TestDeploymentProxyListenersWithoutHeaderRequireToken(t *testing.T) {
 	for _, autoToken := range []bool{true, false} {
 		t.Run(strconv.FormatBool(autoToken), func(t *testing.T) {
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			t.Setenv("KATA_WEB_PUBLIC_ORIGIN", "https://daemon.example")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
 				[]byte(fmt.Sprintf("[auth]\nauto_token = %t\n[auth.proxy]\ntrusted_proxy_listeners = [\"127.0.0.1:7777\"]\n", autoToken)), 0o600))
@@ -326,7 +312,7 @@ func TestDeploymentProxyListenerMustMatchBoundAddress(t *testing.T) {
 				if tc.browser && runtime.GOOS == "windows" {
 					t.Skip("Windows uses the shared TCP listener")
 				}
-				home := deploymentHome(t)
+				home := clitest.DeploymentHome(t)
 				t.Setenv("KATA_WEB_PUBLIC_ORIGIN", "https://daemon.example")
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
 					[]byte(fmt.Sprintf("[auth.proxy]\ntrusted_actor_header = \"X-Actor\"\ntrusted_proxy_listeners = [%q]\n", tc.trusted)), 0o600))
@@ -375,7 +361,7 @@ func TestDeploymentExternalHTTPSOnlySkipsTokenForUsableBrowserAuth(t *testing.T)
 		{name: "unix browser hostname is not an exact listener address", endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/kata.sock"}, webListen: "localhost:7777", actorHeader: "X-Example-Actor", proxyListeners: []string{"localhost:7777"}, wantToken: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			cfg := &config.DaemonConfig{}
 			cfg.Web.PublicOrigin = "https://daemon.example"
 			cfg.Web.Listen = tc.webListen
@@ -415,7 +401,7 @@ func TestDeploymentPreflightAllowsTrustedProxyBrowserListener(t *testing.T) {
 		t.Skip("Windows uses the shared TCP listener")
 	}
 
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
 [web]
 listen = "100.64.0.5:7778"
@@ -436,7 +422,7 @@ trusted_proxy_listeners = ["100.64.0.5:7778"]
 }
 
 func TestDeploymentSharedIPv6ProxyEndpointMatchesCanonicalTrustedListener(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	listen := "[fd00:0:0:0:0:0:0:5]:7777"
 	t.Setenv("KATA_LISTEN", listen)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -464,7 +450,7 @@ trusted_proxy_listeners = ["[fd00::5]:7777"]
 // (see TestDaemonSettingsRevertTokenIdentity). With no pin, the daemon starts
 // with no bootstrap token.
 func TestDeploymentTokenIdentityIgnoresUnreferencedSavedToken(t *testing.T) {
-	home := deploymentHome(t)
+	home := clitest.DeploymentHome(t)
 	clitest.WritePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), "retired-shared-secret\n")
 	cfg := &config.DaemonConfig{Auth: config.AuthConfig{RequireTokenIdentity: true, TrustPrivateNetwork: true}}
 

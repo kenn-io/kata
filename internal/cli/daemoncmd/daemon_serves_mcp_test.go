@@ -48,7 +48,7 @@ func TestDaemonServesMCPWithSeparateBearer(t *testing.T) {
 				t.Skip("Unix sockets are not supported on Windows")
 			}
 			clitest.ResetFlags(t)
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			t.Setenv("KATA_AUTH_TOKEN", "example-daemon-token")
 			t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
@@ -156,7 +156,7 @@ all_projects = true
 					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
 				}
 				if tt.checkMountPolicy {
-					raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}})
+					raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": clitest.CurrentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}})
 					require.NoError(t, err)
 					request, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(raw))
 					require.NoError(t, err)
@@ -164,14 +164,14 @@ all_projects = true
 					request.Header.Set("Authorization", "Bearer test-mcp-token")
 					request.Header.Set("Content-Type", "application/json")
 					request.Header.Set("Accept", "application/json, text/event-stream")
-					request.Header.Set("Mcp-Protocol-Version", currentMCPProtocolVersion)
+					request.Header.Set("Mcp-Protocol-Version", clitest.CurrentMCPProtocolVersion)
 					request.Header.Set("Mcp-Method", "server/discover")
 					response, err := httpClient.Do(request)
 					require.NoError(t, err)
 					require.NoError(t, response.Body.Close())
 					require.Equal(t, http.StatusOK, response.StatusCode)
 				}
-				mcpTransport := newAuthenticatedMCPHTTPTestTransport(endpoint)
+				mcpTransport := clitest.NewAuthenticatedMCPHTTPTestTransport(endpoint)
 				mcpTransport.HTTPClient.Transport = clitest.RoundTripFunc(func(request *http.Request) (*http.Response, error) {
 					clone := request.Clone(request.Context())
 					clone.Host = tt.host
@@ -181,10 +181,10 @@ all_projects = true
 					}
 					return transport.RoundTrip(clone)
 				})
-				session, err := newMCPHTTPTestClient().Connect(callCtx, mcpTransport, &sdkmcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+				session, err := clitest.NewMCPHTTPTestClient().Connect(callCtx, mcpTransport, &sdkmcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 				require.NoError(t, err)
 				defer func() { _ = session.Close() }()
-				assertMCPHTTPPublicIcon(t, httpClient, endpoint, tt.host, session.InitializeResult().ServerInfo)
+				clitest.AssertMCPHTTPPublicIcon(t, httpClient, endpoint, tt.host, session.InitializeResult().ServerInfo)
 				if tt.checkMountPolicy {
 					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_load_tokens"})
 					require.NoError(t, err)
@@ -238,7 +238,7 @@ func TestDaemonMCPPreflightRejectsInvalidAuthority(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
-			home := deploymentHome(t)
+			home := clitest.DeploymentHome(t)
 			t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tt.config), 0o600))
 			_, err := preflightDaemonStartup(t.Context(), tt.listen, false, false)

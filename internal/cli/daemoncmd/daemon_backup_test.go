@@ -24,7 +24,7 @@ import (
 // A scheduled full snapshot restores both projects and soft-deleted issues.
 func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		home := deploymentHome(t)
+		home := clitest.DeploymentHome(t)
 		store := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 		defer func() { _ = store.Close() }()
 		var originals []db.Issue
@@ -89,7 +89,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 // lets an auto-started daemon go idle again.
 func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		home := deploymentHome(t)
+		home := clitest.DeploymentHome(t)
 		store := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 		defer func() { _ = store.Close() }()
 		ctx, cancel := context.WithCancel(t.Context())

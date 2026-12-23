@@ -14,9 +14,11 @@ import (
 	"go.kenn.io/kata/internal/cli/daemoncmd"
 	"go.kenn.io/kata/internal/cli/fedcmd"
 	"go.kenn.io/kata/internal/cli/issuecmd"
+	"go.kenn.io/kata/internal/cli/mcpcmd"
 	"go.kenn.io/kata/internal/cli/projectcmd"
 	"go.kenn.io/kata/internal/cli/setupcmd"
 	"go.kenn.io/kata/internal/cli/synccmd"
+	"go.kenn.io/kata/internal/cli/transfercmd"
 	"go.kenn.io/kata/internal/gctune"
 )
 
@@ -28,8 +30,8 @@ func commands() []*cobra.Command {
 		daemoncmd.NewDaemonCmd(),
 		fedcmd.NewConnectorCmd(),
 		fedcmd.NewBridgeCmd(),
-		daemoncmd.NewMCPCmd(),
-		daemoncmd.NewStorageCmd(),
+		mcpcmd.NewMCPCmd(),
+		transfercmd.NewStorageCmd(),
 		setupcmd.NewInitCmd(),
 		issuecmd.NewCreateCmd(),
 		issuecmd.NewShowCmd(),
@@ -68,8 +70,8 @@ func commands() []*cobra.Command {
 		croncmd.NewCronCmd(),
 		issuecmd.NewAttachmentCmd(daemoncmd.NewDocbankSetupCmd()),
 		issuecmd.NewEventsCmd(),
-		daemoncmd.NewExportCmd(),
-		daemoncmd.NewImportCmd(),
+		transfercmd.NewExportCmd(),
+		transfercmd.NewImportCmd(),
 		issuecmd.NewDigestCmd(),
 		issuecmd.NewAuditCmd(),
 		setupcmd.NewQuickstartCmd(),
