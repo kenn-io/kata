@@ -783,6 +783,10 @@ type importLinkPlan struct {
 // pruneImportLinks removes an item's imported links that its source no longer
 // lists, and returns the links still to add.
 func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, linkTypeFilter map[string]bool) ([]db.Event, importLinkPlan, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, importLinkPlan{}, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	desired := map[string]db.ImportLink{}
 	for _, l := range item.Links {
@@ -836,7 +840,7 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(p.Source, states[item.ExternalID].sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
+		if !db.ImportLinkCanPrune(p.Source, state.sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
 			peer := states[target]
 			if peer == nil {
 				return db.ImportItem{}, false
@@ -865,7 +869,6 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 					return nil, importLinkPlan{}, err
 				}
 				if link.Type == "blocks" && p.Source == "beads" {
-					state := states[item.ExternalID]
 					if state.prunedBlocks == nil {
 						state.prunedBlocks = make(map[int64]bool)
 					}
@@ -887,6 +890,10 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 
 // addImportLinks adds the links pruneImportLinks left to add.
 func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, plan importLinkPlan) ([]db.Event, int, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, 0, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
@@ -901,7 +908,7 @@ func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatch
 			continue
 		}
 		// The old importer put the blocker on the opposite end of the link.
-		if state := states[item.ExternalID]; p.Source == "beads" && !state.created && !state.sourceNewer {
+		if p.Source == "beads" && !state.created && !state.sourceNewer {
 			blocker := states[importLink.TargetExternalID]
 			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
 				continue

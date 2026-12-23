@@ -239,6 +239,10 @@ func (s *Store) pruneImportLinks(
 	project db.Project,
 	linkTypeFilter map[string]bool,
 ) ([]db.Event, importLinkPlan, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, importLinkPlan{}, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	desired := map[string]db.ImportLink{}
 	for _, link := range item.Links {
@@ -294,7 +298,7 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(params.Source, states[item.ExternalID].sourceNewer, item.ExternalID, mapping.externalID, func(target string) (db.ImportItem, bool) {
+		if !db.ImportLinkCanPrune(params.Source, state.sourceNewer, item.ExternalID, mapping.externalID, func(target string) (db.ImportItem, bool) {
 			peer := states[target]
 			if peer == nil {
 				return db.ImportItem{}, false
@@ -323,7 +327,6 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 					return nil, importLinkPlan{}, err
 				}
 				if link.Type == "blocks" && params.Source == "beads" {
-					state := states[item.ExternalID]
 					if state.prunedBlocks == nil {
 						state.prunedBlocks = make(map[int64]bool)
 					}
@@ -354,6 +357,10 @@ func (s *Store) addImportLinks(
 	project db.Project,
 	plan importLinkPlan,
 ) ([]db.Event, int, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, 0, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
@@ -368,7 +375,7 @@ func (s *Store) addImportLinks(
 			continue
 		}
 		// The old importer put the blocker on the opposite end of the link.
-		if state := states[item.ExternalID]; params.Source == "beads" && !state.created && !state.sourceNewer {
+		if params.Source == "beads" && !state.created && !state.sourceNewer {
 			blocker := states[importLink.TargetExternalID]
 			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
 				continue
