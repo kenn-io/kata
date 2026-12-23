@@ -1,11 +1,11 @@
 // Package recurrence wraps github.com/teambition/rrule-go behind a small,
 // date-string-oriented API. Rules are RFC-5545 RRULE strings; DTSTART
-// and "after" are YYYY-MM-DD dates interpreted in the rule's IANA timezone.
+// and "after" are YYYY-MM-DD calendar dates. The rule's IANA timezone
+// determines the instant of each occurrence for UNTIL comparisons.
 package recurrence
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
@@ -30,20 +30,15 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		return nil, fmt.Errorf("parse after %q: %w", after, err)
 	}
 
-	opt, err := rrule.StrToROption(rule)
+	opt, err := rrule.StrToROptionInLocation(rule, loc)
 	if err != nil {
 		return nil, fmt.Errorf("parse rrule %q: %w", rule, err)
 	}
 	// Use UTC as a calendar so a missing local midnight cannot shift a date.
 	opt.Dtstart = dt
-	// Only UTC instants need conversion to local wall time. Zone-less UNTIL
-	// values already sit on the UTC calendar.
-	_, rest, _ := strings.Cut(strings.TrimSpace(rule), "UNTIL=")
-	until, _, _ := strings.Cut(rest, ";")
-	if strings.HasSuffix(until, "Z") {
-		_, offset := opt.Until.In(loc).Zone()
-		opt.Until = opt.Until.UTC().Add(time.Duration(offset) * time.Second)
-	}
+	// Compare instants separately because wall times can repeat when clocks fall back.
+	until := opt.Until
+	opt.Until = time.Time{}
 	r, err := rrule.NewRRule(*opt)
 	if err != nil {
 		return nil, fmt.Errorf("build rrule: %w", err)
@@ -57,6 +52,13 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 	afterFormatted := afterDate.Format(dateFmt)
 	n := r.After(afterDate, false)
 	for !n.IsZero() {
+		if !until.IsZero() {
+			year, month, day := n.Date()
+			hour, minute, second := n.Clock()
+			if time.Date(year, month, day, hour, minute, second, 0, loc).After(until) {
+				return nil, nil
+			}
+		}
 		cand := n.Format(dateFmt)
 		if cand > afterFormatted {
 			// cand > afterFormatted is a safe lexicographic comparison for

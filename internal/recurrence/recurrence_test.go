@@ -24,9 +24,14 @@ func TestWalk_WeeklyDailyMonthly(t *testing.T) {
 		{"FREQ=WEEKLY;BYDAY=MO,WE,FR", "2026-05-11", "UTC", "2026-05-11", "2026-05-13"},
 		{"FREQ=MONTHLY;BYDAY=-1FR", "2026-05-29", "UTC", "2026-05-29", "2026-06-26"},
 		{"FREQ=WEEKLY;INTERVAL=2", "2026-05-15", "UTC", "2026-05-15", "2026-05-29"},
+		{"FREQ=DAILY", "2027-09-01", "America/Santiago", "2027-09-04", "2027-09-05"},
+		{"FREQ=DAILY", "2027-09-01", "America/Santiago", "2027-09-05", "2027-09-06"},
+		{"FREQ=WEEKLY", "2027-09-05", "America/Santiago", "2027-09-05", "2027-09-12"},
+		// The first 01:45 is 05:45 UTC, before the cutoff at the second 01:15.
+		{"FREQ=DAILY;BYHOUR=1;BYMINUTE=45;UNTIL=20261101T061500Z", "2026-10-31", "America/New_York", "2026-10-31", "2026-11-01"},
 	}
 	for _, c := range cases {
-		t.Run(c.rule, func(t *testing.T) {
+		t.Run(c.rule+"/"+c.after, func(t *testing.T) {
 			next, err := Walk(c.rule, c.dtstart, c.tz, c.after)
 			require.NoError(t, err)
 			require.NotNil(t, next)
@@ -82,21 +87,6 @@ func TestNext_MissingMidnight(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, next)
 	assert.Equal(t, "2027-09-05", *next)
-}
-
-func TestWalk_MissingMidnight(t *testing.T) {
-	for _, c := range []struct{ rule, start, after, want string }{
-		{"FREQ=DAILY", "2027-09-01", "2027-09-04", "2027-09-05"},
-		{"FREQ=DAILY", "2027-09-01", "2027-09-05", "2027-09-06"},
-		{"FREQ=WEEKLY", "2027-09-05", "2027-09-05", "2027-09-12"},
-	} {
-		t.Run(c.rule+"/"+c.after, func(t *testing.T) {
-			next, err := Walk(c.rule, c.start, "America/Santiago", c.after)
-			require.NoError(t, err)
-			require.NotNil(t, next)
-			assert.Equal(t, c.want, *next)
-		})
-	}
 }
 
 func TestWalk_LocalUNTIL(t *testing.T) {
