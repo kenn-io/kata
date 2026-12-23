@@ -693,7 +693,7 @@ CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sq
 $$;
 
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
-LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
 BEGIN
   RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
@@ -726,15 +726,10 @@ CREATE TRIGGER issues_search_after_issue_update
 ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
 CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
 
--- Keep large messages out of the GIN expression: a single tsvector is
--- limited to 1 MiB. The second index locates just those events at query time.
+-- Pad complete messages so trimming the cut word preserves the last whole word.
 CREATE INDEX idx_events_close_message_search ON events
-  USING GIN (kata_search_vector(CASE WHEN length(payload::jsonb ->> 'message') <= 100000 THEN payload::jsonb ->> 'message' END))
-  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string'
-    AND length(payload::jsonb ->> 'message') <= 100000;
-CREATE INDEX idx_events_large_close_message ON events (issue_id)
-  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string'
-    AND length(payload::jsonb ->> 'message') > 100000;
+  USING GIN (kata_search_vector(regexp_replace(left((payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

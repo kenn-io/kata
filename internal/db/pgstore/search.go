@@ -43,23 +43,9 @@ const closeWordHits = `
  UNION ALL
  SELECT i.id, terms.word, NULL, false, true
  FROM terms` + closeMessages + `
-   AND length(e.payload::jsonb ->> 'message') <= 100000
-   AND kata_search_vector(CASE WHEN length(e.payload::jsonb ->> 'message') <= 100000 THEN e.payload::jsonb ->> 'message' END) @@ terms.q
- UNION ALL
- SELECT i.id, terms.word, NULL, false, true
- FROM terms` + closeMessages + `
-   AND length(e.payload::jsonb ->> 'message') > 100000
-   AND EXISTS (
-     SELECT 1 FROM generate_series(1, length(e.payload::jsonb ->> 'message'), 50000) AS offsets(pos)
-     -- Overlap windows and discard partial words at both edges. Padding
-     -- protects the first and last words of the actual message.
-     CROSS JOIN LATERAL (SELECT substr(' ' || (e.payload::jsonb ->> 'message') || ' ', pos, 100000) AS chunk) parts
-     WHERE kata_search_vector(regexp_replace(chunk, '^[^[:space:][:punct:]]+|[^[:space:][:punct:]]+$', '', 'g')) @@ terms.q
-   )`
+   AND kata_search_vector(regexp_replace(left((e.payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')) @@ terms.q`
 
-// substringHits matches words inside unspaced text. Titles rank above bodies
-// and comments, which keep a positive score because zero marks an issue that
-// needs a close message.
+// substringHits matches words inside unspaced text. Titles rank above bodies and comments.
 const substringHits = `
  UNION ALL
  SELECT i.id, terms.word, CASE WHEN strpos(lower(public.unaccent(i.title)), terms.needle) > 0 THEN 1e-9 ELSE 1e-12 END, false, false
@@ -159,14 +145,13 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		}
 	}
 
-	order := "candidates.score DESC, i.id DESC"
-	pageOrder := "score DESC, doc_key DESC"
+	order := "candidates.score DESC NULLS LAST, i.id DESC"
+	pageOrder := "score DESC NULLS LAST, doc_key DESC"
 	if request.params.StableOrder {
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
-	// A word found only in closes has no score. The whole issue then scores
-	// zero, so it ranks after every match that needs no close message.
+	// Keep NULL until after sorting: a body match can rank zero past the position limit.
 	query := fmt.Sprintf(`WITH words AS (
  SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
@@ -182,14 +167,14 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments, bool_or(in_close) AS in_close
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
- SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) ELSE 0 END AS score,
+ SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) END AS score,
         bool_or(in_comments) AS in_comments, bool_or(in_close) AS in_close
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
 )
 SELECT `+issueColumns+`,
-       candidates.score,
+       coalesce(candidates.score, 0),
        EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
        EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        candidates.in_comments, candidates.in_close

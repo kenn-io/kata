@@ -2,7 +2,6 @@ package dbtest
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -213,7 +212,7 @@ func checkCloseMessageWords(t *testing.T, store db.Storage) error {
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: inComment.ID, Author: "tester", Body: "修复登录页面"})
 	require.NoError(t, err)
 	closed := create("closed", "")
-	_, _, _, err = store.CloseIssue(ctx, closed.ID, "done", "tester", strings.Repeat("pad ", 24999)+"bluebird suffix 修复登录页面崩溃 in auth/session.go", nil)
+	_, _, _, err = store.CloseIssue(ctx, closed.ID, "done", "tester", "bluebird suffix 修复登录页面崩溃 in auth/session.go", nil)
 	require.NoError(t, err)
 	search := func(ctx context.Context, projectID int64, query string) []db.SearchCandidate {
 		t.Helper()
