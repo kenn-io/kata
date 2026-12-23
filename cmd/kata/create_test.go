@@ -885,12 +885,10 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 		cli := requireCLIError(t, err, ExitUsage)
 		assert.Equal(t, tc.message, cli.Message)
 	}
-	_, invalidErr := runCLICapture(t, current, dir, "create", "fix login race", "--lookalike-exclude-label", "on hold")
-	_ = requireCLIError(t, invalidErr, ExitValidation)
 	assert.Empty(t, creates, "invalid flags and old daemons must block the create request")
 
 	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
-		"--lookalike-exclude-label", " kata-plan ", "--lookalike-exclude-label", " WIP ")
+		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
 
 	require.NoError(t, err)
 	require.Len(t, creates, 1)

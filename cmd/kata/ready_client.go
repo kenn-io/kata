@@ -39,7 +39,7 @@ type readyResultForCLI struct {
 	Issues []readyIssueForCLI
 }
 
-func (o readyOptions) validate() error {
+func (o *readyOptions) validate() error {
 	if o.Limit < 0 {
 		return &cliError{Message: "--limit must be non-negative", Kind: kindValidation, ExitCode: ExitValidation}
 	}
@@ -53,7 +53,7 @@ func (o readyOptions) validate() error {
 			ExitCode: ExitUsage,
 		}
 	}
-	return normalizeLabelFilters(o.Labels, o.NoLabels)
+	return normalizeLabelFilters(&o.Labels, &o.NoLabels)
 }
 
 func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {

@@ -161,7 +161,7 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 	cmd.Flags().BoolVar(&all, "all", false, "list ready issues across all non-archived projects")
 	cmd.Flags().BoolVar(&unowned, "unowned", false, "only issues with no owner")
 	cmd.Flags().StringVar(&owner, "owner", "", "only issues owned by this actor")
-	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
-	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
+	cmd.Flags().StringArrayVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
+	cmd.Flags().StringArrayVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	return cmd
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/db"
@@ -16,22 +17,27 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func normalizeLabelFilters(labels, noLabels []string) error {
-	for _, filters := range [][]string{labels, noLabels} {
-		if err := validateCreateLabels(filters); err != nil {
-			return err
-		}
-		for i, label := range filters {
-			filters[i] = strings.ToLower(strings.TrimSpace(label))
-			if !db.ValidLabel(filters[i]) {
-				return &cliError{
-					Message:  db.InvalidLabelMessage,
-					Code:     "validation",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+func normalizeLabelFilters(filters ...*[]string) error {
+	invalid := &cliError{Message: db.InvalidLabelMessage, Code: "validation", Kind: kindValidation, ExitCode: ExitValidation}
+	for _, filter := range filters {
+		var labels []string
+		for _, value := range *filter {
+			if value == "" {
+				continue
+			}
+			for part := range strings.SplitSeq(value, ",") {
+				label := strings.TrimSpace(part)
+				if strings.ContainsFunc(label, func(r rune) bool { return r > unicode.MaxASCII }) {
+					return invalid
 				}
+				label = strings.ToLower(label)
+				if !db.ValidLabel(label) {
+					return invalid
+				}
+				labels = append(labels, label)
 			}
 		}
+		*filter = labels
 	}
 	return nil
 }

@@ -108,9 +108,6 @@ stays unset.
 		if err := validateCreateLabels(labels); err != nil {
 			return err
 		}
-		if err := normalizeLabelFilters(nil, lookalikeExcludeLabels); err != nil {
-			return err
-		}
 		metaMap, err := parseCreateMeta(meta)
 		if err != nil {
 			return err

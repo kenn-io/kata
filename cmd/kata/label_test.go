@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestLabelAdd_HappyPath(t *testing.T) {
@@ -126,19 +127,19 @@ func TestLabelFilters(t *testing.T) {
 			if command == "search" {
 				args = append(args, "candidate")
 			}
-			assert.Contains(t, runCLI(t, env, dir, append(args, "--label", " HOLD ")...), held)
+			assert.Contains(t, runCLI(t, env, dir, append(args, "--label", "", "--label", " HOLD ")...), held)
 			out := runCLI(t, env, dir, append(args, "--no-label", "parked, hold")...)
 			assert.Contains(t, out, free)
 			assert.NotContains(t, out, held)
-			for _, value := range []string{"bug, on hold", "bug, "} {
-				_, err := runCLICapture(t, env, dir, "create", "invalid", "--label", value, "--json")
-				want := requireCLIError(t, err, ExitValidation)
-				for _, flag := range []string{"--label", "--no-label"} {
-					_, err := runCLICapture(t, env, dir, append(args, flag, value, "--json")...)
-					got := requireCLIError(t, err, ExitValidation)
-					assert.Equal(t, want.Message, got.Message)
-					assert.Equal(t, want.Code, got.Code)
-				}
+			for _, value := range []string{"bug, on hold", "bug, ", "\u212A", "parked\nhold"} {
+				t.Run(value, func(t *testing.T) {
+					for _, flag := range []string{"--label", "--no-label"} {
+						_, err := runCLICapture(t, env, dir, append(args, flag, value, "--json")...)
+						got := requireCLIError(t, err, ExitValidation)
+						assert.Equal(t, db.InvalidLabelMessage, got.Message)
+						assert.Equal(t, "validation", got.Code)
+					}
+				})
 			}
 		})
 	}

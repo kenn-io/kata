@@ -63,7 +63,7 @@ For what to work on next, use kata ready or kata next instead.`,
 			if all && (strings.TrimSpace(flags.Project) != "" || strings.TrimSpace(flags.Workspace) != "") {
 				return &cliError{Message: "--all is mutually exclusive with --project and --workspace", Kind: kindUsage, ExitCode: ExitUsage}
 			}
-			if err := normalizeLabelFilters(labels, noLabels); err != nil {
+			if err := normalizeLabelFilters(&labels, &noLabels); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
@@ -353,8 +353,8 @@ For what to work on next, use kata ready or kata next instead.`,
 	cmd.Flags().IntVar(&maxPriority, "max-priority", 0, "include only priority <= this value (0..4); excludes unset")
 	cmd.Flags().BoolVar(&unowned, "unowned", false, "only issues with no owner")
 	cmd.Flags().StringVar(&owner, "owner", "", "only issues owned by this actor")
-	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
-	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
+	cmd.Flags().StringArrayVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
+	cmd.Flags().StringArrayVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	cmd.Flags().StringArrayVar(&meta, "meta", nil,
 		"filter by metadata key or key=value (repeatable, AND logic)")
 	return cmd
