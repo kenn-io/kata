@@ -85,6 +85,23 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 **Bug fixes**
 
+- **Numbers no longer pick the wrong project.** When a number is one project's
+  ID and another's name, commands could change the wrong one.
+  `kata projects rename 2 garden` used to rename the project
+  whose ID is 2 even when another project was named `2`. These commands now stop
+  and list both; pass `id:2` or `name:2` to pick one:
+    - `kata move`, including `--refs-from` targets
+    - `kata projects show`, `meta`, `rename`, `merge`, `remove`, `restore`,
+      `purge`, `rewrite-author`, and `access`
+    - `kata cron` commands that use `--project`, `kata cron copy --to-project`,
+      `kata cron access`, and `--map-issue` targets in `kata cron import` and
+      `copy`
+    - `kata federation enable <project>` and `enroll <project>`, as an argument
+      only; their `--project` flag takes a literal project name
+    - `kata federation leave`, as an argument or with `--project`
+
+    A numeric name that is no project's ID now works alone.
+    See [Projects](reference/cli.md#projects).
 - **Same-named local repositories no longer share one project.** Running
   `kata init` in two local repositories with the same folder name and no remote
   now gives the second its own project instead of mixing their tasks.
