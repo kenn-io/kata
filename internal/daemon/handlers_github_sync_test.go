@@ -48,6 +48,12 @@ func TestGitHubImportAlreadyRunning(t *testing.T) {
 			resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Equal(t, 1, h.runnerRunCount())
+			// A retry claims an existing binding, so the scheduler must look again.
+			wantWakes := 0
+			if retry {
+				wantWakes = 1
+			}
+			require.Equal(t, wantWakes, h.wakeCount())
 		})
 	}
 }
@@ -130,14 +136,14 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	mode, err := db.IssueStatusMode(binding.Config)
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
-	require.Zero(t, h.wakeCount())
+	require.Equal(t, 1, h.wakeCount())
 	status, err := h.store.IssueSyncStatusByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastSuccessAt)
 	require.Equal(t, 2, h.fetcher.issueCalls)
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Zero(t, h.wakeCount())
+	require.Equal(t, 1, h.wakeCount())
 	require.Equal(t, 2, h.fetcher.issueCalls)
 	binding, err = h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
@@ -148,7 +154,7 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	reenabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.True(t, reenabled.Enabled)
-	require.Equal(t, 1, h.wakeCount())
+	require.Equal(t, 2, h.wakeCount())
 	require.Equal(t, binding.IntervalSeconds, reenabled.IntervalSeconds)
 	require.Equal(t, binding.LastCursorAt, reenabled.LastCursorAt)
 	config, err := githubsync.DecodeConfig(reenabled.Config)
@@ -456,6 +462,7 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 
 	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "once: %s", string(body))
+	require.Equal(t, 1, h.wakeCount())
 
 	var out runIssueSyncOnceResponseBody
 	decodeJSON(t, body, &out)
@@ -510,6 +517,7 @@ func TestGitHubSyncHandlers_OnceReturnsImportResultForBlockedStatusWarnings(t *t
 
 			resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 			require.Equalf(t, tt.wantStatus, resp.StatusCode, "once: %s", string(body))
+			require.Equal(t, 1, h.wakeCount())
 			if tt.wantStatus != http.StatusOK {
 				return
 			}
