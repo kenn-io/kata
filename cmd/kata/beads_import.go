@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -281,7 +282,11 @@ func beadsInitRequiredError() error {
 
 func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skipped int) error {
 	if currentOutputMode() == outputJSON {
-		_, err := cmd.OutOrStdout().Write(bs)
+		out, err := withSkippedExternalDependencies(bs, skipped)
+		if err != nil {
+			return err
+		}
+		_, err = cmd.OutOrStdout().Write(out)
 		return err
 	}
 	if flags.Quiet {
@@ -291,23 +296,31 @@ func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skip
 	if err := json.Unmarshal(bs, &summary); err != nil {
 		return err
 	}
-	suffix := ""
-	if skipped > 0 {
-		suffix = fmt.Sprintf(", skipped external dependencies %d", skipped)
-		if currentOutputMode() == outputAgent {
-			suffix = fmt.Sprintf(" skipped_external_dependencies=%d", skipped)
-		}
-	}
+	format, label := "imported beads: created %d, updated %d, unchanged %d, comments %d, links %d", ", skipped external dependencies "
+	args := []any{summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links}
 	if currentOutputMode() == outputAgent {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"OK import source_format=beads project=%d created=%d updated=%d unchanged=%d comments=%d links=%d%s\n",
-			projectID, summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links, suffix)
-		return err
+		format = "OK import source_format=beads project=%d created=%d updated=%d unchanged=%d comments=%d links=%d"
+		label, args = " skipped_external_dependencies=", append([]any{projectID}, args...)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"imported beads: created %d, updated %d, unchanged %d, comments %d, links %d%s\n",
-		summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links, suffix)
+	if skipped > 0 {
+		format += label + strconv.Itoa(skipped)
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...)
 	return err
+}
+
+// withSkippedExternalDependencies adds a non-zero skip count to the import response.
+func withSkippedExternalDependencies(bs []byte, skipped int) ([]byte, error) {
+	if skipped <= 0 {
+		return bs, nil
+	}
+	var result map[string]jsontext.Value
+	if err := json.Unmarshal(bs, &result); err != nil {
+		return nil, err
+	}
+	result["skipped_external_dependencies"] = jsontext.Value(strconv.Itoa(skipped))
+	encoded, err := json.Marshal(result, json.Deterministic(true))
+	return append(encoded, '\n'), err
 }
 
 func parseBeadsExport(r io.Reader) ([]beadsIssue, error) {

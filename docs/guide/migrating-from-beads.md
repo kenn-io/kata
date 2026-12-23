@@ -124,8 +124,8 @@ issue becomes an open issue tagged `beads-status:in_progress`.
   snapshot.
 - **Beads memories.** Excluded with `--no-memories`; versions without that flag
   predate memories.
-- **External dependencies.** Human and `--agent` summaries count every
-  `external:` link skipped on this run. Kata adds a `beads_external_dependency`
+- **External dependencies.** Every import summary counts all
+  `external:` links skipped on this run. Kata adds a `beads_external_dependency`
   footer line per target only when it creates the issue or updates it from
   a newer Beads version. A missing local target still stops the import.
 - **Dependency types.** Every local dependency becomes a `blocks` link; `parent` and
