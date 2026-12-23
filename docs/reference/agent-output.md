@@ -176,10 +176,10 @@ to do next:
 
 - `next_cursor=<cursor>`: more matches follow. Repeat the same query and
   filters with `--lexical --cursor <cursor>`.
-- `reason=unstable-order`: the results are ranked, may omit matches, and have no
-  next page. To page through every issue that contains all the query words, run
-  the search again with `--lexical`. That search does not match by meaning.
-  If `count` equals `--limit`, raise `--limit` to see more ranked results.
+- `reason=unstable-order`: ranked results that may omit matches and have no next
+  page. If `count` equals `--limit`, raise it to see more, up to 200 matches by
+  words and 200 by meaning. To page through every issue on this daemon with all
+  the query words, use `--lexical`, which does not match by meaning.
 
 When a read matches nothing, Kata emits the header with `count=0` and no rows:
 
