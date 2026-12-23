@@ -194,6 +194,36 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 	}
 }
 
+func TestResolveProject_InsecureReadonly(t *testing.T) {
+	env := testenv.New(t, testenv.WithInsecureReadonly())
+	project, err := env.DB.CreateProject(t.Context(), "target")
+	require.NoError(t, err)
+
+	const path = "/api/v1/projects/resolve"
+	alias := map[string]any{"identity": "github.com/example/target", "kind": "git"}
+	for _, body := range []map[string]any{
+		{"name": "target"},
+		{"name": "target", "alias": alias},
+	} {
+		resp, bs := envDoRaw(t, env, http.MethodPost, path, body, nil)
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+		var resolved struct {
+			Project struct {
+				ID int64 `json:"id"`
+			} `json:"project"`
+		}
+		require.NoError(t, json.Unmarshal(bs, &resolved))
+		assert.Equal(t, project.ID, resolved.Project.ID)
+	}
+
+	aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.Empty(t, aliases)
+
+	resp, bs := envDoRaw(t, env, http.MethodPost, path, map[string]any{"start_path": t.TempDir()}, nil)
+	assertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
+}
+
 func TestResolveProject_IdentityModeBootstrapCanResolveWithoutMutatingAliases(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "target")

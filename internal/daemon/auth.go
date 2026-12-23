@@ -51,7 +51,7 @@ type authPolicy struct {
 // per the spec matrix:
 //
 //	Token == "" && !InsecureReadonly  -> no-op (local-socket / loopback deployments)
-//	Token == "" &&  InsecureReadonly  -> GETs pass; mutations + SSE return 401
+//	Token == "" &&  InsecureReadonly  -> GETs and path-free project resolution pass; mutations + SSE return 401
 //	Token != ""                       -> all non-health paths require Bearer == Token
 //
 // /api/v1/ping always bypasses. /api/v1/health bypasses only when the request
@@ -142,7 +142,8 @@ func requireBearer(p authPolicy, tokenStores ...db.Storage) func(http.Handler) h
 					next.ServeHTTP(w, r)
 					return
 				}
-				if r.Method != http.MethodGet ||
+				resolve := r.Method == http.MethodPost && r.URL.Path == pathProjectResolve
+				if (r.Method != http.MethodGet && !resolve) ||
 					strings.HasPrefix(r.URL.Path, pathEventsStreamPath) ||
 					isTokenAdminPath(r.URL.Path) {
 					api.WriteEnvelope(w, http.StatusUnauthorized, "auth_required",
