@@ -283,6 +283,18 @@ one MCP process so one participant's handle cannot leak into another call. Comme
 contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
 
+`kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
+`kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
+`kata_restore`, and `kata_notify` accept an optional `transcript: {agent, session_id}` that
+records the calling session on the events they write, under the
+[close transcript settings](configuration.md#sessions-on-other-issue-events).
+Over HTTP, only a per-call value records a session. Over stdio, if the call omits
+`transcript`, `kata mcp serve` uses its own environment, such as `CLAUDE_CODE_SESSION_ID`.
+It reads that session and the close transcript settings once at
+startup, so after the agent session is resumed or cleared it keeps recording the
+earlier session until restarted, unless a call passes `transcript`.
+Tool results omit the recorded `transcript`.
+
 The MCP server still starts against its documented baseline daemon. When a
 `kata_comment` call includes a nonempty teammate, the server checks for API
 `0.18.0` before mutating and returns a tool error explaining the API

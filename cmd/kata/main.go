@@ -12,10 +12,14 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/gctune"
+	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // globalFlags carries the universal flags applied on every command. Sel is the
@@ -73,6 +77,12 @@ func newRootCmd() *cobra.Command {
 			return cmd.Help()
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := selection.WithTranscriptPolicy(cmd.Context(), nil)
+			path := cmd.CommandPath()
+			if path != "kata tui" && path != "kata daemon" && !strings.HasPrefix(path, "kata daemon ") && path != "kata mcp" && !strings.HasPrefix(path, "kata mcp ") {
+				ctx = selection.WithTranscriptPolicy(ctx, lazyEventTranscriptPolicy(config.ReadCloseTranscriptConfig))
+			}
+			cmd.SetContext(ctx)
 			runEEntered = true
 			errorCommandName = commandLeaf(cmd)
 			mode, err := resolveOutputModeForCommand(cmd)
@@ -453,4 +463,22 @@ func exitCodeFor(_ error, runEReached bool) int {
 	// RunE entered and returned a plain error — operational failure (daemon
 	// startup, HTTP transport, filesystem).
 	return ExitInternal
+}
+
+// lazyEventTranscriptPolicy reads client configuration only on an issue mutation.
+func lazyEventTranscriptPolicy(load func() (config.CloseTranscriptConfig, error)) func(string) string {
+	var once sync.Once
+	var policy func(string) string
+	return func(project string) string {
+		once.Do(func() {
+			if cfg, err := load(); err == nil {
+				ref, _, _ := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
+				policy = func(project string) string { return transcript.Encode(cfg.EventStamp(ref, project)) }
+			}
+		})
+		if policy == nil {
+			return ""
+		}
+		return policy(project)
+	}
 }

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -644,6 +645,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, EditOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.ClearOwner && input.Owner != nil {
 		return nil, EditOutput{}, errors.New("owner and clear_owner are mutually exclusive")
 	}
@@ -856,6 +858,7 @@ func (h toolHandlers) setLabel(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	label := strings.TrimSpace(input.Label)
 	if label == "" {
 		return nil, MutationOutput{}, errors.New("label must not be empty")
@@ -885,6 +888,7 @@ func (h toolHandlers) setDeadline(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.Deadline != nil && input.ClearDeadline {
 		return nil, MutationOutput{}, errors.New("deadline and clear_deadline are mutually exclusive")
 	}
@@ -903,6 +907,7 @@ func (h toolHandlers) setSchedule(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.Schedule != nil && input.ClearSchedule {
 		return nil, MutationOutput{}, errors.New("schedule and clear_schedule are mutually exclusive")
 	}
@@ -921,6 +926,7 @@ func (h toolHandlers) setMetadata(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if len(input.Patch) == 0 {
 		return nil, MutationOutput{}, errors.New("patch must contain at least one metadata key")
 	}
@@ -1072,6 +1078,7 @@ func (h toolHandlers) reopen(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	response, err := h.options.Client.ReopenIssue(ctx, &generated.ReopenIssueRequestOptions{
 		PathParams: &generated.ReopenIssuePath{ProjectID: project.ID, Ref: ref},
 		Body:       &generated.ReopenIssueBody{Actor: &h.options.Actor},
