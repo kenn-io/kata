@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-19
+last_edited: 2026-12-22
 ---
 
 # Agent output format
@@ -163,9 +163,12 @@ per record:
 ```text
 OK list count=3
 - issue=abc4 status=open priority=2 owner=agent-a labels=bug,safari title="Fix login race" revision=4
-- issue=def7 status=open labels=architecture title="Control channel" revision=1
+- issue=def7 status=open labels=architecture title="Control channel" revision=1 blocked=true
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
+
+In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
+rows omit it.
 
 When the daemon returns page metadata, list and search headers include
 `complete=true|false`. A page with more results adds `next_cursor=...`, and a

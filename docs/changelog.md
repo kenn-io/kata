@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See which issues are blocked in `kata list --agent`: their rows end with
+  `blocked=true`.
 - See why a task that repeats, or once did, can't move to another project, and
   that creating a new task there is the way to get it into that project. If the
   task is a subtask, removing its parent link lets the parent move. The
