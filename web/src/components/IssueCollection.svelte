@@ -1638,8 +1638,8 @@
        media query would miss that. */
     container-type: inline-size;
     container-name: list;
-    /* The toolbar, headings, and selected row all end this far inside the
-       pane; cells stop a further --row-inset inside the selection. */
+    /* The toolbar and headings align to this inset; row frames share it while
+       cells stop a further --row-inset inside the frame. */
     --list-inset: 12px;
     --row-inset: 10px;
   }
@@ -1907,9 +1907,8 @@
     margin-left: -5px;
   }
 
-  /* The selection reaches past the cells to the list's shared right edge. */
   .row {
-    width: calc(100% + var(--row-inset));
+    width: 100%;
     min-width: 0;
     grid-column: 1 / -1;
     grid-row: 1;
@@ -1927,7 +1926,6 @@
     background: transparent;
     color: inherit;
     min-height: 30px;
-    transition: background 0.08s;
   }
 
   .row-frame {
@@ -1940,27 +1938,35 @@
     min-width: var(--table-min-width);
     height: 36px;
     padding: 0 calc(var(--list-inset) + var(--row-inset)) 0 var(--list-inset);
+    transition: background 0.08s;
     /* Rows below the fold skip layout and paint until they scroll near, so a
        long list paints its first screen at once. */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 36px;
   }
 
-  .row-frame:hover .row:not(.selected, :focus-visible) {
+  .row-frame:hover:not(:has(.row.selected)):not(:focus-within) {
     background: var(--bg-surface-hover);
   }
 
-  .row.selected {
+  .row-frame:has(.row.selected) {
     background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface));
+    box-shadow: inset 2px 0 0 var(--accent-blue);
+  }
+
+  .row-frame:focus-within:has(.row:focus-visible):not(:has(.row.selected)) {
+    background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
+  }
+
+  .row.selected {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
-    box-shadow: inset 2px 0 0 var(--accent-blue);
     color: var(--text-primary);
   }
 
   .row:focus-visible {
     outline: none;
-    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+    background: transparent;
   }
 
   .cell {
@@ -2125,15 +2131,15 @@
   }
 
   /* The ID covers the row's tail, so it carries the row's own fill. */
-  .row-frame:hover .id-hover {
+  .row-frame:hover:not(:has(.row.selected)):not(:focus-within) .id-hover {
     background: var(--bg-surface-hover);
   }
 
-  .row.selected ~ .id-hover {
+  .row-frame:has(.row.selected) .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface));
   }
 
-  .row:focus-visible ~ .id-hover {
+  .row-frame:focus-within:has(.row:focus-visible):not(:has(.row.selected)) .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
   }
 
