@@ -16,6 +16,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the limits.
+- See when a repeating task has stopped and how to resume it. Only closing the
+  latest task as done creates the next one, but closing it as `wontfix` or for
+  another reason used to end the series silently while `kata show` still gave a
+  next date. The CLI close now prints the reopen command, and `kata show`, the
+  TUI, and the web task page say the series has stopped. Closing an older
+  reopened task as done again no longer moves the series back or creates a task
+  for an earlier date, even after a rule change. `kata show --json` reports a null
+  next date for a stopped series. See
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
