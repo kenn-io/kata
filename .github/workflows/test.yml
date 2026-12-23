@@ -30,8 +30,9 @@ env:
   GOFLAGS: -trimpath
   GOTRACEBACK: all
 
-# Pull requests run full CI, so the merge queue only looks for pull requests that
-# pass alone but break together. Jobs that exclude merge_group still run on
+# The merge queue runs the PostgreSQL and federation Docker tests for every change.
+# Pull requests run them only for changes to their own files. For everything else,
+# the queue only looks for pull requests that pass alone but break together. Jobs that exclude merge_group still run on
 # pull requests and on every push to main.
 jobs:
   changes:
@@ -69,6 +70,14 @@ jobs:
               - 'mise.toml'
             docs-javascript:
               - 'docs/javascripts/**'
+            # Pull requests that touch these run the tests that otherwise wait for the merge queue.
+            postgres:
+              - 'internal/db/pgstore/**'
+              - '.github/workflows/test.yml'
+            federation-docker:
+              - 'docker/federation/**'
+              - 'scripts/test-federation-docker.sh'
+              - '.github/workflows/test.yml'
             release-commands:
               - 'README.md'
               - 'scripts/install.sh'
@@ -659,9 +668,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Every merge group and every push to main runs this job.
   postgres:
     needs: changes
-    if: *go-changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'postgres')) }}
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
     name: PostgreSQL pg17 conformance
     runs-on: *linux-runner
@@ -1104,9 +1114,10 @@ jobs:
 
       - *save-lint-caches
 
+  # Every merge group and every push to main runs this job.
   federation-docker:
     needs: changes
-    if: *go-changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'federation-docker')) }}
     name: Federation Docker tests
     runs-on: *linux-runner
     timeout-minutes: 10
