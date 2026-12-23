@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling int) (*Store, db.Project, []int64) {
@@ -137,37 +138,9 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 	}
 }
 
-func TestLinkHistoryBodyPageBudget(t *testing.T) {
-	measure := func(size int) int {
-		d, p, _ := seedFederationAdoptionSiblings(t, 0, 0)
-		ctx := t.Context()
-		binding, err := d.EnableProjectFederation(ctx, p.ID, "tester")
-		require.NoError(t, err)
-		_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<400)
-INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
-SELECT printf('01S%023d',x),$1,$2,$3,printf('01A%023d',x),'issue.created','tester',
-json_object('body',hex(randomblob($4))),x,0,$5 FROM n`, d.InstanceUID(), p.ID, p.Name, size/2, strings.Repeat("a", 64))
-		require.NoError(t, err)
-		outside, err := d.CreateProject(ctx, "outside")
-		require.NoError(t, err)
-		_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
-SELECT replace(uid,'01S','01M'),origin_instance_uid,project_id,project_name,issue_uid,'issue.moved',actor,
-json_object('issue_uid',issue_uid,'from_project_uid',$1,'to_project_uid',$2,'from_short_id',substr(issue_uid,-4),'to_short_id',substr(issue_uid,-4)),hlc_physical_ms+400,0,content_hash
-FROM events WHERE type='issue.created' AND hlc_physical_ms<=200`, outside.UID, p.UID)
-		require.NoError(t, err)
-		_, err = d.ExecContext(ctx, `UPDATE events SET project_id=$1, project_name=$2 WHERE type='issue.created' AND hlc_physical_ms<=200`, outside.ID, outside.Name)
-		require.NoError(t, err)
-		conn := pageCountingConn(t, d)
-		tx, err := conn.BeginTx(ctx, nil)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, tx.Rollback()) }()
-		m := federationMaterialization{binding: binding}
-		cronPullPageFetches(t, conn, true)
-		require.NoError(t, m.foldLinks(ctx, tx, nil, true, nil))
-		return int(cronPullPageFetches(t, conn, false))
-	}
-	short, long := measure(16), measure(8192)
-	// Reading either half of the 400 bodies costs at least 400 extra
-	// pages. Allow less than one extra page per issue in either half.
-	require.Less(t, long-short, 200)
+func TestLinkHistoryPayload(t *testing.T) {
+	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0)
+	dbtest.CheckLinkHistoryPayload(t, d, func(id int64) (string, []any) {
+		return federationFoldEventsForProjectsQuery([]int64{id}, nil, true)
+	})
 }

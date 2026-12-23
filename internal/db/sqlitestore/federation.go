@@ -2258,17 +2258,12 @@ func federationFoldEventsForProjects(
 }
 
 // Keep document clocks and ownership for move baselines and author rewrites.
-// Only link replay can discard the rest of a link-free document.
-// Probe one event at a time so unrelated documents never form a global lookup list.
-const linkHistoryPayload = `CASE
-   WHEN e.type IN ('issue.created','issue.snapshot') AND (
-     SELECT d.id FROM events d INDEXED BY idx_events_link_documents
-     WHERE d.id = e.id AND d.type IN ('issue.created','issue.snapshot')
-    AND NOT (COALESCE(json_type(d.payload,'$.links'),'null') = 'null'
-      OR (json_type(d.payload,'$.links') = 'array' AND json_array_length(d.payload,'$.links') = 0))
-   ) IS NULL THEN '{}'
-   ELSE (SELECT payload FROM events WHERE id = e.id)
- END`
+// Fetch payloads separately so the history scan can use the covering index.
+const linkHistoryPayload = `(SELECT CASE
+   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN payload
+   WHEN COALESCE(payload -> 'links', 'null') IN ('null','[]') THEN '{}'
+   ELSE json_object('links', payload -> 'links')
+ END FROM events WHERE id = e.id)`
 
 // federationFoldEventsForProjectsQuery reads own history for the target
 // projects through idx_events_project and external moved/relocated issue
@@ -3449,7 +3444,7 @@ func federationGroupFoldProjection(
 	if err != nil {
 		return db.FoldProjection{}, err
 	}
-	events, _, err = filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events, false)
+	events, _, err = filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events)
 	if err != nil {
 		return db.FoldProjection{}, err
 	}

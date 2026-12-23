@@ -17,7 +17,7 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, store *sqlitestore.St
 		to   int
 		undo string
 	}{
-		{69, `DROP INDEX idx_events_link_documents; DROP INDEX idx_events_link_history`},
+		{69, `DROP INDEX idx_events_link_history`},
 		{66, "ALTER TABLE import_mappings DROP COLUMN source_snapshot"},
 		{65, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue`},
 		{64, `ALTER TABLE api_tokens DROP COLUMN access`},

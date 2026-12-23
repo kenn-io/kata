@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -126,4 +128,33 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	check(seeded, late, "blocks", "original")
 	require.ErrorIs(t, store.MaterializeFederatedProject(ctx, hub.ID), db.ErrFederationIngestValidation)
 	return nil
+}
+
+func CheckLinkHistoryPayload(t *testing.T, store interface {
+	db.Storage
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, query func(int64) (string, []any)) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "history")
+	require.NoError(t, err)
+	stmt, args := query(project.ID)
+	const links = `[{"type":"blocks","to_issue_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ"}]`
+	for _, kind := range []string{"issue.created", "issue.snapshot"} {
+		for _, tc := range []struct{ payload, want string }{
+			{`{"body":"omit me"}`, "{}"},
+			{`{"links":null}`, "{}"},
+			{`{"links":[]}`, "{}"},
+			{`{"body":"omit me","links":` + links + `}`, `{"links":` + links + `}`},
+		} {
+			uid := mustUID(t)
+			_, err := store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ VALUES($1,$2,$3,$4,$5,$6,'writer',$7,1,0,$8)`, uid, mustUID(t), project.ID, project.Name, mustUID(t), kind, tc.payload, strings.Repeat("a", 64))
+			require.NoError(t, err)
+			var got string
+			require.NoError(t, store.QueryRowContext(ctx, "SELECT payload FROM ("+stmt+") history WHERE uid=$"+strconv.Itoa(len(args)+1), append(args, uid)...).Scan(&got))
+			require.JSONEq(t, tc.want, got, kind)
+		}
+	}
 }

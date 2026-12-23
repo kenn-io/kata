@@ -755,11 +755,6 @@ Back up the database, stop daemons and imports, and run
 Restart with a schema 68 binary. To roll back, restore the backup and use
 the matching older binary.
 
-## Schema 69: link documents
+## Schema 69: SQLite link history
 
-The 68→69 migration adds `idx_events_link_documents` on event IDs. It scans
-creation and snapshot payloads so link replay can skip those without links.
-The migration role must own `events` or have equivalent privileges. Schedule
-the build during a quiet period because writes to `events` wait for it.
-Back up the database first. To roll back, restore that backup with the
-matching older binary.
+Schema 69 advances the version without changing the PostgreSQL schema or data.

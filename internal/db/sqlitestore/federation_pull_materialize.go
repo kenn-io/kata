@@ -219,7 +219,7 @@ func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, 
 			return errStaleFederationPreparation
 		}
 		if len(projects) > 0 {
-			origins, err := loadRelayOriginClassifier(ctx, tx, projects, nil)
+			origins, err := loadRelayOriginClassifier(ctx, tx, projects)
 			if err != nil {
 				return err
 			}

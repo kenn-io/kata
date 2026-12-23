@@ -9,21 +9,18 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestLinkHistoryIndexesUpgradeVersion68InPlace(t *testing.T) {
+func TestLinkHistoryIndexUpgradesVersion68InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	store, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
-	names := []string{"idx_events_link_history", "idx_events_link_documents"}
-	definitions := func() []string {
+	definition := func() string {
 		t.Helper()
-		out := make([]string, len(names))
-		for i, name := range names {
-			require.NoError(t, store.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name=?`, name).Scan(&out[i]))
-		}
-		return out
+		var sql string
+		require.NoError(t, store.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name='idx_events_link_history'`).Scan(&sql))
+		return sql
 	}
-	fresh := definitions()
+	fresh := definition()
 	stampSchemaVersion(ctx, t, store, 68)
 	require.NoError(t, store.Close())
 
@@ -34,5 +31,5 @@ func TestLinkHistoryIndexesUpgradeVersion68InPlace(t *testing.T) {
 	version, err := store.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	require.Equal(t, fresh, definitions())
+	require.Equal(t, fresh, definition())
 }

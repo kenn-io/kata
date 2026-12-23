@@ -270,9 +270,7 @@ and future token restrictions can share the same two-branch lookup. Schema 65
 adds `idx_issue_claims_issue` and `idx_pending_claim_requests_issue`.
 Schema 68 splits PostgreSQL search text at ASCII punctuation and rebuilds
 issue and comment search data. SQLite needs only the version change.
-Schema 69 adds `idx_events_link_documents` to both stores and `idx_events_link_history`
-to SQLite. Link replay keeps the identity, project and clock of every creation
-and snapshot, even when it skips the text of a document without links.
+Schema 69 adds `idx_events_link_history` to SQLite for federation link replay.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

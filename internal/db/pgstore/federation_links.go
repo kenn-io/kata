@@ -479,24 +479,17 @@ ORDER BY id ASC`
 }
 
 // Keep document clocks and ownership for move baselines and author rewrites.
-// Only link replay can discard the rest of a link-free document.
 const linkHistoryPayload = `CASE
-   WHEN e.type IN ('issue.created','issue.snapshot') AND d.id IS NULL THEN '{}'
-   ELSE e.payload
+   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN e.payload
+   WHEN COALESCE(e.payload::jsonb->'links','null'::jsonb) IN ('null'::jsonb,'[]'::jsonb) THEN '{}'
+   ELSE jsonb_build_object('links', e.payload::jsonb->'links')::text
  END`
 
 func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string, linksOnly bool) (string, []any) {
 	args := []any{projectIDs}
 	typeClause := ""
-	documentJoin := ""
 	payload, order := "e.payload", " ORDER BY id ASC"
 	if linksOnly {
-		documentJoin = `
-  LEFT JOIN (
-    SELECT id FROM events WHERE type IN ('issue.created','issue.snapshot')
-      AND COALESCE(payload::jsonb->'links','null'::jsonb) NOT IN ('null'::jsonb,'[]'::jsonb)
-    ORDER BY id
-  ) d ON d.id = e.id`
 		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
 	}
 	if len(eventTypes) > 0 {
@@ -541,14 +534,14 @@ FROM (
          e.related_issue_uid, e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM target_projects tp
   JOIN events e ON e.project_id = tp.id
-  JOIN projects p ON p.id = e.project_id` + documentJoin + `
+  JOIN projects p ON p.id = e.project_id
   WHERE 1=1` + typeClause + `
   UNION ALL
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
          e.related_issue_uid, e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM ext_uids u
   JOIN events e ON e.issue_uid = u.uid
-  JOIN projects p ON p.id = e.project_id` + documentJoin + `
+  JOIN projects p ON p.id = e.project_id
   WHERE e.project_id NOT IN (SELECT id FROM target_projects)` + typeClause + `
     AND (EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = e.issue_uid)
       OR (EXISTS(SELECT 1 FROM reloc_resets rr WHERE rr.issue_uid = e.issue_uid AND (rr.snap_project_id = e.project_id OR rr.reset_project_id = e.project_id))
