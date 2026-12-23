@@ -22,17 +22,19 @@ func Normalize(s string) string {
 // NormalizeMax converts an external label into kata's import label alphabet
 // and bounds it to maxLen bytes.
 func NormalizeMax(s string, maxLen int) string {
-	s = strings.TrimSpace(s)
-	normalized := strings.ToLower(s)
-	normalized = strings.Join(strings.Fields(normalized), "-")
+	s = strings.ToLower(strings.TrimSpace(s))
+	normalized := strings.Join(strings.Fields(s), "-")
 	normalized = invalidChar.ReplaceAllString(normalized, "-")
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")
+	lostName := strings.ContainsFunc(s, func(r rune) bool {
+		return r > unicode.MaxASCII && (normalized == "" || unicode.IsLetter(r) || unicode.IsNumber(r))
+	})
 	if normalized == "" {
 		normalized = "imported"
 	}
 	digestInput := normalized
-	if strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) {
+	if lostName {
 		digestInput = s
 	} else if len(normalized) <= maxLen {
 		return normalized
