@@ -979,6 +979,24 @@ func TestList_SelectionLostOnRefetchCancelsPriority(t *testing.T) {
 	assert.Empty(t, lm.status)
 }
 
+func TestList_PriorityBeforeCreateRefetchTargetsHintedIssue(t *testing.T) {
+	api, km, sc := newListEnv()
+	issues := makeTestIssues(2)
+	lm := listModel{}.applyFetched(refetchedMsg{issues: issues[1:]})
+	lm, _ = lm.applyMutation(mutationDoneMsg{
+		origin: "list", kind: "create", resp: &MutationResp{Issue: &issues[0]},
+	}, api, sc)
+	lm, _ = lm.Update(runeKey('!'), km, api, sc)
+	require.Contains(t, lm.status, "#"+issues[1].ShortID)
+
+	lm = lm.applyFetched(refetchedMsg{issues: issues})
+	lm, cmd := lm.Update(runeKey('0'), km, api, sc)
+	require.NotNil(t, cmd)
+	_ = drainCmd(t, lm, cmd, km, api, sc)
+	require.Equal(t, issues[1].ShortID, api.lastPriorityRef)
+	require.EqualValues(t, 0, *api.lastPriorityValue)
+}
+
 func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 	lm := listModel{
 		filter:            ListFilter{Status: "closed"},

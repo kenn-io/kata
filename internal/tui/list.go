@@ -208,7 +208,8 @@ func (lm listModel) applyMutationKey(msg tea.KeyPressMsg, km keymap) (listModel,
 // armPendingPriority flips the listModel into priority-pending mode and
 // drops a status hint so the user can see what kata is waiting for.
 // Empty list / no target row is a quiet no-op so `!` on the empty-state
-// banner does nothing.
+// banner does nothing. The named issue becomes the selection, so a
+// refetch follows it.
 func (lm listModel) armPendingPriority() listModel {
 	iss, ok := lm.targetRow()
 	if !ok {
@@ -216,7 +217,7 @@ func (lm listModel) armPendingPriority() listModel {
 	}
 	lm.pendingPriority = true
 	lm.status = fmt.Sprintf("set priority of #%s (0-4 to set, - to clear, esc to cancel)", iss.ShortID)
-	return lm
+	return lm.syncSelection(lm.visibleRows())
 }
 
 // cancelPriorityPrompt drops an armed `!` prompt and its hint, and leaves any
