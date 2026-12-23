@@ -116,6 +116,7 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 		if item.Status == "closed" {
 			reason, closedAt := "done", item.UpdatedAt
 			item.ClosedReason, item.ClosedAt = &reason, &closedAt
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

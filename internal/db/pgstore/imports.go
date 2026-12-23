@@ -357,7 +357,7 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 	}
-	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, incoming != nil && item.Status == "closed")
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -432,6 +432,7 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
+		record = incoming
 		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err

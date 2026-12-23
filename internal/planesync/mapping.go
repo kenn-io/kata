@@ -95,6 +95,7 @@ func BuildImportBatch(sourceKey string, c Config, project Project, states []Stat
 			}
 			item.ClosedReason = &reason
 			item.ClosedAt = new(item.UpdatedAt)
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

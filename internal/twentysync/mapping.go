@@ -78,6 +78,7 @@ func BuildImportBatch(sourceKey string, c Config, schema Schema, tasks []Task) (
 		if status == "closed" {
 			item.ClosedReason = &reason
 			item.ClosedAt = new(item.UpdatedAt)
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

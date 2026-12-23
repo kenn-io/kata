@@ -127,8 +127,12 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				localTitle, localBody := "Local task", "Local body"
 				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issueID, Actor: "editor", Title: &localTitle, Body: &localBody})
 				require.NoError(t, err)
+				// A label-only edit can share the previous timestamp.
+				if provider == "github" && collision != "upstream" {
+					expected = []string{"local", "same-time"}
+				}
 				for _, prefix := range []bool{true, false, true} {
-					batch := build(prefix, sourceAt, []string{"stale-remote"})
+					batch := build(prefix, sourceAt, []string{"same-time"})
 					// Preserve the current upstream github label even in the same-version
 					// payload; the source tag and that upstream label share one identity.
 					if collision == "upstream" {

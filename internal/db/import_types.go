@@ -168,16 +168,18 @@ type ImportItem struct {
 	LegacyExternalIDs []string
 	Title             string
 	// TitlePrefix is the provider's prefix, whether or not Title shows it.
-	TitlePrefix            string `json:"-"`
-	Body                   string
-	Author                 string
-	Owner                  *string
-	Priority               *int64
-	Status                 string
-	ClosedReason           *string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	ClosedAt               *time.Time
+	TitlePrefix  string `json:"-"`
+	Body         string
+	Author       string
+	Owner        *string
+	Priority     *int64
+	Status       string
+	ClosedReason *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ClosedAt     *time.Time
+	// ClosedAtFromEdit marks an edit timestamp used in place of a missing close time.
+	ClosedAtFromEdit       bool `json:"-"`
 	Labels                 []string
 	Comments               []ImportComment
 	Links                  []ImportLink
