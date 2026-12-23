@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -72,30 +73,19 @@ func TestBroadcaster_OverflowDisconnectsSlowSubscriberOnly(t *testing.T) {
 	slow := b.Subscribe(httpd.SubFilter{})
 	fast := b.Subscribe(httpd.SubFilter{})
 	defer fast.Unsub()
-	// Don't Unsub slow — broadcast saturates its buffer (256) and we expect
-	// the broadcaster to close it.
-
+	// Don't Unsub slow. Nobody reads it, so 300 events overflow its buffer of 256
+	// and the broadcaster closes it. Each event is read from fast at once.
 	for i := range int64(300) {
 		daemontest.BroadcastEvent(b, 1, i+1)
+		select {
+		case _, ok := <-fast.Ch:
+			require.True(t, ok, "event %d must reach the subscriber that keeps up", i+1)
+		default:
+			require.Fail(t, "a subscriber that keeps up must receive every event")
+		}
 	}
 
 	daemontest.AssertChannelClosed(t, slow.Ch, time.Second, "slow subscriber's channel must close on overflow")
-
-	// fast must still be live: drain it and assert at least one delivery.
-	got := 0
-loop:
-	for {
-		select {
-		case _, ok := <-fast.Ch:
-			if !ok {
-				break loop
-			}
-			got++
-		default:
-			break loop
-		}
-	}
-	assert.Greater(t, got, 0, "fast subscriber should still be receiving")
 }
 
 func TestBroadcaster_RaceFuzz(t *testing.T) {

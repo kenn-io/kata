@@ -1073,10 +1073,11 @@ func TestCloseIssue_TUISourceStillNeedsTargetForOtherReasons(t *testing.T) {
 	env := testenv.New(t)
 	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	issueID := daemontest.CreateIssueViaHTTP(t, env, pid, "close me")
-	for _, reason := range []string{"duplicate", "superseded"} {
+	for reason, evidence := range map[string]string{"duplicate": "duplicate-of", "superseded": "superseded-by"} {
 		resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, issueID, "actions/close"),
-			map[string]any{"actor": "agent", "source": "tui", "reason": reason}, nil)
-		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+			map[string]any{"actor": "agent", "source": "tui", "reason": reason, "message": "The other issue already covers this work."}, nil)
+		envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+		assert.Contains(t, envelope.Error.Message, evidence)
 	}
 	issue, err := env.DB.IssueByID(t.Context(), issueID)
 	require.NoError(t, err)

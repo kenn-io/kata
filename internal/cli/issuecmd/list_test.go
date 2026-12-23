@@ -160,8 +160,8 @@ func TestList_SendsEveryFilter(t *testing.T) {
 		{[]string{"--limit", "0", "--no-label", "alpha", "--no-label", "beta"}, url.Values{"exclude_label": {"alpha", "beta"}}},
 		{[]string{"--limit", "0", "--meta", "work.branch=main", "--max-priority", "2"}, url.Values{"meta": {"work.branch=main"}, "max_priority": {"2"}}},
 	} {
+		tc.want.Set("status", "open")
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			tc.want.Set("status", "open")
 			d := newBoundFakeDaemon(t)
 			respondList(d, completePage, listFixture...)
 			d.Output(append([]string{"list"}, tc.args...)...)

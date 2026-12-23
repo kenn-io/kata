@@ -98,6 +98,34 @@ func TestCloseNamesSuccessorInAnotherProject(t *testing.T) {
 	}
 }
 
+// A successor that later moves to another project is named by its new qualified ref.
+func TestClosedIssueNamesSuccessorAfterItMoves(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	target, err := env.DB.ProjectByID(t.Context(), daemontest.MakeProject(t, env, "", "other-project"))
+	require.NoError(t, err)
+	old := daemontest.MakeIssue(t, env, pid, "Old plan")
+	replacement := daemontest.MakeIssue(t, env, pid, "Canonical plan")
+	resp, body := closeIssueWithEvidence(t, env, pid, old.ID, "tester", "superseded",
+		"Continued in the canonical plan.", []map[string]any{{"type": "superseded-by", "issue_ref": replacement.ShortID}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(pid, replacement.ShortID, "actions/move"),
+		map[string]any{"actor": "tester", "to_project_uid": target.UID}, map[string]string{"If-Match": `"rev-1"`})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var moved struct {
+		Issue successorProbe `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal(body, &moved))
+
+	var show struct {
+		Issue successorProbe `json:"issue"`
+	}
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues/"+old.ShortID, &show)
+	require.NotNil(t, show.Issue.Successor)
+	require.Equal(t, "other-project#"+moved.Issue.ShortID, show.Issue.Successor.QualifiedID)
+}
+
 func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")

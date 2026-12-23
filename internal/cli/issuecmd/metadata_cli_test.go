@@ -62,11 +62,3 @@ func TestListSendsMetadataFilters(t *testing.T) {
 		})
 	}
 }
-
-// trimLine strips a single trailing newline from quiet-mode output.
-func trimLine(s string) string {
-	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == '\r') {
-		s = s[:len(s)-1]
-	}
-	return s
-}

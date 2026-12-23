@@ -340,10 +340,9 @@ func TestClaim_TimedAssignmentStopsPushingAfterTheTarget(t *testing.T) {
 	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: front.URL, HubProjectID: hubProject.ID, Token: grant.Token, Capabilities: "claim,push"}))
 	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "tester"})
 	require.NoError(t, err)
-	for i := range 35 {
-		_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Later " + strconv.Itoa(i), Body: strings.Repeat("example issue body\n", 1536), Author: "tester"})
-		require.NoError(t, err)
-	}
+	federation.SetPushPageLimitForTest(t, 1)
+	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Later", Author: "tester"})
+	require.NoError(t, err)
 
 	response, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 7200}, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))

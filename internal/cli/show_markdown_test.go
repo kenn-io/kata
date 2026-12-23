@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -120,7 +121,7 @@ func TestExternalShowMarkdownRendererTimesOutPerInvocation(t *testing.T) {
 // command whose limit has passed refuses to start, so this needs no process.
 func TestExternalShowMarkdownRendererLimitsTheProgram(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		renderer := NewExternalShowMarkdownRenderer([]string{filepath.Join(t.TempDir(), "missing-renderer.exe")}).(*ExternalShowMarkdownRenderer)
+		renderer := NewExternalShowMarkdownRenderer([]string{os.Args[0]}).(*ExternalShowMarkdownRenderer)
 		renderer.start = func(cmd *exec.Cmd, tree *processtree.Tree) (func() error, error) {
 			time.Sleep(rendererTimeout + time.Second)
 			return startRenderer(cmd, tree)
