@@ -1011,10 +1011,12 @@ keep their existing meanings. Successful responses return the canonical project
 name in `X-Kata-Project-Name`.
 
 A `name:` request can also send `X-Kata-Project-Alias` (the workspace alias
-identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). The alias takes
-precedence over the name, preserving rename and merge resolution. If the alias
-is unknown, the daemon uses the existing named project. It attaches the alias
-unless the caller uses an issue-scoped credential.
+identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). For issue-scoped
+credentials, the daemon ignores both headers and requires a project name.
+
+For other callers, the alias takes precedence over the name, preserving rename
+and merge resolution. If the alias is unknown, the daemon uses the existing
+named project and attaches the alias.
 Sending `name:` with no name requires a registered alias. Resolution does not
 create projects, and numeric selectors do not accept alias headers.
 

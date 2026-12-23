@@ -66,11 +66,14 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	require.NoError(t, err)
 	require.Empty(t, aliases)
 
-	// A registered alias takes precedence even when the name is in scope.
+	// A shared remote must not override the granted project name.
 	_, err = env.DB.AttachAlias(t.Context(), otherProject.ID, aliasIdentity, "git")
 	require.NoError(t, err)
 	resp = postWithHeader(t, ts, comments, headers, body)
-	require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
+	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	alias, err := env.DB.AliasByIdentity(t.Context(), aliasIdentity)
+	require.NoError(t, err)
+	require.Equal(t, otherProject.ID, alias.ProjectID)
 
 	// The grant itself still resolves its own project through the same
 	// wrapper without an alias.

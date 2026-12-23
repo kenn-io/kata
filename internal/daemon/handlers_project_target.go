@@ -33,7 +33,7 @@ func withResolvedProject[I any, O any, PI interface {
 		var canonicalName string
 		if named {
 			var alias *api.AliasInput
-			if target.ProjectAlias != "" || target.ProjectAliasKind != "" {
+			if issueScopeFromContext(ctx) == nil && (target.ProjectAlias != "" || target.ProjectAliasKind != "") {
 				if err := ensureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
 				}
@@ -43,8 +43,7 @@ func withResolvedProject[I any, O any, PI interface {
 				}
 				alias = &api.AliasInput{Identity: target.ProjectAlias, Kind: target.ProjectAliasKind}
 			}
-			allowAttach := issueScopeFromContext(ctx) == nil
-			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", allowAttach)
+			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", true)
 			if err != nil {
 				return nil, err
 			}
