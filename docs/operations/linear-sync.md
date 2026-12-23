@@ -49,7 +49,8 @@ before resuming sync or publishing.
    details, see [Linear's API permissions](https://linear.app/docs/api-and-webhooks).
 2. Set `KATA_LINEAR_TOKEN` in the environment that starts the Kata daemon. Keep
    the credential out of workspace files and command-line arguments.
-3. Restart the daemon after changing its environment.
+3. Stop and start the daemon after changing its environment. `kata daemon
+   restart` keeps the old one.
 
 To read the token from a different environment variable, add this block to
 `<KATA_HOME>/config.toml`:

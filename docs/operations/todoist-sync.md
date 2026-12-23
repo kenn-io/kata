@@ -57,7 +57,8 @@ before resuming sync or publishing.
    token_env = "EXAMPLE_TODOIST_TOKEN"
    ```
 
-3. Restart the daemon after changing its service environment or configuration.
+3. Stop and start the daemon after changing its service environment or
+   configuration. `kata daemon restart` keeps the old environment.
 
 The daemon sends all requests to the public `https://api.todoist.com` origin and
 rejects redirects. It captures the token once per run and never writes it into
