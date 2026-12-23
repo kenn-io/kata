@@ -12,7 +12,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
   its value, including a local priority that Notion, Twenty, or GitLab never
-  sends. If both sides changed a field, upstream wins. After upgrading, the
+  sends, except that a newer version still sets a Linear issue's owner and a
+  Beads issue's body. If both sides changed a field, upstream wins. An issue
+  published to Linear or Todoist keeps its Kata priority and owner until they're
+  set there. After upgrading, the
   first upstream update to an issue can replace local edits. See
   [schema 66](development/postgres-migrations.md#schema-66-import-source-snapshots).
 

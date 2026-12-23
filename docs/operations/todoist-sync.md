@@ -26,7 +26,7 @@ kata sync todoist status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. The first newer Todoist version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Todoist version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until it changes in Todoist, and its owner until Todoist assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon token needs task-create access to the bound account and project. The project must be active.

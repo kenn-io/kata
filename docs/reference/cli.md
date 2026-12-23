@@ -2028,8 +2028,10 @@ an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
 Publishing does not change the status-sync mode, add a binding, or enable later
-outbound title/body edits. Assignees, labels, comments,
-parents, dates, and custom fields are not copied.
+outbound title/body edits. Priority, assignees, labels, comments,
+parents, dates, and custom fields are not copied. Except on TickTick, later
+imports keep the issue's Kata priority until it changes in the provider, and its
+owner until the provider assigns someone.
 
 If a create response was lost and you edited the native issue while publication
 was in flight, an upstream edit made before adoption is not imported. The local
@@ -2310,7 +2312,7 @@ to the existing GitHub issue as `closed` or `open`, and enabling it does not
 send historical local closures. Status observations use their own baseline, so
 an unrelated upstream body edit does not undo a local closure. Treat other
 GitHub-owned fields as read-mostly in Kata. Kata does not write local edits
-back, and newer GitHub state can overwrite them. Only the first GitHub assignee
+back, and a GitHub change to the same field replaces them. Only the first GitHub assignee
 maps to the Kata owner.
 
 `disable` stops polling while keeping the binding and import mappings. `status`

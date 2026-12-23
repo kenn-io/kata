@@ -22,7 +22,7 @@ The synced fields are GitHub-owned:
 - imported GitHub issue comments
 
 These fields are read-mostly in kata. A local edit to a GitHub-owned field is
-not pushed to GitHub and can be overwritten by the next newer GitHub update.
+not pushed to GitHub and stays until GitHub changes the same field.
 Local kata comments stay local and are never sent to GitHub.
 
 By default, imported kata titles are presentation-prefixed with the upstream
@@ -135,9 +135,9 @@ GitHub sync v1 intentionally excludes several features:
 
 GitHub sync reuses kata's import machinery rather than introducing a second
 issue write path. GitHub issue and comment IDs are stored as external IDs, so
-repeated syncs are idempotent. The import path compares source timestamps for
-issue fields, which is why newer GitHub state can replace local edits to
-GitHub-owned fields.
+repeated syncs are idempotent. The import path compares each newer GitHub
+version with the last imported values, so only fields that changed on GitHub
+replace local edits.
 
 Parent links are imported from a full-repository GraphQL parent scan. When the
 GitHub host does not support the parent fields, kata treats parent data as

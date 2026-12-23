@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # GitHub sync
@@ -396,7 +396,7 @@ different disposable parent issue.
 
 GitHub owns the title, body, labels, owner, imported GitHub comments, and
 GitHub-sourced parent links on synced issues. Local edits to those fields stay
-local and can be overwritten by a later GitHub update. One-way mode also imports
+local until GitHub changes the same field. One-way mode also imports
 status. Two-way mode tracks status independently of content timestamps and
 preserves your explicit local close and reopen intent until verified delivery.
 
