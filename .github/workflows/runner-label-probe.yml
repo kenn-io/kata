@@ -1,0 +1,20 @@
+name: Runner label probe
+
+on:
+  push:
+    branches:
+      - ci/runner-label-probe
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [ubuntu-24.04, ubuntu-26.04]
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 2
+    steps:
+      - run: echo "$ImageOS $ImageVersion $(nproc) CPUs"
