@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -58,9 +59,20 @@ func TestCommentEndpoint_IdempotencyReusesCommittedComment(t *testing.T) {
 	assert.Nil(t, reused.Event)
 	assert.False(t, reused.Changed)
 
+	// A later edit of the comment does not make the retry a new request.
+	resp, bs := daemontest.PatchJSON(t, ts, path+"/"+created.Comment.UID, map[string]any{"actor": "agent", "body": "corrected comment"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	third := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, third)
+	require.NoError(t, json.Unmarshal(third.Body, &reused))
+	assert.Equal(t, created.Comment.UID, reused.Comment.UID)
+	assert.Nil(t, reused.Event)
+	assert.False(t, reused.Changed)
+
 	comments, err := h.DB().CommentsByIssue(t.Context(), issueID)
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
+	assert.Equal(t, "corrected comment", comments[0].Body)
 }
 
 func TestCommentEndpoint_IdempotencyReplaysCommittedCommentAfterMove(t *testing.T) {
@@ -530,6 +542,42 @@ func TestActionsClose_AlreadyClosedIsNoOpEnvelope(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"changed":false`)
 	assert.Contains(t, string(bs), `"event":null`)
+}
+
+// A retry of a finished close must not fail on rules that only a real state
+// change has to meet: here an open child and a payload that would not validate.
+func TestActionsClose_AlreadyClosedSkipsGuardsAndValidation(t *testing.T) {
+	h, ts, pid, parent := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(pid, parent, "actions/close")
+	valid := map[string]any{
+		"actor": "agent", "reason": "wontfix",
+		"message": "Decided not to fix this; out of scope for this milestone and not aligned with roadmap.",
+	}
+	resp, bs := daemontest.PostJSON(t, ts, path, valid)
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	child, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "late child", Author: "agent"})
+	require.NoError(t, err)
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, child.ID, ""), map[string]any{
+		"actor": "agent", "links_delta": map[string]any{"set_parent": daemontest.IssueRefByID(t, h, parent)},
+	})
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+
+	for name, body := range map[string]map[string]any{
+		"open child":          valid,
+		"no message or proof": {"actor": "agent", "reason": "done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp, bs := daemontest.PostJSON(t, ts, path, body)
+			require.Equal(t, 200, resp.StatusCode, string(bs))
+			var out api.MutationResponse
+			require.NoError(t, json.Unmarshal(bs, &out.Body))
+			assert.False(t, out.Body.Changed)
+			assert.Nil(t, out.Body.Event)
+			assert.Equal(t, "closed", out.Body.Issue.Status)
+			require.NotNil(t, out.Body.Issue.ClosedReason)
+			assert.Equal(t, "wontfix", *out.Body.Issue.ClosedReason)
+		})
+	}
 }
 
 func TestCreateComment_BlankActorIs400(t *testing.T) {
