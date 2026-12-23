@@ -16,6 +16,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- See why the daemon did not start when its socket path is too long for the
+  operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
+  fixes it. Commands that start the daemon automatically now show the daemon's
+  own error when it exits during startup.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
