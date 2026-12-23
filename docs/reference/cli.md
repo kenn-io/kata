@@ -1280,6 +1280,11 @@ the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
 
+[Daemon event hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+subscribed to `issue.moved`, `issue.*`, or `*` receive one event for each moved
+issue. The hook's `project` is the target project; `payload.from_project_uid`
+and `payload.from_short_id` identify where the issue came from.
+
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
