@@ -2441,12 +2441,6 @@ project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
 
 Archived projects count when Kata checks a bare number for this conflict.
 
-If `id:2` finds a project while another project is literally named `id:2`, the
-command also stops and lists both. Pass `name:id:2` for the project named `id:2`
-or `name:orchard` for orchard. The same check applies to `name:` selectors: if
-`name:x` is ambiguous, pass the ID of the project you want. If no project has ID
-2, `id:2` fails as not found, even when a project is named `id:2`.
-
 The same rules apply to the project you pass to:
 
 - `kata move`, including `--refs-from` targets

@@ -604,17 +604,6 @@ func projectIDNotFound(id int64) error {
 	return &cliError{Message: fmt.Sprintf("project #%d not found", id), Kind: kindNotFound, ExitCode: ExitNotFound}
 }
 
-// Check the literal name only after the prefixed selector found its target.
-func checkLiteralProjectName(selector string, target projectRef, projects []projectRef, includeArchived bool) (projectRef, error) {
-	if !strings.HasPrefix(selector, "id:") && !strings.HasPrefix(selector, "name:") {
-		return target, nil
-	}
-	match, _, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
-		return project.ID == target.ID || ((includeArchived || project.DeletedAt == nil) && projectNameExact(project, value))
-	})
-	return match, err
-}
-
 func matchProjectSelector(selector string, projects []projectRef, includeArchived bool) (projectRef, error) {
 	matcher := projectMatchesSelector
 	number, explicitID := strings.CutPrefix(selector, "id:")
@@ -629,7 +618,7 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 		if !ok || (!includeArchived && match.DeletedAt != nil) {
 			return projectRef{}, projectIDNotFound(id)
 		}
-		return checkLiteralProjectName(selector, match, projects, includeArchived)
+		return match, nil
 	}
 	if name, ok := strings.CutPrefix(selector, "name:"); ok {
 		matcher = func(project projectRef, _ string) bool { return projectNameExact(project, name) }
@@ -639,7 +628,7 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 	}); err != nil {
 		return match, err
 	} else if ok {
-		return checkLiteralProjectName(selector, match, projects, includeArchived)
+		return match, nil
 	}
 	return projectRef{}, &cliError{
 		Message:  fmt.Sprintf("project selector %q did not match any project", selector),

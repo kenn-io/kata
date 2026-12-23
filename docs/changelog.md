@@ -99,8 +99,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
       only; their `--project` flag takes a literal project name
     - `kata federation leave`, as an argument or with `--project`
 
-    They also stop and list both when `id:N` or `name:x` finds a project while
-    another project is literally named that whole string, such as `id:2`.
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
 - **Same-named local repositories no longer share one project.** Running
