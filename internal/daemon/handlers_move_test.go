@@ -318,11 +318,15 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 
 	var env409 struct {
 		Error struct {
-			Code string `json:"code"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
 		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &env409))
 	assert.Equal(t, "recurrence_pinned", env409.Error.Code)
+	assert.Equal(t, "cannot move an issue that repeats or has repeated: its repeat history stays in its current project, even after the repeat stops. To get it into the other project, create a new issue there", env409.Error.Message)
+	assert.Empty(t, env409.Error.Hint)
 }
 
 func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {
