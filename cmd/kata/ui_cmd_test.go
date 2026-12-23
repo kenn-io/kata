@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
@@ -107,7 +108,7 @@ func TestUICommandOutputModesBeforeBrowser(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: "https://daemon.example", ConfiguredRemote: true})
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var stdout, stderr bytes.Buffer
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
@@ -142,7 +143,7 @@ func TestUICommandOutputFailurePreventsBrowser(t *testing.T) {
 		return nil
 	}
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetOut(extraFailWriter{})
 	cmd.SetArgs([]string{"ui"})
 	cmd.SetContext(t.Context())

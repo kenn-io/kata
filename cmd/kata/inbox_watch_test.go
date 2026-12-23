@@ -18,6 +18,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	daemonclient "go.kenn.io/kata/internal/client"
 )
 
@@ -59,7 +61,7 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 	resetFlags(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var output bytes.Buffer
 	cmd.SetOut(inboxCancelWriter{Writer: &output, cancel: cancel})
 	cmd.SetErr(&bytes.Buffer{})
@@ -313,7 +315,7 @@ func TestInboxWatchRejectsInvalidFlagCombinations(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs(append([]string{"inbox", "--for", "reader"}, args...))

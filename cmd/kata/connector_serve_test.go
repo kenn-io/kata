@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/pkg/connector"
 )
@@ -41,7 +43,7 @@ func TestConnectorServeForgejoSingleRPC(t *testing.T) {
 	})
 	require.NoError(t, err)
 	var out, diagnostics bytes.Buffer
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cliUseTarget.Store(&client.ResolvedDaemon{BaseURL: daemon.URL})
 	t.Cleanup(func() { cliUseTarget.Store(nil) })
 	cmd.SetIn(bytes.NewReader(input))
@@ -79,7 +81,7 @@ func TestConnectorServeForgejoMissingCredentialsAndMalformedFraming(t *testing.T
 			t.Setenv("FORGEJO_TOKEN", "")
 			t.Setenv("KATA_HOME", t.TempDir())
 			var out bytes.Buffer
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetIn(strings.NewReader(test.input))
 			cmd.SetOut(&out)
 			cmd.SetErr(io.Discard)

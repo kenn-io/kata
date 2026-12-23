@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -222,7 +224,7 @@ func TestAttentionHookCommand_InvalidInvocationsSilentlySkipDaemonActivity(t *te
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var output bytes.Buffer
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
@@ -286,7 +288,7 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 			flags.Project = "example-project"
 
@@ -331,7 +333,7 @@ func TestLiveAttnDaemon_ConditionalSetSendsOnlyActorPatchAndIfMatch(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 	flags.Project = "example-project"
 	flags.As = "agent-a"

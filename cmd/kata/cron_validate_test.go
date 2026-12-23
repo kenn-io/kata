@@ -15,7 +15,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -135,7 +137,7 @@ func TestCronCLIValidate(t *testing.T) {
 		}
 	})
 	// Rendered recurring example is valid once its parent is resolved.
-	examples := cronHelpRequests(t, string(executeRoot(t, newRootCmd(), "cron", "job", "create", "--help")))
+	examples := cronHelpRequests(t, string(executeRoot(t, clitest.NewRootCmd(), "cron", "job", "create", "--help")))
 	out, _, err := executeCronCLI(t, env.URL, bytes.NewReader(examples[0].body), "job", "validate", "--file", "-", "--parent", parent.ShortID, "--count", "2", "--from", "2026-11-03T00:00:00Z")
 	require.NoError(t, err)
 	var result db.CronValidation

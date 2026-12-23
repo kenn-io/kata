@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestDryRunParseErrorPreservesOutputMode(t *testing.T) {
@@ -90,9 +92,9 @@ func TestOutputModePrecedenceTable(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				var cli *cliError
-				require.ErrorAs(t, err, &cli)
-				assert.Equal(t, ExitUsage, cli.ExitCode, "a bad output selection is a usage error")
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				assert.Equal(t, ExitUsage, cliErr.ExitCode, "a bad output selection is a usage error")
 				return
 			}
 			require.NoError(t, err)
@@ -210,7 +212,7 @@ var errorPathArgvCases = []struct {
 func TestErrorPathArgvSelectsCommand(t *testing.T) {
 	for _, tc := range errorPathArgvCases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := newRootCmd()
+			root := clitest.NewRootCmd()
 			cmd, sel := preParse(root, tc.args)
 			require.NotNil(t, cmd)
 			assert.Equal(t, tc.wantCommand, commandLeaf(cmd))
@@ -223,7 +225,7 @@ func TestErrorPathArgvSelectsCommand(t *testing.T) {
 // preParse: it must answer without panicking, since it runs after cobra has
 // already failed.
 func TestPreParseIsTotal(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	for _, args := range [][]string{
 		nil,
 		{},
@@ -260,7 +262,7 @@ func TestErrorPathArgvResolvesMode(t *testing.T) {
 	for _, tc := range errorPathArgvCases {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			root := newRootCmd()
+			root := clitest.NewRootCmd()
 			got, err := resolvedOutputModeForError(root, tc.args)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got)

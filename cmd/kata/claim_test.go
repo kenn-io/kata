@@ -9,10 +9,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestClaim_HelpOmitsWorkAttention(t *testing.T) {
-	help := string(executeRoot(t, newRootCmd(), "claim", "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "claim", "--help"))
 	assert.NotContains(t, help, "work.attention")
 }
 

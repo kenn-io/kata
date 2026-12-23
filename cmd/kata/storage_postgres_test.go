@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,7 +30,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "operator_store")
 
-	out := executeRoot(t, newRootCmd(), "--json", "storage", "postgres", "migrate")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "storage", "postgres", "migrate")
 	var migrated struct {
 		Action        string `json:"action"`
 		Backend       string `json:"backend"`
@@ -69,7 +71,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 
 	runtimeDSN := postgresDSNForCLIUser(t, dsn, runtimeRole, "runtime-password")
 	t.Setenv("KATA_DSN", runtimeDSN)
-	out = executeRoot(t, newRootCmd(), "--agent", "storage", "postgres", "status")
+	out = executeRoot(t, clitest.NewRootCmd(), "--agent", "storage", "postgres", "status")
 	assert.Equal(t, fmt.Sprintf(
 		"OK postgres_schema action=status backend=postgres schema=operator_store schema_version=%d status=ready\n",
 		db.CurrentSchemaVersion(),
@@ -100,7 +102,7 @@ func TestStoragePostgresStatusRejectsIncompleteRuntimePrivileges(t *testing.T) {
 	t.Setenv("KATA_DSN", dsn)
 	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "privilege_store")
-	_ = executeRoot(t, newRootCmd(), "storage", "postgres", "migrate")
+	_ = executeRoot(t, clitest.NewRootCmd(), "storage", "postgres", "migrate")
 
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

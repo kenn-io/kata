@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
@@ -47,7 +49,7 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 
 	runCLI := func(args ...string) (string, error) {
 		resetFlags(t)
-		root := newRootCmd()
+		root := clitest.NewRootCmd()
 		var out bytes.Buffer
 		root.SetOut(&out)
 		root.SetErr(&out)

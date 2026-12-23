@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -135,7 +137,7 @@ func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 			cmd.SetOut(io.Discard)
 			cmd.SetArgs([]string{"--workspace", dir, "--as", "agent-a",

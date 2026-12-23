@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
@@ -30,7 +31,7 @@ func TestInit_HelpExplainsAgentSetupScopes(t *testing.T) {
 		{"--json", "init", "--help"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			out := string(executeRoot(t, newRootCmd(), args...))
+			out := string(executeRoot(t, clitest.NewRootCmd(), args...))
 			for _, text := range []string{
 				"--with-agents: committed guidance for everyone on the repo",
 				"--with-hooks / --with-codex-hooks: this workspace's Claude Code / Codex hooks",

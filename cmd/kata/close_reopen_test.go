@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -456,7 +458,7 @@ func TestCloseCmd_AlreadyClosed_RetryWithInvalidPayloadStillIdempotent(t *testin
 }
 
 func TestCloseCmd_HelpBannerNamesObligation(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "close", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "close", "--help"))
 	assert.Contains(t, out, "asserts that the work it describes is complete")
 	assert.Contains(t, out, "do not close it")
 	assert.Contains(t, out, "needs-review")
@@ -709,7 +711,7 @@ func TestClose_CommentAndHintFailures(t *testing.T) {
 				baseURL = server.URL
 			}
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetOut(io.Discard)
 			var stderr bytes.Buffer
 			if failure == "stderr" {

@@ -19,7 +19,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -211,7 +213,7 @@ func TestShowRenderBuiltinFormatsMarkdownFields(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, output.Close()) })
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetOut(output)
 	cmd.SetErr(output)
 	cmd.SetArgs([]string{"--workspace", dir, "show", ref, "--render"})

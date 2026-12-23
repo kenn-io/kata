@@ -5,13 +5,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestE2E_LegacyStartSupersedesNativeSession(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "native session")
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	flags.Workspace = dir
 	d := &liveAttnDaemon{cmd: cmd}

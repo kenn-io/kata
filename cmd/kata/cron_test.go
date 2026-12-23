@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -46,7 +48,7 @@ func executeCronCLIWithoutJSON(t *testing.T, base string, stdin io.Reader, args 
 func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput, bound bool, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&diagnostic)
@@ -637,7 +639,7 @@ func cronCLIRecurringJob(t *testing.T) api.PutCronJobBody {
 func executeCronParentCLI(t *testing.T, base, workspace, project string, input any, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	var out, diagnostics bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&diagnostics)

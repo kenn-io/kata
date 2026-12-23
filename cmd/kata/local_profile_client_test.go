@@ -13,12 +13,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestLocalProfileSearchKeepsSelectedCredential(t *testing.T) {
@@ -152,7 +154,7 @@ instance_uid = %q
 			_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Network: "tcp"})
 			require.NoError(t, err)
 
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetArgs([]string{"--workspace", root, "--project", "spoke-project", tc.verb, "abc4", "--force", "--confirm", tc.confirm})
 			err = cmd.Execute()
 

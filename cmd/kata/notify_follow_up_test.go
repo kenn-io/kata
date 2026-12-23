@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
@@ -152,7 +153,7 @@ func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)

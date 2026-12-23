@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -214,10 +216,10 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 
 	_, err = runCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
 	require.Error(t, err)
-	var cli *cliError
-	require.True(t, errors.As(err, &cli))
-	assert.Equal(t, ExitInternal, cli.ExitCode)
-	assert.Contains(t, strings.ToLower(cli.Error()), "token")
+	var cliErr *cliError
+	require.True(t, errors.As(err, &cliErr))
+	assert.Equal(t, ExitInternal, cliErr.ExitCode)
+	assert.Contains(t, strings.ToLower(cliErr.Error()), "token")
 }
 
 func TestClaimSteal_ReleasesExistingClaimThenClaimsAsActor(t *testing.T) {
@@ -292,7 +294,7 @@ func TestClaimSteal_JSONPartialSuccessIncludesReleasedClaim(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var stdout, stderr strings.Builder
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -350,7 +352,7 @@ func TestClaimSteal_JSONPartialSuccessWhenSecondClaimDeniedWithOK(t *testing.T) 
 	}))
 	defer server.Close()
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var stdout, stderr strings.Builder
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -409,12 +411,12 @@ func TestClaim_DenialExitsNonZeroWithClaimDenied(t *testing.T) {
 
 	_, err := runCLICapture(t, env, dir, "--as", "bob", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
-	var cli *cliError
-	require.True(t, errors.As(err, &cli))
-	assert.Equal(t, "claim_denied", cli.Code)
-	assert.Equal(t, ExitConflict, cli.ExitCode)
-	assert.True(t, strings.Contains(cli.Error(), "lease denied") ||
-		strings.Contains(cli.Error(), "already leased"))
+	var cliErr *cliError
+	require.True(t, errors.As(err, &cliErr))
+	assert.Equal(t, "claim_denied", cliErr.Code)
+	assert.Equal(t, ExitConflict, cliErr.ExitCode)
+	assert.True(t, strings.Contains(cliErr.Error(), "lease denied") ||
+		strings.Contains(cliErr.Error(), "already leased"))
 }
 
 func TestClaim_JSONDenialPreservesDaemonResponse(t *testing.T) {
@@ -423,10 +425,10 @@ func TestClaim_JSONDenialPreservesDaemonResponse(t *testing.T) {
 
 	out, err := runCLICapture(t, env, dir, "--as", "bob", "--json", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
-	var cli *cliError
-	require.True(t, errors.As(err, &cli))
-	assert.Equal(t, "claim_denied", cli.Code)
-	assert.Equal(t, ExitConflict, cli.ExitCode)
+	var cliErr *cliError
+	require.True(t, errors.As(err, &cliErr))
+	assert.Equal(t, "claim_denied", cliErr.Code)
+	assert.Equal(t, ExitConflict, cliErr.ExitCode)
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))

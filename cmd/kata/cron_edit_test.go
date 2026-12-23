@@ -18,10 +18,12 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"pgregory.net/rapid"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
-	"pgregory.net/rapid"
 )
 
 // The explicit contract is that edit owns the revision and actor, keeps
@@ -692,7 +694,7 @@ func TestCronEditAcceptedSaveOutputFailureKeepsDraft(t *testing.T) {
 	env, project, id, original := cronEditTestDefinition(t, "job")
 	session := cronEditTestEditor(t, func(_ int, raw []byte) ([]byte, error) { return cronEditTestRename(raw, "Saved inspection"), nil })
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	var diagnostic bytes.Buffer
 	command.SetOut(cronEditFailWriter{})
 	command.SetErr(&diagnostic)
@@ -986,7 +988,7 @@ func TestCronEditCancellationRetainsDraft(t *testing.T) {
 		return cronEditTestRename(raw, "Canceled draft"), nil
 	})
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&diagnostic)

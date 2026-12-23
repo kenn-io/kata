@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 )
 
@@ -51,7 +53,7 @@ func TestMCPServeRequiresTransactionalScopeSupport(t *testing.T) {
 			}))
 			t.Cleanup(daemon.Close)
 
-			command := newRootCmd()
+			command := clitest.NewRootCmd()
 			command.SetIn(bytes.NewReader(nil))
 			command.SetOut(io.Discard)
 			command.SetErr(io.Discard)

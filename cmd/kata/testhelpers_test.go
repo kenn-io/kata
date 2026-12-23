@@ -17,6 +17,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	gitcmd "go.kenn.io/kit/git/cmd"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -25,8 +29,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 // setupKataEnv points KATA_HOME and KATA_DB at a fresh temp dir so the test
@@ -72,7 +74,7 @@ func executeRoot(t *testing.T, cmd *cobra.Command, args ...string) []byte {
 func executeRootCapture(t *testing.T, ctx context.Context, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -297,7 +299,7 @@ func stubIsTTY(t *testing.T, want bool) {
 func runCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetArgs(args)
@@ -314,7 +316,7 @@ func runCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error
 func runCmdCapture(t *testing.T, env *testenv.Env, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -357,7 +359,7 @@ func setupMergeProjects(t *testing.T, env *testenv.Env) (alpha, beta db.Project)
 func runCLI(t testing.TB, env *testenv.Env, dir string, args ...string) string {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -384,7 +386,7 @@ func runCLIAs(t *testing.T, env *testenv.Env, dir, actor string, args ...string)
 func runCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -401,7 +403,7 @@ func runCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (
 func runCLIWithErr(t *testing.T, env *testenv.Env, dir string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -496,7 +498,7 @@ type cliFixture struct {
 func newCLIFixture(t *testing.T) *cliFixture {
 	t.Helper()
 	env, dir := setupCLIEnv(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -514,7 +516,7 @@ func (f *cliFixture) execute(args ...string) error {
 // keyed by name. Use to assert subcommand registration without iterating
 // cmd.Commands() in every advertise test.
 func rootSubcommands() map[string]*cobra.Command {
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	out := make(map[string]*cobra.Command, len(cmd.Commands()))
 	for _, sub := range cmd.Commands() {
 		out[sub.Name()] = sub
@@ -616,7 +618,7 @@ func startAsyncCLI(t *testing.T, ctx context.Context, args ...string) *asyncCLI 
 	t.Helper()
 	resetFlags(t)
 	derived, cancel := context.WithCancel(ctx)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	buf := &testenv.SyncBuffer{}
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)

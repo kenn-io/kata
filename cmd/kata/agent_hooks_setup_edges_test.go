@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestAgentHooksSetupEmptyDiscoveryAndSharedDirectories(t *testing.T) {
@@ -100,7 +102,7 @@ func TestInitAgentHooksResultInMachineOutput(t *testing.T) {
 				dir := t.TempDir()
 				daemon := newFakeDaemon(t)
 				resetFlags(t)
-				root := newRootCmd()
+				root := clitest.NewRootCmd()
 				var output, diagnostic bytes.Buffer
 				root.SetOut(&output)
 				root.SetErr(&diagnostic)

@@ -19,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -522,7 +524,7 @@ func TestSearchSuggestsSettings(t *testing.T) {
 				t.Setenv("KATA_SERVER", "")
 				require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", env.URL)), 0600))
 				resetFlags(t)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				var out, stderr bytes.Buffer
 				cmd.SetOut(&out)
 				cmd.SetErr(&stderr)

@@ -31,7 +31,7 @@ import (
 
 // daemonDiagnosis contains operational identity, never authentication secrets.
 type daemonDiagnosis struct {
-	statusReason        string
+	statusReason        string `json:"-"`
 	State               string `json:"state"`
 	Message             string `json:"message,omitempty"`
 	ProjectState        string `json:"project_state,omitempty"`

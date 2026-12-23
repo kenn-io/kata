@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -73,7 +75,7 @@ func TestInitAgentModeValidationBeforeEffects(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 			cmd.SetArgs(append([]string{"--workspace", dir, "--project", "spoke-project", "init"}, tc.args...))
 			require.ErrorContains(t, cmd.Execute(), tc.want)
@@ -94,7 +96,7 @@ func TestInitAgentModePathBasedFlow(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 	cmd.SetArgs([]string{"--workspace", dir, "init", "--with-agents", "--agent-mode=mcp"})
 	require.NoError(t, cmd.Execute())

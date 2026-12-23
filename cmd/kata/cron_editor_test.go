@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -22,7 +24,7 @@ func TestCronCLIDefinitionEditors(t *testing.T) {
 	run := func(args ...string) map[string]any {
 		t.Helper()
 		resetFlags(t)
-		command := newRootCmd()
+		command := clitest.NewRootCmd()
 		var out, diagnostic bytes.Buffer
 		command.SetOut(&out)
 		command.SetErr(&diagnostic)

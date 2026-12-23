@@ -12,11 +12,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestRoot_HelpListsUniversalFlags(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, out, "--format")
 	assert.Contains(t, out, "--json")
 	assert.Contains(t, out, "--agent")
@@ -28,18 +30,18 @@ func TestRoot_HelpListsUniversalFlags(t *testing.T) {
 }
 
 func TestRootHelpMentionsFederationWithoutStorageInternals(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, strings.ToLower(out), "federation")
 	assertNoFederationStorageInternals(t, out)
 }
 
 func TestDaemonHelpDoesNotMentionFederation(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "daemon", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "daemon", "--help"))
 	assertNoFederationInternals(t, out)
 }
 
 func TestImportHelpDoesNotMentionFederationInternals(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "import", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "import", "--help"))
 	assert.Contains(t, out, "write leases")
 	assert.Contains(t, out, "issue owners")
 	assert.Contains(t, out, "--ttl deadlines")
@@ -100,7 +102,7 @@ func TestNewRootCmdResetsGlobalFlagState(t *testing.T) {
 	flags.Daemon = "shared"
 
 	var out bytes.Buffer
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"version"})
@@ -166,7 +168,7 @@ func TestRoot_LeaseVerbsAreFederationScoped(t *testing.T) {
 }
 
 func TestHelp_DescribesAgentContractSurfaces(t *testing.T) {
-	initHelp := string(executeRoot(t, newRootCmd(), "init", "--help"))
+	initHelp := string(executeRoot(t, clitest.NewRootCmd(), "init", "--help"))
 	assert.Contains(t, initHelp, "Codex CLI contract and work.attention hooks")
 }
 
@@ -200,14 +202,14 @@ func resetRunEEntered(t *testing.T) {
 // instead of "kata: <message>". This is the contract gap that hammer
 // finding #3 flagged.
 func TestEmitError_JSONMode_ProducesParseableEnvelope(t *testing.T) {
-	cli := &cliError{
+	cliErr := &cliError{
 		Message:  "issue not found",
 		Code:     "issue_not_found",
 		Kind:     kindNotFound,
 		ExitCode: ExitNotFound,
 	}
 	var buf bytes.Buffer
-	emitErrorForMode(&buf, cli, outputJSON, true)
+	emitErrorForMode(&buf, cliErr, outputJSON, true)
 	got := parseErrorEnvelope(t, buf.Bytes())
 	assert.Equal(t, "not_found", got.Error.Kind)
 	assert.Equal(t, "issue_not_found", got.Error.Code)
@@ -219,24 +221,24 @@ func TestEmitError_JSONMode_ProducesParseableEnvelope(t *testing.T) {
 // human path so a future refactor doesn't break scripts grepping
 // stderr for "kata:".
 func TestEmitError_HumanMode_StillPrintsKataPrefix(t *testing.T) {
-	cli := &cliError{
+	cliErr := &cliError{
 		Message: "title must not be empty", Kind: kindValidation,
 		ExitCode: ExitValidation,
 	}
 	var buf bytes.Buffer
-	emitErrorForMode(&buf, cli, outputHuman, true)
+	emitErrorForMode(&buf, cliErr, outputHuman, true)
 	assert.Contains(t, buf.String(), "kata: title must not be empty")
 }
 
 func TestEmitError_AgentMode_CommandError(t *testing.T) {
-	cli := &cliError{
+	cliErr := &cliError{
 		Message:  "comment body is required",
 		Code:     "comment_body_required",
 		Kind:     kindValidation,
 		ExitCode: ExitValidation,
 	}
 	var buf bytes.Buffer
-	emitAgentError(&buf, "comment", cli)
+	emitAgentError(&buf, "comment", cliErr)
 	assert.Equal(t, "ERR comment validation: comment body is required\n", buf.String())
 }
 
@@ -672,7 +674,7 @@ func TestRoot_RejectsEmptyActorOverride(t *testing.T) {
 					}
 					t.Run(strings.Join(args, " "), func(t *testing.T) {
 						resetFlags(t)
-						cmd := newRootCmd()
+						cmd := clitest.NewRootCmd()
 						ran := false
 						probe := &cobra.Command{Use: "probe"}
 						probe.AddCommand(&cobra.Command{Use: "write", Run: func(*cobra.Command, []string) { ran = true }})
@@ -708,7 +710,7 @@ func TestRoot_RejectsEmptyActorOverride(t *testing.T) {
 }
 
 func TestRoot_HelpWithEmptyActorOverride(t *testing.T) {
-	out := executeRoot(t, newRootCmd(), "whoami", "--help", "--as=")
+	out := executeRoot(t, clitest.NewRootCmd(), "whoami", "--help", "--as=")
 	assert.Contains(t, string(out), "kata whoami [flags]")
 }
 
@@ -723,7 +725,7 @@ func FuzzRootActorOverride(f *testing.F) {
 		}
 		resetFlags(t)
 		t.Setenv("KATA_AUTHOR", "env-actor")
-		cmd := newRootCmd()
+		cmd := clitest.NewRootCmd()
 		var gotActor, gotSource string
 		probe := &cobra.Command{Use: "probe"}
 		probe.AddCommand(&cobra.Command{Use: "write", Run: func(cmd *cobra.Command, _ []string) {

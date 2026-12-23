@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -30,7 +32,7 @@ func TestCronHelpRequestExamples(t *testing.T) {
 					ProjectID: project.ID, Title: "Ongoing review", Author: "worker",
 				})
 				require.NoError(t, err)
-				help := string(executeRoot(t, newRootCmd(), "cron", resource, action, "--help"))
+				help := string(executeRoot(t, clitest.NewRootCmd(), "cron", resource, action, "--help"))
 				examples := cronHelpRequests(t, help)
 				wantResources := []string{"workflow"}
 				if resource == "job" {

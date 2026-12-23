@@ -19,6 +19,8 @@ import (
 	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -506,7 +508,7 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 			}
 			if mode == "write-error" || mode == "unsent-write-error" {
 				resetFlags(t)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				cmd.SetOut(cliSearchErrorWriter{})
 				cmd.SetArgs(args)
 				err := cmd.ExecuteContext(contextWithBaseURL(t.Context(), baseURL))

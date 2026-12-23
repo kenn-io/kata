@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 )
 
@@ -60,7 +61,7 @@ func TestMCPServeForwardsEventsWithoutWritingState(t *testing.T) {
 	request, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "events/subscribe", "params": params})
 	require.NoError(t, err)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	var stderr bytes.Buffer

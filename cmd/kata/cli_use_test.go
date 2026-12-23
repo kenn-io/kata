@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -138,7 +139,7 @@ func newCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
 func findCommand(t *testing.T, path ...string) *cobra.Command {
 	t.Helper()
 	resetFlags(t)
-	cmd, _, err := newRootCmd().Find(path)
+	cmd, _, err := clitest.NewRootCmd().Find(path)
 	require.NoError(t, err)
 	return cmd
 }
@@ -719,7 +720,7 @@ func TestDisabledTelemetrySharedAcrossTerminalCallers(t *testing.T) {
 						stop()
 					case "cli-outcome":
 						t.Setenv(hooks.HookVersionEnv, "")
-						cmd := newRootCmd()
+						cmd := clitest.NewRootCmd()
 						cmd, _, err := cmd.Find([]string{"search"})
 						require.NoError(t, err)
 						cliUseTarget.Store(&client.ResolvedDaemon{BaseURL: target.url})
@@ -878,7 +879,7 @@ func TestOutcomesCLIShownErrors(t *testing.T) {
 				recordCLIUseTarget(client.ResolvedDaemon{BaseURL: env.URL})
 				sendCLIEvent(cmd, cliOutcomeBody("app_opened", ""), false, "")
 				synctest.Wait()
-				code = executeRootCmd(t.Context(), newRootCmd(), tc.args, &stderr)
+				code = executeRootCmd(t.Context(), clitest.NewRootCmd(), tc.args, &stderr)
 			})
 			require.NotZero(t, code)
 			require.NotEmpty(t, stderr.String())

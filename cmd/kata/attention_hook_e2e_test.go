@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,7 +22,7 @@ func runAttnHook(t *testing.T, env *testenv.Env, dir string, args ...string) err
 	t.Helper()
 	resetFlags(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", dir)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -38,7 +40,7 @@ func TestE2E_AttentionHook_StartClearsExpiredClaimMessage(t *testing.T) {
 	_, err := env.DB.ExpireAssignments(t.Context(), db.ExpireAssignmentsParams{ProjectID: pid, Now: time.Now().Add(2 * time.Minute)})
 	require.NoError(t, err)
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	flags.Workspace = dir
 	attnStart(&liveAttnDaemon{cmd: cmd}, ref)
@@ -138,7 +140,7 @@ func TestE2E_AttentionHook_ConditionalEndRejectsConcurrentChange(t *testing.T) {
 	runCLI(t, env, dir, "meta", "set", ref, attentionKey, attnValueOK)
 
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	flags.Workspace = dir
 	d := &liveAttnDaemon{cmd: cmd}

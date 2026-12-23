@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -107,7 +109,7 @@ func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	errFile, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = errFile.Close() }()
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetIn(stdin)
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)
@@ -540,7 +542,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	out, err := os.Create(filepath.Join(t.TempDir(), "stdout")) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = out.Close() }()
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetIn(pr)
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
@@ -47,9 +48,9 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				require.Equal(t, project.Name, binding.Project.Name)
 				requireCodexComponents(t, path, false, false, false)
 				require.Equal(t, ExitInternal, exitCodeForErr(err, true))
-				var cli *cliError
-				require.ErrorAs(t, err, &cli)
-				require.Equal(t, "init_agent_hooks_failed", cli.Code)
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				require.Equal(t, "init_agent_hooks_failed", cliErr.Code)
 				var data struct {
 					Project struct {
 						Name string `json:"name"`
@@ -60,7 +61,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 					HookError     string `json:"agent_hooks_error"`
 					HooksChanged  bool   `json:"agent_hooks_changed"`
 				}
-				require.NoError(t, json.Unmarshal(cli.Data, &data))
+				require.NoError(t, json.Unmarshal(cliErr.Data, &data))
 				require.Equal(t, project.Name, data.Project.Name)
 				require.Equal(t, created, data.Created)
 				require.True(t, data.Bound)
@@ -80,7 +81,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 						} `json:"error"`
 					}
 					require.NoError(t, json.Unmarshal(rendered.Bytes(), &envelope))
-					require.JSONEq(t, string(cli.Data), string(envelope.Error.Data))
+					require.JSONEq(t, string(cliErr.Data), string(envelope.Error.Data))
 				}
 			}
 		})
@@ -193,7 +194,7 @@ func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 func executeInitSetup(t *testing.T, baseURL string, args ...string) error {
 	t.Helper()
 	resetFlags(t)
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	root.SetOut(&bytes.Buffer{})
 	root.SetErr(&bytes.Buffer{})
 	root.SetIn(unreadableHookInput{})

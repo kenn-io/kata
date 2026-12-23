@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -49,7 +51,7 @@ func bridgeFixtureForRequest(r *http.Request, requestBody map[string]any) map[st
 }
 
 func TestBridgeRootHelpRegistersEveryCommand(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	bridge, _, err := root.Find([]string{"bridge"})
 	require.NoError(t, err)
 	assert.Equal(t, "bridge", bridge.Name())
@@ -58,7 +60,7 @@ func TestBridgeRootHelpRegistersEveryCommand(t *testing.T) {
 		require.NoErrorf(t, findErr, "bridge %s", name)
 		assert.Equal(t, name, child.Name())
 	}
-	help := string(executeRoot(t, newRootCmd(), "bridge", "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "bridge", "--help"))
 	for _, name := range []string{"bind", "show", "reconcile", "pause", "resume", "resolve-field", "resolve-comment", "unbind"} {
 		assert.Contains(t, help, name)
 	}
@@ -182,10 +184,10 @@ func TestBridgeResolveCommentRequiresExactlyOneModeBeforeHTTP(t *testing.T) {
 	} {
 		_, _, err := executeRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
-		var cli *cliError
-		require.ErrorAs(t, err, &cli)
-		assert.Equal(t, kindValidation, cli.Kind)
-		assert.Contains(t, cli.Message, "exactly one")
+		var cliErr *cliError
+		require.ErrorAs(t, err, &cliErr)
+		assert.Equal(t, kindValidation, cliErr.Kind)
+		assert.Contains(t, cliErr.Message, "exactly one")
 	}
 }
 
@@ -202,10 +204,10 @@ func TestBridgeResolveCommentPreservesOpaqueAdoptID(t *testing.T) {
 func TestBridgeResolveFieldRejectsInvalidChoiceBeforeHTTP(t *testing.T) {
 	_, _, err := executeRootCapture(t, t.Context(), "bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "newest")
 	require.Error(t, err)
-	var cli *cliError
-	require.ErrorAs(t, err, &cli)
-	assert.Equal(t, kindValidation, cli.Kind)
-	assert.Contains(t, cli.Message, "kata or external")
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, kindValidation, cliErr.Kind)
+	assert.Contains(t, cliErr.Message, "kata or external")
 }
 
 func TestBridgeQualifiedRefUsesConfiguredRemoteDaemon(t *testing.T) {
@@ -380,13 +382,13 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 			})
 			_, err := runExternalCLI(t.Context(), t, f, append([]string{"--as", "operator"}, test.args...)...)
 			require.Error(t, err)
-			var cli *cliError
-			require.ErrorAs(t, err, &cli)
-			assert.Equal(t, test.code, cli.Code)
-			assert.Equal(t, test.message, cli.Message)
-			assert.Equal(t, test.kind, cli.Kind)
-			assert.Equal(t, test.exit, cli.ExitCode)
-			assert.NotContains(t, cli.Error(), "diagnostic-sentinel")
+			var cliErr *cliError
+			require.ErrorAs(t, err, &cliErr)
+			assert.Equal(t, test.code, cliErr.Code)
+			assert.Equal(t, test.message, cliErr.Message)
+			assert.Equal(t, test.kind, cliErr.Kind)
+			assert.Equal(t, test.exit, cliErr.ExitCode)
+			assert.NotContains(t, cliErr.Error(), "diagnostic-sentinel")
 		})
 	}
 }

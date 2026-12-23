@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -25,7 +27,7 @@ func TestForgejoRPCProcess(_ *testing.T) {
 	if os.Getenv("FORGEJO_TEST_PROCESS") != "1" {
 		return
 	}
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetArgs([]string{"connector", "serve", "forgejo"})
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)

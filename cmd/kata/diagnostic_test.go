@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -21,7 +23,7 @@ func TestWhoami_FlagOverride(t *testing.T) {
 
 func TestWhoami_FormatJSONAliasAffectsSuccessfulOutput(t *testing.T) {
 	resetFlags(t)
-	out := string(executeRoot(t, newRootCmd(), "--format", "json", "whoami", "--as", "tester"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "--format", "json", "whoami", "--as", "tester"))
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -36,7 +38,7 @@ func TestWhoami_FormatJSONAliasAffectsSuccessfulOutput(t *testing.T) {
 
 func TestWhoami_AgentIncludesActorAndSource(t *testing.T) {
 	resetFlags(t)
-	out := string(executeRoot(t, newRootCmd(), "--agent", "whoami", "--as", "tester"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "whoami", "--as", "tester"))
 	assert.Equal(t, "OK whoami actor=tester source=flag\n", out)
 }
 

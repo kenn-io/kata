@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
@@ -152,7 +154,7 @@ func executeNativeAttentionForTest(t *testing.T, baseURL string, args ...string)
 func executeNativeAttentionPayloadForTest(t *testing.T, baseURL, payload string, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	flags.Project = "example-project"
 	cmd.SetContext(contextWithBaseURL(t.Context(), baseURL))
 	var output bytes.Buffer

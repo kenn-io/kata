@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
@@ -32,7 +34,7 @@ func TestFederationEnrollFailsWhenWorkspaceLocalDaemonIsStopped(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("autostart=false\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetArgs([]string{"--workspace", workspace, "--project", "spoke-project", "federation", "enroll", "--spoke-instance", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--hub-url", hub.URL, "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--actor", "operator"})
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -90,7 +92,7 @@ func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *tes
 				t.Setenv("KATA_AUTH_TOKEN", "")
 				t.Setenv("KATA_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-ambient-token"))
 				t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				var output strings.Builder
 				cmd.SetOut(&output)
 				cmd.SetErr(&output)
@@ -123,7 +125,7 @@ func TestFederationEnrollSelectedSpokeCredentialFailureIsNotDiscarded(t *testing
 	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
 	require.NoError(t, os.WriteFile(filepath.Join(spoke.Home, "config.toml"), []byte(fmt.Sprintf("[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken_file = %q\n", spoke.URL, selectedFile)), 0600))
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetArgs([]string{"--daemon", "spoke", "--project", "spoke-project", "federation", "enroll", "--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", hub.URL, "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--actor", "operator"})
 
 	err := cmd.Execute()
@@ -156,7 +158,7 @@ func TestFederationEnrollUnixCatalogSpokeKeepsIndependentHubAuth(t *testing.T) {
 				t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
 				args = append(args, "--hub-token-env", "EXAMPLE_HUB_TOKEN")
 			}
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var output strings.Builder
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)

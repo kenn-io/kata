@@ -19,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -243,7 +245,7 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 
 func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
 	resetFlags(t)
-	out := string(executeRoot(t, newRootCmd(), "events", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "events", "--help"))
 	assert.Contains(t, out, "reset_required")
 	assert.Contains(t, out, "no events")
 	assert.Contains(t, out, "--after <reset_after_id>")

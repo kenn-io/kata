@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/selfupdate"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 type fakeUpdateClient struct {
@@ -56,7 +58,7 @@ func stubUpdateClient(t *testing.T, client updateClient) {
 
 func TestUpdate_IsWiredOnRoot(t *testing.T) {
 	resetFlags(t)
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	_, _, err := root.Find([]string{"update"})
 	require.NoError(t, err)
 }
@@ -598,7 +600,7 @@ func requireDefaultSelfUpdateClient(t *testing.T, current string) selfupdate.Cli
 func executeRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)

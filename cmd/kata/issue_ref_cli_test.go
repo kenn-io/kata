@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -29,7 +31,7 @@ func TestDestructiveCLI_MovedIssueConfirmation(t *testing.T) {
 
 				resetFlags(t)
 				stubIsTTY(t, true)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				var output bytes.Buffer
 				cmd.SetOut(&output)
 				cmd.SetErr(&output)

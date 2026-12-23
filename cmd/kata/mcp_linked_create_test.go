@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
@@ -49,7 +51,7 @@ func TestMCPAllowlistRenamedProjectDoesNotLinkReplacement(t *testing.T) {
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
 	t.Helper()
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	in, input := io.Pipe()
 	output, out := io.Pipe()
 	command.SetIn(in)

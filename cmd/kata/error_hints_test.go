@@ -11,6 +11,7 @@ import (
 	"github.com/google/shlex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -129,9 +130,9 @@ func TestErrorHintsOutputAndOmission(t *testing.T) {
 }
 
 func TestErrorHintsAgentKeepsFollowupOnOneLine(t *testing.T) {
-	cli := apiErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"project_not_initialized","message":"missing\nextra message","hint":"try again\nextra hint"}}`))
+	cliErr := apiErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"project_not_initialized","message":"missing\nextra message","hint":"try again\nextra hint"}}`))
 	var out bytes.Buffer
-	emitAgentError(&out, "list", cli)
+	emitAgentError(&out, "list", cliErr)
 	assert.Equal(t, "ERR list not_found: missing\nHint: try again\n", out.String())
 }
 
