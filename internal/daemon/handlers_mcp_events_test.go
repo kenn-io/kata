@@ -3,18 +3,14 @@ package daemon_test
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"maps"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,72 +28,10 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-const (
-	mcpEventsSecret = "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	mcpEventsURL    = "https://example.com/events?route=inbox"
-)
-
 // mcpEventsWebhook returns a real webhook client whose challenge POST reaches a
 // local TLS receiver that echoes the challenge.
 func mcpEventsWebhook(t *testing.T) *mcpevents.WebhookClient {
 	return mcpEventsWebhookRecording(t, nil)
-}
-
-// receivedPost is one non-challenge POST that reached the test receiver.
-type receivedPost struct {
-	Type      string
-	ID        string
-	Signature string
-	ErrorName string
-}
-
-type postRecorder struct {
-	mu    sync.Mutex
-	posts []receivedPost
-}
-
-func (r *postRecorder) add(post receivedPost) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.posts = append(r.posts, post)
-}
-
-func (r *postRecorder) all() []receivedPost {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]receivedPost(nil), r.posts...)
-}
-
-// mcpEventsWebhookRecording is mcpEventsWebhook that also records every
-// non-challenge POST into recorder when it is set.
-func mcpEventsWebhookRecording(t *testing.T, recorder *postRecorder) *mcpevents.WebhookClient {
-	t.Helper()
-	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Type      string `json:"type"`
-			Challenge string `json:"challenge"`
-			Error     struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Type != "verification" && recorder != nil {
-			recorder.add(receivedPost{Type: body.Type, ID: r.Header.Get("Webhook-Id"), Signature: r.Header.Get("Webhook-Signature"), ErrorName: body.Error.Message})
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"challenge": body.Challenge})
-	}))
-	t.Cleanup(receiver.Close)
-	roots := x509.NewCertPool()
-	roots.AddCert(receiver.Certificate())
-	return mcpevents.NewWebhookClient(mcpevents.WebhookOptions{
-		Resolve: func(context.Context, string, string) ([]netip.Addr, error) {
-			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
-		},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, receiver.Listener.Addr().String())
-		},
-		RootCAs: roots,
-	})
 }
 
 // mcpEventsService builds the Events service the way the daemon does, over the
@@ -613,7 +547,7 @@ func TestRevokingATokenPromptlyEndsItsMCPEventsSubscriptions(t *testing.T) {
 		rows, err := f.env.DB.ListMCPEventSubscriptions(t.Context(), principal.Key())
 		return err == nil && len(rows) == 1 && rows[0].PendingKind == db.MCPEventPendingNone
 	}, 10*time.Second, 25*time.Millisecond, "the terminated control is acknowledged")
-	posts := recorder.all()
+	posts := recorder.All()
 	require.Len(t, posts, 1)
 	assert.Equal(t, "terminated", posts[0].Type)
 	assert.True(t, strings.HasPrefix(posts[0].ID, "msg_terminated_"), posts[0].ID)

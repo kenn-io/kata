@@ -24,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
-const linkVersion = "6f1c2e8a-2222-4222-8222-222222222222"
 const oldLinkVersion = "6f1c2e8a-2222-4222-8222-222222222223"
 
 func seedLinkFile(f *docbanktest.Fake) {

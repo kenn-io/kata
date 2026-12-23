@@ -64,7 +64,7 @@ func TestMovedIssueAdoptionResetsFormerProjectPollAndResume(t *testing.T) {
 			defer func() { _ = response.Body.Close() }()
 			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok, "source reconnect must reset after its departure disappears")
-			require.Equal(t, "sync.reset_required", frame.event)
+			require.Equal(t, "sync.reset_required", frame.Event)
 		})
 	}
 }
@@ -74,7 +74,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 		t.Run(fmt.Sprintf("credential-fails-%t", failCredentials), func(t *testing.T) {
 			credentials := newReplicaCredentialStore()
 			if failCredentials {
-				credentials.storeErr = errors.New("credential persistence unavailable")
+				credentials.StoreErr = errors.New("credential persistence unavailable")
 			}
 			env, source, target, _ := movedAdoptionResetFixture(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
 			_, sentinel, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Stream ready", Author: "worker"})
@@ -84,7 +84,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 			framer := newSSEFramer(response.Body)
 			first, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok)
-			require.Equal(t, strconv.FormatInt(sentinel.ID, 10), first.id)
+			require.Equal(t, strconv.FormatInt(sentinel.ID, 10), first.ID)
 			status := http.StatusOK
 			if failCredentials {
 				status = http.StatusInternalServerError
@@ -92,7 +92,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 			adoptMovedProjectHTTP(t, env, target, status)
 			frame, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok, "committed adoption must reset the source before credential persistence can fail")
-			require.Equal(t, "sync.reset_required", frame.event)
+			require.Equal(t, "sync.reset_required", frame.Event)
 		})
 	}
 }

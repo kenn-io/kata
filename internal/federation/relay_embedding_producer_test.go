@@ -34,7 +34,7 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 				root := newRelayMatrixNode(t, backend, "root-member", true)
 				var connected atomic.Bool
 				connected.Store(true)
-				originalHandler := root.http.Config.Handler
+				originalHandler := root.HTTP.Config.Handler
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if !connected.Load() {
 						w.WriteHeader(http.StatusServiceUnavailable)
@@ -43,15 +43,15 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 					originalHandler.ServeHTTP(w, r)
 				}))
 				t.Cleanup(proxy.Close)
-				root.http = proxy
+				root.HTTP = proxy
 				relay := newRelayMatrixNode(t, backend, "relay-member", true)
-				project, err := root.store.CreateProject(ctx, "selected-relay-producer")
+				project, err := root.Store.CreateProject(ctx, "selected-relay-producer")
 				require.NoError(t, err)
-				root.project = project
-				_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+				root.Project = project
+				_, err = root.Store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
 				require.NoError(t, err)
-				public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
-				require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+				public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
+				require.NoError(t, root.Store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 				var requests atomic.Int32
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					requests.Add(1)
@@ -67,16 +67,16 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 				require.NoError(t, err)
 				recipe, err := client.ArtifactIdentity("", "", "")
 				require.NoError(t, err)
-				producer := db.ProjectEmbeddingProducer{ProducerInstanceUID: relay.store.InstanceUID(), Recipe: recipe}
+				producer := db.ProjectEmbeddingProducer{ProducerInstanceUID: relay.Store.InstanceUID(), Recipe: recipe}
 				raw, err := json.Marshal(producer)
 				require.NoError(t, err)
-				_, err = root.store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "owner", Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
+				_, err = root.Store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "owner", Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
 				require.NoError(t, err)
 				enrollRelayMatrixReplica(t, root, relay, "relay-producer-alias", true)
-				issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: project.ID, Title: "Relay generated chunks", Body: strings.Repeat("界", 2100), Author: "assistant"})
+				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Relay generated chunks", Body: strings.Repeat("界", 2100), Author: "assistant"})
 				require.NoError(t, err)
 				syncRelayMatrixNode(t, relay)
-				current, err := relay.store.ProjectByID(ctx, relay.project.ID)
+				current, err := relay.Store.ProjectByID(ctx, relay.Project.ID)
 				require.NoError(t, err)
 				selected, err := db.ProjectEmbeddingProducerFromMetadata(current.Metadata)
 				require.NoError(t, err)
@@ -84,11 +84,11 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 				require.Equal(t, producer, *selected)
 				pendingOffer := mode == "reconnect_unsynced_artifact" || mode == "stale_pending_artifact"
 				if mode == "reconnect_with_artifact" || pendingOffer {
-					identity, err := client.ArtifactIdentity(project.UID, issue.UID, root.store.InstanceUID())
+					identity, err := client.ArtifactIdentity(project.UID, issue.UID, root.Store.InstanceUID())
 					require.NoError(t, err)
 					artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}, {0, 1}})
 					require.NoError(t, err)
-					durable, err := root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+					durable, err := root.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
 					require.NoError(t, err)
 					require.True(t, durable)
 				}
@@ -103,50 +103,50 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 					connected.Store(false)
 				}
 				if mode == "wrong_origin" {
-					misrouted := relay.credential
+					misrouted := relay.Credential
 					misrouted.HubURL = canary.URL
-					require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, misrouted))
+					require.NoError(t, relay.Credentials.StoreFederationCredential(ctx, relay.Project.UID, misrouted))
 				}
 				if mode == "enrollment_pending" {
-					pending := relay.credential
+					pending := relay.Credential
 					pending.RelayEnrollmentPending = true
-					require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, pending))
+					require.NoError(t, relay.Credentials.StoreFederationCredential(ctx, relay.Project.UID, pending))
 				}
 				if mode == "parent_revoked" {
-					parent, err := root.store.ResolveAPIToken(ctx, root.userToken)
+					parent, err := root.Store.ResolveAPIToken(ctx, root.UserToken)
 					require.NoError(t, err)
-					_, _, err = root.store.RevokeAPIToken(ctx, parent.ID, "owner")
+					_, _, err = root.Store.RevokeAPIToken(ctx, parent.ID, "owner")
 					require.NoError(t, err)
 				}
 				if mode == "local_membership_revoked" {
-					team, _, err := relay.store.CreateTeam(ctx, "producer-allowed-team", "owner")
+					team, _, err := relay.Store.CreateTeam(ctx, "producer-allowed-team", "owner")
 					require.NoError(t, err)
-					_, err = relay.store.SetTeamMembership(ctx, team.UID, relay.account, true, "owner")
+					_, err = relay.Store.SetTeamMembership(ctx, team.UID, relay.Account, true, "owner")
 					require.NoError(t, err)
-					policy, err := relay.store.ProjectAccessPolicy(ctx, relay.project.UID)
+					policy, err := relay.Store.ProjectAccessPolicy(ctx, relay.Project.UID)
 					require.NoError(t, err)
 					policy.Visibility = "teams"
 					policy.TeamUIDs = []string{team.UID}
-					_, _, err = relay.store.SetProjectAccessPolicy(ctx, policy, "owner")
+					_, _, err = relay.Store.SetProjectAccessPolicy(ctx, policy, "owner")
 					require.NoError(t, err)
-					_, err = relay.store.SetTeamMembership(ctx, team.UID, relay.account, false, "owner")
+					_, err = relay.Store.SetTeamMembership(ctx, team.UID, relay.Account, false, "owner")
 					require.NoError(t, err)
 				}
 
 				for _, node := range []*relayMatrixNode{root, relay} {
 					var ix *vector.Index
-					if pg, ok := node.store.(*pgstore.Store); ok {
+					if pg, ok := node.Store.(*pgstore.Store); ok {
 						ix, err = vector.OpenPostgres(ctx, pg.DB)
 					} else {
 						ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 					}
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, ix.Close()) })
-					worker := daemon.NewReconciler(node.store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+					worker := daemon.NewReconciler(node.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 						if !syncArtifacts {
-							return federation.EmbeddingProducerAuthorized(ctx, node.store, node.credentials, uid, recipe)
+							return federation.EmbeddingProducerAuthorized(ctx, node.Store, node.Credentials, uid, recipe)
 						}
-						return federation.EmbeddingProducerConnected(ctx, node.store, node.credentials, uid, recipe)
+						return federation.EmbeddingProducerConnected(ctx, node.Store, node.Credentials, uid, recipe)
 					}})
 					runCtx, cancel := context.WithCancel(ctx)
 					done := make(chan error, 1)
@@ -167,7 +167,7 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 						require.Zero(t, requests.Load(), "selected relay requires current authorized upstream access")
 						require.EqualValues(t, 1, worker.Health().Backlog)
 						if mode == "wrong_origin" {
-							failure := worker.Health().ProducerErrors[relay.project.UID]
+							failure := worker.Health().ProducerErrors[relay.Project.UID]
 							require.Contains(t, failure.Message, "credential hub origin does not match", "a misrouted credential is reported, not shown as waiting")
 							require.NotContains(t, failure.Message, canary.URL)
 						}
@@ -177,11 +177,11 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 								syncRelayMatrixNode(t, relay)
 							}
 							runReplay := func() *daemon.Reconciler {
-								replay := daemon.NewReconciler(node.store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+								replay := daemon.NewReconciler(node.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 									if !syncArtifacts {
-										return federation.EmbeddingProducerAuthorized(ctx, node.store, node.credentials, uid, recipe)
+										return federation.EmbeddingProducerAuthorized(ctx, node.Store, node.Credentials, uid, recipe)
 									}
-									return federation.EmbeddingProducerConnected(ctx, node.store, node.credentials, uid, recipe)
+									return federation.EmbeddingProducerConnected(ctx, node.Store, node.Credentials, uid, recipe)
 								}})
 								replayCtx, stop := context.WithCancel(ctx)
 								t.Cleanup(stop)
@@ -204,8 +204,8 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 								// federation runner instead of paying for a duplicate.
 								require.Zero(t, requests.Load(), "a pending upstream artifact defers paid fill without an eligibility-side sync")
 								require.EqualValues(t, 1, replay.Health().Backlog)
-								require.Contains(t, replay.Health().ProducerErrors[relay.project.UID].Message, "waiting for federation sync")
-								_, err := relay.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+								require.Contains(t, replay.Health().ProducerErrors[relay.Project.UID].Message, "waiting for federation sync")
+								_, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 								require.NoError(t, err)
 								hits, err := ix.Query(db.WithAuthorizedProjects(ctx, []string{project.UID}), client.Generation().Fingerprint(), kitvec.Vector{0, 1}, 1)
 								require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 									replay = runReplay()
 									require.EqualValues(t, 1, requests.Load(), "a pending offer older than the wait no longer defers local fill")
 									require.Zero(t, replay.Health().Backlog)
-									require.NotContains(t, replay.Health().ProducerErrors, relay.project.UID)
+									require.NotContains(t, replay.Health().ProducerErrors, relay.Project.UID)
 									return
 								}
 								syncRelayMatrixNode(t, relay)

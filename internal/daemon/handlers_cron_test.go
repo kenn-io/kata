@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/uid"
 )
 
 func cronHTTP(t *testing.T, env *testenv.Env, method, path string, body any) (int, []byte) {
@@ -29,15 +27,6 @@ func cronHTTP(t *testing.T, env *testenv.Env, method, path string, body any) (in
 	}
 	response := doReqEnv(t, env, method, env.URL+path, raw, "")
 	return response.StatusCode, readClose(t, response)
-}
-func cronHTTPUID(t *testing.T) string {
-	t.Helper()
-	value, err := uid.New()
-	require.NoError(t, err)
-	return value
-}
-func cronHTTPDefinition(_ *testing.T) cron.JobDefinition {
-	return cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60}, Action: cron.Action{Kind: "execute", Prompt: "Inspect"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Inspection result"}, Overlap: "forbid", Catchup: "all", Options: []byte(`{"model":"example"}`)}
 }
 
 func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
@@ -611,77 +600,6 @@ func TestCronJobDeliveryResponses(t *testing.T) {
 			status, raw := cronHTTP(t, env, http.MethodGet, url, nil)
 			require.Equalf(t, 200, status, "%s", raw)
 			require.NotContains(t, string(raw), `"delivery"`)
-		}
-	})
-}
-
-// Read the actual delivery projection before committing a child move; the
-// buffered response must recheck every issue that supplied delivery evidence.
-type deliveryAfterReadStore struct {
-	db.Storage
-	afterRead func() error
-}
-
-func (s *deliveryAfterReadStore) RecurringCronDelivery(ctx context.Context, query db.CronDeliveryQuery, now time.Time) ([]db.CronDeliveryJob, error) {
-	out, err := s.Storage.RecurringCronDelivery(ctx, query, now)
-	if err == nil && s.afterRead != nil {
-		after := s.afterRead
-		s.afterRead = nil
-		err = after()
-	}
-	return out, err
-}
-
-func TestCronDeliveryResponseRelease(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		now := time.Now().UTC().Add(5 * time.Hour)
-		clock := func() time.Time { return now }
-		f = projectAccessFixtureWithStorage(t, f, store, clock)
-		hidden := projectAccessHiddenProject(t, store, "hidden-project")
-		j, _, err := store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.private.ID, Name: "Recurring work", Actor: "member", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: f.issue.UID, Title: "Recurring work"}, Overlap: "allow", Catchup: "latest"}})
-		require.NoError(t, err)
-		_, err = store.DispatchRecurringCron(t.Context(), db.DispatchRecurringCronIn{ProjectID: f.private.ID, JobUID: j.UID, ExpectedEventUID: j.DefinitionEventUID, Now: now})
-		require.NoError(t, err)
-		children, err := store.ChildrenOfIssue(t.Context(), f.issue.ID)
-		require.NoError(t, err)
-		require.Len(t, children, 1)
-		child := children[0]
-		path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s?include=delivery", f.private.ID, j.UID)
-		status, _, raw := f.request(t, http.MethodGet, path, "member", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(raw))
-		var response struct {
-			Job struct {
-				Delivery struct {
-					LastChild struct {
-						UID string `json:"uid"`
-					} `json:"last_child"`
-				} `json:"delivery"`
-			} `json:"job"`
-		}
-		require.NoError(t, json.Unmarshal(raw, &response))
-		require.Equal(t, child.UID, response.Job.Delivery.LastChild.UID)
-		moved := false
-		wrapped := &deliveryAfterReadStore{Storage: store, afterRead: func() error {
-			_, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: child.ID, FromProjectID: f.private.ID, ToProjectID: hidden.ID, IfMatchRev: child.Revision, Actor: "member"})
-			moved = err == nil
-			return err
-		}}
-		f = projectAccessFixtureWithStorage(t, f, wrapped, clock)
-		status, _, raw = f.request(t, http.MethodGet, path, "member", nil, nil)
-		require.True(t, moved)
-		require.Equal(t, http.StatusNotFound, status, string(raw))
-		require.NotContains(t, string(raw), child.UID)
-
-		// Once the child lives in an unauthorized project, show and list
-		// still succeed and simply omit the hidden child from delivery.
-		for _, url := range []string{
-			path,
-			fmt.Sprintf("/api/v1/projects/%d/cron/jobs?include=delivery", f.private.ID),
-		} {
-			status, _, raw = f.request(t, http.MethodGet, url, "member", nil, nil)
-			require.Equal(t, http.StatusOK, status, string(raw))
-			require.NotContains(t, string(raw), child.UID)
 		}
 	})
 }
