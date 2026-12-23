@@ -320,6 +320,9 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		if err != nil {
 			return err
 		}
+		if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
+			return err
+		}
 		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
 			return err
 		}

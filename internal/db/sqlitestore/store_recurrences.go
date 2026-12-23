@@ -179,6 +179,9 @@ func (d *Store) createRecurrenceForIssue(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.Recurrence.ProjectID); err != nil {
+		return out, err
+	}
 	var issueUID, status, metadataJSON, projectName string
 	var recurrenceID *int64
 	var revision int64
@@ -299,10 +302,10 @@ func (d *Store) patchRecurrence(ctx context.Context, in db.PatchRecurrenceIn) (d
 		}
 		return out, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, cur.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, cur.ProjectID); err != nil {
 		return out, err
 	}
-	if err := ensureProjectWritableTx(ctx, tx, cur.ProjectID); err != nil {
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, cur.ProjectID); err != nil {
 		return out, err
 	}
 	if in.IfMatchRev != cur.Revision {
