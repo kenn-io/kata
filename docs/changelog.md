@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- On SQLite, requests with an API token wait less time for busy writers
+  when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now
   accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
   receiving this event too, once per moved issue, so check that their scripts
