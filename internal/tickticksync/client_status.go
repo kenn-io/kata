@@ -13,10 +13,12 @@ import (
 // StatusTarget carries a task's last import, last recorded raw status, and the
 // time of its pending local close or reopen.
 type StatusTarget struct {
-	ID        string
-	Imported  TaskVersion
-	PendingAt time.Time
-	Observed  string
+	ID              string
+	Imported        TaskVersion
+	SourceUpdatedAt *time.Time
+	ImportedAt      time.Time
+	PendingAt       time.Time
+	Observed        string
 }
 
 // StatusSession delivers only completion, with admission after shared pacing.
@@ -67,10 +69,9 @@ func (target StatusTarget) supersedesClose(task Task, raw string) (bool, error) 
 	if fresh == previous || taskDue(task).IsZero() {
 		return false, nil
 	}
-	// The import may have shown the new date before a status read recorded it.
-	// Keep a close made since that import unless the task's content has changed
-	// again; the checkpoint cannot tell a date change from any other edit.
-	if target.PendingAt.Before(target.Imported.Version) {
+	// A staged checkpoint can precede the mapping write that makes the date visible.
+	if (target.SourceUpdatedAt != nil && target.SourceUpdatedAt.Before(target.Imported.Version)) ||
+		target.PendingAt.Before(target.ImportedAt) {
 		return true, nil
 	}
 	hash, err := taskContentHash(task)

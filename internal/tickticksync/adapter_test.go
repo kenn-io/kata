@@ -1360,3 +1360,64 @@ func checkClearedDate(t *testing.T, mode string, poll func(bool), status func() 
 		require.Equal(t, "open", status())
 	}
 }
+
+type beforeImportStore struct {
+	*failOnceImportStore
+	before func()
+}
+
+func (s *beforeImportStore) ImportBatch(ctx context.Context, p db.ImportBatchParams) (db.ImportBatchResult, []db.Event, error) {
+	if s.before != nil {
+		s.before()
+		s.before = nil
+	}
+	return s.failOnceImportStore.ImportBatch(ctx, p)
+}
+
+func TestRepeatCloseBeforeDateVisible(t *testing.T) {
+	for _, timing := range []string{"during-import", "after-failed-import"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx := t.Context()
+			s, b := adapterDBWithMode(t, "two-way")
+			store := &beforeImportStore{failOnceImportStore: &failOnceImportStore{Store: s}}
+			day, nextDay := "20", "20"
+			client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "GET", req.Method)
+				if strings.HasSuffix(req.URL.Path, "/data") {
+					day = nextDay // Advance after the status read.
+				}
+				return taskReply(req, fmt.Sprintf(`{"id":"task-1","projectId":"project-1","title":"Task","status":0,"repeatFlag":"RRULE:FREQ=DAILY","dueDate":"2026-03-%sT09:00:00+0000"}`, day))
+			})
+			runner := NewRunner(RunnerConfig{Store: store, Fetcher: client, Clock: func() time.Time { return *now }})
+			*now = time.Now().UTC().Add(-time.Hour)
+			poll := func() error {
+				*now = now.Add(time.Minute)
+				_, err := runner.RunOnce(ctx, b.ID)
+				return err
+			}
+			require.NoError(t, poll())
+			closeLocal := func() {
+				issue := mappedIssue(t, s, b, "task-1")
+				require.Contains(t, issue.Body, "2026-03-20")
+				_, _, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+				require.NoError(t, err)
+			}
+			nextDay = "21"
+			if timing == "during-import" {
+				store.before = func() {
+					closeLocal()
+					time.Sleep(2 * time.Millisecond) // Separate the store's millisecond timestamps.
+				}
+				require.NoError(t, poll())
+			} else {
+				store.failNext = true
+				require.ErrorContains(t, poll(), "injected final content import failure")
+				closeLocal()
+			}
+			require.Equal(t, "closed", mappedIssue(t, s, b, "task-1").Status)
+			err := poll()
+			require.Equal(t, "open", mappedIssue(t, s, b, "task-1").Status)
+			require.NoError(t, err)
+		})
+	}
+}
