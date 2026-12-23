@@ -33,6 +33,7 @@ func withResolvedProject[I any, O any, PI interface {
 		var canonicalName string
 		if named {
 			var alias *api.AliasInput
+			// Resolving an alias can attach it to a project, which exceeds an issue grant.
 			if issueScopeFromContext(ctx) == nil && (target.ProjectAlias != "" || target.ProjectAliasKind != "") {
 				if err := ensureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
@@ -45,7 +46,7 @@ func withResolvedProject[I any, O any, PI interface {
 			}
 			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", true)
 			if err != nil {
-				return nil, err
+				return nil, hideMissingProject(ctx, err)
 			}
 			target.ProjectID = resolved.Project.ID
 			canonicalName = resolved.Project.Name

@@ -55,9 +55,12 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.ErrorIs(t, err, db.ErrNotFound)
 
-	resp = postWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", headers,
-		map[string]string{"actor": "worker-a", "title": "never created"})
-	require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
+	for _, name := range []string{"missing-project", "other-project"} {
+		resp = postWithHeader(t, ts, "/api/v1/projects/"+nameSelector(name)+"/issues", headers,
+			map[string]string{"actor": "worker-a", "title": "never created"})
+		require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
+		require.JSONEq(t, `{"status":404,"error":{"code":"not_found","message":"resource not found"}}`, string(resp.body), name)
+	}
 
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.ErrorIs(t, err, db.ErrNotFound,
