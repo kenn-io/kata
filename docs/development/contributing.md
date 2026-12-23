@@ -77,6 +77,11 @@ which enables NilAway alone. Both targets cache each package's results in the
 same directory, so a later run analyzes only the packages your edits affect.
 Delete `.cache/golangci-lint/` to start from scratch.
 
+`make lint` reports only issues on lines changed since `origin/main`, so it
+analyzes only the packages that contain those lines. A change to the linter
+configuration or to `go.mod` analyzes every package, and so does each push to
+`main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
+
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
 The merge queue runs a smaller set, because each pull request has already passed its own checks. It keeps the Linux tests, PostgreSQL tests, lint, and the API and schema checks, to catch pull requests that pass alone but break together. The Windows tests, Windows lint pass, federation stress, first paint, and released-command checks run on pull requests and on `main` only. `CI gate` fails a merge group if any job listed in the `queue-results` output of `test.yml` did not succeed, so add a job there when the queue should run it.
@@ -91,7 +96,7 @@ On your machine these tests start a container, or use the server in `KATA_TEST_P
 
 ### CI runners
 
-CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
+CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Merge queue runs are the exception: every job that runs on `merge_group` uses a Namespace profile, because one job waiting for a hosted runner can hold the queue past its time limit. Give each new queue job the same `runs-on` expression. Pull request checks do not exercise the Namespace path. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
 
 Lightweight coordination jobs (`CI gate` in `test-pr.yml`, `changes` in `test.yml`, and `sibling-pins.yml`) run on the Namespace profile `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue. That profile uses Namespace's [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels), which disables workload access to Namespace features and APIs. GitHub fork approvals, token permissions, and secrets are separate controls.
 
@@ -109,9 +114,11 @@ In particular, `docs-assets` is intentionally mutable generated storage maintain
 
 ### Git hooks
 
-Install the hooks to catch common CI failures before you push:
+Install the hooks to catch common CI failures before you push. The repository
+does not pin prek, so install it once per machine, version 0.6.1 or newer:
 
 ```sh
+mise use --global prek@latest
 prek install
 ```
 
@@ -183,7 +190,7 @@ If another change takes your version, move your marker and any feature minimum c
 
 ### Native agent plugins
 
-The `native-agent-plugins` job in
+The `go-checks` job in
 [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml)
 installs pinned published packages into a temporary directory and runs the
 native loader and SDK checks. Use the same install and test commands locally.

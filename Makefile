@@ -156,10 +156,16 @@ docs-assets-branch:
 	bash docs/screenshots/update-assets-branch.sh
 
 # Kit's sleeptest has an existing backlog (fy7j); check new findings until it is cleared.
+# Pushes to main lint every package, which also fills the cache that pull
+# requests restore. Other runs lint only the packages the change touches, unless
+# the caller sets LINT_NEW_FLAGS and so chooses another baseline.
 ifeq ($(GITHUB_EVENT_NAME),push)
 LINT_NEW_FLAGS ?= --new-from-rev=HEAD^
+endif
+ifeq ($(origin LINT_NEW_FLAGS),undefined)
+LINT_NEW_FLAGS := --new-from-merge-base=origin/main
 else
-LINT_NEW_FLAGS ?= --new-from-merge-base=origin/main
+LINT_PACKAGES ?= ./...
 endif
 
 # custom-gcl is golangci-lint built with the plugins in .custom-gcl.yml. Its
@@ -174,7 +180,11 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
-	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS)
+	@set -e; packages="$(LINT_PACKAGES)"; \
+	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(scripts/lint-packages.sh "$$base"); fi; \
+	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
+	echo "Linting:" $$packages; \
+	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...

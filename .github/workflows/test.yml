@@ -14,9 +14,7 @@ on:
           postgres=${{ jobs.postgres.result }}
           web-browser=${{ jobs.web-browser.result }}
           web-static=${{ jobs.web-static.result }}
-          api-breaking=${{ jobs.api-breaking.result }}
-          api-check=${{ jobs.api-check.result }}
-          native-agent-plugins=${{ jobs.native-agent-plugins.result }}
+          go-checks=${{ jobs.go-checks.result }}
           federation-docker=${{ jobs.federation-docker.result }}
   workflow_dispatch:
   push:
@@ -86,7 +84,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'docs-javascript') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web static checks
-    runs-on: ubuntu-latest
+    # Merge queue jobs run on Namespace so a hosted-runner backlog cannot stall the queue.
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:
@@ -147,7 +146,7 @@ jobs:
     needs: changes
     if: &go-frontend-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web browser tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 15
 
     steps:
@@ -347,7 +346,7 @@ jobs:
     needs: changes
     if: *go-frontend-changes
     name: Go tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 24
 
     steps:
@@ -441,8 +440,7 @@ jobs:
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
       # Tests in a package run one at a time, so cmd/kata alone would set the length
-      # of this step. Run it in two processes beside the other packages. G-S matches
-      # the Windows shards.
+      # of this step. Run it in two processes beside the other packages.
       - name: Run tests
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
@@ -489,6 +487,8 @@ jobs:
             TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
+          # Test processes are short-lived and runners have spare memory, so collect less often.
+          GOGC: "400"
         run: |
           mkdir -p gotestsum
           run_tests() {
@@ -577,23 +577,33 @@ jobs:
             ~/go/pkg/mod
           key: linux-go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
 
-  native-agent-plugins:
+  # These checks compile mostly the same packages, so one runner builds them once.
+  go-checks:
     needs: changes
     if: &go-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
-    name: Native agent plugins
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
+    name: Go checks
+    runs-on: *linux-runner
+    timeout-minutes: 20
+
     steps:
+      # API and schema history needs the base commit.
       - name: Check out repository
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # Go tests writes this cache.
+      - name: Restore Linux Go cache
+        uses: actions/cache/restore@v6.1.0
+        with: *linux-go-cache
 
       - name: Set up Node
         uses: actions/setup-node@v7.1.0
@@ -614,94 +624,84 @@ jobs:
             @opencode-ai/plugin@1.0.154 @opencode/plugin@2.0.0 \
             openclaw@2026.9.7
 
-      - name: Run native loaders and SDK checks
-        env:
-          KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
-          KATA_PI_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/@earendil-works/pi-coding-agent/dist
-          KATA_OPENCLAW_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/openclaw
-        run: >-
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/native-agent-plugins.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/native-agent-plugins-reruns.txt"
-          --packages ./cmd/kata -- -count=1 -v
-          -run '^Test(PiNative(InstalledRunner|RealKataTransport|InstalledRuntimeReplacement)|NativePlugins(Runtime|PublishedDeclarations)|OpenClawPublishedNativeLoader)$'
+      - name: Fetch OpenAPI client generator
+        run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
 
-      - name: Upload native plugin test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/native-agent-plugins-reruns.txt') != ''
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gotestsum-native-agent-plugins-attempt-${{ github.run_attempt }}
-          path: gotestsum/native-agent-plugins.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-  api-breaking:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
-    name: API and schema history
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Check for breaking API contract changes
+      # Approval delays and reruns can leave GitHub's test merge behind the fetched
+      # base. Merge again in a separate worktree, because the other checks are reading
+      # this one.
+      - name: Prepare API and schema history
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           base_sha=$(git rev-parse --verify "$BASE_REF^{commit}")
-          # Approval delays and reruns can leave GitHub's test merge behind the fetched base.
+          tree=$GITHUB_WORKSPACE
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$(git rev-parse HEAD^1)" != "$base_sha" ]]; then
-            git switch --detach "$base_sha"
-            git -c user.name=github-actions -c user.email=github-actions@github.com \
+            tree="$RUNNER_TEMP/api-history"
+            git worktree add --detach "$tree" "$base_sha"
+            git -C "$tree" -c user.name=github-actions -c user.email=github-actions@github.com \
               merge --no-commit --no-ff "$PR_HEAD"
           fi
-          make api-breaking BASE_REF="$base_sha"
+          echo "API_HISTORY_BASE=$base_sha" >> "$GITHUB_ENV"
+          echo "API_HISTORY_TREE=$tree" >> "$GITHUB_ENV"
 
-  api-check:
-    needs: changes
-    if: *go-changes
-    name: OpenAPI artifacts
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
+      - name: Run Go checks
+        env:
+          GOGC: "400"
+          KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
+          KATA_PI_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/@earendil-works/pi-coding-agent/dist
+          KATA_OPENCLAW_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/openclaw
+        run: |
+          mkdir -p gotestsum
+          names=() pids=()
+          check() {
+            local name=$1
+            shift
+            "$@" > "$RUNNER_TEMP/$name.log" 2>&1 &
+            names+=("$name") pids+=("$!")
+          }
+          native_tests='^Test(PiNative(InstalledRunner|RealKataTransport|InstalledRuntimeReplacement)|NativePlugins(Runtime|PublishedDeclarations)|OpenClawPublishedNativeLoader)$'
+          check openapi-artifacts make api-check
+          if [ -n "${API_HISTORY_BASE:-}" ]; then
+            check api-and-schema-history make -C "$API_HISTORY_TREE" api-breaking BASE_REF="$API_HISTORY_BASE"
+          fi
+          check native-agent-plugins go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+            --jsonfile gotestsum/native-agent-plugins.json --rerun-fails=2 \
+            --rerun-fails-report gotestsum/native-agent-plugins-reruns.txt \
+            --packages ./cmd/kata -- -count=1 -v -run "$native_tests"
+          # The merge queue leaves the stress tests to pull requests and main.
+          # Cold CLI compilation inside the harness shares Go's package timeout.
+          if [ "$GITHUB_EVENT_NAME" != merge_group ]; then
+            check federation-stress env -u KATA_AUTH_TOKEN make test-stress FEDERATION_STRESS_TIMEOUT=4m
+          fi
+          failed=0
+          for i in "${!pids[@]}"; do
+            result=passed
+            wait "${pids[$i]}" || { result=failed failed=1; }
+            echo "::group::${names[$i]} $result"
+            cat "$RUNNER_TEMP/${names[$i]}.log"
+            echo '::endgroup::'
+            if [ "$result" = failed ]; then echo "::error::${names[$i]} failed"; fi
+          done
+          exit "$failed"
 
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7.0.1
+      - name: Upload Go check test results
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/*-reruns.txt') != ''
+        uses: actions/upload-artifact@v7.0.2
         with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
-
-      - name: Fetch OpenAPI client generator
-        run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
-
-      - name: Check generated OpenAPI artifacts
-        run: make api-check
+          name: gotestsum-go-checks-attempt-${{ github.run_attempt }}
+          path: gotestsum/*.json
+          retention-days: 14
+          if-no-files-found: ignore
 
   postgres:
     needs: changes
     if: *go-frontend-changes
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
     name: PostgreSQL pg17 conformance
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 20
 
     steps:
@@ -766,6 +766,7 @@ jobs:
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           POSTGRES_PACKAGES: *postgres-packages
           POSTGRES_TESTS: *postgres-tests
+          GOGC: "400"
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
@@ -823,28 +824,20 @@ jobs:
 
   windows:
     needs: changes
-    if: &go-changes-outside-queue ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: ${{ matrix.name }}
     runs-on: windows-2025
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # G-S uses measured Windows root-test times. Rebalance if a CLI shard
-      # takes longer than the remaining-package leg. Both CLI selectors derive
-      # from the single Bash pattern below.
       matrix:
         include:
           - name: Windows
             timeout: 25
             cli: false
-          - name: Windows CLI (G-S)
-            timeout: 21
+          - name: Windows CLI
+            timeout: 25
             cli: true
-            shard: G-S
-          - name: Windows CLI (A-F, T-Z, and fuzz/examples)
-            timeout: 23
-            cli: true
-            shard: complement
 
     steps:
       - name: Check out repository
@@ -881,7 +874,7 @@ jobs:
 
       - name: Warn on shared Go cache miss
         if: matrix.cli && steps.restore-go-cache.outputs.cache-hit != 'true'
-        run: echo "::warning::This CLI shard will rebuild the test binary."
+        run: echo "::warning::The CLI job will rebuild the test binary."
 
       - name: Build
         if: ${{ !matrix.cli }}
@@ -893,6 +886,7 @@ jobs:
         env:
           KATA_TEST_FAST_SQLITE: "1"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
+          GOGC: "400"
         run: |
           cli_package=$(go list ./cmd/kata)
           packages=$(go list ./... | grep -vx "$cli_package")
@@ -910,29 +904,41 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # These tests change process-wide environment variables, so they cannot run in
+      # parallel inside one process. The name ranges split measured Windows test time
+      # evenly. The last process also runs fuzz tests and examples.
       - name: Run CLI tests
         if: matrix.cli
         shell: bash
         env:
           KATA_TEST_FAST_SQLITE: "1"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
-          TEST_SHARD: ${{ matrix.shard }}
+          GOGC: "400"
         run: |
-          shard_pattern='^Test[G-S]'
-          TEST_RUN="$shard_pattern"
-          TEST_SKIP=''
-          if [[ "$TEST_SHARD" == complement ]]; then TEST_RUN='.'; TEST_SKIP="$shard_pattern"; fi
-          env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-            --jsonfile "gotestsum/windows-cli-$TEST_SHARD.json" --rerun-fails=2 \
-            --rerun-fails-report "gotestsum/windows-cli-$TEST_SHARD-reruns.txt" \
-            --packages ./cmd/kata -- -timeout 15m -vet=off -run "$TEST_RUN" -skip "$TEST_SKIP"
+          mkdir -p gotestsum
+          run_tests() {
+            local name=$1
+            shift
+            env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+              --jsonfile "gotestsum/$name.json" --rerun-fails=2 \
+              --rerun-fails-report "gotestsum/$name-reruns.txt" \
+              --packages ./cmd/kata -- -timeout 15m -vet=off "$@"
+          }
+          run_tests windows-cli-1 -run '^Test[A-C]' > "$RUNNER_TEMP/windows-cli-1.log" 2>&1 & cli_1=$!
+          run_tests windows-cli-2 -run '^Test[D-H]' > "$RUNNER_TEMP/windows-cli-2.log" 2>&1 & cli_2=$!
+          failed=0
+          run_tests windows-cli-3 -skip '^Test[A-H]' || failed=1
+          wait "$cli_1" || failed=1
+          wait "$cli_2" || failed=1
+          cat "$RUNNER_TEMP/windows-cli-1.log" "$RUNNER_TEMP/windows-cli-2.log"
+          exit "$failed"
 
       - name: Upload Windows CLI test results
-        if: ${{ matrix.cli && (failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/windows-cli-{0}-reruns.txt', matrix.shard)) != '') }}
+        if: ${{ matrix.cli && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/windows-cli-*-reruns.txt') != '') }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-windows-cli-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
-          path: gotestsum/windows-cli-${{ matrix.shard }}.json
+          name: gotestsum-windows-cli-attempt-${{ github.run_attempt }}
+          path: gotestsum/windows-cli-*.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -940,7 +946,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: golangci-lint
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 20
 
     steps:
@@ -1082,7 +1088,7 @@ jobs:
     needs: changes
     if: *go-changes
     name: nilaway
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     # Matches golangci-lint: a run without a cache entry also builds custom-gcl.
     timeout-minutes: 20
 
@@ -1136,43 +1142,11 @@ jobs:
 
       - *save-lint-caches
 
-  federation-stress:
-    needs: changes
-    if: *go-changes-outside-queue
-    name: Federation stress tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      # Cold CLI compilation inside the harness shares Go's package timeout.
-      - name: Run federation stress tests
-        run: env -u KATA_AUTH_TOKEN make test-stress FEDERATION_STRESS_TIMEOUT=4m
-
-      - name: Upload federation stress test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/federation-stress-reruns.txt') != ''
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gotestsum-federation-stress-attempt-${{ github.run_attempt }}
-          path: gotestsum/federation-stress.json
-          retention-days: 14
-          if-no-files-found: ignore
-
   federation-docker:
     needs: changes
     if: *go-changes
     name: Federation Docker tests
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 10
 
     steps:
