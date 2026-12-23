@@ -18,8 +18,9 @@ and image labels. GoReleaser does not build images.
 
 `docker/release/Dockerfile` builds the web bundle and a static `kata` binary
 from source, then runs it directly as UID/GID `1000` with `/data` as the Kata
-home. Runtime setup belongs to Kata's env/flag interface; the image has no
-entrypoint wrapper or config seed.
+home. The final stage is `gcr.io/distroless/static-debian13`, which has no shell
+or package manager. Runtime setup belongs to Kata's env/flag interface; the
+image has no entrypoint wrapper or config seed.
 
 To build a local image:
 

@@ -38,15 +38,17 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -ldflags "-s -w -X go.kenn.io/kata/internal/version.Version=${VERSION} -X go.kenn.io/kata/internal/version.Commit=${COMMIT} -X go.kenn.io/kata/internal/version.BuildDate=${BUILD_DATE}" \
       -o /out/kata ./cmd/kata
 
-FROM alpine:3.24.2
+# The final image has no shell to create these, so stage them here. An empty
+# /data and home give new volumes the runtime user's ownership.
+RUN mkdir -p /runtime/etc /runtime/data /runtime/home/kata /runtime/usr/local/bin \
+    && printf '%s\n' 'root:x:0:0:root:/root:/sbin/nologin' 'nobody:x:65534:65534:nobody:/nonexistent:/sbin/nologin' 'kata:x:1000:1000:kata:/home/kata:/sbin/nologin' > /runtime/etc/passwd \
+    && printf '%s\n' 'root:x:0:' 'nogroup:x:65534:' 'kata:x:1000:' > /runtime/etc/group \
+    && cp /out/kata /runtime/usr/local/bin/kata \
+    && chown -R 1000:1000 /runtime/data /runtime/home/kata
 
-RUN apk add --no-cache ca-certificates \
-    && addgroup -g 1000 kata \
-    && adduser -D -u 1000 -G kata kata \
-    && mkdir /data \
-    && chown 1000:1000 /data
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
-COPY --from=build /out/kata /usr/local/bin/kata
+COPY --from=build /runtime/ /
 
 ENV KATA_HOME=/data
 WORKDIR /data

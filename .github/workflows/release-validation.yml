@@ -199,13 +199,14 @@ jobs:
             -H 'Host: 127.0.0.1:7777' "http://$port/api/v1/ping"
           # workflowretry: allow Assert the local daemon health response.
           curl --fail -H 'Host: 127.0.0.1:7777' "http://$port/api/v1/health"
-          test "$(docker exec "$container" id -u)" = 1000
-          test "$(docker exec "$container" stat -c '%a' /data/auth-token)" = 600
-          docker exec "$container" test ! -e /data/config.toml
+          docker exec "$container" /usr/local/bin/kata health
+          # The image has no shell or coreutils, so inspect the volume from the host.
+          test "$(sudo stat -c '%u:%a' "$data_dir/auth-token")" = 1000:600
+          sudo test ! -e "$data_dir/config.toml"
           for ((attempt=0; attempt<30; attempt++)); do
-            if [ -n "$(docker exec "$container" find /data/backups -name '*.jsonl' -type f)" ]; then
+            if [ -n "$(sudo find "$data_dir/backups" -name '*.jsonl' -type f)" ]; then
               break
             fi
             sleep 1
           done
-          test -n "$(docker exec "$container" find /data/backups -name '*.jsonl' -type f)"
+          test -n "$(sudo find "$data_dir/backups" -name '*.jsonl' -type f)"
