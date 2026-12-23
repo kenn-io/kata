@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-// StatusTarget carries the baseline and last status read for a task.
+// StatusTarget carries a task's baseline date and last recorded raw status.
 type StatusTarget struct {
 	ID       string
 	FirstDue time.Time
@@ -74,6 +74,8 @@ func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, de
 	if desired == "open" {
 		return zero, blocked("TickTick reopening is unsupported by the public status API; reopen the task in TickTick")
 	}
+	// A changed date means the pending close was for the previous occurrence. A
+	// cleared date does not show that the task advanced, so it keeps the close.
 	_, previous, _ := strings.Cut(target.Observed, "#")
 	_, fresh, _ := strings.Cut(*obs.RawStatus, "#")
 	if fresh != previous && !taskDue(task).IsZero() {

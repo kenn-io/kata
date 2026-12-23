@@ -133,36 +133,24 @@ Status changes do not advance the content version or replace local scalar edits,
 and changing only the status direction also keeps unchanged content at its saved
 version. In one-way mode, Kata records the current TickTick status on every run.
 Seeing the same status again changes nothing, so a local close or reopen stays
-in place until TickTick's status changes.
+in place until TickTick's status changes or a
+[recurring task's date changes](#recurring-tasks).
 
 Only explicit local close and reopen events accepted while two-way mode is
 active queue outbound writes; opting in does not send existing local states in
 bulk. Pending local intent wins until a fresh readback acknowledges its exact
-event. For an ordinary close, Kata rechecks the project and task, calls the
-public completion endpoint, and verifies the resulting status. Tasks that are
-already completed need no write. Imported status changes do not produce an
-outbound echo, and same-state reads keep local closure evidence.
+event or a [recurring task's date changes](#recurring-tasks). For an ordinary
+close, Kata rechecks the project and task, calls the public completion endpoint,
+and verifies the resulting status. Tasks that are already completed need no
+write. Imported status changes do not produce an outbound echo, and same-state
+reads keep local closure evidence.
 
 - **Outbound reopen is blocked.** The public API does not document a safe reopen
   operation or guarantee status-only partial updates. Reopen the task in
   TickTick and retry; fresh readback then settles the retained local intent.
 - **Recurring-task completion writeback is also blocked.** Kata blocks it
   because completing an occurrence can advance or create another occurrence.
-  Complete recurring tasks in TickTick.
-
-When an open repeating task changes its due date (or start date if it has no
-due date), Kata reopens the same issue in either mode. Two-way sync drops the
-pending close for the previous occurrence without sending it. A new task ID
-creates a separate issue.
-
-Postponing a task looks like advancing it, even after the repeat rule is
-removed. In one-way sync, clearing a changed date can also reopen the issue.
-An unchanged date gives Kata no signal that the task advanced. A task that
-leaves the project and returns while its issue is closed may reopen once.
-
-The first sync after upgrading records the current date. If the task already
-advanced, use `kata reopen` to reopen the issue. Older versions cannot read
-the new checkpoint, so downgrading stops TickTick sync.
+  Complete [recurring tasks](#recurring-tasks) in TickTick.
 
 Kata never sends full task objects to change status, so provider-owned fields
 stay intact.
@@ -174,6 +162,31 @@ the next run reads the task before deciding whether to send another completion.
 Switching back to one-way mode cancels pending writes. An ordinary JSONL restore
 clears private sync observations, disables polling, and requires an operator to
 re-enable the binding.
+
+### Recurring tasks
+
+When you complete an occurrence in TickTick, the task can move to its next date
+and stay open. In both sync modes, Kata then reopens the closed issue for the
+next occurrence. It checks the due date and time, or the start date and time if
+the task has no due date. If TickTick creates a task with a new ID instead, Kata
+imports it as a separate issue.
+
+- **Earlier closes do not carry over.** If you close the issue before a sync
+  sees the new date, that close counts for the previous occurrence. In two-way
+  mode, Kata drops the pending close without sending it to TickTick.
+- **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
+  from a new occurrence, even if the task later stops repeating. In one-way
+  mode, clearing a date that has changed before can also reopen the issue.
+- **An unchanged date goes unnoticed.** If the next occurrence has the same date
+  and time, or the task never had a date, the issue stays closed.
+- **Returning tasks may reopen.** If a task leaves the project and comes back,
+  its closed issue may reopen once even if its date did not change.
+
+The first successful sync after you upgrade to a build with this behavior only
+records each recurring task's current date. If a task moved to its next
+occurrence before that sync and its issue is still closed, run
+`kata reopen <ref>`. Older builds cannot read the recorded dates, so
+downgrading after that stops TickTick sync.
 
 ## Recovery and limits
 

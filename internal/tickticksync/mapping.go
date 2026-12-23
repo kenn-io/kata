@@ -231,13 +231,15 @@ func taskDue(task Task) time.Time {
 
 // taskStatusRaw is the observed_status value for one TickTick status. Both the
 // one-way import and the two-way status pass record it, so a retry of the same
-// observation is idempotent while a new completion time is a new observation.
+// observation is idempotent while a new completion time, or a date that differs
+// from firstDue, is a new observation.
 func taskStatusRaw(task Task, firstDue time.Time) string {
 	raw := strconv.Itoa(*task.Status)
 	if task.CompletedTime != "" {
 		raw += "@" + task.CompletedTime
 	}
-	// Keep the legacy value on first sight, including after an upgrade.
+	// Omit the baseline date so the value matches what older builds recorded;
+	// otherwise the first sync after an upgrade would reopen closed issues.
 	if *task.Status == 0 && !firstDue.IsZero() {
 		if due := taskDue(task); !due.IsZero() && !due.Equal(firstDue) {
 			raw += "#" + due.Format(time.RFC3339)
