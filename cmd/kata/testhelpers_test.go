@@ -277,13 +277,14 @@ func createIssueViaHTTPFull(t *testing.T, env *testenv.Env, dir, title string) c
 func postIssue(t *testing.T, env *testenv.Env, projectID int64, title string) createdIssue {
 	t.Helper()
 	resp, err := apiClient(t, env.URL).CreateIssueWithResponse(t.Context(), &generated.CreateIssueRequestOptions{
-		PathParams: &generated.CreateIssuePath{ProjectID: projectID},
-		Body:       &generated.CreateIssueBody{Actor: "tester", Title: title},
+		PathParams: &generated.CreateIssuePath{ProjectID: itoa(projectID)},
+		Body:       &generated.CreateIssueBody{Actor: new("tester"), Title: title},
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
 	issue := resp.JSON200.Issue
-	return createdIssue{ID: issue.ID, UID: issue.UID, ProjectUID: issue.ProjectUID, ShortID: issue.ShortID}
+	require.NotNil(t, issue.ProjectUID)
+	return createdIssue{ID: issue.ID, UID: issue.UID, ProjectUID: *issue.ProjectUID, ShortID: issue.ShortID}
 }
 
 // resetFlags restores global flag state for cobra tests. Use t.Cleanup so
@@ -476,7 +477,7 @@ func createLinkViaHTTP(t *testing.T, env *testenv.Env, projectID int64, fromRef,
 	t.Helper()
 	resp, err := apiClient(t, env.URL).CreateLinkWithResponse(t.Context(), &generated.CreateLinkRequestOptions{
 		PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: fromRef},
-		Body:       &generated.CreateLinkBody{Actor: "tester", Type: linkType, ToRef: toRef},
+		Body:       &generated.CreateLinkBody{Actor: new("tester"), Type: generated.CreateLinkRequestBodyType(linkType), ToRef: toRef},
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
