@@ -100,15 +100,16 @@ func doctorAgentsView(state string, version *int64) diagnostics.Check {
 	case "unreachable":
 		result.Summary = "AgentsView usage: unreachable"
 		result.Fix = "Check the configured AgentsView URL and connectivity from the daemon host."
-	case "unsupported_version":
-		result.Summary = "AgentsView API version is not supported"
-		if version != nil {
-			result.Summary = fmt.Sprintf("AgentsView API %d is not supported (supported: %d or newer)", *version, agentsview.MinAPIVersion)
-		}
-		result.Fix = "Update AgentsView to v0.47.0 or newer."
 	case "not_agentsview":
 		result.Summary = "AgentsView usage: not AgentsView"
 		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or newer."
+	case "unsupported_version":
+		if version != nil {
+			result.Summary = fmt.Sprintf("AgentsView API %d is not supported (supported: %d or newer)", *version, agentsview.MinAPIVersion)
+			result.Fix = "Update AgentsView to v0.47.0 or newer."
+			break
+		}
+		fallthrough
 	default:
 		result.Status = diagnostics.StatusInfo
 		result.Summary = "AgentsView usage: unavailable from selected daemon"
