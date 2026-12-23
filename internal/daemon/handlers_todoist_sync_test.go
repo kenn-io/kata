@@ -44,7 +44,7 @@ func TestTodoistEnableAccountErrors(t *testing.T) {
 	require.NoError(t, err)
 	f := &lifecycleTodoist{}
 	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f})
-	for status, want := range map[int]string{401: "Todoist rejected the token (HTTP 401); give the daemon a valid token, then restart it", 503: "cannot check the Todoist account; make sure the daemon can reach Todoist, then try again"} {
+	for status, want := range map[int]string{401: "Todoist rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)", 503: "cannot check the Todoist account; try again later"} {
 		f.accountErr = &issuesync.StatusError{HTTPStatus: status, Message: "private-response"}
 		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
 		require.Equal(t, 400, resp.StatusCode)

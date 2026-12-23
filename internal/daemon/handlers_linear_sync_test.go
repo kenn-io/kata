@@ -176,7 +176,7 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
 			if kind == "unauthorized" {
-				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); give the daemon a valid one that matches [linear_sync].auth_type, then restart it")
+				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 			}
 			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
