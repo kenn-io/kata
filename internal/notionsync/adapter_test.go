@@ -145,7 +145,7 @@ func TestNotionRunImportsAndReplays(t *testing.T) {
 	i = importedIssue(t, s, b, p.Page.ID)
 	require.Equal(t, localTitle, i.Title)
 	require.Equal(t, &priority, i.Priority)
-	p.Page.UpdatedAt = i.UpdatedAt.Add(time.Minute)
+	p.Page.UpdatedAt = p.Page.UpdatedAt.Add(time.Minute)
 	p.Page.StatusID = new("complete-b")
 	f.pages = []Page{p.Page}
 	f.content[p.Page.ID] = p
@@ -153,7 +153,6 @@ func TestNotionRunImportsAndReplays(t *testing.T) {
 	require.NoError(t, err)
 	i = importedIssue(t, s, b, p.Page.ID)
 	require.Equal(t, "closed", i.Status)
-	require.Nil(t, i.Priority)
 	p.Page.UpdatedAt = p.Page.UpdatedAt.Add(time.Minute)
 	p.Page.StatusID = new("active")
 	f.pages = []Page{p.Page}

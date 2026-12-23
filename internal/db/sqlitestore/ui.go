@@ -1130,8 +1130,39 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, err
 	}
+	if err := addUILinkTitles(ctx, tx, links); err != nil {
+		return nil, err
+	}
 	db.RecordExposedUILinks(ctx, links)
 	return links, nil
+}
+
+// addUILinkTitles names both ends of links the caller is already authorized to
+// read.
+func addUILinkTitles(ctx context.Context, tx *sql.Tx, links []db.UILink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	predicate, args := uiSQLiteIssueAllowlist("id", db.UILinkEndpointIDs(links))
+	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM issues WHERE `+predicate, args...) // #nosec G202 -- the predicate uses a fixed column name and one bound value.
+	if err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	titles := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return fmt.Errorf("scan UI link title: %w", err)
+		}
+		titles[id] = title
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	db.SetUILinkTitles(links, titles)
+	return nil
 }
 
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {

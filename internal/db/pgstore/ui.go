@@ -1014,7 +1014,42 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, err
 	}
-	return enrichUILinks(ctx, tx, links)
+	enriched, err := enrichUILinks(ctx, tx, links)
+	if err != nil {
+		return nil, err
+	}
+	if err := addUILinkTitles(ctx, tx, enriched); err != nil {
+		return nil, err
+	}
+	return enriched, nil
+}
+
+// addUILinkTitles names both ends of links the caller is already authorized to
+// read.
+func addUILinkTitles(ctx context.Context, tx *sql.Tx, links []db.UILink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, title FROM issues WHERE id = ANY($1::bigint[])`, db.UILinkEndpointIDs(links))
+	if err != nil {
+		return fmt.Errorf("read UI link titles: %w", mapSQLError(err, nil))
+	}
+	defer func() { _ = rows.Close() }()
+	titles := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return fmt.Errorf("scan UI link title: %w", mapSQLError(err, nil))
+		}
+		titles[id] = title
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read UI link titles: %w", mapSQLError(err, nil))
+	}
+	db.SetUILinkTitles(links, titles)
+	return nil
 }
 
 func collectUILinks(rows *sql.Rows) ([]db.Link, error) {
