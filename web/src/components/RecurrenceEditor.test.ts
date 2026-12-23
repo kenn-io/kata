@@ -395,6 +395,15 @@ describe('RecurrenceEditor — create mode follows the start date', () => {
     expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=3MO')
   })
 
+  test.each([29, 30, 31])('a start date on day %i takes the last weekday', async (day) => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickStartDate(`January ${day}, 2027`, 1)
+    expectDropdown('Monthly ordinal', 'Last')
+    expect(await save(onCreate)).toMatch(/BYDAY=-1(FR|SA|SU)$/)
+  })
+
   test('keeps weekdays the user chose', async () => {
     const onCreate = renderCreate()
     await fireEvent.click(screen.getByRole('button', { name: 'Fri' }))
@@ -673,6 +682,24 @@ describe('RecurrenceEditor — edit mode prefill', () => {
 })
 
 describe('RecurrenceEditor — edit diff', () => {
+  test('nth-weekday on a saved day-of-month series starts at 1st', async () => {
+    render(RecurrenceEditor, {
+      props: {
+        mode: {
+          kind: 'edit',
+          recurrence: { ...sample, rrule: 'FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=20' },
+          etag: '"rev-1"',
+        },
+        actor: 'user-a',
+        onCreate: vi.fn(),
+        onPatch: vi.fn(),
+        onSaved: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    expectDropdown('Monthly ordinal', '1st')
+  })
+
   test('unchanged form: Save is disabled, onPatch is never called', async () => {
     const onPatch = vi.fn<PatchRecurrence>()
     render(RecurrenceEditorDialog, {

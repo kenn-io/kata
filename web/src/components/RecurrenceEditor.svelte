@@ -63,9 +63,7 @@
   )
   let dayInMonthLastDay: boolean = $state(false)
   let pickedDayInMonthOrdinal = $state<Ordinal>()
-  let dayInMonthOrdinal = $derived(
-    pickedDayInMonthOrdinal ?? (Math.ceil(dayOfMonth(dtstart) / 7) as Ordinal),
-  )
+  let dayInMonthOrdinal = $derived(pickedDayInMonthOrdinal ?? ordinalFor(dtstart))
   let pickedDayInMonthWeekday = $state<Weekday>()
   let dayInMonthWeekday = $derived(pickedDayInMonthWeekday ?? weekdayFor(dtstart))
   let pickedYearMonth = $state<number>()
@@ -214,7 +212,8 @@
         : saved
           ? dayOfMonth(dtstart)
           : undefined
-    pickedDayInMonthOrdinal = c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.ordinal : undefined
+    pickedDayInMonthOrdinal =
+      c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.ordinal : saved ? 1 : undefined
     pickedDayInMonthWeekday =
       c.dayInMonth?.kind === 'nthWeekday'
         ? c.dayInMonth.weekday
@@ -583,6 +582,11 @@
   }
   function dayOfMonth(iso: string): number {
     return Number(iso.split('-')[2] ?? 1)
+  }
+  // The 29th and later fall in a fifth week that most months lack.
+  function ordinalFor(iso: string): Ordinal {
+    const week = Math.ceil(dayOfMonth(iso) / 7)
+    return (week > 4 ? -1 : week) as Ordinal
   }
 </script>
 
