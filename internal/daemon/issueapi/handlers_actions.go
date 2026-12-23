@@ -150,7 +150,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		if !tuiBypass {
-			if err := validateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence, proofOptional); err != nil {
+			if err := api.ValidateCloseInputProof(in.Body.Reason, in.Body.Message, in.Body.Evidence, proofOptional); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}
