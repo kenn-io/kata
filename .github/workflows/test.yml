@@ -81,6 +81,7 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/daemon/handlers_show_claim*_test.go'
               - '.github/workflows/test.yml'
             release-commands:
               - 'README.md'

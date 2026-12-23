@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -22,66 +23,80 @@ import (
 func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable, http.StatusForbidden, http.StatusBadRequest} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			spoke, project, issue, pending := newShowClaimTimeoutSpoke(t)
-			holder := "cached-holder"
-			if status == http.StatusBadRequest {
-				// Shrunk Hegel counterexample: rejected refresh, cached holder 0.
-				holder = "cached-0"
-				now := time.Now().UTC()
-				require.NoError(t, spoke.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
-					Held: true, Claim: showIssueCachedClaim(issue, holder, now), HubNow: now,
+			synctest.Test(t, func(t *testing.T) {
+				spoke, project, issue, pending := newShowClaimTimeoutSpoke(t)
+				holder := "cached-holder"
+				if status == http.StatusBadRequest {
+					// Shrunk Hegel counterexample: rejected refresh, cached holder 0.
+					holder = "cached-0"
+					now := time.Now().UTC()
+					require.NoError(t, spoke.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
+						Held: true, Claim: showIssueCachedClaim(issue, holder, now), HubNow: now,
+					}))
+				}
+				hub := newInMemoryClaimStatusHub(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if status != http.StatusOK {
+						http.Error(w, "refresh unavailable", status)
+						return
+					}
+					// A successful refresh would clear the cached lease if applied.
+					_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: time.Now().UTC(), TimedClaimActor: "alice"})
 				}))
-			}
-			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if status != http.StatusOK {
-					http.Error(w, "refresh unavailable", status)
-					return
-				}
-				// A successful refresh would clear the cached lease if applied.
-				_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: time.Now().UTC(), TimedClaimActor: "alice"})
-			}))
-			t.Cleanup(hub.Close)
-			writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "pull,push,claim")
-			binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
-			require.NoError(t, err)
-			binding.PushEnabled, binding.Actor = true, "charlie"
-			_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
-			require.NoError(t, err)
+				writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "pull,push,claim")
+				binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
+				require.NoError(t, err)
+				binding.PushEnabled, binding.Actor = true, "charlie"
+				_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
+				require.NoError(t, err)
 
-			conn, err := spoke.DB.Conn(t.Context())
-			require.NoError(t, err)
-			release := func() {
-				_, rollbackErr := conn.ExecContext(t.Context(), "ROLLBACK")
-				assert.NoError(t, rollbackErr)
-				assert.NoError(t, conn.Close())
-			}
-			defer func() {
-				if release != nil {
-					release()
+				conn, err := spoke.DB.Conn(t.Context())
+				require.NoError(t, err)
+				release := func() {
+					_, rollbackErr := conn.ExecContext(t.Context(), "ROLLBACK")
+					assert.NoError(t, rollbackErr)
+					assert.NoError(t, conn.Close())
 				}
-			}()
-			_, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE")
-			require.NoError(t, err)
+				defer func() {
+					if release != nil {
+						release()
+					}
+				}()
+				_, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE")
+				require.NoError(t, err)
 
-			body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
-			if status == http.StatusOK {
-				assert.Equal(t, "alice", body.TimedClaimActor)
-			}
-			require.NotNil(t, body.Claim)
-			assert.Equal(t, holder, body.Claim.Holder)
-			require.Len(t, body.PendingClaims, 1)
-			assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
-			release()
-			release = nil
-			// A canceled queued refresh must not resume after writer release.
-			cached, err := spoke.DB.ClaimStatusReadOnly(t.Context(), project.ID, issue.UID, time.Now().UTC())
-			require.NoError(t, err)
-			require.NotNil(t, cached.Claim)
-			assert.Equal(t, holder, cached.Claim.Holder)
-			_, err = spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
-			assert.ErrorIs(t, err, db.ErrNotFound)
+				body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
+				if status == http.StatusOK {
+					assert.Equal(t, "alice", body.TimedClaimActor)
+				}
+				require.NotNil(t, body.Claim)
+				assert.Equal(t, holder, body.Claim.Holder)
+				require.Len(t, body.PendingClaims, 1)
+				assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
+				release()
+				release = nil
+				// A canceled queued refresh must not resume after writer release.
+				cached, err := spoke.DB.ClaimStatusReadOnly(t.Context(), project.ID, issue.UID, time.Now().UTC())
+				require.NoError(t, err)
+				require.NotNil(t, cached.Claim)
+				assert.Equal(t, holder, cached.Claim.Holder)
+				_, err = spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
+				assert.ErrorIs(t, err, db.ErrNotFound)
+			})
 		})
 	}
+}
+
+// newInMemoryClaimStatusHub keeps the remote request inside the virtual clock
+// so its response arrives before the refresh deadline advances.
+func newInMemoryClaimStatusHub(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	hub := httptest.NewTestServer(t, handler)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = hub.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	// Keep the fixture origin inside the production plaintext loopback policy.
+	hub.URL = "http://127.0.0.1"
+	return hub
 }
 
 type showClaimClearWaitStore struct{ db.Storage }
