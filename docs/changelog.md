@@ -53,6 +53,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Import Beads parent-child dependencies as `parent` links and non-blocking
+  ones, such as `discovered-from`, as `related` links. Every dependency used to
+  become a `blocks` link. Run `kata import --source-format beads` again to
+  correct a project you already imported. See
+  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 - Keep the source project's metadata, including the Inbox role, when you run
   `kata projects merge`. The target keeps its own value when both projects have
   a key, and the command prints the value it dropped. `--rename-target` now
