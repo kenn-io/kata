@@ -759,6 +759,9 @@ func (s inputState) advanceField(delta int) inputState {
 // cycling keys are intercepted upstream by handleRadioKey) so the
 // call is a no-op for that kind.
 func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
+	if s.saving && (s.kind == inputCommentForm || s.kind == inputBodyEditForm) {
+		return s, actionNone
+	}
 	f := s.activeField()
 	if f == nil {
 		return s, actionNone

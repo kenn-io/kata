@@ -464,6 +464,36 @@ func TestForm_CtrlO_SetsSavingGate(t *testing.T) {
 	}
 }
 
+func TestForm_IgnoresTypingAndPasteWhileSaving(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(Model) Model
+	}{
+		{"comment", Model.openCommentForm},
+		{"description", Model.openBodyEditForm},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.open(formFixture())
+			m.input.activeField().setValue("draft")
+			out, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+			m = out.(Model)
+			if cmd == nil || !m.input.saving {
+				t.Fatal("expected save to start")
+			}
+			for _, msg := range []tea.Msg{
+				tea.KeyPressMsg{Code: 'x', Text: "x"},
+				tea.PasteMsg{Content: "more text"},
+			} {
+				out, _ = m.Update(msg)
+				m = out.(Model)
+				if got := m.input.activeField().value(); got != "draft" {
+					t.Errorf("after %T while saving, got %q, want unchanged draft", msg, got)
+				}
+			}
+		})
+	}
+}
+
 func TestCommentForm_EscEmptyClosesImmediately(t *testing.T) {
 	m := formFixture().openCommentForm()
 	out, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
