@@ -382,11 +382,8 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		}
 
 		var owner *string
-		for _, candidate := range []string{b.Owner, b.Assignee} {
-			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-				owner = &trimmed
-				break
-			}
+		if assignee := strings.TrimSpace(b.Assignee); assignee != "" {
+			owner = &assignee
 		}
 		author := strings.TrimSpace(b.CreatedBy)
 		if author == "" {
@@ -507,9 +504,10 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 	if b.ClosedAt != nil {
 		closedAt = b.ClosedAt.Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
+	return fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_owner: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
 		b.ID,
 		b.IssueType,
+		b.Owner,
 		string(labels),
 		b.CreatedAt.Format(time.RFC3339Nano),
 		b.UpdatedAt.Format(time.RFC3339Nano),
