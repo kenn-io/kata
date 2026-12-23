@@ -471,6 +471,11 @@ func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
 	}{
 		{"comment", Model.openCommentForm},
 		{"description", Model.openBodyEditForm},
+		{"new issue", func(m Model) Model {
+			m.input = focusNewIssueField(newNewIssueForm(), fieldBody)
+			m.input.field(fieldTitle).setValue("Issue title")
+			return m
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := tc.open(formFixture())
@@ -479,6 +484,9 @@ func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
 			m = out.(Model)
 			if cmd == nil || !m.input.saving {
 				t.Fatal("expected save to start")
+			}
+			if rows := inputHelpRows(m.input, daemonSearchHint{}); len(rows) != 0 {
+				t.Errorf("unexpected hints while saving: %v", rows)
 			}
 			if _, cmd := m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}); cmd != nil {
 				t.Error("ctrl+e requested editor while saving")
