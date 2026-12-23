@@ -991,9 +991,6 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		if m.modal == modalNone && m.input.kind != inputNone {
 			m.input, _ = m.input.delegateToField(msg)
-			if isLabelPromptKind(m.input.kind) {
-				m = m.updateLabelSuggestions(false)
-			}
 			if m.input.kind.isCommandBar() {
 				m = m.applyLiveBarFilter()
 				var searchCmd tea.Cmd
@@ -1507,7 +1504,7 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m, searchCmd = m.debounceDaemonSearch()
 	}
 	if isLabelPromptKind(prevKind) {
-		m = m.updateLabelSuggestions(msg.String() == "tab")
+		m = m.applyLabelPromptKey(msg)
 	}
 	return m, searchCmd
 }
@@ -1742,12 +1739,12 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 	return m, tea.Batch(prior, follow)
 }
 
-// updateLabelSuggestions runs after a label prompt key or paste. It
+// applyLabelPromptKey post-processes a key into a label prompt:
 // wraps suggestHighlight modulo the suggestion count and (on Tab)
 // completes the buffer to the highlighted suggestion's label. The
 // input layer signals "handled" for ↑/↓/⇥ but doesn't have the
 // suggestion list in scope; this is where the wrap + completion run.
-func (m Model) updateLabelSuggestions(complete bool) Model {
+func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
 	all := m.suggestionsForPrompt(m.input)
 	buf := ""
 	if f := m.input.activeField(); f != nil {
@@ -1760,7 +1757,7 @@ func (m Model) updateLabelSuggestions(complete bool) Model {
 	} else {
 		m.input.suggestHighlight = 0
 	}
-	if complete && n > 0 {
+	if msg.String() == "tab" && n > 0 {
 		picked := visible[m.input.suggestHighlight].Label
 		if f := m.input.activeField(); f != nil {
 			f.setValue(picked)
