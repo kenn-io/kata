@@ -675,12 +675,8 @@ func emitHookWarnings(warnings []string) {
 // warnBeadsConflict tells the user kata declined to edit a file in place
 // because it still carries a Beads block, and points at the sidecar proposal
 // kata wrote instead. If the proposal still mentions `bd`, it also gives the
-// first and last lines that do. Suppressed in machine-output modes, matching
-// warnGitignoreUpdate.
+// first and last lines that do. The warning goes to stderr in every mode.
 func warnBeadsConflict(originalPath, sidecarPath, proposed string) {
-	if currentOutputMode() != outputHuman {
-		return
-	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = ""
@@ -1079,15 +1075,15 @@ func stripBeadsBlocks(content string) string {
 }
 
 func stripBeadsBlock(content, beginPrefix, endMarker string) string {
-	start := strings.Index(content, beginPrefix)
+	start := strings.Index("\n"+content, "\n"+beginPrefix)
 	if start < 0 {
 		return content
 	}
-	before, after, found := strings.Cut(content[start:], endMarker)
+	before, after, found := strings.Cut(content[start:], "\n"+endMarker)
 	if !found {
 		return content
 	}
-	start += strings.LastIndex(before, beginPrefix)
+	start += strings.LastIndex("\n"+before, "\n"+beginPrefix)
 	prefix := strings.TrimRight(content[:start], "\n")
 	suffix := strings.TrimLeft(stripBeadsBlock(after, beginPrefix, endMarker), "\n")
 	switch {

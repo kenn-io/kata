@@ -1028,6 +1028,10 @@ func TestStripBeadsBlocks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opener, _, _ := strings.Cut(tc.block, "\n")
+			_, closer, _ := strings.Cut(strings.TrimSpace(tc.block), "<!-- END")
+			example := "Use `" + opener + "` and `<!-- END" + closer + "`.\n"
+			assert.Equal(t, example, stripBeadsBlocks(example+tc.block))
+			assert.Empty(t, stripBeadsBlocks(opener+"\n"+example+tc.block[len(opener):]))
 			keep := opener + "\nKeep these instructions.\n"
 			assert.Equal(t, keep, stripBeadsBlocks(keep+tc.block))
 			assert.Equal(t, "Between blocks.\n\nAfter blocks.\n",
@@ -1045,7 +1049,7 @@ func TestInit_WithAgents_BeadsCodexOnly(t *testing.T) {
 		_, err := applyAgentGuidanceFile(path, true, block)
 		require.NoError(t, err)
 	})
-	proposed, err := os.ReadFile(path + agentsProposalSuffix)
+	proposed, err := os.ReadFile(path + agentsProposalSuffix) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(proposed), block)
 	assert.Contains(t, string(proposed), "Keep subdirectory.")
@@ -1057,44 +1061,50 @@ func TestInit_WithAgents_BeadsCodexOnly(t *testing.T) {
 // It leaves the original byte-for-byte and writes a .kata-proposed sidecar with
 // the beads block removed and kata's block added, and warns where to find it.
 func TestInit_WithAgents_BeadsBlockInAgents_WritesSidecar(t *testing.T) {
-	env := testenv.New(t)
-	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+		t.Run(string(mode), func(t *testing.T) {
+			resetFlags(t)
+			flags.Mode = mode
+			env := testenv.New(t)
+			dir := t.TempDir()
+			runGit(t, dir, "init", "--quiet")
+			runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	original := "# Agent guidance\n\n" + beadsFixtureBlock + "\nLegacy notes. Run `bd prime`.\n\n" +
-		beadsCodexFixture + "\nbd ready\n"
-	agentsPath := filepath.Join(dir, "AGENTS.md")
-	require.NoError(t, os.WriteFile(agentsPath, []byte(original), 0o644)) //nolint:gosec // test fixture under TempDir
+			original := "# Agent guidance\n\n" + beadsFixtureBlock + "\nLegacy notes. Run `bd prime`.\n\n" +
+				beadsCodexFixture + "\nbd ready\n"
+			agentsPath := filepath.Join(dir, "AGENTS.md")
+			require.NoError(t, os.WriteFile(agentsPath, []byte(original), 0o644)) //nolint:gosec // test fixture under TempDir
 
-	var callErr error
-	stderr := captureProcessStderr(t, func() {
-		_, callErr = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
-	})
-	require.NoError(t, callErr)
+			var callErr error
+			stderr := captureProcessStderr(t, func() {
+				_, callErr = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+			})
+			require.NoError(t, callErr)
 
-	// Original is untouched.
-	got, err := os.ReadFile(agentsPath) //nolint:gosec // test fixture under TempDir
-	require.NoError(t, err)
-	assert.Equal(t, original, string(got), "AGENTS.md with a beads block must be left untouched")
+			// Original is untouched.
+			got, err := os.ReadFile(agentsPath) //nolint:gosec // test fixture under TempDir
+			require.NoError(t, err)
+			assert.Equal(t, original, string(got), "AGENTS.md with a beads block must be left untouched")
 
-	// Sidecar carries kata's block, drops the beads block, keeps other content.
-	sidecar := agentsPath + agentsProposalSuffix
-	proposed, err := os.ReadFile(sidecar) //nolint:gosec // test fixture under TempDir
-	require.NoError(t, err)
-	assert.Contains(t, string(proposed), "Legacy notes.")
-	assert.Contains(t, string(proposed), agentsBlockBegin)
-	assert.Contains(t, string(proposed), agentContractText)
-	assert.NotContains(t, string(proposed), beadsBlockBeginPrefix)
-	assert.NotContains(t, string(proposed), beadsBlockEnd)
+			// Sidecar carries kata's block, drops the beads block, keeps other content.
+			sidecar := agentsPath + agentsProposalSuffix
+			proposed, err := os.ReadFile(sidecar) //nolint:gosec // test fixture under TempDir
+			require.NoError(t, err)
+			assert.Contains(t, string(proposed), "Legacy notes.")
+			assert.Contains(t, string(proposed), agentsBlockBegin)
+			assert.Contains(t, string(proposed), agentContractText)
+			assert.NotContains(t, string(proposed), beadsBlockBeginPrefix)
+			assert.NotContains(t, string(proposed), beadsBlockEnd)
 
-	// The user is told what to do.
-	assert.Contains(t, stderr, "Beads block")
-	assert.Contains(t, stderr, filepath.Base(sidecar))
-	assert.NotContains(t, string(proposed), "BEADS CODEX SETUP")
-	assert.NotContains(t, string(proposed), "for all task tracking")
-	assert.Contains(t, string(proposed), "Legacy notes. Run `bd prime`.\n\nbd ready")
-	assert.Contains(t, stderr, "still mentions `bd` on lines 3 to 5")
+			// The user is told what to do.
+			assert.Contains(t, stderr, "Beads block")
+			assert.Contains(t, stderr, filepath.Base(sidecar))
+			assert.NotContains(t, string(proposed), "BEADS CODEX SETUP")
+			assert.NotContains(t, string(proposed), "for all task tracking")
+			assert.Contains(t, string(proposed), "Legacy notes. Run `bd prime`.\n\nbd ready")
+			assert.Contains(t, stderr, "still mentions `bd` on lines 3 to 5")
+		})
+	}
 }
 
 // The adopt hint must name paths that resolve from the caller's working
