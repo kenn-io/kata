@@ -505,8 +505,9 @@ jobs:
             TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
-          # Test processes are short-lived and runners have spare memory, so collect less often.
-          GOGC: "400"
+          # Test processes are short-lived and hosted runners have spare memory, so collect
+          # less often there. Merge queue runners have less memory.
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
           mkdir -p gotestsum
           run_tests() {
@@ -665,9 +666,18 @@ jobs:
           echo "API_HISTORY_BASE=$base_sha" >> "$GITHUB_ENV"
           echo "API_HISTORY_TREE=$tree" >> "$GITHUB_ENV"
 
+      # Two checks use the daemon tests. Compiling them twice at once ran a merge
+      # queue runner out of memory, so compile what the checks share first.
+      - name: Compile shared test packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/shared-tests"
+          for package in ./internal/daemon ./internal/db/pgstore ./cmd/kata; do
+            go test -c -o "$RUNNER_TEMP/shared-tests/" "$package"
+          done
+
       - name: Run Go checks
         env:
-          GOGC: "400"
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
           KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
           KATA_PI_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/@earendil-works/pi-coding-agent/dist
           KATA_OPENCLAW_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/openclaw
@@ -785,7 +795,7 @@ jobs:
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           POSTGRES_PACKAGES: *postgres-packages
           POSTGRES_TESTS: *postgres-tests
-          GOGC: "400"
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: >-
           env -u KATA_AUTH_TOKEN
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
@@ -907,7 +917,7 @@ jobs:
         env:
           KATA_TEST_FAST_SQLITE: "1"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
-          GOGC: "400"
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
           cli_package=$(go list ./cmd/kata)
           packages=$(go list ./... | grep -vx "$cli_package")
@@ -934,7 +944,7 @@ jobs:
         env:
           KATA_TEST_FAST_SQLITE: "1"
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
-          GOGC: "400"
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
           mkdir -p gotestsum
           run_tests() {
