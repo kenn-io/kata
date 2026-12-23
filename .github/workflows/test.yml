@@ -1191,7 +1191,9 @@ jobs:
         uses: actions/setup-go@v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          # Go compiles inside Docker, so a cache saved here would be empty
+          # and block the one the browser jobs save under the same key.
+          cache: false
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
