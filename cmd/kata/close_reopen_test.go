@@ -770,7 +770,7 @@ func TestCloseDependentUnblocked(t *testing.T) {
 	dep := createIssue(t, env, pid, "Send release")
 	parent := createIssue(t, env, pid, "Prepare assets")
 	runCLI(t, env, dir, "edit", old, "--parent", parent, "--blocks", dep)
-	message := "kata#" + dep + " has no other open blocker. The replacement kata#" + next + " is still open. Consider making kata#" + dep + " wait for it if the dependency still applies and doing so won't create a cycle."
+	message := "this close unblocks kata#" + dep + "; kata#" + next + " doesn't block it"
 	args := []string{"close", old, "--duplicate-of", next, "--message", "Track the corrected import instead."}
 	_, stderr, err := runCLIWithErr(t, env, dir, append(args, "--dry-run", "--agent")...)
 	require.NoError(t, err, stderr)

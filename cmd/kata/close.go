@@ -398,10 +398,8 @@ func runActionWithHeaders(
 				hints = append(hints, parentReadyHint(body.ParentReady.QualifiedID))
 			}
 			if body.Successor != nil {
-				next := body.Successor.QualifiedID
 				for _, dep := range body.Unblocked {
-					ref := dep.QualifiedID
-					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("%s has no other open blocker. The replacement %s is still open. Consider making %s wait for it if the dependency still applies and doing so won't create a cycle.", ref, next, ref)})
+					hints = append(hints, cliHint{Code: "dependent_unblocked", Message: fmt.Sprintf("this close unblocks %s; %s doesn't block it", dep.QualifiedID, body.Successor.QualifiedID)})
 				}
 			}
 		}
