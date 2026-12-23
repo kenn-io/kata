@@ -223,7 +223,7 @@ func TestMoveRefusedPreviewShowsDaemonWordsAndWritesNothing(t *testing.T) {
 		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
 		preview: func(int, MoveInput) (*MutationResp, error) {
 			return nil, &APIError{Status: 409, Code: "recurrence_pinned",
-				Message: "issue belongs to a recurrence", Hint: "create a new issue there"}
+				Message: "issue belongs to a recurrence", Hint: "unpin the issue from its recurrence before moving"}
 		},
 	}
 	m := openMove(t, moveModel(t, api))
@@ -233,7 +233,7 @@ func TestMoveRefusedPreviewShowsDaemonWordsAndWritesNothing(t *testing.T) {
 	require.Equal(t, modalMoveIssue, m.modal)
 	view := stripANSI(renderMoveModal(m.move, 120, 40))
 	require.Contains(t, flattenModal(view),
-		"recurrence_pinned: issue belongs to a recurrence: hint: create a new issue there")
+		"recurrence_pinned: issue belongs to a recurrence: hint: unpin the issue from its recurrence before moving")
 
 	_, cmd = enter(m)
 	m, _ = deliver(t, m, cmd)

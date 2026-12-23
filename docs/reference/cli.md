@@ -1293,9 +1293,10 @@ short ID only during the real move. Like a real move, a preview rejects issues
 that repeat or have repeated, archived projects, incompatible federation
 bindings, active external root claims, and import mapping or issue-sync
 ownership conflicts. An issue's repeat history stays in its project even after
-you stop the repeat, so create a new issue in the other project instead. If any
-descendant fails a rule, the whole move fails and the error names that
-descendant. A descendant in an archived project fails the move with
+you stop the repeat, so create a new issue in the other project instead. To move
+the parent of such an issue, remove the parent link first. If any descendant
+fails a rule, the whole move fails and the error names that descendant. A
+descendant in an archived project fails the move with
 `issue_move_descendant_archived`; restore its project or remove its parent link
 first. A preview validates the current state, and a later move checks it again.
 Because a preview is a move request, it requires the same write authority as a

@@ -151,9 +151,9 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 			fmt.Sprintf("issue revision is %d", conflict.CurrentRevision), "", nil)
 	}
 	if _, ok := errors.AsType[*db.RecurrencePinnedError](err); ok {
-		// The web dialog shows only the message, so the next step belongs there.
+		// The web dialog shows only the message, and a small terminal cuts its end, so the next steps come first.
 		return api.NewError(409, "recurrence_pinned",
-			"cannot move an issue that repeats or has repeated: its repeat history stays in its current project, even after the repeat stops. To get it into the other project, create a new issue there", "", nil)
+			"cannot move a repeating issue: create a new one in the other project instead. To move its parent, remove the parent link. Repeat history stays in this project even after the repeat stops", "", nil)
 	}
 	if parentErr, ok := errors.AsType[*db.NativeRecurringParentPinnedError](err); ok {
 		return api.NewError(409, "recurring_parent_pinned",
