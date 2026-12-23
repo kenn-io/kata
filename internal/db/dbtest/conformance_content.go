@@ -1667,6 +1667,13 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 		assert.Equal(t, id, hits[0].Issue.ID, query)
 		assert.Equal(t, fields, hits[0].MatchedIn, query)
 	}
+	th := create(project.ID, "แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ", "")
+	check("แก้ไข", th, "title")
+	check("เข้าสู่ระบบ", th, "title")
+	check("แกไข", 0)
+	check("ໄຂ", create(project.ID, "ແກ້ໄຂບັນຫາ", ""), "title")
+	check("ស្វែង", create(project.ID, "ការស្វែងរក", ""), "title")
+	check("ရှာ", create(project.ID, "အချက်အလက်ရှာဖွေခြင်း", ""), "title")
 	check("登录", zh, "title")
 	check("ログイン", ja, "title")
 	check("クラッシュ", ja, "title")
