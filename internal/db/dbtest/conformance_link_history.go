@@ -130,6 +130,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+// CheckLinkHistoryPayload verifies that the history query returns only nonempty links from issue creation and snapshot events.
 func CheckLinkHistoryPayload(t *testing.T, store interface {
 	db.Storage
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
