@@ -3,6 +3,7 @@ package httpd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"go.kenn.io/kata/internal/api"
@@ -74,7 +75,7 @@ func archivedProjectError(ctx context.Context, p db.Project) error {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
-		"project "+p.Name+" is archived; run 'kata projects restore "+p.Name+"' to bring it back", nil)
+		fmt.Sprintf("project %s is archived; run 'kata projects restore id:%d' to bring it back", p.Name, p.ID), nil)
 }
 
 // CanSeeProject reports whether the caller may read p, or could while it was

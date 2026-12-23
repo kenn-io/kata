@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,9 +14,19 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
+
+func init() {
+	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains_lower", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, textOK := args[0].(string)
+		word, wordOK := args[1].(string)
+		return textOK && wordOK && strings.Contains(strings.ToLower(text), word), nil
+	})
+}
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
 func (d *Store) UIEventCursor(ctx context.Context) (int64, error) {
@@ -737,10 +748,21 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if query.Text != "" {
-		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
+	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		slices.Sort(words)
+		words = slices.Compact(words)
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded))
+		predicate := `NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE NOT kata_contains_lower(i.title, word.value)
+				AND NOT kata_contains_lower(i.body, word.value)
+				AND NOT kata_contains_lower(i.short_id, word.value)
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+				)
+		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
