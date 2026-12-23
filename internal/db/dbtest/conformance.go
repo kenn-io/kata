@@ -1162,15 +1162,10 @@ var storageScenarios = []scenario{
 			"AttachAlias", "ClaimExternalRootBinding", "CreateExternalRootBinding", "CreateIssue", "CreateLink", "CreateProject",
 			"CreateRecurrence", "EventsAfter", "ExternalRootBindingByID", "ImportMappingBySource",
 			"IssueByID", "IssueByShortID", "LinksByIssue", "MergeProjects", "ProjectAliases",
-			"ListRecurrencesByProject", "ProjectByID", "PurgeIssue", "ReleaseExternalRootClaim", "RemoveProject", "SystemProject",
-			"UpsertImportMapping", "UpsertIssueSyncBinding",
+			"ListRecurrencesByProject", "PatchProjectMetadata", "ProjectByID", "PurgeIssue", "ReleaseExternalRootClaim", "RemoveProject",
+			"SetCronProjectPause", "SystemProject", "UpsertImportMapping", "UpsertIssueSyncBinding",
 		},
 		run: checkProjectMerge,
-	},
-	{
-		name:    "project merge metadata",
-		methods: []string{"CreateProject", "MergeProjects", "PatchProjectMetadata", "ProjectByID", "SetCronProjectPause"},
-		run:     checkProjectMergeMetadata,
 	},
 	{
 		name: "active projection exports",

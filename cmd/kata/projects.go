@@ -385,10 +385,11 @@ func projectsMergeCmd() *cobra.Command {
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
-			_, dropped, err := db.MergeProjectMetadata(b.Source.Metadata, b.Target.Metadata)
+			missing, dropped, err := db.MergeProjectMetadata(b.Source.Metadata, b.Target.Metadata)
 			if err != nil {
 				return fmt.Errorf("projects merged, but compare their metadata: %w", err)
 			}
+			maps.Copy(dropped, missing) // a daemon that does not copy metadata yet lost these too
 			droppedKeys := slices.Sorted(maps.Keys(dropped))
 			if currentOutputMode() == outputAgent {
 				if err := writeAgentProjectAction(cmd.OutOrStdout(), "merge",
