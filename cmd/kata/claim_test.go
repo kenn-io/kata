@@ -41,35 +41,68 @@ func TestClaim_Success(t *testing.T) {
 func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 	env, dir := setupCLIEnv(t)
 	pid := resolvePIDViaHTTP(t, env.URL, dir)
-	issue := createIssueViaHTTPFull(t, env, dir, "timed claim")
+	for _, ttl := range []time.Duration{time.Minute, 2 * time.Minute, 24 * time.Hour} {
+		t.Run(ttl.String(), func(t *testing.T) {
+			issue := createIssueViaHTTPFull(t, env, dir, "timed claim "+ttl.String())
 
-	resetFlags(t)
-	out := runCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--ttl", "2m")
+			resetFlags(t)
+			out := runCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--ttl", ttl.String())
 
-	assert.Contains(t, out, "assigned to agent1 until ")
-	stored := mustGetTimedIssueViaHTTP(t, env.URL, pid, issue.ShortID)
-	require.NotNil(t, stored.AssignmentExpiresOn)
-	remaining := time.Until(*stored.AssignmentExpiresOn)
-	assert.Greater(t, remaining, 115*time.Second)
-	assert.LessOrEqual(t, remaining, 2*time.Minute)
+			assert.Contains(t, out, "assigned to agent1 until ")
+			stored := mustGetTimedIssueViaHTTP(t, env.URL, pid, issue.ShortID)
+			require.NotNil(t, stored.AssignmentExpiresOn)
+			remaining := time.Until(*stored.AssignmentExpiresOn)
+			assert.Greater(t, remaining, ttl-5*time.Second)
+			assert.LessOrEqual(t, remaining, ttl)
+		})
+	}
 }
 
 func TestClaim_TTLValidation(t *testing.T) {
+	setupKataEnv(t)
+	const bounds = "between 1m and 24h"
+	outOfRange := []string{bounds}
 	for _, tc := range []struct {
 		value string
-		want  string
+		kind  string
+		exit  int
+		want  []string
+		avoid string
 	}{
-		{value: "59s", want: "between 1m and 24h"},
-		{value: "24h1s", want: "between 1m and 24h"},
-		{value: "90.5s", want: "whole number of seconds"},
-		{value: "120", want: "missing unit"},
+		{"5s", "validation", ExitValidation, outOfRange, ""},
+		{"59s", "validation", ExitValidation, outOfRange, ""},
+		{"0s", "validation", ExitValidation, outOfRange, ""},
+		{"0", "validation", ExitValidation, []string{bounds, "5m"}, ""},
+		{"-1m", "validation", ExitValidation, outOfRange, ""},
+		{"24h1s", "validation", ExitValidation, outOfRange, ""},
+		{"61.5s", "validation", ExitValidation, []string{"whole number of seconds"}, ""},
+		{"5", "usage", ExitUsage, []string{"missing unit", "1m", "24h", "5m"}, "5s"},
+		{"banana", "usage", ExitUsage, []string{"invalid duration", "1m", "24h", "5m"}, "30s"},
 	} {
-		t.Run(tc.value, func(t *testing.T) {
-			_, _, err := executeRootCapture(t, t.Context(),
-				"claim", "abcd", "--ttl", tc.value)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
+		for _, mode := range []string{"--agent", "--json"} {
+			t.Run(tc.value+"/"+mode, func(t *testing.T) {
+				_, stderr, err := executeRootCapture(t, t.Context(),
+					"claim", "abcd", "--ttl", tc.value, mode)
+				require.Error(t, err)
+				assert.Equal(t, tc.exit, exitCodeForErr(err, runEEntered))
+
+				message := stderr
+				if mode == "--json" {
+					got := parseErrorEnvelope(t, []byte(stderr))
+					assert.Equal(t, tc.kind, got.Error.Kind)
+					assert.Equal(t, tc.exit, got.Error.ExitCode)
+					message = got.Error.Message
+				} else {
+					assert.Truef(t, strings.HasPrefix(stderr, "ERR claim "+tc.kind+":"), "got %q", stderr)
+				}
+				for _, want := range tc.want {
+					assert.Contains(t, message, want)
+				}
+				if tc.avoid != "" {
+					assert.NotContains(t, stderr, tc.avoid)
+				}
+			})
+		}
 	}
 }
 

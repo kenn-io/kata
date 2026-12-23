@@ -25,9 +25,16 @@ func (f durationFlag) String() string {
 }
 
 func (f durationFlag) Set(s string) error {
+	return f.set(s, "")
+}
+
+func (f durationFlag) set(s, hint string) error {
 	trimmed := strings.TrimSpace(s)
 	d, err := time.ParseDuration(trimmed)
 	if err != nil {
+		if hint != "" {
+			return fmt.Errorf("%w; %s", err, hint)
+		}
 		if _, numErr := strconv.ParseFloat(trimmed, 64); numErr == nil {
 			return fmt.Errorf("missing unit in duration %q: did you mean %q? (units: s, m, h)",
 				trimmed, trimmed+"s")
