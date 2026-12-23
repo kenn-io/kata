@@ -28,6 +28,16 @@ func TestUISnapshotGraphStatementsContract(t *testing.T) {
 	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
 }
 
+func BenchmarkUISnapshotGraph(b *testing.B) {
+	b.Cleanup(CountStatementsForTest())
+	store := openUIStore(b)
+	dbtest.BenchmarkUISnapshotGraph(b, store, func() {
+		// Autovacuum would do this on a database in use.
+		_, err := store.ExecContext(b.Context(), `ANALYZE`)
+		require.NoError(b, err)
+	})
+}
+
 func TestUISnapshotUnresolvedGraphContract(t *testing.T) {
 	ParallelTestSlot(t)
 	store := openUIStore(t)
@@ -531,7 +541,7 @@ func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
 	require.Equal(t, first.UID, projectReferences.Issues[0].UID)
 }
 
-func openUIStore(t *testing.T) *Store {
+func openUIStore(t testing.TB) *Store {
 	t.Helper()
 	ctx := t.Context()
 	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)

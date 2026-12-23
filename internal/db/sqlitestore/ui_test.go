@@ -343,6 +343,12 @@ func TestUISnapshotGraphStatementsContract(t *testing.T) {
 	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
 }
 
+func BenchmarkUISnapshotGraph(b *testing.B) {
+	b.Cleanup(CountStatementsForTest())
+	// Kata never collects statistics on SQLite, so the benchmark does not either.
+	dbtest.BenchmarkUISnapshotGraph(b, openUIStore(b), func() {})
+}
+
 func TestReadUISnapshotPreservesUnresolvedGraphEndpoints(t *testing.T) {
 	t.Parallel()
 	store := openUIStore(t)
