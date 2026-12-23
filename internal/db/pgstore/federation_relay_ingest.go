@@ -296,9 +296,26 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			result.Digest = envelope.Digest
 		}
 		if len(result.InsertedEventUIDs) > 0 {
+			var closes []db.FoldEvent
+			// Only the root advances pushed closes. A relay forwards the same close upstream.
+			if pin.AuthorityUID == d.instanceUID {
+				for _, event := range result.InsertedEvents {
+					if event.Type == "issue.closed" {
+						closes = append(closes, db.FoldEvent{UID: event.UID, IssueUID: db.EventIssueUID(event.IssueUID), Actor: event.Actor})
+					}
+				}
+			}
 			if err := d.materializeRelayAcceptedEventsTx(ctx, tx, projectID, result.InsertedEvents, result.InsertedEventUIDs, linksAffected, cronValidator); err != nil {
 				return err
 			}
+			generated, err := db.AdvancePushedCloses(ctx, tx, projectID, closes, federationFoldEventsForIssues, d.materializeNextTx, eventsAfterTx)
+			if err != nil {
+				return err
+			}
+			for _, event := range generated {
+				result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+			}
+			result.InsertedEvents = append(result.InsertedEvents, generated...)
 			// Relayed rows are stored by issue UID; name the local issues the
 			// materialization created so published events and hooks resolve them.
 			if err := resolveEventIssueIDsTx(ctx, tx, result.InsertedEvents); err != nil {

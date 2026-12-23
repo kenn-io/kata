@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- On SQLite, requests with an API token wait less time for busy writers
+  when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now
   accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
   receiving this event too, once per moved issue, so check that their scripts
@@ -41,6 +43,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Close a repeating issue as done on a federated spoke and get the next one.
+  The hub now creates the next occurrence of its own recurrence when the close
+  arrives. A spoke that joined with `--adopt-existing` can again close its
+  repeating issues, which creates the next occurrence there and pushes it to the
+  hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
+  See [federation](operations/federation.md).
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps

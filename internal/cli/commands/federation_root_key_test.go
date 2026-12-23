@@ -33,6 +33,21 @@ func TestFederationRootKeyRepinCLI(t *testing.T) {
 	require.Contains(t, out, "signed rotation on their next sync")
 }
 
+func TestFederationRootKeyRepinProjectID(t *testing.T) {
+	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects" {
+			writeFederationRebindJSON(t, w, map[string]any{"projects": []map[string]any{{"id": 42, "name": "review notes", "aliases": []any{}}}})
+			return
+		}
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/federation/root-keys/review notes/repin", r.URL.Path)
+		writeFederationRebindJSON(t, w, map[string]any{"project_name": "review notes", "status": "ready", "method": "unsigned_repin"})
+	})
+	out, err := runFederationRebindAgainstServer(t, server.URL, "federation", "root-key", "repin", "--project", "id:42", "--preflight")
+	require.NoError(t, err)
+	require.Contains(t, out, "root key review notes: ready")
+}
+
 func TestFederationRootKeyRepinRequiresProject(t *testing.T) {
 	server := newFederationRebindCLIServer(t, func(_ http.ResponseWriter, r *http.Request) {
 		t.Fatalf("repin without a project must not request %s", r.URL.Path)
