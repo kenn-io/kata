@@ -232,7 +232,7 @@ function Add-ToPath($dir) {
 function Install-KataBinary($source, $installDir) {
     $directory = (Get-Item -LiteralPath $installDir -Force).FullName
     $destination = Join-Path $directory $binaryName
-    $staged = Join-Path $directory ".kata-install-$([guid]::NewGuid()).exe"
+    $staged = Join-Path $directory ".kata-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     $previous = $null
     try {
         Copy-Item -LiteralPath $source -Destination $staged
@@ -250,8 +250,8 @@ function Install-KataBinary($source, $installDir) {
     }
 
     # Retry cleanup on later installs once the old daemon has exited.
-    Get-ChildItem -LiteralPath $directory -Filter '.kata-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -cmatch '^\.kata-install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe\.old\z' } |
+    Get-ChildItem -LiteralPath $directory -Filter '.kata-*.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^\.kata-[0-9a-f]{8}\.old\z' } |
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 

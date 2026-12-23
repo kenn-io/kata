@@ -198,6 +198,7 @@ function Test-UpgradeRestoresPreviousBinary {
         Set-Content -LiteralPath $dest -Value 'old'
         # Make the staged file disappear before the installer tries to move it.
         function Copy-Item($LiteralPath, $Destination) {
+            Assert-True ([IO.Path]::GetFileName($Destination) -cmatch '^\.kata-[0-9a-f]{8}\z') 'short staged filename'
             Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
             Remove-Item -LiteralPath $Destination -Force
         }
@@ -214,8 +215,8 @@ function Test-InstallCleansOnlyInstallerBackups {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
-        $manual = Join-Path $tmp '.kata-install-manual.exe.old'
-        $backup = Join-Path $tmp ".kata-install-$([guid]::NewGuid()).exe.old"
+        $manual = Join-Path $tmp '.kata-manual.old'
+        $backup = Join-Path $tmp '.kata-a1b2c3d4.old'
         Set-Content -LiteralPath $manual -Value 'saved'
         Set-Content -LiteralPath $backup -Value 'old'
         Install-KataBinary $script:InstallerPath $tmp
