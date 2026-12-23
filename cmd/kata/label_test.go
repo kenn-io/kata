@@ -127,11 +127,16 @@ func TestLabelFilters(t *testing.T) {
 			if command == "search" {
 				args = append(args, "candidate")
 			}
-			assert.Contains(t, runCLI(t, env, dir, append(args, "--label", "", "--label", " HOLD ")...), held)
-			out := runCLI(t, env, dir, append(args, "--no-label", "parked, hold")...)
+			out := runCLI(t, env, dir, append(args, "--label", `"hold"`)...)
+			assert.Contains(t, out, held)
+			assert.NotContains(t, out, free)
+			out = runCLI(t, env, dir, append(args, "--label", "", "--label", " HOLD ")...)
+			assert.Contains(t, out, held)
+			assert.NotContains(t, out, free)
+			out = runCLI(t, env, dir, append(args, "--no-label", "parked, hold")...)
 			assert.Contains(t, out, free)
 			assert.NotContains(t, out, held)
-			for _, value := range []string{"bug, on hold", "bug, ", "\u212A", "parked\nhold"} {
+			for _, value := range []string{"bug, on hold", "bug, ", "\u212A", "hold,"} {
 				t.Run(value, func(t *testing.T) {
 					for _, flag := range []string{"--label", "--no-label"} {
 						_, err := runCLICapture(t, env, dir, append(args, flag, value, "--json")...)

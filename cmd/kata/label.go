@@ -17,27 +17,20 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func normalizeLabelFilters(filters ...*[]string) error {
+func normalizeLabelFilters(filters ...[]string) error {
 	invalid := &cliError{Message: db.InvalidLabelMessage, Code: "validation", Kind: kindValidation, ExitCode: ExitValidation}
-	for _, filter := range filters {
-		var labels []string
-		for _, value := range *filter {
-			if value == "" {
-				continue
+	for _, labels := range filters {
+		for i, value := range labels {
+			label := strings.TrimSpace(value)
+			if strings.ContainsFunc(label, func(r rune) bool { return r > unicode.MaxASCII }) {
+				return invalid
 			}
-			for part := range strings.SplitSeq(value, ",") {
-				label := strings.TrimSpace(part)
-				if strings.ContainsFunc(label, func(r rune) bool { return r > unicode.MaxASCII }) {
-					return invalid
-				}
-				label = strings.ToLower(label)
-				if !db.ValidLabel(label) {
-					return invalid
-				}
-				labels = append(labels, label)
+			label = strings.ToLower(label)
+			if !db.ValidLabel(label) {
+				return invalid
 			}
+			labels[i] = label
 		}
-		*filter = labels
 	}
 	return nil
 }

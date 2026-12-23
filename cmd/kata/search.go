@@ -112,7 +112,7 @@ per match.`,
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			if err := normalizeLabelFilters(&labels, &noLabels); err != nil {
+			if err := normalizeLabelFilters(labels, noLabels); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
@@ -215,8 +215,8 @@ per match.`,
 	cmd.Flags().BoolVar(&lexical, "lexical", false, "lexical (FTS) search in creation order; supports continuation")
 	cmd.Flags().BoolVar(&hybrid, "hybrid", false, "hybrid lexical+semantic search")
 	cmd.Flags().BoolVar(&semantic, "semantic", false, "semantic (vector) search only")
-	cmd.Flags().StringArrayVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
-	cmd.Flags().StringArrayVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
+	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
+	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	return cmd
 }
 
