@@ -140,7 +140,10 @@ func ImportOwnsSameSourceVersionTitle(mapping ImportMapping, existing Issue, ite
 // ImportOwnsSameSourceVersionStatus permits derived workflow changes only
 // while the provider owns the exact stored scalar version. It cannot override
 // a newer local edit or give an older replay current-version authority.
-func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem) bool {
+func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, reopenedAt time.Time) bool {
+	if mapping.SourceSnapshot != nil && mapping.SourceSnapshot.ClosedBeforeAttach && item.Status == "closed" && existing.Status == "open" {
+		return !reopenedAt.After(*item.ClosedAt)
+	}
 	if (mapping.SourceSnapshot != nil && mapping.SourceSnapshot.Title != nil) ||
 		!params.ReconcileStatusForUnchanged || mapping.SourceUpdatedAt == nil ||
 		!SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) ||
@@ -148,6 +151,16 @@ func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportM
 		return false
 	}
 	return item.Status != existing.Status || !equalImportOptionalString(item.ClosedReason, existing.ClosedReason)
+}
+
+// WithImportedState records an upstream status applied without other fields.
+func (s *SourceSnapshot) WithImportedState(incoming *SourceSnapshot) *SourceSnapshot {
+	if s == nil || incoming == nil {
+		return nil
+	}
+	updated := *s
+	updated.ClosedBeforeAttach, updated.State = false, incoming.State
+	return &updated
 }
 
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
@@ -190,7 +203,10 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
 	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
-	KeepPublishedOwner bool     `json:"keep_published_owner,omitzero"`
+	KeepPublishedOwner bool `json:"keep_published_owner,omitzero"`
+	// ClosedBeforeAttach marks an object that was closed upstream before its
+	// publication was recorded, so the first import still closes the issue.
+	ClosedBeforeAttach bool     `json:"closed_before_attach,omitzero"`
 	ImportedTitle      *string  `json:"imported_title,omitzero"`
 	Title              *string  `json:"title,omitzero"`
 	Body               *string  `json:"body,omitzero"`
@@ -328,9 +344,12 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 
 // ImportNeedsReopenTime limits history lookups to incoming closes that can change status.
 func ImportNeedsReopenTime(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) bool {
-	return incoming != nil && item.Status == "closed" &&
-		(mapping.SourceSnapshot == nil || !equalImportOptionalString(mapping.SourceSnapshot.State, incoming.State)) &&
-		ImportSourceNewer(mapping, Issue{}, item, incoming)
+	if incoming == nil || item.Status != "closed" {
+		return false
+	}
+	previous := mapping.SourceSnapshot
+	return (previous != nil && previous.ClosedBeforeAttach) ||
+		((previous == nil || !equalImportOptionalString(previous.State, incoming.State)) && ImportSourceNewer(mapping, Issue{}, item, incoming))
 }
 
 // ImportedContent merges source changes with local edits and reports whether to apply the update.

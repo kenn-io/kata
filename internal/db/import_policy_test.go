@@ -14,7 +14,7 @@ func TestImportSnapshotReplay(t *testing.T) {
 	item := db.ImportItem{Title: "Task", Status: "open", UpdatedAt: at}
 	mapping := db.ImportMapping{SourceUpdatedAt: &at, SourceSnapshot: db.SnapshotImport(params, item)}
 	existing := db.Issue{Title: "Task", Status: "closed", UpdatedAt: at}
-	require.False(t, db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item))
+	require.False(t, db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item, time.Time{}))
 }
 
 func TestImportSnapshotPrefix(t *testing.T) {

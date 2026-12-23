@@ -133,32 +133,54 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	return nil
 }
 
-// A retry that finds the created task already completed lets the next import
-// close the issue. A later reopen in Kata stands.
-func checkIssuePublishRemoteClose(t *testing.T, store db.Storage, _ Backend) error {
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	ctx := t.Context()
-	at := time.Now().UTC().Truncate(time.Millisecond)
-	item := db.ImportItem{ExternalID: "page:example-page", Title: claim.Issue.Title, Author: "worker", Status: "closed", ClosedReason: new("done"), ClosedAt: &at, CreatedAt: at, UpdatedAt: at}
-	batch := db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "notion-sync", SourceOwnsContent: true, Items: []db.ImportItem{item}}
-	remote := publicationRemote()
-	remote.Status, remote.RawStatus, remote.Version, remote.SourceUpdatedAt = "closed", new("done"), at, &at
-	remote.SourceSnapshot = db.SnapshotImport(batch, item)
-	_, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
-	require.NoError(t, err)
-	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
-	_, _, err = store.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	issue, err := store.IssueByID(ctx, claim.Issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "closed", issue.Status)
-	_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
-	require.NoError(t, err)
-	_, _, err = store.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	issue, err = store.IssueByID(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "open", issue.Status)
+// A retry that finds the created object already completed lets the next import
+// close the issue. Local edits and a later reopen in Kata stand.
+func checkIssuePublishRemoteClose(t *testing.T, _ db.Storage, backend Backend) error {
+	for _, tc := range []struct {
+		name              string
+		snapshot, editing bool
+	}{{"snapshot", true, false}, {"timestamp only", false, false}, {"edited during create", true, true}, {"edited, timestamp only", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := backend.Open(t)
+			p, claim, pending := publicationFixture(t, store, `{}`)
+			title := claim.Issue.Title
+			if tc.editing {
+				title = "Local title"
+				_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Title: &title, Actor: "worker"})
+				require.NoError(t, err)
+			}
+			_, err := store.AddLabel(ctx, claim.Issue.ID, "local", "worker")
+			require.NoError(t, err)
+			at := time.Now().UTC().Truncate(time.Millisecond)
+			item := db.ImportItem{ExternalID: "page:example-page", Title: claim.Issue.Title, Author: "worker", Status: "closed", ClosedReason: new("done"), ClosedAt: &at, CreatedAt: at, UpdatedAt: at}
+			batch := db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "notion-sync", SourceOwnsContent: true, Items: []db.ImportItem{item}}
+			remote := publicationRemote()
+			remote.Status, remote.RawStatus, remote.Version, remote.SourceUpdatedAt = "closed", new("done"), at, &at
+			if tc.snapshot {
+				remote.SourceSnapshot = db.SnapshotImport(batch, item)
+			}
+			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
+			require.NoError(t, err)
+			require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
+			pull := func() db.Issue {
+				_, _, err := store.ImportBatch(ctx, batch)
+				require.NoError(t, err)
+				issue, err := store.IssueByID(ctx, claim.Issue.ID)
+				require.NoError(t, err)
+				return issue
+			}
+			issue := pull()
+			require.Equal(t, "closed", issue.Status)
+			require.Equal(t, title, issue.Title)
+			labels, err := store.LabelsByIssue(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Len(t, labels, 1)
+			_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
+			require.NoError(t, err)
+			require.Equal(t, "open", pull().Status)
+		})
+	}
 	return nil
 }
 

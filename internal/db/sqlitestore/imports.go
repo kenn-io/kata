@@ -431,10 +431,13 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
-	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item) {
+	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item, reopenedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
 			return nil, nil, err
+		}
+		if record == nil {
+			record = mapping.SourceSnapshot.WithImportedState(incoming)
 		}
 		if record != nil {
 			if err := updateMapping(updated.ID); err != nil {

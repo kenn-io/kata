@@ -414,10 +414,13 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
 	}
-	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item) {
+	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item, reopenedAt) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
+		}
+		if record == nil {
+			record = mapping.SourceSnapshot.WithImportedState(incoming)
 		}
 		if record != nil {
 			if err := updateMapping(updated.ID); err != nil {
