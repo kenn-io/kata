@@ -96,12 +96,18 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  UNION ALL
  SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)), lower(public.unaccent(value))
  FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
-		}
-		commentHits += fmt.Sprintf(`
+			// Give title substrings a small lead over unranked body and comment hits.
+			commentHits += fmt.Sprintf(`
+ UNION ALL
+ SELECT i.id, terms.word, CASE WHEN strpos(lower(public.unaccent(i.title)), terms.needle) > 0 THEN 1e-9 ELSE 0 END, false
+ FROM terms CROSS JOIN issues i
+ WHERE terms.needle IS NOT NULL AND (strpos(lower(public.unaccent(i.title)), terms.needle) > 0
+    OR strpos(lower(public.unaccent(i.body)), terms.needle) > 0) AND %[1]s
  UNION ALL
  SELECT i.id, terms.word, 0, true
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
  WHERE terms.needle IS NOT NULL AND strpos(lower(public.unaccent(c.body)), terms.needle) > 0 AND %[1]s`, rowFilter.String())
+		}
 	}
 
 	order := "candidates.score DESC, i.id DESC"
@@ -111,26 +117,18 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
 	// Keep each typed word together as a phrase, even when punctuation
-	// splits it into several lexemes. Literal hits cover truncated positions.
+	// splits it into several lexemes.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT value, phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) AS q
+ SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) AS q
  FROM jsonb_array_elements_text($1::jsonb)
-), phrases AS (
- SELECT q, CASE WHEN numnode(q) > 1 THEN lower(public.unaccent(value)) END AS needle
- FROM words WHERE numnode(q) > 0
 ), terms AS (
- SELECT DISTINCT coalesce(needle, q::text) AS word, q, needle FROM phrases%s
+ SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
 ), hits AS (
  SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
    AND (numnode(terms.q) = 1 OR to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) @@ terms.q
-        OR to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) @@ terms.q)
- UNION ALL
- SELECT i.id, terms.word, CASE WHEN strpos(lower(public.unaccent(i.title)), terms.needle) > 0 THEN 1e-9 ELSE 0 END, false
- FROM terms CROSS JOIN issues i
- WHERE terms.needle IS NOT NULL AND (strpos(lower(public.unaccent(i.title)), terms.needle) > 0
-    OR strpos(lower(public.unaccent(i.body)), terms.needle) > 0) AND %s%s
+        OR to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
  FROM hits GROUP BY issue_id, word
@@ -148,7 +146,7 @@ SELECT `+issueColumns+`,
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, phraseTerms, rowFilter.String(), rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
+ ORDER BY %s`, phraseTerms, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
 	args := predicateArgs
 
 	rows, err := s.QueryContext(ctx, query, args...)

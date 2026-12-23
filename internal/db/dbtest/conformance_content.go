@@ -1708,6 +1708,7 @@ func checkSearchPaths(t *testing.T, store db.Storage) error {
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: auth, Author: "tester", Body: "web/src/App.svelte"})
 	require.NoError(t, err)
 	api := create("GET /api/v1/users", "session-2.go")
+	create("auth/obsession.gopher", "")
 	create("session of the go", "")
 	create("ends in session", "go starts here")
 	check := func(query string, id int64, field string) {
@@ -1729,8 +1730,5 @@ func checkSearchPaths(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, auth, hits[0].Issue.ID)
-	long := create("path", "long "+strings.Repeat("src ", 256)+"src/session.go")
-	check("src/session.go", long, "body")
-	check("long session.go", long, "body")
 	return nil
 }

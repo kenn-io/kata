@@ -1123,9 +1123,7 @@ Search for parts of paths and dotted names in titles, bodies, and comments.
 For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 `com.example.MenuService.save`. The words in `session.go` must be adjacent.
 
-PostgreSQL also scans for the literal spelling of names with multiple words,
-so `a.go` can find `data.go`. After 256 occurrences of a word or 16,383 word
-positions in an issue or comment, use the original punctuation.
+On PostgreSQL, a path or dotted name may not be found in very long text (a word repeated more than 256 times, or past 16,383 words).
 
 Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
 `kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
