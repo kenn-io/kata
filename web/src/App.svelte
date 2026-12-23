@@ -746,13 +746,13 @@
     const result = await mutations.execute({}, (context) =>
       importGitHubProject(context.body({ repository }, requestActor)),
     )
-    mutationState = { ...mutations.state }
     if (result === false)
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
           'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
           'Could not import GitHub issues.',
+          mutations.state,
         ),
       )
   }
@@ -1488,15 +1488,20 @@
     return accepted && authority?.stale === false && authority.canMutate
   }
 
+  function takeMutationState(): MutationState {
+    const state = mutationState
+    mutationState = { kind: 'idle' }
+    return state
+  }
+
   // The form or dialog that started the write shows its error, so the banner
   // stays quiet. A known validation detail becomes a next step for people.
   function actionFailure(
     recognises: (detail: string) => boolean,
     plain: string,
     fallback: string,
+    state = takeMutationState(),
   ): string {
-    const state = mutationState
-    mutationState = { kind: 'idle' }
     if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
       return plain
     return mutationMessage(state) ?? fallback

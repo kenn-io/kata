@@ -4921,6 +4921,34 @@ describe('App', () => {
     )
   })
 
+  it('keeps the banner for another failed write after a successful import', async () => {
+    stubFailedImport('unused')
+    const otherWrites = fetch
+    const importing = Promise.withResolvers<Response>()
+    let snapshots = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/github-import') return importing.promise
+        if (path === '/api/v1/ui/snapshot') snapshots += 1
+        return otherWrites(request)
+      }),
+    )
+    const banner = () => document.querySelector('.mutation-message')?.textContent
+    await bringIn()
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(banner()).toBe('conflict: project name taken'))
+    const before = snapshots
+    importing.resolve(Response.json({ created: true }))
+    await waitFor(() => expect(snapshots).toBeGreaterThan(before))
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(banner()).toBe('conflict: project name taken')
+  })
+
   function stubFirstRunWrites({
     staleCatalog = false,
     otherInbox = false,

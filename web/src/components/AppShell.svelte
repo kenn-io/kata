@@ -818,6 +818,7 @@
   })
 
   let githubRepository = $state('')
+  let importing = $state(false)
   let githubError = $state('')
   $effect(() => {
     void draftFenceGeneration
@@ -882,9 +883,10 @@
 
   async function importGitHub(): Promise<void> {
     githubError = ''
+    importing = true
     const generation = draftFenceGeneration
     try {
-      await onImportGitHub(githubRepository.trim())
+      await onImportGitHub(githubRepository.trim()).finally(() => (importing = false))
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
@@ -1177,12 +1179,13 @@
                     aria-label="GitHub repository"
                     placeholder="dana/site"
                     bind:value={githubRepository}
-                    disabled={mutationPending}
+                    disabled={mutationPending || importing}
                   />
                   <Button
                     size="sm"
                     label="Bring in"
                     type="submit"
+                    busy={importing}
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>

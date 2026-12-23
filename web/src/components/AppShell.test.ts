@@ -3595,6 +3595,23 @@ describe('AppShell', () => {
     expect(onImportGitHub).toHaveBeenCalledTimes(1)
   })
 
+  test('does not accept the repository again while its import runs', async () => {
+    const { rejects, onImportGitHub } = renderFailedImport()
+    await bringIn()
+
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    const button = screen.getByRole('button', { name: 'Bring in' })
+    expect(field.disabled).toBe(true)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await fireEvent.click(button)
+    expect(onImportGitHub).toHaveBeenCalledTimes(1)
+
+    rejects[0]!(new Error('GitHub sync failed'))
+    await waitFor(() => expect(field.disabled).toBe(false))
+    expect(button.getAttribute('aria-busy')).toBeNull()
+  })
+
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
     const empty = snapshot()
     empty.catalog = []
