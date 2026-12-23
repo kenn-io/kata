@@ -148,8 +148,12 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: baseline;
-    gap: 8px;
+    column-gap: 8px;
     min-height: 24px;
+  }
+
+  .event-row + .event-row {
+    margin-top: var(--space-3, 6px);
   }
 
   .event-label {
