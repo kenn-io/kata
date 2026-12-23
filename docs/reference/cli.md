@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # CLI reference
@@ -13,9 +13,9 @@ codes.
 
 ## Preview changes
 
-On unreleased main, use `--dry-run` with `close`, `move`, and the install and
-uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
-uses `--dry`, which still works on main. If you repeat a flag or use both
+Use `--dry-run` (or `--dry`) with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata
+0.27.0 and earlier accept only `--dry`. If you repeat a flag or use both
 spellings, all values must agree. For example, `--dry --dry-run=false` exits
 with code 2 before the command runs.
 
@@ -1120,6 +1120,28 @@ query word. If the first page of a multi-word lexical search finds nothing,
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
+
+Search for parts of paths and dotted names in titles, bodies, and comments.
+For example, `session.go` finds `auth/session.go`, and `MenuService` finds
+`com.example.MenuService.save`. The words in `session.go` must be adjacent.
+
+On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
+`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+
+- An English word joined to such text isn't found on its own. `API超时` and
+  `超时` find `修复API超时`, but `API` doesn't.
+- In a query word that contains such text, commas, semicolons, and Chinese or
+  Japanese sentence punctuation separate words. `注册，api` searches for `注册`
+  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+- Quotes, brackets, and closing punctuation around a query word are ignored.
+  Other punctuation must match as typed within unspaced text: `C#中` finds
+  `学习C#中文`. Between separate words it is ignored, so
+  `C#中` also finds `C 中`.
+- On SQLite, type accents and the case of non-ASCII letters as they appear in
+  the unspaced text. PostgreSQL ignores both.
+- The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
 `[search].default_status` from your config and otherwise searches both statuses;

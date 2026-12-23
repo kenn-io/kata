@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # HTTP API schema
@@ -109,6 +109,12 @@ HTTP 499 with code `client_closed` means the caller canceled the HTTP request
 before the daemon finished answering (for example, disconnecting a held
 federation watch or long poll). Deadlines, custom cancel causes, and real
 server errors keep their own error status instead of returning `499`.
+
+HTTP 503 with code `shutting_down` means Kata ended the request because it is
+shutting down. A write that gets this response may already have been saved, so
+check before you repeat it.
+
+When Kata cannot find a project, the error looks like this:
 
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
@@ -367,6 +373,17 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.28.0 includes API `0.153.0` (the changes from `0.131.0` through
+  `0.153.0` below; `0.137.0`–`0.145.0` and `0.147.0`–`0.150.0` were skipped).
+  `include_descendants` on UI snapshots requires `0.131.0`, turning off search
+  by meaning (`DELETE /api/v1/embeddings/local`) requires `0.132.0`,
+  `name_candidates` for same-named local repositories requires `0.133.0`,
+  relay-offered root key transitions require `0.134.0`, `timed_claim_actor`
+  status reporting requires `0.135.0`, rebuilt browser `transcript_url` history
+  links require `0.136.0`, `docbank_config` health diagnostics require
+  `0.146.0`, read-only identity tokens require `0.151.0`, look-alike create
+  options and enriched candidates require `0.152.0`, and `from_title` /
+  `to_title` on `selected.links` require `0.153.0`.
 - Kata 0.27.0 includes API `0.130.0` (the changes from `0.109.0` through
   `0.130.0` below; `0.111.0` was skipped). Cross-project cron fleet reads and
   run filters require `0.109.0`, link server and relay refusal codes require

@@ -71,6 +71,7 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
          e.type IN ('issue.created', 'issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
          OR (e.type = 'issue.updated' AND json_type(e.payload, '$.owner') IS NOT NULL))
        ORDER BY e.id DESC LIMIT 1)`}, nil},
+	{67, 68, nil, nil, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
