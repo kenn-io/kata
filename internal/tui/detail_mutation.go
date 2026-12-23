@@ -351,12 +351,22 @@ func (dm detailModel) dispatchLink(
 
 // changesParent reports whether typed names something other than the current
 // parent. A bare "#" names nothing.
-func changesParent(parent *IssueRef, typed string) bool {
+func changesParent(childProject string, parent *IssueRef, typed string) bool {
 	if parent == nil {
 		return false
 	}
 	ref, _ := normalizeParentRef(typed)
-	return ref != "" && ref != parent.ShortID && ref != parent.QualifiedID && ref != parent.UID
+	return ref != "" && ref != parentRefFrom(childProject, parent) && ref != parent.QualifiedID && ref != parent.UID
+}
+
+// parentRefFrom names parent as a ref typed on child resolves it: a bare
+// short ID means child's project, so a parent elsewhere stays qualified.
+func parentRefFrom(childProject string, parent *IssueRef) string {
+	parentProject, _, _ := strings.Cut(parent.QualifiedID, "#")
+	if parentProject == childProject {
+		return parent.ShortID
+	}
+	return parent.QualifiedID
 }
 
 // dispatchSetPriority parses the priority prompt buffer. "-" clears,

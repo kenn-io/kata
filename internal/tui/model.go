@@ -2159,10 +2159,14 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		}
 		if kind == inputParentPrompt && m.modal != modalReplaceParent {
 			m.input.replaceParent, m.input.replaceRevision = "", 0
-			if m.detail.issue != nil && changesParent(m.detail.parent, trimmed) {
-				m.input.replaceParent, m.input.replaceRevision = m.detail.parent.ShortID, m.detail.issue.Revision
-				m.modal = modalReplaceParent
-				return m, nil
+			if issue := m.detail.issue; issue != nil {
+				project := m.projectsByID[issue.ProjectID]
+				if changesParent(project, m.detail.parent, trimmed) {
+					m.input.replaceParent = parentRefFrom(project, m.detail.parent)
+					m.input.replaceRevision = issue.Revision
+					m.modal = modalReplaceParent
+					return m, nil
+				}
 			}
 		}
 		var cmd tea.Cmd

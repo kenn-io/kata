@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -291,6 +292,11 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 				out.conflict = "previous parent is no longer available"
 				return out
 			}
+			if isParentCycle(out.err) {
+				out.err = nil
+				out.conflict = "previous parent is now below this issue"
+				return out
+			}
 			break
 		}
 		remover, ok := c.KataAPI.(interface {
@@ -388,6 +394,13 @@ func isLinkTargetGone(err error) bool {
 	apiErr, ok := errors.AsType[*APIError](err)
 	// A mounted daemon answers a missing target with the generic not_found.
 	return ok && (apiErr.Code == "issue_not_found" || apiErr.Code == "not_found" || apiErr.Code == "link_target_archived")
+}
+
+// isParentCycle reports a parent link refused because the target is now a
+// descendant. The daemon codes it only as a validation error.
+func isParentCycle(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Code == "validation" && strings.Contains(apiErr.Message, "would create a parent cycle")
 }
 
 var dateKeys = []string{api.MetadataKeyScheduledOn, api.MetadataKeyDeadlineOn}

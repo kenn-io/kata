@@ -236,8 +236,11 @@ func (m Model) closeReplaceParentConfirm() Model {
 // renderReplaceParentModal asks before the parent prompt swaps a parent.
 func renderReplaceParentModal(current, typed string) string {
 	next, _ := normalizeParentRef(typed)
-	if !strings.Contains(next, "#") {
-		next = "#" + next
+	label := func(ref string) string {
+		if !strings.Contains(ref, "#") {
+			ref = "#" + ref
+		}
+		return sanitizeForLine(ref)
 	}
-	return modalBoxStyle.Render(fmt.Sprintf("Replace parent #%s with %s?", current, sanitizeForLine(next)))
+	return modalBoxStyle.Render(fmt.Sprintf("Replace parent %s with %s?", label(current), label(next)))
 }
