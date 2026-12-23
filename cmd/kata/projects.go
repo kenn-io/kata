@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -342,9 +344,13 @@ func projectsMergeCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
+			type mergedProject struct {
+				cli.ProjectRef `json:",inline"`
+				Metadata       db.JSONBlob `json:"metadata"`
+			}
 			var b struct {
-				Source            cli.ProjectRef         `json:"source"`
-				Target            cli.ProjectRef         `json:"target"`
+				Source            mergedProject          `json:"source"`
+				Target            mergedProject          `json:"target"`
 				IssuesMoved       int64                  `json:"issues_moved"`
 				AliasesMoved      int64                  `json:"aliases_moved"`
 				EventsMoved       int64                  `json:"events_moved"`
@@ -353,7 +359,7 @@ func projectsMergeCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if err := repairMergedWorkspaceBinding(source, b.Target); err != nil {
+			if err := repairMergedWorkspaceBinding(source, b.Target.ProjectRef); err != nil {
 				return err
 			}
 			if cli.CurrentOutputMode() == cli.OutputJSON {
@@ -364,6 +370,12 @@ func projectsMergeCmd() *cobra.Command {
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
+			missing, dropped, err := db.MergeProjectMetadata(b.Source.Metadata, b.Target.Metadata)
+			if err != nil {
+				return fmt.Errorf("projects merged, but compare their metadata: %w", err)
+			}
+			maps.Copy(dropped, missing) // a daemon that does not copy metadata yet lost these too
+			droppedKeys := slices.Sorted(maps.Keys(dropped))
 			if cli.CurrentOutputMode() == cli.OutputAgent {
 				if err := cli.WriteAgentProjectAction(cmd.OutOrStdout(), "merge",
 					cli.AgentRowField("source", fmt.Sprint(b.Source.ID)),
@@ -384,6 +396,14 @@ func projectsMergeCmd() *cobra.Command {
 						return err
 					}
 				}
+				for _, key := range droppedKeys {
+					if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+						cli.AgentRowField("dropped_metadata_key", key),
+						cli.AgentRowField("source_value", string(dropped[key])),
+					); err != nil {
+						return err
+					}
+				}
 				return nil
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(),
@@ -400,6 +420,14 @@ func projectsMergeCmd() *cobra.Command {
 					"extended %s#%s from %s to %s\n",
 					textsafe.Line(b.Target.Name), ext.PostMergeShortID,
 					ext.PreMergeShortID, ext.PostMergeShortID); err != nil {
+					return err
+				}
+			}
+			for _, key := range droppedKeys {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(),
+					"dropped metadata from %s: %s = %s\n",
+					textsafe.Line(b.Source.Name), textsafe.Line(key),
+					textsafe.Line(string(dropped[key]))); err != nil {
 					return err
 				}
 			}

@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Metadata
@@ -202,6 +202,9 @@ With `--json`, the result includes the project ID and name, its revision, the
 key, and its JSON value. Writes also report `changed`. A missing key prints
 nothing in text mode or returns `value: null` in JSON. A missing project is an
 error.
+
+`kata projects merge` copies the source project's metadata to the target; see
+[Projects](cli.md#projects) for what happens when both have a key.
 
 ## Project Inbox designation
 

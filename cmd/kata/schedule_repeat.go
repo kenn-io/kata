@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,32 @@ func recurrenceLine(r *recurrenceView, uid, status string, reason *string) strin
 	next := r.NextText(uid, status, reason)
 	return fmt.Sprintf("repeat: %s, start %s, timezone %s, %s",
 		textsafe.Line(r.RRule), textsafe.Line(r.DTStart), textsafe.Line(r.Timezone), next)
+}
+
+// setRestoreCommand sets rec's RestoreCommand when the series stopped because
+// its latest task, not the shown one, was deleted. It is best effort: if that
+// task cannot be read or named, rec stays as it is.
+func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown cli.MetaIssueWire, requestedPID int64, requestedProject string) {
+	if rec == nil || rec.NextOccurrenceKey == nil || rec.LastMaterializedUID == nil || *rec.LastMaterializedUID == shown.UID {
+		return
+	}
+	latest, err := recurrenceclient.ReadIssueState(a.Ctx, api.Client, shown.ProjectID, *rec.LastMaterializedUID)
+	if err != nil || latest.DeletedAt == nil {
+		return
+	}
+	ref, project, err := cli.IssueRefAndProjectForOutput(a, requestedPID, requestedProject,
+		cli.IssueIdentityForOutput{ProjectID: latest.ProjectID, UID: latest.UID, ShortID: latest.ShortID})
+	if err != nil || project == "" {
+		return
+	}
+	commands, err := cli.RetryCommandArgs(cmd, "restore", nil, nil, []string{qualifiedIssueRef(ref, project)})
+	if err != nil {
+		return
+	}
+	rec.RestoreCommand = commands.POSIX
+	if runtime.GOOS == "windows" {
+		rec.RestoreCommand = commands.PowerShell
+	}
 }
 
 type scheduleRepeatResult struct {
@@ -175,7 +202,8 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	if err != nil {
 		return err
 	}
-	displayRef, err := cli.IssueRefForOutput(cli.DaemonAPI{Ctx: ctx, BaseURL: baseURL, Client: httpClient}, requestedPID, ref.ProjectName,
+	a := cli.DaemonAPI{Ctx: ctx, BaseURL: baseURL, Client: httpClient}
+	displayRef, err := cli.IssueRefForOutput(a, requestedPID, ref.ProjectName,
 		cli.IssueIdentityForOutput{ProjectID: issue.ProjectID, UID: after.UID, ShortID: after.ShortID})
 	if err != nil {
 		return err
@@ -188,6 +216,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	result.Timezone = metadataString(after.Metadata, "timezone")
 	if !stop {
 		result.Recurrence, _ = recurrenceclient.Active(ctx, api.Client, pid, after.RecurrenceID)
+		setRestoreCommand(cmd, a, api, result.Recurrence, after, requestedPID, ref.ProjectName)
 	}
 	return printScheduleRepeat(cmd, result, after)
 }
@@ -341,9 +370,10 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.M
 	return err
 }
 
-// recurrenceForJSON drops the next date when the issue's close stopped the series.
+// recurrenceForJSON drops the next date when the series stopped, because of the
+// issue's close or because the latest task was deleted.
 func recurrenceForJSON(rec *recurrenceView, issue cli.MetaIssueWire) *recurrenceView {
-	if rec == nil || !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
+	if rec == nil || rec.RestoreCommand == "" && !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
 		return rec
 	}
 	stopped := *rec
