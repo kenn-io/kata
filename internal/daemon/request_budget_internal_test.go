@@ -411,13 +411,16 @@ func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.Federat
 
 func TestInstanceBudgetLogsSlowRead(t *testing.T) {
 	for _, tc := range []struct {
-		name, leg   string
-		cancelEarly bool
+		name, leg, budget string
+		cancelEarly       bool
+		beforeHandler     time.Duration
 	}{
-		{"token_identity", "token_identity", false},
-		{"schema_version", "schema_version", false},
-		{"federation_bindings", "federation_bindings", false},
-		{"early cancel", "token_identity", true},
+		{name: "token_identity", leg: "token_identity", budget: "500"},
+		{name: "schema_version", leg: "schema_version", budget: "500"},
+		{name: "federation_bindings", leg: "federation_bindings", budget: "500"},
+		{name: "budget expires before slow read", leg: "schema_version", budget: "500", beforeHandler: 600 * time.Millisecond},
+		{name: "early cancel", leg: "token_identity", budget: "500", cancelEarly: true},
+		{name: "cancel without budget", leg: "token_identity", cancelEarly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -430,7 +433,7 @@ func TestInstanceBudgetLogsSlowRead(t *testing.T) {
 				mux := http.NewServeMux()
 				registerInstanceHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
-				req.Header.Set(api.RequestTimeoutHeader, "500")
+				req.Header.Set(api.RequestTimeoutHeader, tc.budget)
 				rec := httptest.NewRecorder()
 				req.Header.Set("Authorization", "Bearer test-token")
 				if tc.cancelEarly {
@@ -439,7 +442,10 @@ func TestInstanceBudgetLogsSlowRead(t *testing.T) {
 					time.AfterFunc(200*time.Millisecond, cancel)
 					req = req.WithContext(ctx)
 				}
-				handler := requireBearer(authPolicy{RequireTokenIdentity: true}, cfg.DB)(mux)
+				handler := requireBearer(authPolicy{RequireTokenIdentity: true}, cfg.DB)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					<-time.After(tc.beforeHandler)
+					mux.ServeHTTP(w, r)
+				}))
 				withRequestBudget(cfg, handler).ServeHTTP(rec, req)
 				if tc.cancelEarly {
 					require.Equal(t, api.StatusClientClosedRequest, rec.Code)

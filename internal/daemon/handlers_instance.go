@@ -13,11 +13,20 @@ import (
 
 const pathInstance = "/api/v1/instance"
 
-// Preserve the active wait once the caller cancels or the advertised budget expires.
+// setInstanceProgress records the read in progress. It keeps the read that was
+// active when the caller canceled or when the advertised budget expired.
 func setInstanceProgress(ctx context.Context, leg string) {
-	if t := requestBudgetTrackerFromContext(ctx); t != nil && time.Since(t.startedAt) < t.clientBudget && ctx.Err() == nil {
-		setRequestProgress(ctx, "instance", leg, "", "", "")
+	t := requestBudgetTrackerFromContext(ctx)
+	if t == nil || ctx.Err() != nil {
+		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	expired := t.clientBudget > 0 && time.Since(t.startedAt) >= t.clientBudget
+	if expired && t.leg != "" {
+		return
+	}
+	t.handler, t.leg = "instance", leg
 }
 
 // registerInstanceHandlers installs /api/v1/instance — the local kata

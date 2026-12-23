@@ -22,7 +22,6 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client/generated"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -630,7 +629,7 @@ func SetRequestBudget(req *http.Request, budget time.Duration) {
 			budget = remaining
 		}
 	}
-	if budget > 0 && req.Header.Get(api.RequestTimeoutHeader) == "" {
-		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
+	if budget > 0 && req.Header.Get(daemonruntime.RequestTimeoutHeader) == "" {
+		req.Header.Set(daemonruntime.RequestTimeoutHeader, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
 	}
 }

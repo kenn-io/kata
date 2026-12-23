@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDiscoveryClosesUnixConnections(t *testing.T) {
@@ -140,7 +140,7 @@ func TestProbeRequestBudget(t *testing.T) {
 			}
 			var got string
 			client := &http.Client{Timeout: tc.timeout, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				got = req.Header.Get(api.RequestTimeoutHeader)
+				got = req.Header.Get(daemonruntime.RequestTimeoutHeader)
 				return nil, errors.New("probe stopped")
 			})}
 			_, err := Probe(ctx, client, "http://daemon.example")
