@@ -557,9 +557,6 @@ func (d *Store) softDeleteRecurrence(ctx context.Context, in db.SoftDeleteRecurr
 		}
 		return db.Event{}, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, pid); err != nil {
-		return db.Event{}, err
-	}
 	if err := ensureProjectWritableTx(ctx, tx, pid); err != nil {
 		return db.Event{}, err
 	}
@@ -757,13 +754,14 @@ func (d *Store) materializeNextTx(
 			return out, err
 		}
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, r.ProjectID); err != nil {
-		return out, err
-	}
 	if err := ensureProjectWritableTx(ctx, tx, r.ProjectID); err != nil {
 		return out, err
 	}
 
+	actor, err = d.effectiveLocalMutationActorTx(ctx, tx, r.ProjectID, actor)
+	if err != nil {
+		return out, err
+	}
 	next, err := recurrence.Walk(r.RRule, r.DTStart, r.Timezone, afterKey)
 	if err != nil {
 		return out, fmt.Errorf("walk rrule: %w", err)
