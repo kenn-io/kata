@@ -2,6 +2,8 @@
 
 package clitest
 
-import "syscall"
+import (
+	"syscall"
+)
 
 const errRefused = syscall.ECONNREFUSED

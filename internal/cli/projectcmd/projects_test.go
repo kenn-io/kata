@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -99,7 +100,7 @@ func TestProjects_ListAgentIncludesStats(t *testing.T) {
 	_, _, _, err = env.DB.CloseIssue(ctx, open.ID, "done", "tester", "", nil)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "projects", "list")
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "projects", "list")
 
 	assert.Equal(t, "OK projects count=1\n- project=kata id="+clitest.Itoa(p.ID)+" open=1 closed=1\n", out)
 }
@@ -108,7 +109,7 @@ func TestProjectsCreateCreatesProjectWithoutWorkspaceBinding(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	out := clitest.RequireCmdOutput(t, env, "--workspace", dir, "projects", "create", "example-project")
+	out := realdaemon.RequireCmdOutput(t, env, "--workspace", dir, "projects", "create", "example-project")
 
 	assert.Contains(t, out, "created project #")
 	assert.Contains(t, out, "(example-project)")
@@ -125,7 +126,7 @@ func TestProjectsCreateExistingProjectIsIdempotent(t *testing.T) {
 	p, err := env.DB.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "create", "example-project")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "create", "example-project")
 
 	assert.Equal(t, "project #"+clitest.Itoa(p.ID)+" (example-project) already exists\n", out)
 }
@@ -140,7 +141,7 @@ func TestProjectsCreateJSONFlagsReturnDaemonResponse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			out := clitest.RequireCmdOutput(t, env, tc.args...)
+			out := realdaemon.RequireCmdOutput(t, env, tc.args...)
 
 			var got struct {
 				Project struct {
@@ -160,7 +161,7 @@ func TestProjectsCreateJSONFlagsReturnDaemonResponse(t *testing.T) {
 func TestProjectsCreateAgentOutput(t *testing.T) {
 	env := testenv.New(t)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "projects", "create", "example-project")
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "projects", "create", "example-project")
 
 	got, err := env.DB.ProjectByName(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -191,7 +192,7 @@ func TestProjectsCreatePreservesArchivedNameConflict(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	_, err = clitest.RunCmdOutput(t, env, "projects", "create", "archived-project")
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "create", "archived-project")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_archived", ce.Code)
@@ -206,7 +207,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, selector := range []string{clitest.Itoa(p.ID), "retired-project", "id:" + clitest.Itoa(p.ID)} {
-		_, err = clitest.RunCmdOutput(t, env, "projects", "show", selector)
+		_, err = realdaemon.RunCmdOutput(t, env, "projects", "show", selector)
 
 		ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
@@ -223,7 +224,7 @@ func TestProjectsShowActiveSuffixMatchIgnoresArchivedProjects(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	out, err := clitest.RunCmdOutput(t, env, "projects", "show", "docs", "--json")
+	out, err := realdaemon.RunCmdOutput(t, env, "projects", "show", "docs", "--json")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, `"name":"team/docs"`)
@@ -242,7 +243,7 @@ func TestProjects_ShowAgentUsesReadShape(t *testing.T) {
 	_, _, _, err = env.DB.CloseIssue(ctx, closed.ID, "done", "tester", "", nil)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "projects", "show", clitest.Itoa(p.ID))
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "projects", "show", clitest.Itoa(p.ID))
 
 	assert.Equal(t, "OK projects count=1\n- project=kata id="+clitest.Itoa(p.ID)+"\n", out)
 }
@@ -285,7 +286,7 @@ func TestProjectsNumericCollision(t *testing.T) {
 			require.NoError(t, err)
 			check := func(args ...string) {
 				t.Helper()
-				_, err := clitest.RunCmdOutput(t, env, args...)
+				_, err := realdaemon.RunCmdOutput(t, env, args...)
 				e := clitest.RequireCLIError(t, err, cli.ExitValidation)
 				assert.Contains(t, e.Message, "#"+n+" orchard")
 				assert.Contains(t, e.Message, "#"+clitest.Itoa(numeric.ID)+" "+n)
@@ -305,8 +306,8 @@ func TestProjectsNumericCollision(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, project.Name, got.Name)
 			}
-			clitest.RequireCmdOutput(t, env, "projects", "rename", "id:"+n, "garden")
-			clitest.RequireCmdOutput(t, env, "projects", "rename", "name:"+n, "grove")
+			realdaemon.RequireCmdOutput(t, env, "projects", "rename", "id:"+n, "garden")
+			realdaemon.RequireCmdOutput(t, env, "projects", "rename", "name:"+n, "grove")
 			garden, err := env.DB.ProjectByName(ctx, "garden")
 			require.NoError(t, err)
 			assert.Equal(t, orchard.ID, garden.ID)
@@ -358,7 +359,7 @@ func TestProjects_RestoreArchivedProjectByName(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "restore", "retry-import")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "restore", "retry-import")
 	assert.Contains(t, out, "restored project #"+clitest.Itoa(p.ID)+" (retry-import)")
 	assert.Contains(t, out, "run 'kata init' in the workspace to reattach an alias")
 
@@ -374,7 +375,7 @@ func TestProjects_RenameAgentOutput(t *testing.T) {
 	p, err := env.DB.CreateProject(ctx, "old")
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "projects", "rename", clitest.Itoa(p.ID), "new name")
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "projects", "rename", clitest.Itoa(p.ID), "new name")
 
 	assert.Equal(t, "OK project action=rename id="+clitest.Itoa(p.ID)+" project=\"new name\"\n", out)
 }
@@ -385,12 +386,12 @@ func TestProjects_RestoreActiveProjectIsNoop(t *testing.T) {
 	p, err := env.DB.CreateProject(ctx, "active")
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "restore", "active")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "restore", "active")
 	assert.Contains(t, out, "project #"+clitest.Itoa(p.ID)+" (active) is already active")
 }
 
 func TestProjectsRewriteAuthorCLIReportsCounts(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	ctx := t.Context()
 	from, to := "old-agent", "new-agent"
 	owner := from
@@ -421,7 +422,7 @@ func TestProjectsRewriteAuthorCLIReportsCounts(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RunCLI(t, env, dir, "projects", "rewrite-author",
+	out := realdaemon.RunCLI(t, env, dir, "projects", "rewrite-author",
 		"--from", from, "--to", to)
 
 	assert.Contains(t, out, "author identity rewritten")
@@ -435,7 +436,7 @@ func TestProjectsRewriteAuthorCLIReportsCounts(t *testing.T) {
 }
 
 func TestProjectsRewriteAuthorCLIJSONCounts(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	ctx := t.Context()
 	from, to := "old-agent", "new-agent"
 	_, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
@@ -445,7 +446,7 @@ func TestProjectsRewriteAuthorCLIJSONCounts(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RunCLI(t, env, dir, "--json", "projects", "rewrite-author",
+	out := realdaemon.RunCLI(t, env, dir, "--json", "projects", "rewrite-author",
 		"--from", from, "--to", to)
 
 	var got struct {
@@ -466,9 +467,9 @@ func TestProjectsRewriteAuthorCLIJSONCounts(t *testing.T) {
 }
 
 func TestProjectsRewriteAuthorCLIRejectsEmptyTo(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 
-	_, err := clitest.RunCLICapture(t, env, dir, "projects", "rewrite-author",
+	_, err := realdaemon.RunCLICapture(t, env, dir, "projects", "rewrite-author",
 		"--from", "old-agent", "--to", "   ")
 
 	require.Error(t, err)
@@ -501,7 +502,7 @@ func TestProjects_MergeReportsShortIDExtensions(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out, err := clitest.RunCmdOutput(t, env, "--json", "projects", "merge", clitest.Itoa(src.ID), clitest.Itoa(dst.ID))
+	out, err := realdaemon.RunCmdOutput(t, env, "--json", "projects", "merge", clitest.Itoa(src.ID), clitest.Itoa(dst.ID))
 	require.NoError(t, err)
 
 	var got struct {
@@ -522,7 +523,7 @@ func TestProjects_PurgeArchivedFreesName(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "purge", "spoke-project",
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "purge", "spoke-project",
 		"--force", "--confirm", "PURGE spoke-project")
 	assert.Contains(t, out, "purged")
 	assert.Contains(t, out, "name is now free")
@@ -535,7 +536,7 @@ func TestProjects_PurgeRequiresForce(t *testing.T) {
 	env := testenv.New(t)
 	// No project created: the --force gate must fire before any daemon lookup,
 	// so the error is the validation error, not a not-found.
-	_, err := clitest.RunCmdOutput(t, env, "projects", "purge", "spoke-project")
+	_, err := realdaemon.RunCmdOutput(t, env, "projects", "purge", "spoke-project")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--force")
 }
@@ -550,7 +551,7 @@ func TestProjects_PurgeNoConfirmNonTTYFails(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
-	_, err = clitest.RunCmdOutput(t, env, "projects", "purge", "spoke-project", "--force")
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "purge", "spoke-project", "--force")
 	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "confirm_required", ce.Code)
 }
@@ -578,7 +579,7 @@ func TestProjects_MergeHumanOutputReportsExtensions(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "merge", clitest.Itoa(src.ID), clitest.Itoa(dst.ID))
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "merge", clitest.Itoa(src.ID), clitest.Itoa(dst.ID))
 	assert.NotContains(t, out, "next #")
 	assert.Contains(t, out, "extended dst#xd4ex from d4ex to xd4ex")
 }

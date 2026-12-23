@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func fakeDigest(projectID int64, issues ...api.DigestIssueActions) api.DigestResponse {
@@ -46,9 +47,9 @@ func TestDigestAll(t *testing.T) {
 }
 
 func TestDigest_HumanRender(t *testing.T) {
-	f := clitest.NewFixture(t)
-	first := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
-	second := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
+	f := realdaemon.NewFixture(t)
+	first := realdaemon.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
+	second := realdaemon.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
 
 	require.NoError(t, f.Execute("digest", "--since", "1h"))
 	out := f.Buf.String()

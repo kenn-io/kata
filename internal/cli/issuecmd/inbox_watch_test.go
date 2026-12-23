@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	daemonclient "go.kenn.io/kata/internal/client"
 )
 
@@ -282,9 +283,9 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 }
 
 func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Attention finding")
+	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Attention finding")
 	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
-		clitest.RunCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
+		realdaemon.RunCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
 	}
 	clitest.ResetFlags(t)
 	cli.Flags.Workspace = dir
@@ -297,7 +298,7 @@ func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
 	// Reading does not acknowledge the exact request or its sibling slots.
 	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
 		var snapshot inboxOutput
-		require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &snapshot))
+		require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &snapshot))
 		require.Equal(t, recipient, snapshot.Recipient)
 		require.Len(t, snapshot.Requests, 1)
 		require.Equal(t, recipient, snapshot.Requests[0].Message)

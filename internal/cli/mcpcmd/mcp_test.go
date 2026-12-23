@@ -24,6 +24,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/version"
@@ -647,7 +648,7 @@ instance_uid = %q
 	t.Chdir(t.TempDir())
 
 	storageRoot := t.TempDir()
-	_, err := clitest.RunCmdOutput(t, nil,
+	_, err := realdaemon.RunCmdOutput(t, nil,
 		"--daemon", "work", "mcp", "serve", "--all",
 		"--storage-root", storageRoot, "--runtime-dir", t.TempDir())
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)

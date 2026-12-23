@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
@@ -31,35 +32,35 @@ func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
 }
 
 func TestComment_MessageShorthandAppendsToIssue(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "x")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	short := realdaemon.CreateIssue(t, env, pid, "x")
 
-	clitest.RunCLI(t, env, dir, "comment", short, "-m", "looks good")
+	realdaemon.RunCLI(t, env, dir, "comment", short, "-m", "looks good")
 
-	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
+	issue := realdaemon.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 1)
 	assert.Equal(t, "looks good", issue.Comments[0].Body)
 }
 
 func TestComment_EditUpdatesExistingCommentByUID(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "x")
-	clitest.RunCLI(t, env, dir, "comment", short, "--body", "token=leaked")
-	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	short := realdaemon.CreateIssue(t, env, pid, "x")
+	realdaemon.RunCLI(t, env, dir, "comment", short, "--body", "token=leaked")
+	issue := realdaemon.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 1)
 	commentUID := issue.Comments[0].UID
 	require.NotEmpty(t, commentUID)
 
-	out := clitest.RunCLI(t, env, dir, "comment", "edit", short, commentUID, "--body", "[redacted]")
+	out := realdaemon.RunCLI(t, env, dir, "comment", "edit", short, commentUID, "--body", "[redacted]")
 	assert.True(t, strings.Contains(out, "comment edited") || strings.Contains(out, "comment"))
 
-	updated := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
+	updated := realdaemon.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, updated.Comments, 1)
 	assert.Equal(t, commentUID, updated.Comments[0].UID)
 	assert.Equal(t, "[redacted]", updated.Comments[0].Body)
-	assert.NotContains(t, clitest.RunCLI(t, env, dir, "show", short), "token=leaked")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", short), commentUID)
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "show", short), "uid="+commentUID)
+	assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "show", short), "token=leaked")
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "show", short), commentUID)
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "--agent", "show", short), "uid="+commentUID)
 }
 
 func TestComment_RelationshipFlagSuggestsEditCommentComposition(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -85,7 +86,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 func TestStoragePostgresRejectsSQLiteTarget(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_DSN", t.TempDir()+"/kata.db")
-	_, err := clitest.RunCmdOutput(t, nil, "storage", "postgres", "status")
+	_, err := realdaemon.RunCmdOutput(t, nil, "storage", "postgres", "status")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires a postgres DSN")
 }
@@ -143,7 +144,7 @@ func TestStoragePostgresStatusRejectsIncompleteRuntimePrivileges(t *testing.T) {
 			require.NoError(t, err)
 			t.Setenv("KATA_DSN", postgresDSNForCLIUser(t, dsn, runtimeRole, "runtime-password"))
 
-			_, err = clitest.RunCmdOutput(t, nil, "storage", "postgres", "status")
+			_, err = realdaemon.RunCmdOutput(t, nil, "storage", "postgres", "status")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), test.want)
 		})

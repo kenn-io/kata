@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -46,7 +46,7 @@ func TestProjectedHoldStateDistinguishesLeaseAndAssignment(t *testing.T) {
 }
 
 func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
+	env, dir, pid := realdaemon.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -67,7 +67,7 @@ func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", operatorToken)
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "status", issue.ShortID)
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "status", issue.ShortID)
 
 	assert.Contains(t, out, "OK status issue="+issue.ShortID+" project=kata issue_status=open revision=1")
 	assert.Contains(t, out, "actor=operator actor_source=daemon auth=db_token")

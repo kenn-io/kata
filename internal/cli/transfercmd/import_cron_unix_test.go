@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
@@ -23,7 +24,7 @@ func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
 	require.NoError(t, unix.Mkfifo(fifo, 0600))
 	done := make(chan error, 1)
 	go func() {
-		_, err := clitest.RunCmdOutput(t, nil, "import", "--force", "--input", fifo, "--target", path)
+		_, err := realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", fifo, "--target", path)
 		done <- err
 	}()
 	// Opening the FIFO writer rendezvous with the command's input open, which

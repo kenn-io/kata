@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 const fakePeerUID = "01HZNQ7VFPK1XGD8R5MABCD4EX"
@@ -65,22 +66,22 @@ func TestEditBodySources(t *testing.T) {
 // One edit call attaches a parent, a blocks-out, a blocked-by, and a related
 // link in a single PATCH; all four must be persisted.
 func TestEdit_AddsAllFourLinkDirections(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	subject := clitest.CreateIssue(t, env, pid, "subject")
-	parent := clitest.CreateIssue(t, env, pid, "the-parent")
-	blocked := clitest.CreateIssue(t, env, pid, "the-blocked")
-	blocker := clitest.CreateIssue(t, env, pid, "the-blocker")
-	peer := clitest.CreateIssue(t, env, pid, "the-peer")
+	subject := realdaemon.CreateIssue(t, env, pid, "subject")
+	parent := realdaemon.CreateIssue(t, env, pid, "the-parent")
+	blocked := realdaemon.CreateIssue(t, env, pid, "the-blocked")
+	blocker := realdaemon.CreateIssue(t, env, pid, "the-blocker")
+	peer := realdaemon.CreateIssue(t, env, pid, "the-peer")
 
-	clitest.RunCLI(t, env, dir, "edit", subject,
+	realdaemon.RunCLI(t, env, dir, "edit", subject,
 		"--parent", parent,
 		"--blocks", blocked,
 		"--blocked-by", blocker,
 		"--related", peer,
 	)
 
-	b := clitest.FetchIssueViaHTTP(t, env, pid, subject)
+	b := realdaemon.FetchIssueViaHTTP(t, env, pid, subject)
 	var sawParent, sawBlocks, sawBlockedBy, sawRelated bool
 	for _, l := range b.Links {
 		switch l.Type {

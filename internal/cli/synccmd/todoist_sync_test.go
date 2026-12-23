@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func cliTodoistResponse() map[string]any {
@@ -31,14 +31,14 @@ func TestTodoistCLIEnablePreservesPresence(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(cliTodoistResponse()))
 		})
-		out := clitest.RunCLI(t, env, dir, append([]string{"sync", "todoist", "enable"}, tc.args...)...)
+		out := realdaemon.RunCLI(t, env, dir, append([]string{"sync", "todoist", "enable"}, tc.args...)...)
 		require.Contains(t, out, "Todoist")
 	}
 }
 func TestTodoistCLIRejectsUnsafeScope(t *testing.T) {
 	for _, args := range [][]string{{"--todoist-project", " "}, {"--history-since", ""}, {"--history-since", "bad"}, {"--interval", "0"}, {"--token", "secret"}, {"--api-origin", "https://foreign.example"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
-		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "todoist", "enable"}, args...)...)
+		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "todoist", "enable"}, args...)...)
 		require.Error(t, err)
 	}
 }

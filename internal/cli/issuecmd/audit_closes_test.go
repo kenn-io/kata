@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 // wontfixMessage is the canned ≥60-char wontfix message used by the
@@ -21,15 +22,15 @@ const wontfixMessage = "Decided not to fix; out of scope for this milestone and 
 // close event in the default (open) window surfaces in the JSON output
 // with its reason intact.
 func TestAuditCloses_ListsAllClosesInWindow(t *testing.T) {
-	env, dir, pid, refOne := clitest.SetupWorkspaceWithIssue(t, "issue one")
-	refTwo := clitest.CreateIssue(t, env, pid, "issue two")
-	clitest.RunCLI(t, env, dir, "close", refOne, "--done",
+	env, dir, pid, refOne := realdaemon.SetupWorkspaceWithIssue(t, "issue one")
+	refTwo := realdaemon.CreateIssue(t, env, pid, "issue two")
+	realdaemon.RunCLI(t, env, dir, "close", refOne, "--done",
 		"--message", "Fixed first issue and ran the auth tests.",
 		"--commit", "abc1234")
-	clitest.RunCLI(t, env, dir, "close", refTwo, "--wontfix",
+	realdaemon.RunCLI(t, env, dir, "close", refTwo, "--wontfix",
 		"--message", wontfixMessage)
 
-	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
+	out := realdaemon.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, out, `"issue":"`+refOne+`"`)
 	assert.Contains(t, out, `"issue":"`+refTwo+`"`)
 	assert.Contains(t, out, `"reason":"done"`)

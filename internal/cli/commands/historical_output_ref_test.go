@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -23,7 +23,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 				if mode == "human" && strings.HasPrefix(operation, "comment") {
 					t.Skip("human comment acknowledgements contain no issue reference")
 				}
-				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixture(t)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixture(t)
 				args := []string{"show", oldRef}
 				switch operation {
 				case "edit":
@@ -37,7 +37,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 				case "assign":
 					args = []string{"assign", oldRef, "worker"}
 				case "unassign":
-					clitest.RunCLI(t, env, dir, "assign", oldRef, "worker")
+					realdaemon.RunCLI(t, env, dir, "assign", oldRef, "worker")
 					args = []string{"unassign", oldRef}
 				case "claim":
 					args = []string{"claim", oldRef}
@@ -53,7 +53,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 					args = []string{"restore", oldRef}
 				}
 				args = append(args, "--format", mode)
-				output := clitest.RunCLI(t, env, dir, args...)
+				output := realdaemon.RunCLI(t, env, dir, args...)
 				qualified := target.Name + "#" + moved.ShortID
 				if mode == "json" {
 					var response struct {
@@ -81,7 +81,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 						UID string `json:"uid"`
 					} `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", ref, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", ref, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "copying the displayed ref must retain issue identity")
 			})
 		}
@@ -92,12 +92,12 @@ func TestHistoricalOutputUsesResolvedProjectContext(t *testing.T) {
 	for _, mode := range []string{"human", "agent"} {
 		for _, historical := range []bool{false, true} {
 			t.Run(mode+map[bool]string{false: "/current", true: "/historical"}[historical], func(t *testing.T) {
-				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixture(t)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixture(t)
 				ref, expected := moved.ShortID, moved.ShortID
 				if historical {
 					ref, expected = "source-project#"+oldRef, target.Name+"#"+moved.ShortID
 				}
-				output := clitest.RunCLI(t, env, dir, "--project", target.Name, "show", ref, "--format", mode)
+				output := realdaemon.RunCLI(t, env, dir, "--project", target.Name, "show", ref, "--format", mode)
 				first := strings.Fields(strings.SplitN(output, "\n", 2)[0])
 				if mode == "agent" {
 					require.Equal(t, expected, first[2])
@@ -113,7 +113,7 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 	for _, mode := range []string{"human", "agent", "json"} {
 		for _, operation := range []string{"show", "label no-op", "assign no-op", "claim no-op"} {
 			t.Run(mode+"/"+operation, func(t *testing.T) {
-				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixture(t)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixture(t)
 				upstream, err := url.Parse(env.URL)
 				require.NoError(t, err)
 				forward := &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) { request.SetURL(upstream) }}
@@ -133,13 +133,13 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 					args = []string{"label", "add", "source-project#" + oldRef, "example-label"}
 				}
 				if operation == "assign no-op" || operation == "claim no-op" {
-					clitest.RunCLIAs(t, env, dir, "worker", "assign", oldRef, "worker")
+					realdaemon.RunCLIAs(t, env, dir, "worker", "assign", oldRef, "worker")
 					args = []string{"assign", oldRef, "worker"}
 					if operation == "claim no-op" {
 						args = []string{"claim", oldRef}
 					}
 				}
-				output := clitest.RunCLIAs(t, env, dir, "worker", append(args, "--format", mode)...)
+				output := realdaemon.RunCLIAs(t, env, dir, "worker", append(args, "--format", mode)...)
 				if mode == "json" {
 					var response struct {
 						Issue db.Issue `json:"issue"`
@@ -158,7 +158,7 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 				var response struct {
 					Issue db.Issue `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", ref, "--json")), &response))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", ref, "--json")), &response))
 				require.Equal(t, moved.UID, response.Issue.UID)
 			})
 		}

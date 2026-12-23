@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -251,9 +252,9 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 }
 
 func TestCreate_AgentOutput(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "create", "first issue")
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "create", "first issue")
 
 	assert.Regexp(t, `(?m)^OK create \S+`, out)
 	assert.Contains(t, out, `Issue: `)

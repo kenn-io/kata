@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
@@ -54,7 +55,7 @@ func TestMCPAgentUseSkipsTaggedGoInstall(t *testing.T) {
 
 func TestMCPCallsReportDailyAgentActivity(t *testing.T) {
 	capture := &clitest.CLIUseTelemetry{}
-	env := clitest.NewCLIUseEnv(t, capture)
+	env := realdaemon.NewCLIUseEnv(t, capture)
 	completed := make(chan struct{}, 1)
 	httpClient := *env.HTTP
 	transport := httpClient.Transport
@@ -251,7 +252,7 @@ func TestMCPCommandTelemetryAdmission(t *testing.T) {
 				t.Setenv(scenario, "0")
 			}
 			capture := &clitest.CLIUseTelemetry{}
-			env := clitest.NewCLIUseEnv(t, capture)
+			env := realdaemon.NewCLIUseEnv(t, capture)
 			t.Setenv("KATA_AUTHOR", "example-agent")
 			target, err := url.Parse(env.URL)
 			require.NoError(t, err)

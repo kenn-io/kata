@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -19,7 +20,7 @@ import (
 
 func setupMoveCLIProjects(t *testing.T) (*testenv.Env, string, db.Project, db.Project, db.Issue) {
 	t.Helper()
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 	ctx := t.Context()
 	source, err := env.DB.CreateProject(ctx, "source-project")
 	require.NoError(t, err)
@@ -37,7 +38,7 @@ func setupMoveCLIProjects(t *testing.T) (*testenv.Env, string, db.Project, db.Pr
 func TestMoveCLI_RoundTrip(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
 
-	out := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
+	out := realdaemon.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
 
 	assert.Contains(t, out, source.Name+"#"+issue.ShortID)
 	assert.Contains(t, out, target.Name+"#")

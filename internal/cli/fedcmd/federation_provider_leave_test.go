@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/daemoncmd"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -39,7 +40,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	previousTransport := http.DefaultTransport
 	http.DefaultTransport = hub.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = previousTransport })
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
 	credentials := config.DefaultFederationCredentialStore()
 	c, found, err := credentials.FederationCredential(t.Context(), project.UID)
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	require.NoError(t, credentials.StoreFederationCredential(t.Context(), "peer-project", peer))
 	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Keep this task", Author: "Example User"})
 	require.NoError(t, err)
-	_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--delete", "--yes")
+	_, _, err = realdaemon.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--delete", "--yes")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "open issues")
 	untouched, found, err := credentials.FederationCredential(t.Context(), project.UID)
@@ -66,7 +67,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "3s")
 	t.Setenv("KATA_HTTP_TIMEOUT", "2s")
-	_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	_, _, err = realdaemon.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
 	t.Setenv("KATA_HTTP_TIMEOUT", "5s")
 	require.Error(t, err)
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "")
@@ -80,12 +81,12 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	assert.True(t, retained.Credential.LeavePending)
 	assert.Equal(t, c.Provider.RequestID, retained.Credential.Provider.RequestID)
 	assert.True(t, c.Token == retained.Credential.Token, "offline cleanup must retain the exact candidate")
-	status, err := clitest.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	status, err := realdaemon.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	assert.Contains(t, status, "cleanup pending")
 	assert.Contains(t, status, "2030-01-01")
 	assert.False(t, strings.Contains(status, c.Token), "status must not expose the credential")
-	statusJSON, err := clitest.RunCmdOutput(t, env, "--json", "federation", "status", "--project", project.Name)
+	statusJSON, err := realdaemon.RunCmdOutput(t, env, "--json", "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	var wire api.FederationStatusBody
 	require.NoError(t, json.Unmarshal([]byte(statusJSON), &wire))
@@ -98,7 +99,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	assert.Zero(t, hubCalls.Load(), "a normal sync pass must make no request while cleanup is pending")
 
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "released")
-	out, _, err := clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	out, _, err := realdaemon.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
 	require.NoError(t, err)
 	assert.Contains(t, out, "standalone")
 	_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
@@ -113,7 +114,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, peer.Equal(peerAfter))
 	assert.Zero(t, hubCalls.Load(), "provider leave must not try catalog administration")
-	status, err = clitest.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	status, err = realdaemon.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	assert.Contains(t, status, "released")
 

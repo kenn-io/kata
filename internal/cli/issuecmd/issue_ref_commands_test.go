@@ -8,16 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestIssueRefCommandsAcceptUIDsAndShortIDs(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
 	issue := func(title string) db.Issue {
 		t.Helper()
-		created := clitest.CreateIssueViaHTTPFull(t, env, dir, title)
+		created := realdaemon.CreateIssueViaHTTPFull(t, env, dir, title)
 		iss, err := env.DB.IssueByShortID(t.Context(), pid, created.ShortID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		return iss
@@ -25,7 +26,7 @@ func TestIssueRefCommandsAcceptUIDsAndShortIDs(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		clitest.ResetFlags(t)
-		return clitest.RunCLI(t, env, dir, args...)
+		return realdaemon.RunCLI(t, env, dir, args...)
 	}
 
 	assign := issue("assign by uid")
@@ -83,7 +84,7 @@ func TestNumericProjectNameCollision(t *testing.T) {
 		require.Contains(t, out, issue.Title)
 		_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", issue.UID, "--body", "recovered comment")
 		require.NoError(t, err)
-		stored := clitest.FetchIssueViaHTTPWithComments(t, env, target.ID, issue.ShortID)
+		stored := realdaemon.FetchIssueViaHTTPWithComments(t, env, target.ID, issue.ShortID)
 		require.Len(t, stored.Comments, 1)
 		require.Equal(t, "recovered comment", stored.Comments[0].Body)
 		out, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "show", numeric.Name+"#"+namedIssue.ShortID)
@@ -92,7 +93,7 @@ func TestNumericProjectNameCollision(t *testing.T) {
 		out, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", numeric.Name+"#"+namedIssue.ShortID, "--body", "named project comment")
 		require.NoError(t, err)
 		require.Contains(t, out, "comment appended")
-		stored = clitest.FetchIssueViaHTTPWithComments(t, env, numeric.ID, namedIssue.ShortID)
+		stored = realdaemon.FetchIssueViaHTTPWithComments(t, env, numeric.ID, namedIssue.ShortID)
 		require.Len(t, stored.Comments, 1)
 		require.Equal(t, "named project comment", stored.Comments[0].Body)
 	})

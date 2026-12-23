@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -66,7 +67,7 @@ func aliasedProject(t *testing.T, env *testenv.Env, dir string) db.Project {
 func archivedCheckout(args ...string) func(*testing.T, *testenv.Env, string) []string {
 	return func(t *testing.T, env *testenv.Env, dir string) []string {
 		project := aliasedProject(t, env, dir)
-		_, err := clitest.RunCmdOutput(t, env, "projects", "remove", project.Name)
+		_, err := realdaemon.RunCmdOutput(t, env, "projects", "remove", project.Name)
 		require.NoError(t, err)
 		return args
 	}
@@ -94,7 +95,7 @@ func runAtPTY(t *testing.T, env *testenv.Env, dir, typed string, args ...string)
 	defer func() { _ = master.Close(); _ = tty.Close() }()
 	_, err = master.WriteString(typed)
 	require.NoError(t, err)
-	return clitest.RunWithStdin(t, env, dir, tty, args...)
+	return realdaemon.RunWithStdin(t, env, dir, tty, args...)
 }
 
 func boundName(t *testing.T, dir string) string {
@@ -125,7 +126,7 @@ func offeredCreate(t *testing.T, origin string) {
 	clitest.RunGit(t, dir, "remote", "set-url", "origin", origin)
 	name := strings.TrimSuffix(path.Base(origin), ".git")
 
-	stdout, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
+	stdout, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
 
 	require.NoError(t, err, stderr)
 	assert.Contains(t, stderr, cli.InitOfferPrompt)
@@ -138,7 +139,7 @@ func offeredCreate(t *testing.T, origin string) {
 			Actor string `json:"actor"`
 		} `json:"events"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "events", "--json")), &events))
+	require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "events", "--json")), &events))
 	var creators []string
 	for _, event := range events.Events {
 		if event.Type == "project.created" {
@@ -148,7 +149,7 @@ func offeredCreate(t *testing.T, origin string) {
 	assert.Equal(t, []string{"reviewer"}, creators)
 
 	// Rerunning with the same key reuses the issue.
-	clitest.RunCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
+	realdaemon.RunCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
 	project, err := env.DB.ProjectByName(t.Context(), name)
 	require.NoError(t, err)
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
@@ -168,10 +169,10 @@ func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
 func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
 	env, dir := offerEnv(t)
 	clitest.StubIsTTY(t, false)
-	_, _, want := clitest.RunCLIWithErr(t, env, dir, "create", "fix login")
+	_, _, want := realdaemon.RunCLIWithErr(t, env, dir, "create", "fix login")
 	wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
-	_, stderr, err := clitest.RunAtTerminal(t, env, dir, "n\n", "create", "fix login")
+	_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "n\n", "create", "fix login")
 
 	got := clitest.RequireCLIError(t, err, wantErr.ExitCode)
 	assert.Equal(t, wantErr.Message, got.Message)
@@ -261,7 +262,7 @@ func TestInitOfferBatchMoveAsksOnce(t *testing.T) {
 			qualified, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "qualified", Author: "tester"})
 			require.NoError(t, err)
 
-			_, stderr, _ := clitest.RunAtTerminal(t, env, dir, answer+"\n", "move", bare.ShortID, "spoke-project#"+qualified.ShortID, target.Name)
+			_, stderr, _ := realdaemon.RunAtTerminal(t, env, dir, answer+"\n", "move", bare.ShortID, "spoke-project#"+qualified.ShortID, target.Name)
 
 			assert.Equal(t, 1, strings.Count(stderr, cli.InitOfferPrompt))
 			movedBare, err := env.DB.IssueByID(t.Context(), bare.ID)
@@ -313,7 +314,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		env, dir := offerEnv(t)
 		_, issue := registeredCheckout(t, env, dir)
 
-		_, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "close", issue.ShortID, "--wontfix",
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", issue.ShortID, "--wontfix",
 			"-m", "superseded by the rewritten login flow tracked in another task now")
 
 		require.NoError(t, err, stderr)
@@ -323,12 +324,12 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		assert.Equal(t, "closed", closed.Status)
 	})
 	t.Run("sync github enable", func(t *testing.T) {
-		f := clitest.NewGitHubSyncCLIFixture(t)
+		f := realdaemon.NewGitHubSyncCLIFixture(t)
 		dir := t.TempDir()
 		clitest.RunGit(t, dir, "init", "--quiet")
 		clitest.RunGit(t, dir, "remote", "add", "origin", offerOrigin)
 
-		_, stderr, err := clitest.RunAtTerminal(t, f.Env, dir, "y\n", "sync", "github", "enable", "--repo", "example-owner/example-repo")
+		_, stderr, err := realdaemon.RunAtTerminal(t, f.Env, dir, "y\n", "sync", "github", "enable", "--repo", "example-owner/example-repo")
 
 		require.NoError(t, err, stderr)
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
@@ -344,7 +345,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "job.json")
 		require.NoError(t, os.WriteFile(file, []byte(`{"name":"Inspect","definition":{"version":1,"kind":"job","enabled":false,"trigger":{"kind":"interval","interval_seconds":7200},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all"}}`), 0o600))
 
-		stdout, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "cron", "job", "create", "--file", file)
+		stdout, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "cron", "job", "create", "--file", file)
 
 		require.NoError(t, err, stderr)
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
@@ -354,7 +355,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 	t.Run("federation enable", func(t *testing.T) {
 		env, dir := offerEnv(t)
 
-		_, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "federation", "enable")
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "federation", "enable")
 
 		require.NoError(t, err, stderr)
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
@@ -373,7 +374,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		t.Setenv("KATA_AUTH_TOKEN", "operator-token")
 		_, issue := registeredCheckout(t, env, dir)
 
-		_, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "tokens", "create", "--issue", issue.ShortID,
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "tokens", "create", "--issue", issue.ShortID,
 			"--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t))
 
 		// An identity daemon's user token can run init but not mint scoped
@@ -392,7 +393,7 @@ func TestInitOfferKeepsWorkspaceLimits(t *testing.T) {
 	child := filepath.Join(parent, "child")
 	require.NoError(t, os.Mkdir(child, 0o750))
 
-	_, stderr, err := clitest.RunAtTerminal(t, env, child, "y\n", "create", "fix login")
+	_, stderr, err := realdaemon.RunAtTerminal(t, env, child, "y\n", "create", "fix login")
 
 	assert.Equal(t, "project_binding_conflict", clitest.RequireCLIError(t, err, cli.ExitConflict).Code)
 	assert.Contains(t, stderr, cli.InitOfferPrompt)
@@ -452,13 +453,13 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 			var want *cli.Error
 			if tc.fails {
 				clitest.StubIsTTY(t, false)
-				_, _, wantErr := clitest.RunTyped(t, env, dir, "y\n", args...)
+				_, _, wantErr := realdaemon.RunTyped(t, env, dir, "y\n", args...)
 				require.Error(t, wantErr)
 				require.ErrorAs(t, wantErr, &want)
 			}
 			clitest.StubIsTTY(t, tc.terminal)
 
-			_, stderr, err := clitest.RunTyped(t, env, dir, "y\n", args...)
+			_, stderr, err := realdaemon.RunTyped(t, env, dir, "y\n", args...)
 
 			assert.NotContains(t, stderr, cli.InitOfferPrompt)
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
@@ -479,7 +480,7 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	env, dir := offerEnv(t)
 	clitest.StubIsTTY(t, false)
-	_, _, want := clitest.RunTyped(t, env, dir, "y\n", "create", "fix login")
+	_, _, want := realdaemon.RunTyped(t, env, dir, "y\n", "create", "fix login")
 	wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
 	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr")) //nolint:gosec // test-controlled path
@@ -533,10 +534,10 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		env, dir := offerEnv(t)
 		before := bind(t, dir, "named-project")
 		clitest.StubIsTTY(t, false)
-		_, _, want := clitest.RunCLIWithErr(t, env, dir, "close", "abc4", "--wontfix", "-m", reason)
+		_, _, want := realdaemon.RunCLIWithErr(t, env, dir, "close", "abc4", "--wontfix", "-m", reason)
 		wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
-		_, stderr, err := clitest.RunAtTerminal(t, env, dir, "n\n", "close", "abc4", "--wontfix", "-m", reason)
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "n\n", "close", "abc4", "--wontfix", "-m", reason)
 
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		assert.Equal(t, wantErr.Message, clitest.RequireCLIError(t, err, wantErr.ExitCode).Message)
@@ -552,7 +553,7 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		env, dir := offerEnv(t)
 		bind(t, dir, "named-project")
 
-		_, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "close", "abc4", "--wontfix", "-m", reason)
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", "abc4", "--wontfix", "-m", reason)
 
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		_, lookupErr := env.DB.ProjectByName(t.Context(), "named-project")
@@ -565,10 +566,10 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 			_, issue := registeredCheckout(t, env, dir)
 			before := bind(t, dir, "named-project")
 			clitest.StubIsTTY(t, false)
-			_, _, want := clitest.RunCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
+			_, _, want := realdaemon.RunCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
 			wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
-			_, stderr, err := clitest.RunAtTerminal(t, env, dir, answer+"\n", "close", issue.ShortID, "--wontfix", "-m", reason)
+			_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, answer+"\n", "close", issue.ShortID, "--wontfix", "-m", reason)
 
 			assert.Contains(t, stderr, cli.InitOfferPrompt)
 			got, ok := errors.AsType[*cli.Error](err)
@@ -594,13 +595,13 @@ func TestInitOfferEmptyEditKeepsMissingWorkspaceError(t *testing.T) {
 	env, dir := offerEnv(t)
 	clitest.StubIsTTY(t, false)
 
-	_, _, wantErr := clitest.RunTyped(t, env, dir, "", "edit", "abc4", "--title", "x", "--json")
+	_, _, wantErr := realdaemon.RunTyped(t, env, dir, "", "edit", "abc4", "--title", "x", "--json")
 	require.Error(t, wantErr)
 	var want *cli.Error
 	require.ErrorAs(t, wantErr, &want)
 	require.NotContains(t, want.Message, "pass at least one of")
 
-	_, _, err := clitest.RunTyped(t, env, dir, "", "edit", "abc4", "--json")
+	_, _, err := realdaemon.RunTyped(t, env, dir, "", "edit", "abc4", "--json")
 
 	got := clitest.RequireCLIError(t, err, want.ExitCode)
 	assert.Equal(t, want.Message, got.Message)

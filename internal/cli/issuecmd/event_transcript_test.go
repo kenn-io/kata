@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestEventTranscriptCLI(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
-			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Before")
+			env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Before")
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
 			t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "")
@@ -23,15 +23,15 @@ func TestEventTranscriptCLI(t *testing.T) {
 			t.Setenv("KATA_TRANSCRIPT_AGENT", "worker")
 			t.Setenv("KATA_TRANSCRIPT_SESSION_ID", "example-session")
 			for _, args := range [][]string{{"edit", ref, "--title", "After"}, {"label", "add", ref, "example"}, {"meta", "set", ref, "work.example", "value"}} {
-				out, stderr, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
+				out, stderr, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
 				require.NoError(t, err, "%s %s", out, stderr)
 			}
-			clitest.RunCLI(t, env, dir, "close", ref, "--reason", "wontfix", "--message", "Decided not to fix this because it does not match the current product direction.")
+			realdaemon.RunCLI(t, env, dir, "close", ref, "--reason", "wontfix", "--message", "Decided not to fix this because it does not match the current product direction.")
 			for _, args := range [][]string{{"reopen", ref}, {"delete", ref, "--force", "--confirm", "DELETE kata#" + ref}, {"restore", ref}} {
-				out, stderr, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
+				out, stderr, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"--json"}, args...)...)
 				require.NoError(t, err, "%s %s", out, stderr)
 			}
-			history := clitest.RunCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
+			history := realdaemon.RunCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
 			var stream struct {
 				Events []struct {
 					Type    string         `json:"type"`
@@ -75,7 +75,7 @@ func TestEventTranscriptMoveDestination(t *testing.T) {
 				require.NoError(t, err)
 				args = []string{"--json", "--project", source.Name, "move", issue.ShortID, other.ShortID, target.Name}
 			}
-			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
+			out, stderr, err := realdaemon.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err, "%s %s", out, stderr)
 			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.moved"}, Limit: 10})
 			require.NoError(t, err)

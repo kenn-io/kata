@@ -1,4 +1,4 @@
-package clitest
+package realdaemon
 
 import (
 	"net/http"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -15,7 +16,7 @@ import (
 // commands other than kata meta.
 func SetIssueMetadata(t *testing.T, env *testenv.Env, projectID int64, ref, key string, value any) {
 	t.Helper()
-	resp, err := apiClient(t, env.URL).PatchIssueMetadataWithResponse(t.Context(), &generated.PatchIssueMetadataRequestOptions{
+	resp, err := clitest.APIClient(t, env.URL).PatchIssueMetadataWithResponse(t.Context(), &generated.PatchIssueMetadataRequestOptions{
 		PathParams: &generated.PatchIssueMetadataPath{ProjectID: projectID, Ref: ref},
 		Body:       &generated.PatchIssueMetadataBody{Actor: new("tester"), Patch: map[string]any{key: value}},
 	})
@@ -26,7 +27,7 @@ func SetIssueMetadata(t *testing.T, env *testenv.Env, projectID int64, ref, key 
 // ClaimIssue assigns an issue to actor for ttl through the API.
 func ClaimIssue(t *testing.T, env *testenv.Env, projectID int64, ref, actor string, ttl time.Duration) {
 	t.Helper()
-	resp, err := apiClient(t, env.URL).ClaimIssueWithResponse(t.Context(), &generated.ClaimIssueRequestOptions{
+	resp, err := clitest.APIClient(t, env.URL).ClaimIssueWithResponse(t.Context(), &generated.ClaimIssueRequestOptions{
 		PathParams: &generated.ClaimIssuePath{ProjectID: projectID, Ref: ref},
 		Body:       &generated.ClaimIssueBody{Actor: &actor, TTLSeconds: new(int64(ttl.Seconds()))},
 	})
@@ -37,7 +38,7 @@ func ClaimIssue(t *testing.T, env *testenv.Env, projectID int64, ref, actor stri
 // CloseIssue closes an issue as done through the API.
 func CloseIssue(t *testing.T, env *testenv.Env, projectID int64, ref, actor string) {
 	t.Helper()
-	resp, err := apiClient(t, env.URL).CloseIssueWithResponse(t.Context(), &generated.CloseIssueRequestOptions{
+	resp, err := clitest.APIClient(t, env.URL).CloseIssueWithResponse(t.Context(), &generated.CloseIssueRequestOptions{
 		PathParams: &generated.CloseIssuePath{ProjectID: projectID, Ref: ref},
 		Body: &generated.CloseIssueBody{
 			Actor: &actor, Reason: new(generated.CloseActionRequestBodyReason("done")),
@@ -52,7 +53,7 @@ func CloseIssue(t *testing.T, env *testenv.Env, projectID int64, ref, actor stri
 // ReopenIssue reopens a closed issue through the API.
 func ReopenIssue(t *testing.T, env *testenv.Env, projectID int64, ref string) {
 	t.Helper()
-	resp, err := apiClient(t, env.URL).ReopenIssueWithResponse(t.Context(), &generated.ReopenIssueRequestOptions{
+	resp, err := clitest.APIClient(t, env.URL).ReopenIssueWithResponse(t.Context(), &generated.ReopenIssueRequestOptions{
 		PathParams: &generated.ReopenIssuePath{ProjectID: projectID, Ref: ref},
 		Body:       &generated.ReopenIssueBody{Actor: new("tester")},
 	})

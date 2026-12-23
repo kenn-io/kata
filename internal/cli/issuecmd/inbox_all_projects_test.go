@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
@@ -36,7 +37,7 @@ func createInboxIssue(t *testing.T, env *testenv.Env, projectID int64, title, ke
 func TestAllProjectsInboxFiltersAndQualifiesAcrossActiveProjects(t *testing.T) {
 	clitest.ResetFlags(t)
 	env := testenv.New(t)
-	dir, spokeID := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
+	dir, spokeID := realdaemon.InitLocalBoundWorkspace(t, env, "spoke-project")
 	hub, err := env.DB.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	archived, err := env.DB.CreateProject(t.Context(), "archived-project")
@@ -44,9 +45,9 @@ func TestAllProjectsInboxFiltersAndQualifiesAcrossActiveProjects(t *testing.T) {
 	spokeRef := createInboxIssue(t, env, spokeID, "spoke request", inboxReviewerKey, "review spoke")
 	hubRef := createInboxIssue(t, env, hub.ID, "hub request", inboxReviewerKey, "review hub")
 	closedRef := createInboxIssue(t, env, hub.ID, "closed request", inboxReviewerKey, "already handled")
-	clitest.RunCLI(t, env, dir, "--project", "hub-project", "meta", "set", hubRef,
+	realdaemon.RunCLI(t, env, dir, "--project", "hub-project", "meta", "set", hubRef,
 		"someday", "true", "--json-value")
-	clitest.RunCLI(t, env, dir, "--project", "hub-project", "close", closedRef,
+	realdaemon.RunCLI(t, env, dir, "--project", "hub-project", "close", closedRef,
 		"--done", "--message", "Completed the request and checked its result.", "--commit", "deadbeef")
 	createInboxIssue(t, env, hub.ID, "different recipient", "notify.b3Bz", "operate")
 	createInboxIssue(t, env, archived.ID, "archived request", inboxReviewerKey, "hidden")
@@ -55,7 +56,7 @@ func TestAllProjectsInboxFiltersAndQualifiesAcrossActiveProjects(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	projectJSON := clitest.RunCLI(t, env, dir, "--json", "inbox", "--for", "reviewer")
+	projectJSON := realdaemon.RunCLI(t, env, dir, "--json", "inbox", "--for", "reviewer")
 	var project inboxOutput
 	require.NoError(t, json.Unmarshal([]byte(projectJSON), &project))
 	require.Len(t, project.Requests, 1)
@@ -65,7 +66,7 @@ func TestAllProjectsInboxFiltersAndQualifiesAcrossActiveProjects(t *testing.T) {
 
 	// A daemon-wide read must not depend on the current directory's binding.
 	t.Chdir(t.TempDir())
-	globalJSON, err := clitest.RunCmdOutput(t, env, "--json", "inbox", "--for", "reviewer", "--all")
+	globalJSON, err := realdaemon.RunCmdOutput(t, env, "--json", "inbox", "--for", "reviewer", "--all")
 	require.NoError(t, err)
 	var global struct {
 		AllProjects bool `json:"all_projects"`

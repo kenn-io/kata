@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -264,7 +265,7 @@ func TestShowOutput(t *testing.T) {
 
 func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "")
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	type createResp struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
@@ -278,9 +279,9 @@ func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 			"priority": int64(2),
 			"labels":   []string{"bug", "safari"},
 		})
-	clitest.RunCLI(t, env, dir, "--as", "tester", "comment", created.Issue.ShortID, "--body", "Reproduced on macOS.")
+	realdaemon.RunCLI(t, env, dir, "--as", "tester", "comment", created.Issue.ShortID, "--body", "Reproduced on macOS.")
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", created.Issue.ShortID)
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", created.Issue.ShortID)
 
 	assert.Contains(t, out, "OK show "+created.Issue.ShortID+"\n")
 	assert.Contains(t, out, "Issue: "+created.Issue.ShortID+" \"Safari callback\"\n")
@@ -399,19 +400,19 @@ func TestBriefReusesShowAgentPacket(t *testing.T) {
 }
 
 func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	created := clitest.PostJSON[struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{"actor": "tester", "title": "parent task", "body": "parent specification"})
 	parent := created.Issue.ShortID
-	child := clitest.CreateIssue(t, env, pid, "child task")
-	blocker := clitest.CreateIssue(t, env, pid, "blocking task")
-	clitest.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", child)
+	child := realdaemon.CreateIssue(t, env, pid, "child task")
+	blocker := realdaemon.CreateIssue(t, env, pid, "blocking task")
+	realdaemon.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
+	realdaemon.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", child)
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "brief", child)
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "brief", child)
 
 	assert.Contains(t, out, "Parent body:")
 	assert.Contains(t, out, "parent specification")

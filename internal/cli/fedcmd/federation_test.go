@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -93,7 +94,7 @@ func TestFederationJoinMetadataBusy(t *testing.T) {
 func TestFederationStatusJSONOutput(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 
-	out := clitest.RequireCmdOutput(t, env, "--json", "federation", "status")
+	out := realdaemon.RequireCmdOutput(t, env, "--json", "federation", "status")
 
 	var got struct {
 		KataAPIVersion int `json:"kata_api_version"`
@@ -152,9 +153,9 @@ func TestFederationStatusProjectFilter(t *testing.T) {
 	var all, scoped struct {
 		Statuses []map[string]any `json:"statuses"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(clitest.RequireCmdOutput(t, env, "federation", "status", "--format", "json")), &all))
+	require.NoError(t, json.Unmarshal([]byte(realdaemon.RequireCmdOutput(t, env, "federation", "status", "--format", "json")), &all))
 	require.Len(t, all.Statuses, 2)
-	require.NoError(t, json.Unmarshal([]byte(clitest.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", "json")), &scoped))
+	require.NoError(t, json.Unmarshal([]byte(realdaemon.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", "json")), &scoped))
 	require.Len(t, scoped.Statuses, 1)
 	var expected []map[string]any
 	for _, status := range all.Statuses {
@@ -165,19 +166,19 @@ func TestFederationStatusProjectFilter(t *testing.T) {
 	assert.Equal(t, expected, scoped.Statuses)
 
 	for _, mode := range []string{"human", "agent"} {
-		out := clitest.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", mode)
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", mode)
 		assert.Contains(t, out, project.Name)
 		assert.NotContains(t, out, other.Name)
 	}
 	for _, mode := range []string{"json", "human", "agent"} {
-		out, err := clitest.RunCmdOutput(t, env, "federation", "status", "--project", "missing-project", "--format", mode)
+		out, err := realdaemon.RunCmdOutput(t, env, "federation", "status", "--project", "missing-project", "--format", mode)
 		_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 		assert.Empty(t, out)
 		assert.Contains(t, err.Error(), "missing-project")
 	}
 	local, err := env.DB.CreateProject(t.Context(), "local-project")
 	require.NoError(t, err)
-	_, err = clitest.RunCmdOutput(t, env, "federation", "status", "--project", local.Name)
+	_, err = realdaemon.RunCmdOutput(t, env, "federation", "status", "--project", local.Name)
 	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, err.Error(), "no federation status for project")
 }
@@ -201,7 +202,7 @@ func TestFederationStatusProjectRenamedDuringLookup(t *testing.T) {
 	t.Cleanup(server.Close)
 	clientEnv := *env
 	clientEnv.URL = server.URL
-	out := clitest.RequireCmdOutput(t, &clientEnv, "federation", "status", "--project", project.Name, "--format", "json")
+	out := realdaemon.RequireCmdOutput(t, &clientEnv, "federation", "status", "--project", project.Name, "--format", "json")
 	var result struct {
 		Statuses []struct {
 			ProjectID   int64  `json:"project_id"`
@@ -230,7 +231,7 @@ func TestFederationStatusProjectMember(t *testing.T) {
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "member-token")
-	out := clitest.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", "json")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", "json")
 	assert.Contains(t, out, project.Name)
 	assert.Contains(t, out, "hub offline")
 }
@@ -242,7 +243,7 @@ func TestFederationStatusProjectAnonymousReadonly(t *testing.T) {
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: project.UID, Actor: "owner", Enabled: true})
 	require.NoError(t, err)
 	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.New("hub offline"), time.Now()))
-	out := clitest.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "status", "--project", project.Name)
 	assert.Contains(t, out, project.Name)
 	assert.Contains(t, out, "hub offline")
 }
@@ -269,7 +270,7 @@ func TestFederationStatusProjectOlderDaemon(t *testing.T) {
 	t.Cleanup(server.Close)
 	older := *env
 	older.URL = server.URL
-	out := clitest.RequireCmdOutput(t, &older, "federation", "status", "--project", project.Name, "--format", "json")
+	out := realdaemon.RequireCmdOutput(t, &older, "federation", "status", "--project", project.Name, "--format", "json")
 	assert.Contains(t, out, project.Name)
 	assert.NotContains(t, out, other.Name)
 }
@@ -341,7 +342,7 @@ func TestFederationStatusProjectHostScope(t *testing.T) {
 	t.Cleanup(server.Close)
 	host := *env
 	host.URL = server.URL
-	out := clitest.RequireCmdOutput(t, &host, "federation", "status", "--project", project.Name)
+	out := realdaemon.RequireCmdOutput(t, &host, "federation", "status", "--project", project.Name)
 	assert.Contains(t, out, project.Name)
 	assert.Contains(t, out, "hub offline")
 }
@@ -349,7 +350,7 @@ func TestFederationStatusProjectHostScope(t *testing.T) {
 func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	env, _ := setupFederationStatusCLIState(t)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "status")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "status")
 
 	for _, want := range []string{
 		"spoke-cli",
@@ -379,7 +380,7 @@ func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 		t.Context(), project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	list := clitest.RequireCmdOutput(t, env, "federation", "quarantine", "list")
+	list := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "list")
 	assert.Contains(t, list, "spoke-cli")
 	assert.Contains(t, list, fmt.Sprintf("quarantine #%d", q.ID))
 	assert.Contains(t, list, "push events 3-5")
@@ -387,7 +388,7 @@ func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 	assert.Contains(t, list, "2026-05-23T12:08:00Z")
 	assert.Contains(t, list, "hub rejected batch")
 
-	show := clitest.RequireCmdOutput(t, env, "federation", "quarantine", "show", strconv.FormatInt(q.ID, 10))
+	show := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "show", strconv.FormatInt(q.ID, 10))
 	assert.Contains(t, show, "spoke-cli")
 	assert.Contains(t, show, fmt.Sprintf("quarantine #%d", q.ID))
 	for _, uid := range []string{"evt-3", "evt-4", "evt-5"} {
@@ -401,19 +402,19 @@ func TestFederationQuarantineListAgentAndJSON(t *testing.T) {
 		t.Context(), project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	agent := clitest.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "list")
+	agent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "list")
 	assert.Contains(t, agent, "OK federation-quarantine-list count=1")
 	assert.Contains(t, agent,
 		fmt.Sprintf("project=spoke-cli project_id=%d quarantine_id=%d direction=push first_event=3 last_event=5 event_count=3", project.ID, q.ID))
 	assert.Contains(t, agent, "error=\"hub rejected batch\"")
 
-	showAgent := clitest.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "show", strconv.FormatInt(q.ID, 10))
+	showAgent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "show", strconv.FormatInt(q.ID, 10))
 	assert.Contains(t, showAgent, fmt.Sprintf("OK federation-quarantine-show quarantine_id=%d", q.ID))
 	assert.Contains(t, showAgent, "event_uid=evt-3")
 	assert.Contains(t, showAgent, "event_uid=evt-4")
 	assert.Contains(t, showAgent, "event_uid=evt-5")
 
-	jsonOut := clitest.RequireCmdOutput(t, env, "--json", "federation", "quarantine", "list")
+	jsonOut := realdaemon.RequireCmdOutput(t, env, "--json", "federation", "quarantine", "list")
 	var got struct {
 		KataAPIVersion int `json:"kata_api_version"`
 		Quarantines    []struct {
@@ -437,18 +438,18 @@ func TestFederationQuarantineListAgentAndJSON(t *testing.T) {
 func TestFederationQuarantineListEmptyAndShowMissing(t *testing.T) {
 	env := testenv.New(t)
 
-	human := clitest.RequireCmdOutput(t, env, "federation", "quarantine", "list")
+	human := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "list")
 	assert.Contains(t, human, "no active federation quarantines")
-	agent := clitest.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "list")
+	agent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "list")
 	assert.Equal(t, "OK federation-quarantine-list count=0\n", agent)
 
-	_, err := clitest.RunCmdOutput(t, env, "federation", "quarantine", "show", "99")
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "quarantine", "show", "99")
 	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Equal(t, "federation_quarantine_not_found", ce.Code)
 }
 
 func TestFederationStatusIncludesRecentClaimViolations(t *testing.T) {
-	env, _, pid, ref := clitest.SetupFederatedHubIssue(t, "status violation")
+	env, _, pid, ref := realdaemon.SetupFederatedHubIssue(t, "status violation")
 	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	ctx := t.Context()
 	issue, err := env.DB.IssueByShortID(ctx, pid, ref, db.IncludeDeletedNo)
@@ -465,9 +466,9 @@ func TestFederationStatusIncludesRecentClaimViolations(t *testing.T) {
 		Now:       time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
-	clitest.IngestCLIClaimViolation(t, env, pid, issue, actor, "issue.updated", 30)
+	realdaemon.IngestCLIClaimViolation(t, env, pid, issue, actor, "issue.updated", 30)
 
-	out := clitest.RequireCmdOutput(t, env, "--json", "federation", "status")
+	out := realdaemon.RequireCmdOutput(t, env, "--json", "federation", "status")
 
 	var got struct {
 		Statuses []struct {
@@ -496,12 +497,12 @@ func TestFederationStatusIncludesRecentClaimViolations(t *testing.T) {
 	assert.Equal(t, "uncovered_work", status.RecentViolations[0].Reason)
 	assert.False(t, status.RecentViolations[0].At.IsZero())
 
-	text := clitest.RequireCmdOutput(t, env, "federation", "status")
+	text := realdaemon.RequireCmdOutput(t, env, "federation", "status")
 	assert.Contains(t, text, "unresolved violations: 1")
 	assert.Contains(t, text, "recent violations: 1")
 	assert.Contains(t, text, ref+" issue.updated by Ana on spoke "+clitest.CLIViolationSpokeUID)
 	assert.NotContains(t, text, "member:")
-	agent := clitest.RequireCmdOutput(t, env, "--agent", "federation", "status")
+	agent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "status")
 	assert.Contains(t, agent, "actor=Ana")
 	assert.NotContains(t, agent, "member:")
 }
@@ -512,7 +513,7 @@ func TestFederationQuarantineSkipCLI(t *testing.T) {
 	q, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "quarantine", "skip", strconv.FormatInt(q.ID, 10),
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "skip", strconv.FormatInt(q.ID, 10),
 		"--confirm", "SKIP FEDERATION BATCH "+strconv.FormatInt(q.ID, 10),
 		"--reason", "operator accepted skip")
 
@@ -530,7 +531,7 @@ func TestFederationQuarantineSkipCLIAgentMode(t *testing.T) {
 	q, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "skip", strconv.FormatInt(q.ID, 10),
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "skip", strconv.FormatInt(q.ID, 10),
 		"--confirm", "SKIP FEDERATION BATCH "+strconv.FormatInt(q.ID, 10),
 		"--reason", "operator accepted skip")
 
@@ -543,7 +544,7 @@ func TestFederationQuarantineRetryCLI(t *testing.T) {
 	q, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "quarantine", "retry", strconv.FormatInt(q.ID, 10),
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "retry", strconv.FormatInt(q.ID, 10),
 		"--confirm", "RETRY FEDERATION BATCH "+strconv.FormatInt(q.ID, 10),
 		"--reason", "hub upgraded")
 
@@ -568,7 +569,7 @@ func TestFederationQuarantineRetryCLIAgentMode(t *testing.T) {
 	q, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "retry", strconv.FormatInt(q.ID, 10),
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "quarantine", "retry", strconv.FormatInt(q.ID, 10),
 		"--confirm", "RETRY FEDERATION BATCH "+strconv.FormatInt(q.ID, 10),
 		"--reason", "hub upgraded")
 
@@ -579,7 +580,7 @@ func TestFederationHelpIsVisible(t *testing.T) {
 	rootHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, strings.ToLower(rootHelp), "federation")
 
-	out, err := clitest.RunCmdOutput(t, nil, "federation", "--help")
+	out, err := realdaemon.RunCmdOutput(t, nil, "federation", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, out, "status")
 	assert.Contains(t, out, "identity")
@@ -595,15 +596,15 @@ func TestFederationHelpIsVisible(t *testing.T) {
 func TestFederationIdentityCLIShowsInstanceUID(t *testing.T) {
 	env := testenv.New(t)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "identity")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "identity")
 
 	assert.Contains(t, out, "instance: "+env.DB.InstanceUID())
 }
 
 func TestFederationEnableCLIEnablesWorkspaceProject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 
-	out := clitest.RunCLI(t, env, dir, "federation", "enable")
+	out := realdaemon.RunCLI(t, env, dir, "federation", "enable")
 
 	assert.Contains(t, out, "enabled federation for kata")
 	binding, err := env.DB.FederationBindingByProject(t.Context(), pid)
@@ -616,7 +617,7 @@ func TestFederationEnableCLIResolvesExplicitProjectFlag(t *testing.T) {
 	project, err := env.DB.CreateProject(t.Context(), "fedlab")
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "enable", "--project", "fedlab")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "enable", "--project", "fedlab")
 
 	assert.Contains(t, out, "enabled federation for fedlab")
 	binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
@@ -630,7 +631,7 @@ func TestFederationEnableCLIRequiresExactProjectFlagName(t *testing.T) {
 	project, err := env.DB.CreateProject(ctx, "team/hub-project")
 	require.NoError(t, err)
 
-	_, _, err = clitest.RunCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
+	_, _, err = realdaemon.RunCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, ce.Message, "project hub-project is not registered")
@@ -641,7 +642,7 @@ func TestFederationEnableCLIRequiresExactProjectFlagName(t *testing.T) {
 func TestFederationEnableCLIDoesNotCreateProjectFromProjectFlag(t *testing.T) {
 	env := testenv.New(t)
 
-	_, _, err := clitest.RunCmdCapture(t, env, "federation", "enable", "--project", "missing-project")
+	_, _, err := realdaemon.RunCmdCapture(t, env, "federation", "enable", "--project", "missing-project")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, ce.Message, "project missing-project is not registered")
@@ -665,21 +666,21 @@ func TestFederationEnableCLIRejectsSpokeProject(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = clitest.RunCmdOutput(t, env, "federation", "enable", "--project", "spoke")
+	_, err = realdaemon.RunCmdOutput(t, env, "federation", "enable", "--project", "spoke")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "spoke")
 }
 
 func TestFederationEnrollCLIPrintsJoinCommand(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.RunCLI(t, env, dir, "federation", "enable")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.RunCLI(t, env, dir, "federation", "enable")
 	spokeUID := env.DB.InstanceUID()
 	savedArgs := os.Args
 	os.Args = []string{"/opt/kata-fedlab"}
 	t.Cleanup(func() { os.Args = savedArgs })
 
-	out := clitest.RunCLI(t, env, dir, "federation", "enroll",
+	out := realdaemon.RunCLI(t, env, dir, "federation", "enroll",
 		"--spoke-instance", spokeUID,
 		"--hub-url", env.URL,
 		"--actor", "wesm")
@@ -1262,7 +1263,7 @@ func TestFederationEnrollCLICreatesMissingProjectFromProjectFlag(t *testing.T) {
 	dir := t.TempDir()
 	spokeUID := "01HZNQ7VFPK1XGD8R5MABCD4EF"
 
-	out := clitest.RunCLI(t, env, dir,
+	out := realdaemon.RunCLI(t, env, dir,
 		"--project", "new-hub-project",
 		"federation", "enroll",
 		"--spoke-instance", spokeUID,
@@ -1329,11 +1330,11 @@ func TestFederationEnrollHTTPClientDoesNotSendLocalFileTokenToHub(t *testing.T) 
 }
 
 func TestFederationEnrollCLIUsesHubTokenEnv(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("hub-admin-fixture"))
+	env, dir, _ := realdaemon.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("hub-admin-fixture"))
 	t.Setenv("KATA_AUTH_TOKEN", "local-daemon-fixture")
 	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-admin-fixture")
 
-	_, err := clitest.RunCLICapture(t, env, dir,
+	_, err := realdaemon.RunCLICapture(t, env, dir,
 		"federation", "enroll",
 		"--project", "hub-project",
 		"--spoke-instance", "01HZNQ7VFPK1XGD8R5MABCD4EF",
@@ -1346,10 +1347,10 @@ func TestFederationEnrollCLIUsesHubTokenEnv(t *testing.T) {
 }
 
 func TestFederationEnrollCLIExplicitAllowInsecurePrintsJoinFlag(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 	spokeUID := "01HZNQ7VFPK1XGD8R5MABCD4EF"
 
-	out := clitest.RunCLI(t, env, dir,
+	out := realdaemon.RunCLI(t, env, dir,
 		"federation", "enroll",
 		"--spoke-instance", spokeUID,
 		"--hub-url", env.URL,
@@ -1361,10 +1362,10 @@ func TestFederationEnrollCLIExplicitAllowInsecurePrintsJoinFlag(t *testing.T) {
 
 func TestFederationEnrollCLIPlaintextBearerErrorMentionsAllowInsecure(t *testing.T) {
 	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 
-	_, err := clitest.RunCLICapture(t, env, dir,
+	_, err := realdaemon.RunCLICapture(t, env, dir,
 		"--project", "fedlab",
 		"federation", "enroll",
 		"--spoke-instance", "01HZNQ7VFPK1XGD8R5MABCD4EF",
@@ -1502,7 +1503,7 @@ func TestFederationJoinEnrollmentBodyNeverCrossesRedirectOrigin(t *testing.T) {
 			defer source.Close()
 			t.Setenv("KATA_SERVER", source.URL)
 
-			_, err := clitest.RunCmdOutput(t, nil, "federation", "join",
+			_, err := realdaemon.RunCmdOutput(t, nil, "federation", "join",
 				"--project", "spoke-project",
 				"--hub-url", "https://daemon.example/hub",
 				"--hub-project-id", "42",
@@ -1831,9 +1832,9 @@ func TestFederationSpokeProjectExistsUsesReadonlyGETProbe(t *testing.T) {
 }
 
 func TestFederationEnrollCLIRequiresPullCapabilityForJoinCommand(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 
-	_, err := clitest.RunCLICapture(t, env, dir, "federation", "enroll",
+	_, err := realdaemon.RunCLICapture(t, env, dir, "federation", "enroll",
 		"--spoke-instance", "01HZNQ7VFPK1XGD8R5MABCD4EF",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--capabilities", "lease")
@@ -1843,9 +1844,9 @@ func TestFederationEnrollCLIRequiresPullCapabilityForJoinCommand(t *testing.T) {
 }
 
 func TestFederationEnrollCLIUsesResolvedActorWhenAutoEnabling(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 
-	clitest.RunCLI(t, env, dir, "--as", "alice", "federation", "enroll",
+	realdaemon.RunCLI(t, env, dir, "--as", "alice", "federation", "enroll",
 		"--spoke-instance", "01HZNQ7VFPK1XGD8R5MABCD4EF",
 		"--hub-url", env.URL,
 		"--actor", "alice")
@@ -1867,7 +1868,7 @@ func TestFederationEnrollCLIUsesResolvedActorWhenAutoEnabling(t *testing.T) {
 func TestFederationJoinCLIRequiresPullCapability(t *testing.T) {
 	env := testenv.New(t)
 
-	_, err := clitest.RunCmdOutput(t, env, "federation", "join",
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--hub-project-id", "42",
@@ -1884,7 +1885,7 @@ func TestFederationJoinCLIRequiresPullCapability(t *testing.T) {
 func TestFederationJoinCLIRequiresPushCapabilityWhenPushEnabled(t *testing.T) {
 	env := testenv.New(t)
 
-	_, err := clitest.RunCmdOutput(t, env, "federation", "join",
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--hub-project-id", "42",
@@ -1902,7 +1903,7 @@ func TestFederationJoinCLIRequiresPushCapabilityWhenPushEnabled(t *testing.T) {
 func TestFederationJoinCLIAdoptExistingRequiresPush(t *testing.T) {
 	env := testenv.New(t)
 
-	_, err := clitest.RunCmdOutput(t, env, "federation", "join",
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--hub-project-id", "42",
@@ -1919,7 +1920,7 @@ func TestFederationJoinCLIAdoptExistingRequiresPush(t *testing.T) {
 func TestFederationJoinCLIAdoptExistingRequiresPushCapability(t *testing.T) {
 	env := testenv.New(t)
 
-	_, err := clitest.RunCmdOutput(t, env, "federation", "join",
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--hub-project-id", "42",
@@ -1939,7 +1940,7 @@ func TestFederationJoinCLICreatesPushEnabledReplicaAndCredential(t *testing.T) {
 	env := testenv.New(t)
 	hubProjectUID := "01HZNQ7VFPK1XGD8R5MABCD4EG"
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "join",
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://100.64.0.5:7787",
 		"--hub-project-id", "42",
@@ -1971,7 +1972,7 @@ func TestFederationJoinCLIPersistsAllowInsecureCredential(t *testing.T) {
 	env := testenv.New(t)
 	hubProjectUID := "01HZNQ7VFPK1XGD8R5MABCD4EG"
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "join",
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://tailnet-hub.internal:7787",
 		"--hub-project-id", "42",
@@ -2030,7 +2031,7 @@ func TestFederationJoinCLIAdoptExistingOutput(t *testing.T) {
 	require.NoError(t, err)
 	hubProjectUID := "01HZNQ7VFPK1XGD8R5MABCD4EG"
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "join",
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://100.64.0.5:7787",
 		"--hub-project-id", "42",
@@ -2061,7 +2062,7 @@ func TestFederationJoinCLIAgentOutputIncludesAdoptionFields(t *testing.T) {
 	require.NoError(t, err)
 	hubProjectUID := "01HZNQ7VFPK1XGD8R5MABCD4EG"
 
-	out := clitest.RequireCmdOutput(t, env, "--agent", "federation", "join",
+	out := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://100.64.0.5:7787",
 		"--hub-project-id", "42",
@@ -2094,7 +2095,7 @@ func TestFederationJoinCLIFetchesMissingHubMetadata(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, spoke, "federation", "join",
+	out := realdaemon.RequireCmdOutput(t, spoke, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", hub.URL,
 		"--hub-project-id", strconv.FormatInt(hubProject.ID, 10),
@@ -2115,7 +2116,7 @@ func TestFederationJoinCLIFetchesMissingHubMetadata(t *testing.T) {
 func TestFederationJoinCLIWarnsWhenPushCapabilityIsNotEnabledLocally(t *testing.T) {
 	env := testenv.New(t)
 
-	stdout, stderr, err := clitest.RunCmdCapture(t, env, "federation", "join",
+	stdout, stderr, err := realdaemon.RunCmdCapture(t, env, "federation", "join",
 		"--project", "fedlab",
 		"--hub-url", "http://127.0.0.1:7787",
 		"--hub-project-id", "42",
@@ -2146,7 +2147,7 @@ func TestFederationEnrollmentsListCLIShowsHubEnrollments(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "enrollments", "list")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "enrollments", "list")
 
 	assert.Contains(t, out, "01HZNQ7VFPK1XGD8R5MABCD4EF")
 	assert.Contains(t, out, "project: "+strconv.FormatInt(project.ID, 10))
@@ -2166,7 +2167,7 @@ func TestFederationRevokeCLIRevokesEnrollment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "revoke", strconv.FormatInt(created.Enrollment.ID, 10))
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "revoke", strconv.FormatInt(created.Enrollment.ID, 10))
 
 	assert.Contains(t, out, "revoked federation enrollment #"+strconv.FormatInt(created.Enrollment.ID, 10))
 	_, err = env.DB.AuthorizeFederationToken(ctx, "revoke-token", 1, "pull")
@@ -2277,9 +2278,9 @@ func TestFederationLeaveDetachRevokesThenTearsDown(t *testing.T) {
 	ctx := t.Context()
 	const hubProjectID int64 = 42
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-	out := clitest.RequireCmdOutput(t, env, "federation", "leave", "--project", "spoke-project", "--yes")
+	out := realdaemon.RequireCmdOutput(t, env, "federation", "leave", "--project", "spoke-project", "--yes")
 
 	// Hub revoke was called for the matching enrollment before teardown.
 	require.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs)
@@ -2297,8 +2298,8 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 			t.Setenv("EXAMPLE_HUB_TOKEN", value)
 			hub, hubServer := newFakeLeaveHub(t, env.DB.InstanceUID(), 42)
 			hub.authToken = "hub-admin-fixture"
-			project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubServer.URL, 42)
-			_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+			project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubServer.URL, 42)
+			_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 				"--project", "spoke-project", "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--yes")
 			if value == "" {
 				require.ErrorContains(t, err, "env:EXAMPLE_HUB_TOKEN: environment variable is unset or empty")
@@ -2336,7 +2337,7 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(hub.Close)
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
 	for _, tc := range []struct {
 		flag     string
 		explicit bool
@@ -2351,7 +2352,7 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 		if tc.flag != "" {
 			args = append(args, "--hub-token-env", tc.flag)
 		}
-		_, err := clitest.RunCmdOutput(t, env, args...)
+		_, err := realdaemon.RunCmdOutput(t, env, args...)
 		require.Error(t, err)
 		var buf bytes.Buffer
 		cli.EmitErrorForMode(&buf, err, cli.OutputJSON, true)
@@ -2403,18 +2404,18 @@ func TestFederationLeaveRecoveryTargetsSelectedProject(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found","hint":"diagnostic\n--local-only"}}`))
 	}))
 	t.Cleanup(hub.Close)
-	alpha := clitest.SeedLeaveSpoke(t, env, "alpha", hub.URL, 42)
-	beta := clitest.SeedLeaveSpoke(t, env, "beta", hub.URL, 43)
+	alpha := realdaemon.SeedLeaveSpoke(t, env, "alpha", hub.URL, 42)
+	beta := realdaemon.SeedLeaveSpoke(t, env, "beta", hub.URL, 43)
 	workspace := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"beta\"\n"), 0o600))
-	_, err := clitest.RunCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--delete", "--yes")
+	_, err := realdaemon.RunCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--delete", "--yes")
 	require.Error(t, err)
 	cli, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok)
 	assert.Contains(t, cli.Hint, "rerun the same command with `--local-only`")
 	assert.NotContains(t, cli.Hint, "kata federation leave alpha")
 	clitest.ResetFlags(t)
-	_, err = clitest.RunCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--local-only", "--yes")
+	_, err = realdaemon.RunCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--local-only", "--yes")
 	require.NoError(t, err)
 	_, err = env.DB.FederationBindingByProject(t.Context(), alpha.ID)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -2433,13 +2434,13 @@ func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
 					_, _ = w.Write([]byte(`{"error":{"code":"error","message":"hub error","hint":"diagnostic\n--local-only"}}`))
 				}))
 				t.Cleanup(hub.Close)
-				project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+				project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
 				args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
 				if explicit {
 					t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "incorrect-token")
 					args = append(args, "--hub-token-env", "TEST_LEAVE_ADMIN_TOKEN")
 				}
-				_, err := clitest.RunCmdOutput(t, env, args...)
+				_, err := realdaemon.RunCmdOutput(t, env, args...)
 				require.Error(t, err)
 				var buf bytes.Buffer
 				cli.EmitErrorForMode(&buf, err, cli.OutputJSON, true)
@@ -2489,9 +2490,9 @@ func TestFederationLeaveAbortsOnEnrollmentUIDMismatch(t *testing.T) {
 		const hubProjectID int64 = 42
 		// The hub's only active enrollment is for a different spoke instance.
 		hub, hubSrv := newFakeLeaveHub(t, "01HZNQ7VFPK1XGD8R5MABCD4FF", hubProjectID)
-		project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-		_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--yes")
 
 		require.Error(t, err)
@@ -2509,9 +2510,9 @@ func TestFederationLeaveAbortsOnEnrollmentUIDMismatch(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		_, hubSrv := newFakeLeaveHub(t, "01HZNQ7VFPK1XGD8R5MABCD4FF", hubProjectID)
-		project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-		_, _, err := clitest.RunCmdCapture(t, env, "federation", "leave",
+		_, _, err := realdaemon.RunCmdCapture(t, env, "federation", "leave",
 			"--project", "spoke-project", "--local-only", "--yes")
 		require.NoError(t, err)
 		_, bindErr := env.DB.FederationBindingByProject(ctx, project.ID)
@@ -2525,9 +2526,9 @@ func TestFederationLeaveLocalOnlySkipsRevoke(t *testing.T) {
 	ctx := t.Context()
 	const hubProjectID int64 = 42
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-	stdout, stderr, err := clitest.RunCmdCapture(t, env, "federation", "leave",
+	stdout, stderr, err := realdaemon.RunCmdCapture(t, env, "federation", "leave",
 		"--project", "spoke-project", "--local-only", "--yes")
 	require.NoError(t, err)
 
@@ -2547,9 +2548,9 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-		project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--delete", "--yes")
 
 		// Hub revoke happened before archive.
@@ -2570,7 +2571,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		_, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-		project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 		_, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID,
 			Title:     "open issue",
@@ -2578,7 +2579,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		_, err = clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err = realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--delete", "--yes")
 
 		require.Error(t, err)
@@ -2600,7 +2601,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-		project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 		_, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID,
 			Title:     "open issue",
@@ -2608,7 +2609,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--delete", "--force", "--yes")
 
 		require.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs)
@@ -2631,7 +2632,7 @@ func TestFederationLeaveNotASpoke(t *testing.T) {
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), project.ID)
 	_ = hubSrv
 
-	_, err = clitest.RunCmdOutput(t, env, "federation", "leave", "--project", "hub-project", "--yes")
+	_, err = realdaemon.RunCmdOutput(t, env, "federation", "leave", "--project", "hub-project", "--yes")
 
 	require.Error(t, err)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
@@ -2652,10 +2653,10 @@ func TestFederationLeaveHubUnreachableAbortsWithoutLocalOnly(t *testing.T) {
 	deadURL := deadSrv.URL
 	deadSrv.Close()
 
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", deadURL, hubProjectID)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", deadURL, hubProjectID)
 
 	// Without --local-only: should fail because hub is unreachable.
-	_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+	_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 		"--project", "spoke-project", "--yes")
 
 	require.Error(t, err)
@@ -2669,7 +2670,7 @@ func TestFederationLeaveHubUnreachableAbortsWithoutLocalOnly(t *testing.T) {
 		"a leave that failed before local teardown must not stay pending")
 
 	// With --local-only: should succeed and tear down the local binding.
-	_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave",
+	_, _, err = realdaemon.RunCmdCapture(t, env, "federation", "leave",
 		"--project", "spoke-project", "--local-only", "--yes")
 	require.NoError(t, err)
 	_, bindErr = env.DB.FederationBindingByProject(ctx, project.ID)
@@ -2685,7 +2686,7 @@ func TestFederationLeaveReleasesPreparationWhoseResponseWasLost(t *testing.T) {
 	ctx := t.Context()
 	const hubProjectID int64 = 42
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
 	// Forward every request to the daemon, but drop the connection after the
 	// daemon answers a successful prepare.
@@ -2726,7 +2727,7 @@ func TestFederationLeaveReleasesPreparationWhoseResponseWasLost(t *testing.T) {
 	viaProxy.URL = proxy.URL
 
 	for range 2 {
-		_, _, err := clitest.RunCmdCapture(t, &viaProxy, "federation", "leave",
+		_, _, err := realdaemon.RunCmdCapture(t, &viaProxy, "federation", "leave",
 			"--project", "spoke-project", "--yes")
 		require.Error(t, err)
 		assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name),
@@ -2788,7 +2789,7 @@ func TestFederationLeaveResolvesArchivedProject(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--yes")
 
 		assert.Contains(t, out, "already standalone")
@@ -2821,7 +2822,7 @@ func TestFederationLeaveResolvesArchivedProject(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave",
+		_, _, err = realdaemon.RunCmdCapture(t, env, "federation", "leave",
 			"--project", "spoke-project", "--local-only", "--yes")
 		require.NoError(t, err)
 
@@ -2874,7 +2875,7 @@ func TestFederationLeaveDeletePreflightsArchiveBeforeRevoke(t *testing.T) {
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
 		project := seed(t, env, hubSrv.URL, hubProjectID)
 
-		_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--delete", "--yes")
 
 		require.Error(t, err)
@@ -2896,7 +2897,7 @@ func TestFederationLeaveDeletePreflightsArchiveBeforeRevoke(t *testing.T) {
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
 		project := seed(t, env, hubSrv.URL, hubProjectID)
 
-		_ = clitest.RequireCmdOutput(t, env, "federation", "leave",
+		_ = realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--delete", "--force", "--yes")
 
 		assert.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs)
@@ -2922,14 +2923,14 @@ func TestFederationLeaveRevokesAfterProjectsRemoveArchive(t *testing.T) {
 	ctx := t.Context()
 	const hubProjectID int64 = 42
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-	project := clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+	project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 	// Archive the bound spoke directly — the kata projects remove path.
 	_, _, err := env.DB.RemoveProject(ctx, db.RemoveProjectParams{
 		ProjectID: project.ID, Actor: "tester",
 	})
 	require.NoError(t, err)
 
-	_ = clitest.RequireCmdOutput(t, env, "federation", "leave",
+	_ = realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 		"--project", "spoke-project", "--yes")
 
 	require.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs,
@@ -2971,7 +2972,7 @@ func TestFederationLeaveAllowInsecureFlag(t *testing.T) {
 		env := testenv.New(t)
 		seed(t, env)
 
-		_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--yes")
 
 		require.Error(t, err)
@@ -2984,7 +2985,7 @@ func TestFederationLeaveAllowInsecureFlag(t *testing.T) {
 		env := testenv.New(t)
 		seed(t, env)
 
-		_, err := clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err := realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "spoke-project", "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--allow-insecure", "--yes")
 
 		// hub.invalid never resolves, so the revoke still fails — but at the
@@ -3004,7 +3005,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 		require.NoError(t, err)
 
 		// No hub server needed: no revoke should be attempted.
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "standalone-project", "--delete", "--yes")
 
 		// Project is archived (no hub contact needed).
@@ -3023,7 +3024,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 		project, err := env.DB.CreateProject(ctx, "standalone-project")
 		require.NoError(t, err)
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "standalone-project", "--yes")
 
 		assert.Contains(t, out, "already standalone")
@@ -3048,7 +3049,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 			Token:        "stale-token",
 		}))
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", "standalone-project", "--yes")
 
 		assert.Contains(t, out, "already standalone")
@@ -3085,7 +3086,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 				"daemon must durably prepare leave before hub enumeration")
 		}
 
-		out := clitest.RequireCmdOutput(t, env, "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
 			"--project", project.Name, "--yes")
 
 		assert.Contains(t, out, "already standalone")
@@ -3102,7 +3103,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 		_, err := env.DB.CreateProject(ctx, "standalone-project")
 		require.NoError(t, err)
 
-		out := clitest.RequireCmdOutput(t, env, "--json", "federation", "leave",
+		out := realdaemon.RequireCmdOutput(t, env, "--json", "federation", "leave",
 			"--project", "standalone-project", "--yes")
 
 		// Output must be machine-readable JSON, not the human one-liner.
@@ -3122,7 +3123,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 
 		// No --yes and no TTY: the standalone --delete archive must be
 		// confirm-gated, not silently archived.
-		_, err = clitest.RunCmdOutput(t, env, "federation", "leave",
+		_, err = realdaemon.RunCmdOutput(t, env, "federation", "leave",
 			"--project", "standalone-project", "--delete")
 		require.Error(t, err)
 		_ = clitest.RequireCLIError(t, err, cli.ExitConfirm)
@@ -3206,7 +3207,7 @@ func TestFederationJoinLeaveJoinRoundTrip(t *testing.T) {
 	_, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
 
 	join := func(token string) string {
-		return clitest.RequireCmdOutput(t, env, "federation", "join",
+		return realdaemon.RequireCmdOutput(t, env, "federation", "join",
 			"--project", "fedlab",
 			"--hub-url", hubSrv.URL,
 			"--hub-project-id", "42",
@@ -3221,7 +3222,7 @@ func TestFederationJoinLeaveJoinRoundTrip(t *testing.T) {
 	project, err := env.DB.ProjectByUID(ctx, hubProjectUID)
 	require.NoError(t, err)
 
-	clitest.RequireCmdOutput(t, env, "federation", "leave", "--project", "fedlab", "--yes")
+	realdaemon.RequireCmdOutput(t, env, "federation", "leave", "--project", "fedlab", "--yes")
 	_, err = env.DB.FederationBindingByProject(ctx, project.ID)
 	require.ErrorIs(t, err, db.ErrNotFound, "leave must remove the binding")
 
@@ -3290,9 +3291,9 @@ func TestFederationLeaveWarnsAboutActiveGlobalEnrollment(t *testing.T) {
 	const hubProjectID int64 = 42
 	hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
 	hub.globalEnrollmentID = 11
-	clitest.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+	realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
 
-	stdout, stderr, err := clitest.RunCmdCapture(t, env, "federation", "leave",
+	stdout, stderr, err := realdaemon.RunCmdCapture(t, env, "federation", "leave",
 		"--project", "spoke-project", "--yes")
 	require.NoError(t, err)
 
@@ -3364,7 +3365,7 @@ func TestFederationEnrollCLILoginModeHub(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(fmt.Sprintf("[[daemon]]\nname = \"hub-admin\"\nurl = %q\ntoken_env = \"TEST_ENROLL_ADMIN_TOKEN\"\n", origin)), 0600))
 			t.Setenv("TEST_ENROLL_ADMIN_TOKEN", auth.Token)
 			args := []string{"--daemon", "hub-admin", "--project", "hub-project", "federation", "enroll", "--spoke-instance", env.DB.InstanceUID(), "--hub-url", origin, "--actor", "external-agent", "--capabilities", "pull"}
-			out := clitest.RequireCmdOutput(t, nil, args...)
+			out := realdaemon.RequireCmdOutput(t, nil, args...)
 			assert.Contains(t, out, "--project hub-project")
 			assert.Contains(t, out, "--actor external-agent")
 			grants, err := env.DB.ListFederationEnrollments(t.Context())
@@ -3393,7 +3394,7 @@ func TestFederationJoinMissingProjectExplainsBinding(t *testing.T) {
 
 func TestFederationEnrollCLIJSONIncludesRunnableJoinCommand(t *testing.T) {
 	env := testenv.New(t)
-	out := clitest.RequireCmdOutput(t, env, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--actor", "external-agent", "--capabilities", "pull")
+	out := realdaemon.RequireCmdOutput(t, env, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--actor", "external-agent", "--capabilities", "pull")
 	var body struct {
 		Enrollment map[string]any `json:"enrollment"`
 		Join       map[string]any `json:"join"`
@@ -3460,7 +3461,7 @@ func TestFederationEnrollCLIJoinCommandBindsSpoke(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "purged issue", Author: "tester"})
 	require.NoError(t, err)
-	out := clitest.RequireCmdOutput(t, hub, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", hub.URL, "--actor", "external-agent", "--capabilities", "pull")
+	out := realdaemon.RequireCmdOutput(t, hub, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", hub.URL, "--actor", "external-agent", "--capabilities", "pull")
 	purge, err := hub.DB.PurgeIssue(t.Context(), issue.ID, "tester", nil)
 	require.NoError(t, err)
 	require.NotNil(t, purge.PurgeResetAfterEventID)
@@ -3476,7 +3477,7 @@ func TestFederationEnrollCLIJoinCommandBindsSpoke(t *testing.T) {
 	// by the shared join command builder's quoting tests.
 	args := strings.Fields(body.Join.Command)
 	require.Greater(t, len(args), 1)
-	clitest.RequireCmdOutput(t, spoke, args[1:]...)
+	realdaemon.RequireCmdOutput(t, spoke, args[1:]...)
 	local, err := spoke.DB.ProjectByName(t.Context(), "hub-project")
 	require.NoError(t, err)
 	remote, err := hub.DB.ProjectByName(t.Context(), "hub-project")
@@ -3511,7 +3512,7 @@ func TestFederationEnrollCLICatalogPlaintextOptInCarriesIntoJoin(t *testing.T) {
 				t.Cleanup(func() { httpurl.RemoteTransport = original })
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(hub.Home, "config.toml"), []byte(fmt.Sprintf("[[daemon]]\nname=\"hub-admin\"\nurl=%q\ntoken=\"synthetic-admin-token\"\nallow_insecure=true\n", hubURL)), 0600))
-			out := clitest.RequireCmdOutput(t, hub, "--daemon", "hub-admin", "--project", "hub-project", "federation", "enroll", "--spoke-instance", hub.DB.InstanceUID(), "--hub-url", hubURL, "--actor", "external-agent", "--capabilities", "pull")
+			out := realdaemon.RequireCmdOutput(t, hub, "--daemon", "hub-admin", "--project", "hub-project", "federation", "enroll", "--spoke-instance", hub.DB.InstanceUID(), "--hub-url", hubURL, "--actor", "external-agent", "--capabilities", "pull")
 			assert.Contains(t, out, "--allow-insecure")
 			assert.Contains(t, out, "--hub-url "+hubURL)
 		})
@@ -3556,7 +3557,7 @@ func TestFederationEnrollCLIAgainstOlderHub(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(hub.Close)
-	out := clitest.RequireCmdOutput(t, env, "--project", "hub-project", "federation", "enroll", "--hub-url", hub.URL, "--spoke-instance", env.DB.InstanceUID(), "--actor", "external-agent", "--capabilities", "pull")
+	out := realdaemon.RequireCmdOutput(t, env, "--project", "hub-project", "federation", "enroll", "--hub-url", hub.URL, "--spoke-instance", env.DB.InstanceUID(), "--actor", "external-agent", "--capabilities", "pull")
 	assert.Contains(t, out, "--hub-url "+hub.URL)
 	grants, err := env.DB.ListFederationEnrollments(t.Context())
 	require.NoError(t, err)
@@ -3585,7 +3586,7 @@ func TestFederationEnrollCLIUnauthorizedExplainsHubCredentials(t *testing.T) {
 					handler.ServeHTTP(w, r)
 				}))
 				t.Cleanup(hub.Close)
-				_, err = clitest.RunCmdOutput(t, env, "--project", "hub-project", "federation", "enroll", "--hub-url", hub.URL, "--spoke-instance", env.DB.InstanceUID(), "--capabilities", "pull")
+				_, err = realdaemon.RunCmdOutput(t, env, "--project", "hub-project", "federation", "enroll", "--hub-url", hub.URL, "--spoke-instance", env.DB.InstanceUID(), "--capabilities", "pull")
 				require.Error(t, err)
 				cli := cli.ErrorFor(err, true)
 				assert.Contains(t, cli.Message, "--hub-token-env")
@@ -3652,7 +3653,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	savedArgs := os.Args
 	os.Args = []string{binary}
 	t.Cleanup(func() { os.Args = savedArgs })
-	out := clitest.RequireCmdOutput(t, hub, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", admin.URL, "--hub-token-env", "TEST_HUB_TOKEN", "--actor", "tester", "--capabilities", "pull", "--allow-insecure")
+	out := realdaemon.RequireCmdOutput(t, hub, "--json", "--project", "hub-project", "federation", "enroll", "--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", admin.URL, "--hub-token-env", "TEST_HUB_TOKEN", "--actor", "tester", "--capabilities", "pull", "--allow-insecure")
 	var body struct {
 		Join federationJoinBundle `json:"join"`
 	}
@@ -3700,7 +3701,7 @@ func TestFederationJoinCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	env := &testenv.Env{URL: server.URL}
-	out, _, err := clitest.RunCmdCapture(t, env,
+	out, _, err := realdaemon.RunCmdCapture(t, env,
 		"federation", "join",
 		"--project", "spoke-project",
 		"--hub-url", "http://hub.example:7373",
@@ -3746,7 +3747,7 @@ func TestFederationEnableCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	env := &testenv.Env{URL: server.URL}
-	out, _, err := clitest.RunCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
+	out, _, err := realdaemon.RunCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
 	require.NoError(t, err)
 	assert.True(t, enabled.Load(), "enable mutation must reach the daemon")
 	assert.Contains(t, out, "hub-project")

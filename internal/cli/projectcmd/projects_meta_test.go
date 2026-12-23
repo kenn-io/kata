@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -27,15 +28,15 @@ func TestProjectsMetaScopedRead(t *testing.T) {
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "full-token", Actor: "coordinator", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "full-token")
-	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", project.Name, "group", "research")
-	assert.Equal(t, "research\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, "group"))
+	realdaemon.RequireCmdOutput(t, env, "projects", "meta", "set", project.Name, "group", "research")
+	assert.Equal(t, "research\n", realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, "group"))
 	expiry := time.Now().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "scoped-reader-token", Actor: "reader", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "scoped-reader-token")
-	_, writeErr := clitest.RunCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
+	_, writeErr := realdaemon.RunCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
 	write := clitest.RequireCLIError(t, writeErr, cli.ExitInternal)
-	out, err := clitest.RunCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
+	out, err := realdaemon.RunCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
 	read := clitest.RequireCLIError(t, err, write.ExitCode)
 	assert.Equal(t, write.Kind, read.Kind)
 	assert.Empty(t, out)
@@ -66,14 +67,14 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	ref := clitest.Itoa(project.ID)
-	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
 	_ = clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
-	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
+	realdaemon.RequireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
 	_ = clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, "value\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
-	clitest.RequireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
-	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
+	assert.Equal(t, "value\n", realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
+	realdaemon.RequireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
 	require.Error(t, err)
 }
 
@@ -90,7 +91,7 @@ func TestProjectsMetaRoundTrip(t *testing.T) {
 		settings = "fixture.settings"
 		raw      = `{"threshold":9007199254740993,"flags":[true,"true"]}`
 	)
-	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", alias, label, "true")
+	realdaemon.RequireCmdOutput(t, env, "projects", "meta", "set", alias, label, "true")
 	decode := func(s string) projectMetaOutput {
 		t.Helper()
 		var got projectMetaOutput
@@ -100,32 +101,32 @@ func TestProjectsMetaRoundTrip(t *testing.T) {
 		return got
 	}
 
-	labelJSON := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json"))
+	labelJSON := decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json"))
 	assert.Equal(t, label, labelJSON.Key)
 	assert.Equal(t, `"true"`, string(labelJSON.Value))
 	assert.Nil(t, labelJSON.Changed)
-	assert.Equal(t, "true\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label))
+	assert.Equal(t, "true\n", realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label))
 
-	saved := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "set", clitest.Itoa(project.ID), settings, raw, "--json-value", "--json"))
+	saved := decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "set", clitest.Itoa(project.ID), settings, raw, "--json-value", "--json"))
 	require.NotNil(t, saved.Changed)
 	assert.True(t, *saved.Changed)
-	got := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
+	got := decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
 	assert.Equal(t, saved.Revision, got.Revision)
 	var fields map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(got.Value, &fields))
 	assert.Equal(t, "9007199254740993", string(fields["threshold"]))
 	assert.Equal(t, `[true,"true"]`, string(fields["flags"]))
 
-	removed := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "unset", alias, settings, "--json"))
+	removed := decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "unset", alias, settings, "--json"))
 	require.NotNil(t, removed.Changed)
 	assert.True(t, *removed.Changed)
 	assert.Equal(t, "null", string(removed.Value))
-	assert.Empty(t, clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings))
-	missing := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
+	assert.Empty(t, realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings))
+	missing := decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
 	assert.Equal(t, "null", string(missing.Value))
-	assert.Equal(t, `"true"`, string(decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json")).Value))
+	assert.Equal(t, `"true"`, string(decode(realdaemon.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json")).Value))
 
-	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "get", "absent-project", label)
+	_, err = realdaemon.RunCmdOutput(t, env, "projects", "meta", "get", "absent-project", label)
 	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }

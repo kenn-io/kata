@@ -12,14 +12,15 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 )
 
 func TestGitHubSyncEnableExplicitRepoForwardsHostRepoAndInterval(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
 
-	out := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable",
+	out := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable",
 		"--host", "github.example",
 		"--repo", "example-owner/example-repo",
 		"--interval", "10m",
@@ -41,9 +42,9 @@ func TestGitHubSyncEnableExplicitRepoForwardsHostRepoAndInterval(t *testing.T) {
 }
 
 func TestGitHubSyncEnableDefaultsHostForExplicitRepo(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
 
-	out := clitest.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "enable",
+	out := realdaemon.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "enable",
 		"--repo", "example-owner/example-repo")
 
 	assert.True(t, strings.HasPrefix(out, "OK github-sync "), out)
@@ -56,11 +57,11 @@ func TestGitHubSyncEnableDefaultsHostForExplicitRepo(t *testing.T) {
 
 func TestGitHubSyncEnableResolvesRepoFromProjectGitAlias(t *testing.T) {
 	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "github.example")
-	f := clitest.NewGitHubSyncCLIFixture(t)
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	_, err := f.Env.DB.AttachAlias(t.Context(), f.ProjectID, "github.example/example-owner/example-repo", "git")
 	require.NoError(t, err)
 
-	out := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable")
+	out := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable")
 
 	assert.Contains(t, out, "GitHub sync enabled")
 	assert.Equal(t, []clitest.GitHubSyncFetcherCall{{
@@ -72,13 +73,13 @@ func TestGitHubSyncEnableResolvesRepoFromProjectGitAlias(t *testing.T) {
 
 func TestGitHubSyncEnableFiltersInferredRepoByHost(t *testing.T) {
 	t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "github.example")
-	f := clitest.NewGitHubSyncCLIFixture(t)
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	_, err := f.Env.DB.AttachAlias(t.Context(), f.ProjectID, "github.com/example-owner/public-repo", "git")
 	require.NoError(t, err)
 	_, err = f.Env.DB.AttachAlias(t.Context(), f.ProjectID, "github.example/example-owner/enterprise-repo", "git")
 	require.NoError(t, err)
 
-	out := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--host", "github.example")
+	out := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--host", "github.example")
 
 	assert.Contains(t, out, "GitHub sync enabled")
 	assert.Equal(t, []clitest.GitHubSyncFetcherCall{{
@@ -90,9 +91,9 @@ func TestGitHubSyncEnableFiltersInferredRepoByHost(t *testing.T) {
 
 func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
-		f := clitest.NewGitHubSyncCLIFixture(t)
+		f := realdaemon.NewGitHubSyncCLIFixture(t)
 
-		_, stderr, err := clitest.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable")
+		_, stderr, err := realdaemon.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable")
 
 		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "could not infer GitHub repository")
@@ -101,13 +102,13 @@ func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 
 	t.Run("ambiguous", func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_ALLOWED_HOSTS", "github.example")
-		f := clitest.NewGitHubSyncCLIFixture(t)
+		f := realdaemon.NewGitHubSyncCLIFixture(t)
 		_, err := f.Env.DB.AttachAlias(t.Context(), f.ProjectID, "github.com/example-owner/one", "git")
 		require.NoError(t, err)
 		_, err = f.Env.DB.AttachAlias(t.Context(), f.ProjectID, "github.example/example-owner/two", "git")
 		require.NoError(t, err)
 
-		_, stderr, err := clitest.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable")
+		_, stderr, err := realdaemon.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable")
 
 		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "ambiguous GitHub repository")
@@ -116,8 +117,8 @@ func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 }
 
 func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
 	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	now := time.Now().UTC()
@@ -132,15 +133,15 @@ func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testin
 	})
 	require.NoError(t, err)
 
-	statusOut := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
+	statusOut := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
 	assert.Contains(t, statusOut, "GitHub sync enabled")
 	assert.Contains(t, statusOut, "GitHub API unavailable")
 
-	agentOut := clitest.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
+	agentOut := realdaemon.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
 	assert.True(t, strings.HasPrefix(agentOut, "OK github-sync "), agentOut)
 	assert.NotContains(t, agentOut, "\n", "agent output must be one line")
 
-	jsonOut := clitest.RunCLI(t, f.Env, f.Dir, "--json", "sync", "github", "status")
+	jsonOut := realdaemon.RunCLI(t, f.Env, f.Dir, "--json", "sync", "github", "status")
 	var statusBody struct {
 		Binding *struct {
 			Provider    string         `json:"provider"`
@@ -160,12 +161,12 @@ func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testin
 	assert.Equal(t, true, statusBody.Binding.Config["title_prefix"])
 	assert.Equal(t, "GitHub API unavailable", statusBody.Status.LastError)
 
-	onceOut := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "once")
+	onceOut := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "once")
 	assert.Contains(t, onceOut, "GitHub sync ran")
 	assert.Contains(t, onceOut, "created=2")
 	assert.Equal(t, int64(1), f.Runner.Runs)
 
-	disableOut := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "disable")
+	disableOut := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "disable")
 	assert.Contains(t, disableOut, "GitHub sync disabled")
 	disabled, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
@@ -173,41 +174,41 @@ func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testin
 }
 
 func TestGitHubSyncOnceAllowsLongRunningRequest(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
 	f.Runner.Delay = 250 * time.Millisecond
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 
-	out := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "once")
+	out := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "once")
 
 	assert.Contains(t, out, "GitHub sync ran")
 	assert.Equal(t, int64(1), f.Runner.Runs)
 }
 
 func TestGitHubSyncSinceEnableAndValidation(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
 	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
-	_, _, err = clitest.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "bad")
+	_, _, err = realdaemon.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "bad")
 	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Len(t, f.Fetcher.Calls, 1, "invalid cutoff must reject before repository lookup")
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--interval", "10m")
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--interval", "10m")
 	binding, err = f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
 	assert.Equal(t, 600, binding.IntervalSeconds)
 
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since=")
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since=")
 	binding, err = f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	assert.NotContains(t, string(binding.Config), `"since"`)
 }
 
 func TestGitHubSyncProgressDetailedStatusAllModes(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
 	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
@@ -216,15 +217,15 @@ func TestGitHubSyncProgressDetailedStatusAllModes(t *testing.T) {
 	require.True(t, claimed)
 	f.Progress.Begin(binding.ID, at)
 	f.Progress.Update(binding.ID, at, "issues", 200, 0, at.Add(time.Second))
-	human := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
+	human := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
 	for _, want := range []string{"GitHub sync running", "example-owner/example-repo", "issues", "200", "Since:", "Last attempt:", "Started:", "No successful run yet"} {
 		assert.Contains(t, human, want)
 	}
-	agent := clitest.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
+	agent := realdaemon.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
 	for _, want := range []string{"state=running", "phase=issues", "completed=200", "total=0", "since=2026-01-01T00:00:00Z", "last_attempt_at=", "sync_started_at=", "interval_seconds=300"} {
 		assert.Contains(t, agent, want)
 	}
-	raw := clitest.RunCLI(t, f.Env, f.Dir, "--json", "sync", "github", "status")
+	raw := realdaemon.RunCLI(t, f.Env, f.Dir, "--json", "sync", "github", "status")
 	var body struct {
 		Status struct {
 			State    string
@@ -239,14 +240,14 @@ func TestGitHubSyncProgressDetailedStatusAllModes(t *testing.T) {
 	assert.Equal(t, "issues", body.Status.Progress.Phase)
 	assert.Equal(t, 200, body.Status.Progress.Completed)
 	f.Progress.Finish(binding.ID, at)
-	human = clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
+	human = realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
 	assert.Contains(t, human, "GitHub sync running")
 	assert.NotContains(t, human, "Progress:")
 }
 
 func TestGitHubSyncDetailedStatusLabelsPreviousSuccessAfterFailure(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
-	clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
+	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
 	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
@@ -259,26 +260,26 @@ func TestGitHubSyncDetailedStatusLabelsPreviousSuccessAfterFailure(t *testing.T)
 	require.NoError(t, err)
 	_, err = f.Env.DB.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: binding.ID, StartedAt: later, At: later, Error: "upstream failed"})
 	require.NoError(t, err)
-	human := clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
+	human := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "status")
 	assert.Contains(t, human, "Last successful run:")
 	assert.Contains(t, human, "created=12")
 	assert.Contains(t, human, "comments=34")
 	assert.Contains(t, human, "upstream failed")
-	agent := clitest.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
+	agent := realdaemon.RunCLI(t, f.Env, f.Dir, "--agent", "sync", "github", "status")
 	assert.Contains(t, agent, "last_success_at=")
 	assert.Contains(t, agent, "last_created=12")
 	assert.Contains(t, agent, "last_comments=34")
 }
 
 func TestGitHubTitlePrefixReenablePresence(t *testing.T) {
-	f := clitest.NewGitHubSyncCLIFixture(t)
+	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	for _, tc := range []struct {
 		args []string
 		want bool
 	}{
 		{nil, true}, {[]string{"--title-prefix=false"}, false}, {nil, false}, {[]string{"--title-prefix=true"}, true},
 	} {
-		clitest.RunCLI(t, f.Env, f.Dir, append([]string{"sync", "github", "enable", "--repo", "example-owner/example-repo"}, tc.args...)...)
+		realdaemon.RunCLI(t, f.Env, f.Dir, append([]string{"sync", "github", "enable", "--repo", "example-owner/example-repo"}, tc.args...)...)
 		b, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 		require.NoError(t, err)
 		c, err := githubsync.DecodeConfig(b.Config)
@@ -291,8 +292,8 @@ func TestGitHubTitlePrefixStatus(t *testing.T) {
 	for _, mode := range []string{"human", "agent"} {
 		for _, choice := range []string{"legacy", "true", "false"} {
 			t.Run(mode+"/"+choice, func(t *testing.T) {
-				f := clitest.NewGitHubSyncCLIFixture(t)
-				clitest.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--title-prefix="+fmt.Sprint(choice != "false"))
+				f := realdaemon.NewGitHubSyncCLIFixture(t)
+				realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--title-prefix="+fmt.Sprint(choice != "false"))
 				if choice == "legacy" {
 					binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
 					require.NoError(t, err)
@@ -310,7 +311,7 @@ func TestGitHubTitlePrefixStatus(t *testing.T) {
 					args = append([]string{"--agent"}, args...)
 					label = "title_prefix="
 				}
-				out := clitest.RunCLI(t, f.Env, f.Dir, args...)
+				out := realdaemon.RunCLI(t, f.Env, f.Dir, args...)
 				require.Contains(t, out, label+fmt.Sprint(choice != "false"))
 			})
 		}

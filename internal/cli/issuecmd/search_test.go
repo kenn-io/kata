@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 const searchPath = fakeProjectPath + "/search"
@@ -135,11 +136,11 @@ func TestSearchShowsWebURLs(t *testing.T) {
 }
 
 func TestSearch_ReturnsMatchedIssues(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "fix login crash on Safari")
-	clitest.CreateIssue(t, env, pid, "unrelated issue")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.CreateIssue(t, env, pid, "fix login crash on Safari")
+	realdaemon.CreateIssue(t, env, pid, "unrelated issue")
 
-	out := clitest.RunCLI(t, env, dir, "search", "login Safari")
+	out := realdaemon.RunCLI(t, env, dir, "search", "login Safari")
 	assert.Contains(t, out, "fix login crash on Safari")
 	assert.NotContains(t, out, "unrelated issue")
 }
@@ -313,7 +314,7 @@ func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
 	}
 	for _, p := range pairs {
 		args := append([]string{"search", "x"}, p...)
-		_, err := clitest.RunCmdOutput(t, nil, args...)
+		_, err := realdaemon.RunCmdOutput(t, nil, args...)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
@@ -369,7 +370,7 @@ func TestSearch_SendsEveryFilter(t *testing.T) {
 // list/ready/events/daemon-logs validation.
 func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
-		_, err := clitest.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
+		_, err := realdaemon.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }

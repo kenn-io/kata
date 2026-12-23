@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -131,14 +132,14 @@ func TestCronFleetCLIAllIgnoresWorkspaceProject(t *testing.T) {
 	require.NoError(t, err)
 	workspace := testfix.InitGitRepo(t)
 	testfix.RunGit(t, workspace, "remote", "add", "origin", "https://github.com/example/spoke-project.git")
-	scoped := clitest.RunCLI(t, env, workspace, "cron", "run", "list")
+	scoped := realdaemon.RunCLI(t, env, workspace, "cron", "run", "list")
 	require.Contains(t, scoped, a.run)
 	require.NotContains(t, scoped, b.run)
 	for _, tc := range []struct {
 		resource string
 		want     []string
 	}{{"run", []string{a.run, b.run}}, {"job", []string{a.job.UID, b.job.UID}}} {
-		out := clitest.RunCLI(t, env, workspace, "cron", tc.resource, "list", "--all")
+		out := realdaemon.RunCLI(t, env, workspace, "cron", tc.resource, "list", "--all")
 		for _, want := range tc.want {
 			require.Contains(t, out, want)
 		}

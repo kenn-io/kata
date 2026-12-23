@@ -6,12 +6,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 )
 
 func TestSetupCLIWorkspaceUsesFastLocalBinding(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	require.NotZero(t, pid)
 
 	require.NoDirExists(t, filepath.Join(dir, ".git"))
@@ -19,6 +19,6 @@ func TestSetupCLIWorkspaceUsesFastLocalBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "kata", cfg.Project.Name)
 
-	out := clitest.RunCLI(t, env, dir, "--quiet", "create", "fast fixture issue")
+	out := realdaemon.RunCLI(t, env, dir, "--quiet", "create", "fast fixture issue")
 	require.NotEmpty(t, out)
 }

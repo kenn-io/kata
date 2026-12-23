@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -363,8 +364,8 @@ func TestWaitFailsOnMissingIssues(t *testing.T) {
 }
 
 func TestWaitClosesAfterDelay(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "will close soon")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "will close soon")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -372,7 +373,7 @@ func TestWaitClosesAfterDelay(t *testing.T) {
 		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
 	}()
 
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
+	stdout, _, err := realdaemon.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)

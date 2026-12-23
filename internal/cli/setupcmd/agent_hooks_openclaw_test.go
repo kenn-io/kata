@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func openClawTestOptions(t *testing.T) nativeAgentHookOptions {
@@ -31,7 +32,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	if err != nil {
 		t.Skip("node unavailable")
 	}
-	env, workspace, _ := clitest.SetupCLIWorkspace(t)
+	env, workspace, _ := realdaemon.SetupCLIWorkspace(t)
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)

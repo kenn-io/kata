@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -33,12 +34,12 @@ func createNextTestIssue(t *testing.T, env *testenv.Env, projectID int64, title 
 }
 
 func TestNext_HumanSelectsP0AndPrintsOneReadyRow(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	p0 := int64(0)
 	highest := createNextTestIssue(t, env, pid, "highest priority", &p0)
 	createNextTestIssue(t, env, pid, "newer unprioritized", nil)
 
-	out := clitest.RunCLI(t, env, dir, "next")
+	out := realdaemon.RunCLI(t, env, dir, "next")
 
 	assert.Len(t, strings.Split(out, "\n"), 1, "next prints exactly one row")
 	assert.Contains(t, out, highest)

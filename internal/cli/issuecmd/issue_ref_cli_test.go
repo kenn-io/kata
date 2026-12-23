@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -18,12 +19,12 @@ func TestDestructiveCLI_MovedIssueConfirmation(t *testing.T) {
 		for _, refKind := range []string{"alias", "ULID"} {
 			t.Run(verb+"/"+refKind, func(t *testing.T) {
 				env, dir, source, target, issue := setupMoveCLIProjects(t)
-				clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
+				realdaemon.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
 				moved, err := env.DB.IssueByID(t.Context(), issue.ID)
 				require.NoError(t, err)
 				currentRef := target.Name + "#" + moved.ShortID
 				if verb == "purge" {
-					clitest.RunCLI(t, env, dir, "delete", currentRef, "--force", "--confirm", "DELETE "+currentRef)
+					realdaemon.RunCLI(t, env, dir, "delete", currentRef, "--force", "--confirm", "DELETE "+currentRef)
 				}
 				ref := source.Name + "#" + issue.ShortID
 				if refKind == "ULID" {

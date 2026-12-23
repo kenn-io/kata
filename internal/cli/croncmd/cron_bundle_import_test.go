@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -437,10 +438,10 @@ func TestCronBundleImportCopyUnboundRemoteDoesNotSendPath(t *testing.T) {
 	for _, operation := range []string{"import", "copy"} {
 		t.Run(operation, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("fixture-token"))
-			server, recorder := clitest.ProjectResolutionProxy(t, env, "")
+			server, recorder := realdaemon.ProjectResolutionProxy(t, env, "")
 			workspace := t.TempDir()
 			t.Chdir(workspace)
-			selection := clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
+			selection := realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
 			id := cronCLIUID(t)
 			b := cron.Bundle{Format: "kata.cron.bundle", Version: 1, Source: cron.BundleSource{ProjectUID: id, ProjectName: "spoke-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []cron.BundleDefinition{}, Workflows: []cron.BundleDefinition{}}
 			raw, err := json.Marshal(b)
@@ -489,7 +490,7 @@ func TestCronBundleNamedDaemonPipeline(t *testing.T) {
 	catalog := fmt.Sprintf("[[daemon]]\nname = \"source-hub\"\nurl = %q\ntoken_env = \"BUNDLE_SOURCE_TOKEN\"\n\n[[daemon]]\nname = \"target-hub\"\nurl = %q\ntoken_env = \"BUNDLE_TARGET_TOKEN\"\n", source.URL, target.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(catalog), 0o600))
 
-	exported, err := clitest.RunCmdOutput(t, nil, "--daemon", "source-hub", "--project", "source-project", "cron", "export", "--all")
+	exported, err := realdaemon.RunCmdOutput(t, nil, "--daemon", "source-hub", "--project", "source-project", "cron", "export", "--all")
 	require.NoError(t, err)
 	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()

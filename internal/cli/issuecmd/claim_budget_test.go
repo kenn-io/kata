@@ -19,7 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -119,7 +119,7 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(spoke.DB, nil)(t.Context(), binding, cred))
 
-	_, err = clitest.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
+	_, err = realdaemon.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
 	<-firstEntered
 	require.Error(t, err)
 	cliErr := cli.ErrorFor(err, true)
@@ -132,7 +132,7 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	close(firstProceed)
 	require.NoError(t, <-firstDone)
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	out, err := clitest.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h", "--json")
+	out, err := realdaemon.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h", "--json")
 	require.NoError(t, err, out)
 	var decoded struct {
 		Issue struct {

@@ -12,7 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestClosedStatusLabel(t *testing.T) {
@@ -110,18 +110,18 @@ func TestClosedRowLabelWithoutReasonIsEmpty(t *testing.T) {
 }
 
 func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	old := clitest.CreateIssue(t, env, pid, "zebrafish ledger")
-	replacement := clitest.CreateIssue(t, env, pid, "replacement plan")
-	clitest.RunCLI(t, env, dir, "close", old, "--superseded-by", replacement,
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	old := realdaemon.CreateIssue(t, env, pid, "zebrafish ledger")
+	replacement := realdaemon.CreateIssue(t, env, pid, "replacement plan")
+	realdaemon.RunCLI(t, env, dir, "close", old, "--superseded-by", replacement,
 		"--message", "Replaced by the newer plan, nothing left here.")
 
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
-	list := clitest.RunCLI(t, env, dir, "list", "--status", "closed")
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
+	list := realdaemon.RunCLI(t, env, dir, "list", "--status", "closed")
 	assert.Contains(t, list, "· superseded by "+replacement)
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
 }
 
 func TestSearchBareSuccessorInSearchedProject(t *testing.T) {

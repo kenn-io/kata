@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -38,7 +39,7 @@ func TestExportRejectsConfiguredRemoteBeforeReadingLocalStorage(t *testing.T) {
 	t.Setenv("KATA_SERVER", remote.URL)
 	output := filepath.Join(home, "remote-export.jsonl")
 
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "remote daemon")
@@ -73,7 +74,7 @@ instance_uid = %q
 
 	output := filepath.Join(home, "selected-export.jsonl")
 
-	_, err = clitest.RunCmdOutput(t, nil, "--daemon", "work", "export", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "--daemon", "work", "export", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "--daemon")
@@ -96,7 +97,7 @@ func TestExportWritesJSONLToOutput(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	outPath := filepath.Join(home, "export.jsonl")
-	out, err := clitest.RunCmdOutput(t, nil, "export", "--output", outPath)
+	out, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", outPath)
 	require.NoError(t, err)
 
 	bs, err := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
@@ -124,7 +125,7 @@ func TestExportReadsDatabaseWithoutWritePermission(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
 
 	outPath := filepath.Join(home, "readonly.jsonl")
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", outPath)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", outPath)
 	require.NoError(t, err)
 
 	bs, err := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
@@ -158,7 +159,7 @@ func TestExportDoesNotReplaceExistingOutputOnFailure(t *testing.T) {
 
 	outPath := filepath.Join(home, "export.jsonl")
 	require.NoError(t, os.WriteFile(outPath, []byte("previous backup\n"), 0o600))
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--project-id", fmt.Sprint(p.ID), "--output", outPath)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--project-id", fmt.Sprint(p.ID), "--output", outPath)
 	require.Error(t, err)
 	assert.Equal(t, cli.KindInternal, cli.ErrorFor(err, true).Kind)
 
@@ -180,7 +181,7 @@ func TestExportReplacesExistingOutput(t *testing.T) {
 
 	outPath := filepath.Join(home, "export.jsonl")
 	require.NoError(t, os.WriteFile(outPath, []byte("previous backup\n"), 0o600))
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", outPath)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", outPath)
 	require.NoError(t, err)
 
 	bs, err := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
@@ -203,7 +204,7 @@ func TestExportRefusesSymlinkedOutput(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", outPath)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", outPath)
 	require.Error(t, err)
 
 	info, err := os.Lstat(outPath)
@@ -229,7 +230,7 @@ func TestExportAgentOutput(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	outPath := filepath.Join(home, "agent.jsonl")
-	out, err := clitest.RunCmdOutput(t, nil, "export", "--agent", "--output", outPath)
+	out, err := realdaemon.RunCmdOutput(t, nil, "export", "--agent", "--output", outPath)
 	require.NoError(t, err)
 
 	// AgentValue is identity for separator-free Unix paths but quotes Windows
@@ -253,7 +254,7 @@ func TestExportScopesByProjectName(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	outPath := filepath.Join(home, "alpha.jsonl")
-	_, err = clitest.RunCmdOutput(t, nil, "--project", "alpha", "export", "--output", outPath)
+	_, err = realdaemon.RunCmdOutput(t, nil, "--project", "alpha", "export", "--output", outPath)
 	require.NoError(t, err)
 	bs, err := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
@@ -282,14 +283,14 @@ func TestExportProjectNotFound(t *testing.T) {
 			require.NoError(t, d.Close())
 
 			output := filepath.Join(home, "x.jsonl")
-			_, err = clitest.RunCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output, "--json")
+			_, err = realdaemon.RunCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output, "--json")
 			ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 			assert.Equal(t, cli.KindNotFound, ce.Kind)
 			assert.Contains(t, ce.Message, tc.value)
 			assert.NoFileExists(t, output)
 
 			require.NoError(t, os.WriteFile(output, []byte("previous backup"), 0o600))
-			_, err = clitest.RunCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output)
+			_, err = realdaemon.RunCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output)
 			ce = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 			assert.Equal(t, cli.KindNotFound, ce.Kind)
 			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
@@ -309,7 +310,7 @@ func TestExportProjectFlagConflict(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil,
+	_, err = realdaemon.RunCmdOutput(t, nil,
 		"--project", "alpha", "export",
 		"--project-id", fmt.Sprintf("%d", beta.ID),
 		"--output", filepath.Join(home, "x.jsonl"))
@@ -327,7 +328,7 @@ func TestExportRefusesRunningDaemonUnlessAllowed(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
-	_, err := clitest.RunCmdOutput(t, nil, "export", "--output", filepath.Join(home, "export.jsonl"))
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", filepath.Join(home, "export.jsonl"))
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "daemon is running")
 }
@@ -336,7 +337,7 @@ func TestExportRejectsWorkspaceProfileWithExplicitDSN(t *testing.T) {
 	home, _, _, _ := clitest.StoppedProfileCLI(t)
 	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
 	output := filepath.Join(home, "workspace.jsonl")
-	_, err := clitest.RunCmdOutput(t, nil, "export", "--output", output)
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "workspace")
 	assert.NoFileExists(t, output)
@@ -355,7 +356,7 @@ name = "work"
 url = %q
 `, remote.URL)), 0600))
 	output := filepath.Join(home, "remote.jsonl")
-	_, err := clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "remote daemon")
 	assert.NoFileExists(t, output)
@@ -375,7 +376,7 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	clitest.WriteActiveExportProfile(t, home, profileHome, uid)
 
 	output := filepath.Join(home, "export.jsonl")
-	_, err := clitest.RunCmdOutput(t, nil, "export", "--output", output)
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_HOME")
 	assert.NoFileExists(t, filepath.Join(home, "kata.db"))
@@ -384,7 +385,7 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	t.Setenv("KATA_DSN", path)
 	runtimeDir := filepath.Join(profileHome, "runtime")
 	require.NoDirExists(t, runtimeDir)
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", filepath.Join(home, "offline.jsonl"))
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", filepath.Join(home, "offline.jsonl"))
 	require.NoError(t, err)
 	assert.NoDirExists(t, runtimeDir)
 
@@ -396,12 +397,12 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	// The running daemon still serves the original database until it restarts.
 	require.NoError(t, os.WriteFile(filepath.Join(profileHome, "config.toml"),
 		[]byte(fmt.Sprintf("[storage]\ndsn = %q\n", filepath.Join(profileHome, "next.db"))), 0o600))
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 	ce = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--allow-running-daemon")
 	assert.NoFileExists(t, output)
 
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	require.NoError(t, err)
 	assert.FileExists(t, output)
 }
@@ -424,7 +425,7 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 token_env = "EXAMPLE_DAEMON_TOKEN"
 `, t.TempDir())), 0o600))
 	output := filepath.Join(home, "export.jsonl")
-	_, err := clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	require.NoError(t, err)
 	assert.FileExists(t, output)
 }

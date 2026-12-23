@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestClaim_HelpOmitsWorkAttention(t *testing.T) {
@@ -23,15 +24,15 @@ func TestClaim_HelpOmitsWorkAttention(t *testing.T) {
 }
 
 func TestClaim_Success(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
 	// Create an unowned issue
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim")
+	issue := realdaemon.CreateIssueViaHTTPFull(t, env, dir, "test claim")
 
 	// Claim it as agent1
 	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
+	out := realdaemon.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
 
 	// Should confirm claim
 	require.Contains(t, out, issue.ShortID)

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/daemoncmd"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -51,15 +52,15 @@ func TestImportHelpDoesNotMentionFederationInternals(t *testing.T) {
 }
 
 func TestNormalCommandsDoNotMentionFederation(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "ordinary work")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	short := realdaemon.CreateIssue(t, env, pid, "ordinary work")
 
 	for name, out := range map[string]string{
-		"create":        clitest.RunCLI(t, env, dir, "create", "plain issue"),
-		"list":          clitest.RunCLI(t, env, dir, "list"),
-		"show":          clitest.RunCLI(t, env, dir, "show", short),
-		"projects list": clitest.RequireCmdOutput(t, env, "projects", "list"),
-		"projects show": clitest.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(pid)),
+		"create":        realdaemon.RunCLI(t, env, dir, "create", "plain issue"),
+		"list":          realdaemon.RunCLI(t, env, dir, "list"),
+		"show":          realdaemon.RunCLI(t, env, dir, "show", short),
+		"projects list": realdaemon.RequireCmdOutput(t, env, "projects", "list"),
+		"projects show": realdaemon.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(pid)),
 	} {
 		clitest.AssertNoFederationInternals(t, out, name)
 	}
@@ -600,7 +601,7 @@ func TestHealth_HonorsKataServer(t *testing.T) {
 // printing Owner; unowned issues render as "(unowned)" so the cell
 // is never empty.
 func TestList_ShowsOwnerInParens(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	body := []byte(`{"actor":"x","title":"T","owner":"alice"}`)
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", bytes.NewReader(body))
 	require.NoError(t, reqErr)
@@ -610,7 +611,7 @@ func TestList_ShowsOwnerInParens(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode)
 	_ = resp.Body.Close()
 
-	out := clitest.RunCLI(t, env, dir, "list")
+	out := realdaemon.RunCLI(t, env, dir, "list")
 	assert.Contains(t, out, "(alice)", "list must show owner in parens")
 	assert.NotContains(t, out, "(x)",
 		"list must not show author in parens (would disagree with ready)")
@@ -627,7 +628,7 @@ func TestNegativePositional_ProducesUsefulError(t *testing.T) {
 		{"delete", "-1"},
 		{"edit", "-1", "--title", "x"},
 	} {
-		_, err := clitest.RunCmdOutput(t, nil, args...)
+		_, err := realdaemon.RunCmdOutput(t, nil, args...)
 		require.Errorf(t, err, "args %v should error", args)
 		ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, cli.KindUsage, ce.Kind)

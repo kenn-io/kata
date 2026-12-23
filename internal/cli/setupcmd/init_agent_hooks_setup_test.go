@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
@@ -39,7 +40,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				if mode != cli.OutputHuman {
 					args = append(args, "--"+string(mode))
 				}
-				out, err := clitest.RunCLICapture(t, env, dir, args...)
+				out, err := realdaemon.RunCLICapture(t, env, dir, args...)
 				require.Error(t, err)
 				require.Empty(t, out)
 				project, dbErr := env.DB.ProjectByName(t.Context(), "example-project")

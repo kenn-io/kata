@@ -7,13 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
 // Explicit contract: the CLI forwards continuation and unset-priority filters,
 // and uses daemon completeness instead of guessing from a full page.
 func TestCLIDiscoveryPagination(t *testing.T) {
-	env, dir, projectID := clitest.SetupCLIWorkspace(t)
+	env, dir, projectID := realdaemon.SetupCLIWorkspace(t)
 	for range 2 {
 		_, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: "matching needle", Author: "example-agent"})
 		require.NoError(t, err)

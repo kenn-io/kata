@@ -10,12 +10,13 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestInitNativeProjectHookBundle(t *testing.T) {
 	isolateAgentHookHomes(t)
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	clitest.RunCLI(t, env, dir, "init", "--with-agent-hooks", "codex", "--with-agent-hooks", "pi")
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.RunCLI(t, env, dir, "init", "--with-agent-hooks", "codex", "--with-agent-hooks", "pi")
 	entries, err := inspectAgentHookEntries(agenthook.AgentCodex, filepath.Join(dir, ".codex", "hooks.json"))
 	require.NoError(t, err)
 	contract, start, end := kitAgentHookConfigured(agenthook.AgentCodex, entries)

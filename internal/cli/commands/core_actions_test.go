@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/version"
@@ -30,8 +31,8 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			case "dev":
 				version.Version = "dev"
 			}
-			env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = &clitest.CLIUseTelemetry{} })
-			ref := clitest.CreateIssue(t, env, pid, "Close target")
+			env, dir, pid := realdaemon.SetupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = &clitest.CLIUseTelemetry{} })
+			ref := realdaemon.CreateIssue(t, env, pid, "Close target")
 			target, err := url.Parse(env.URL)
 			require.NoError(t, err)
 			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
@@ -57,11 +58,11 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			t.Setenv(hooks.HookVersionEnv, "")
 			t.Cleanup(func() { cli.UseTarget.Store(nil) })
 			clitest.SettledCLIUse(t, func(t *testing.T) {
-				_, err = clitest.RunCmdOutput(t, env, "create", "Example task", "--workspace", dir)
+				_, err = realdaemon.RunCmdOutput(t, env, "create", "Example task", "--workspace", dir)
 				require.NoError(t, err)
-				_, err = clitest.RunCmdOutput(t, env, "close", ref, "--workspace", dir, "--done", "--message", "Completed the requested work and checked the result.", "--commit", "abc1234")
+				_, err = realdaemon.RunCmdOutput(t, env, "close", ref, "--workspace", dir, "--done", "--message", "Completed the requested work and checked the result.", "--commit", "abc1234")
 				require.NoError(t, err)
-				_, err = clitest.RunCmdOutput(t, env, "agent-contract-hook")
+				_, err = realdaemon.RunCmdOutput(t, env, "agent-contract-hook")
 				require.NoError(t, err)
 			})
 			mu.Lock()

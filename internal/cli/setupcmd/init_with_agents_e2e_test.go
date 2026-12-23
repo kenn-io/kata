@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -28,7 +29,7 @@ func TestE2E_InitWithAgents_NewEmptyRepo(t *testing.T) {
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	out := clitest.RunCLI(t, env, dir, "init", "--with-agents")
+	out := realdaemon.RunCLI(t, env, dir, "init", "--with-agents")
 	assert.Contains(t, out, "project")
 
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
@@ -48,7 +49,7 @@ func TestE2E_QuickstartContractDoesNotInitializeWorkspace(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	out, err := clitest.RunCLICapture(t, env, dir,
+	out, err := realdaemon.RunCLICapture(t, env, dir,
 		"quickstart", "--format", "contract", "--workspace", dir)
 	require.NoError(t, err)
 	assert.Contains(t, out, agentguide.Contract)
@@ -72,7 +73,7 @@ func TestE2E_InitWithAgents_PreservesExistingAgentDocs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(claude), 0o644)) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agents), 0o644)) //nolint:gosec // test fixture under TempDir
 
-	clitest.RunCLI(t, env, dir, "init", "--with-agents")
+	realdaemon.RunCLI(t, env, dir, "init", "--with-agents")
 
 	// CLAUDE.md is part of the managed surface when it already exists.
 	gotClaude, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir

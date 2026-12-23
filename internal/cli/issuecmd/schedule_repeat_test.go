@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -72,7 +73,7 @@ func interceptingProxy(t *testing.T, env *testenv.Env, intercept func(http.Respo
 
 func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
 	isolateCallerZone(t)
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	created := clitest.PostJSON[struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
@@ -83,7 +84,7 @@ func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
 	})
 	ref := created.Issue.ShortID
 
-	out := clitest.RunCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris")
+	out := realdaemon.RunCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris")
 	assert.Contains(t, out, "scheduled_on: 2026-11-02")
 	assert.Contains(t, out, "timezone: Europe/Paris")
 
@@ -608,14 +609,14 @@ func TestStoppedSeries(t *testing.T) {
 }
 
 func TestShowNamesTheRestoreWhenTheLatestTaskWasDeleted(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	// A bare ref would resolve in the current folder's project, not the series'.
 	other := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/other.git")
-	first := clitest.CreateIssue(t, env, pid, "Weekly review")
-	clitest.RunCLI(t, env, dir, "schedule", first, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
+	first := realdaemon.CreateIssue(t, env, pid, "Weekly review")
+	realdaemon.RunCLI(t, env, dir, "schedule", first, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
 	closeDone := func(ref string) {
 		t.Helper()
-		clitest.RunCLI(t, env, dir, "close", ref, "--done", "-m", "Finished this week's review and recorded the outcome.", "--reviewed", "docs/weekly-review.md")
+		realdaemon.RunCLI(t, env, dir, "close", ref, "--done", "-m", "Finished this week's review and recorded the outcome.", "--reviewed", "docs/weekly-review.md")
 	}
 	latest := func() string {
 		t.Helper()
@@ -631,7 +632,7 @@ func TestShowNamesTheRestoreWhenTheLatestTaskWasDeleted(t *testing.T) {
 		var body struct {
 			Recurrence map[string]any `json:"recurrence"`
 		}
-		require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, other, "--json", "show", "kata#"+first)), &body))
+		require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, other, "--json", "show", "kata#"+first)), &body))
 		require.Contains(t, body.Recurrence, "next_occurrence_key")
 		return body.Recurrence["next_occurrence_key"]
 	}
@@ -640,21 +641,21 @@ func TestShowNamesTheRestoreWhenTheLatestTaskWasDeleted(t *testing.T) {
 	require.NotEqual(t, first, second)
 	assert.Equal(t, "2027-01-18", nextDate())
 
-	clitest.RunCLI(t, env, dir, "delete", second, "--force", "--confirm", "DELETE kata#"+second)
+	realdaemon.RunCLI(t, env, dir, "delete", second, "--force", "--confirm", "DELETE kata#"+second)
 	for _, mode := range []string{"--format=human", "--agent"} {
-		show := clitest.RunCLI(t, env, other, mode, "show", "kata#"+first)
+		show := realdaemon.RunCLI(t, env, other, mode, "show", "kata#"+first)
 		assert.Contains(t, show, "stopped: the latest task was deleted")
 		assert.Regexp(t, "restore[^`]*kata#"+second+"'?`", show)
 		assert.NotContains(t, show, "next 2027-01-18")
 	}
 	assert.Nil(t, nextDate())
 
-	clitest.RunCLI(t, env, other, "restore", "kata#"+second)
+	realdaemon.RunCLI(t, env, other, "restore", "kata#"+second)
 	assert.Equal(t, "2027-01-18", nextDate())
 	closeDone(second)
 	third := latest()
 	require.NotEqual(t, second, third, "the restored task continues the series")
 
-	clitest.RunCLI(t, env, dir, "purge", third, "--force", "--confirm", "PURGE kata#"+third)
-	assert.NotContains(t, clitest.RunCLI(t, env, dir, "show", first), "kata restore", "a purged task cannot be restored")
+	realdaemon.RunCLI(t, env, dir, "purge", third, "--force", "--confirm", "PURGE kata#"+third)
+	assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "show", first), "kata restore", "a purged task cannot be restored")
 }

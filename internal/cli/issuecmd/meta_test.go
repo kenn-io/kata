@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -51,10 +52,10 @@ func TestMetaGetUsesMetadataEndpoint(t *testing.T) {
 }
 
 func TestMetaSetStoresJSONStringAndGetReturnsValue(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata string issue")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "metadata string issue")
 
-	out := clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
+	out := realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
 	assert.Contains(t, out, "set")
 	assert.Contains(t, out, ref)
 	assert.Contains(t, out, "work.attention")
@@ -63,7 +64,7 @@ func TestMetaSetStoresJSONStringAndGetReturnsValue(t *testing.T) {
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	require.JSONEq(t, `{"work.attention":"needs-human"}`, string(issue.Issue.Metadata))
 
-	getOut := clitest.RunCLI(t, env, dir, "meta", "get", ref, "work.attention")
+	getOut := realdaemon.RunCLI(t, env, dir, "meta", "get", ref, "work.attention")
 	assert.Equal(t, "needs-human", getOut)
 }
 

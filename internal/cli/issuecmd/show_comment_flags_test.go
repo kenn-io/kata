@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -141,7 +142,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 }
 
 func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	issue, root := createShowFlagsIssue(t, env, pid, "body", "question here")
 	other, _ := createShowFlagsIssue(t, env, pid, "other body")
 	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -150,11 +151,11 @@ func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	index := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID, "--comments", "index")
+	index := realdaemon.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID, "--comments", "index")
 	handle := regexp.MustCompile(`(?m)^- handle=(` + other.ShortID + `:[0-9a-z]+) `).FindStringSubmatch(index)
 	require.Len(t, handle, 2, index)
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
 	assert.Contains(t, out, "answer from the other issue")
 	assert.NotContains(t, out, "question here")
 }
@@ -196,7 +197,7 @@ func TestShowCommentsIndexInHumanOutput(t *testing.T) {
 }
 
 func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	issue, root := createShowFlagsIssue(t, env, pid, "body", "thread root")
 	for i := 1; i <= 51; i++ {
 		_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -206,7 +207,7 @@ func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID)
+	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID)
 
 	require.Contains(t, out, "\nComments truncated: true\nNext: ")
 	assert.Contains(t, out, "reply 49")
@@ -218,7 +219,7 @@ func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
 	assert.Equal(t, []string{"show", "--since"}, args[:2])
 	assert.Equal(t, []string{"--agent", "--thread", root[0].UID, "--", issue.ShortID}, args[len(args)-5:])
 
-	rest := clitest.RunCLI(t, env, dir, args...)
+	rest := realdaemon.RunCLI(t, env, dir, args...)
 	assert.Contains(t, rest, "reply 50")
 	assert.Contains(t, rest, "reply 51")
 	assert.NotContains(t, rest, "reply 49")

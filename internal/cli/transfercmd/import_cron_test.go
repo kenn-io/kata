@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
@@ -69,7 +70,7 @@ func TestImportForceSafeInstanceIdentity(t *testing.T) {
 			if newInstance {
 				args = append(args, "--new-instance")
 			}
-			_, err := clitest.RunCmdOutput(t, nil, args...)
+			_, err := realdaemon.RunCmdOutput(t, nil, args...)
 			require.NoError(t, err)
 			restored := clitest.OpenKataTestDB(t, path)
 			defer func() { _ = restored.Close() }()
@@ -130,7 +131,7 @@ func TestImportForceRefusesPreCronAndUnknownTargets(t *testing.T) {
 			//nolint:gosec // Marker is an owned temporary import fixture.
 			before, err := os.ReadFile(marker)
 			require.NoError(t, err)
-			_, err = clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", path)
+			_, err = realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", path)
 			require.Error(t, err)
 			//nolint:gosec // Marker is the same owned temporary import fixture.
 			after, err := os.ReadFile(marker)
@@ -146,7 +147,7 @@ func TestImportForceRefusesPreCronAndUnknownTargets(t *testing.T) {
 
 func TestImportForceCreatesMissingTarget(t *testing.T) {
 	_, input, path := setupImportTest(t)
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", path)
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", path)
 	require.NoError(t, err)
 	restored := clitest.OpenKataTestDB(t, path)
 	defer func() { _ = restored.Close() }()

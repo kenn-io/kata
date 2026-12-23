@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
@@ -37,14 +38,14 @@ func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
 
 	clitest.InstallFakeBD(t)
 
-	clitest.RunCLI(t, env, dir, "init", "--with-agents")
+	realdaemon.RunCLI(t, env, dir, "init", "--with-agents")
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err, "import output: %s", out)
 	assert.Contains(t, out, "imported beads: created 1")
 
 	// The imported issue is queryable through the normal read path.
-	listOut := clitest.RunCLI(t, env, dir, "list", "--json")
+	listOut := realdaemon.RunCLI(t, env, dir, "list", "--json")
 	assert.Contains(t, listOut, "Live bead")
 
 	// AGENTS.md survived the migration: legacy content + kata block coexist.
@@ -64,7 +65,7 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 	clitest.InstallFakeBD(t)
 
-	out, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
+	out, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
 	assert.Contains(t, out+stderr, "created and bound project")
@@ -107,7 +108,7 @@ func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {
 	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
 	require.ErrorIs(t, err, db.ErrNotFound)
 
-	out, _, err := clitest.RunAtTerminal(t, nil, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
+	out, _, err := realdaemon.RunAtTerminal(t, nil, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")

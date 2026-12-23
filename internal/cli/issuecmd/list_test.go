@@ -19,19 +19,20 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestList_DefaultsToOpenIssuesInProject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	other, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	clitest.CreateIssue(t, env, pid, "alpha")
-	clitest.CreateIssue(t, env, pid, "beta")
-	clitest.CreateIssue(t, env, other.ID, "gamma elsewhere")
-	finished := clitest.CreateIssue(t, env, pid, "delta finished")
-	clitest.RunCLI(t, env, dir, "close", finished, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
+	realdaemon.CreateIssue(t, env, pid, "alpha")
+	realdaemon.CreateIssue(t, env, pid, "beta")
+	realdaemon.CreateIssue(t, env, other.ID, "gamma elsewhere")
+	finished := realdaemon.CreateIssue(t, env, pid, "delta finished")
+	realdaemon.RunCLI(t, env, dir, "close", finished, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
 
-	out := clitest.RunCLI(t, env, dir, "list")
+	out := realdaemon.RunCLI(t, env, dir, "list")
 	assert.Contains(t, out, "alpha")
 	assert.Contains(t, out, "beta")
 	assert.NotContains(t, out, "gamma elsewhere")
@@ -213,7 +214,7 @@ func TestList_AllAndProjectAreMutuallyExclusive(t *testing.T) {
 }
 
 func TestList_RejectsNegativeLimit(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "list", "--limit", "-1")
+	_, err := realdaemon.RunCmdOutput(t, nil, "list", "--limit", "-1")
 	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
@@ -258,17 +259,17 @@ func TestList_EmptyStatusHints(t *testing.T) {
 // exclude the counted issue's "wont" label. The workspace's apostrophe must
 // survive this platform's shell.
 func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	hidden := clitest.CreateIssue(t, env, pid, "hidden match")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "bug")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "ui")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "wont")
-	clitest.RunCLI(t, env, dir, "meta", "set", hidden, "work.branch", "needs review")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	hidden := realdaemon.CreateIssue(t, env, pid, "hidden match")
+	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "bug")
+	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "ui")
+	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "wont")
+	realdaemon.RunCLI(t, env, dir, "meta", "set", hidden, "work.branch", "needs review")
 	for _, title := range []string{"unrelated open", "unrelated closed"} {
-		ref := clitest.CreateIssue(t, env, pid, title)
-		clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
+		ref := realdaemon.CreateIssue(t, env, pid, title)
+		realdaemon.RunCLI(t, env, dir, "label", "add", ref, "bug")
 		if title == "unrelated closed" {
-			clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
+			realdaemon.RunCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
 		}
 	}
 	workspace := filepath.Join(t.TempDir(), "reader's workspace")

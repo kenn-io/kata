@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -143,13 +144,13 @@ func TestEventsOneShotResetRequired(t *testing.T) {
 
 func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	env := testenv.New(t)
-	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
+	dir, _ := realdaemon.InitLocalBoundWorkspace(t, env, "spoke-project")
 	workspace := filepath.Join(t.TempDir(), "reader's workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o700))
 	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
 
-	doomed := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
-	clitest.CreateIssueViaHTTP(t, env, dir, "survivor")
+	doomed := realdaemon.CreateIssueViaHTTP(t, env, dir, "doomed")
+	realdaemon.CreateIssueViaHTTP(t, env, dir, "survivor")
 	_, stderr, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "purge", doomed, "--force", "--confirm", "PURGE spoke-project#"+doomed)
 	require.NoError(t, err, stderr)
 	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
@@ -187,7 +188,7 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	}, got.Hints[0])
 
 	// Running the emitted next command advances past the purge marker and picks up new events.
-	afterPurge := clitest.CreateIssueViaHTTP(t, env, dir, "after purge")
+	afterPurge := realdaemon.CreateIssueViaHTTP(t, env, dir, "after purge")
 	followOut, followStderr, err := clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, followStderr)
 	assert.Empty(t, followStderr)
@@ -237,7 +238,7 @@ func tailEvents(t *testing.T, frames string, args ...string) (string, []string) 
 	})
 	ctx, cancel := context.WithTimeout(d.Context(), 10*time.Second)
 	defer cancel()
-	tail := clitest.StartAsyncCLI(t, ctx, append([]string{"events", "--tail"}, args...)...)
+	tail := realdaemon.StartAsyncCLI(t, ctx, append([]string{"events", "--tail"}, args...)...)
 	select {
 	case <-reconnected:
 	case <-ctx.Done():
@@ -320,13 +321,13 @@ func TestEvents_TailAgentResetRequired(t *testing.T) {
 }
 
 func TestEvents_NegativeAfterRejected(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "events", "--all", "--after=-1")
+	_, err := realdaemon.RunCmdOutput(t, nil, "events", "--all", "--after=-1")
 	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
 func TestEvents_NegativeLastEventIDRejected(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "events", "--all", "--tail", "--last-event-id=-1")
+	_, err := realdaemon.RunCmdOutput(t, nil, "events", "--all", "--tail", "--last-event-id=-1")
 	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
@@ -353,7 +354,7 @@ func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 		{"events", "--tail", "--limit", "1"},
 		{"events", "--tail", "--after", "5"},
 	} {
-		_, err := clitest.RunCmdOutput(t, nil, args...)
+		_, err := realdaemon.RunCmdOutput(t, nil, args...)
 		ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equalf(t, cli.KindUsage, ce.Kind, "args %v: wrong kind", args)
 	}
@@ -363,7 +364,7 @@ func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 // --last-event-id is documented as --tail-only, so passing it without
 // --tail should reject loudly instead of being silently ignored.
 func TestEvents_OneShotRejectsTailFlag(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "events", "--last-event-id", "5")
+	_, err := realdaemon.RunCmdOutput(t, nil, "events", "--last-event-id", "5")
 	_ = clitest.RequireCLIError(t, err, cli.ExitUsage)
 }
 
@@ -372,7 +373,7 @@ func TestEvents_OneShotRejectsTailFlag(t *testing.T) {
 // has the same check after hammer-test #5.
 func TestEvents_OneShotRejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
-		_, err := clitest.RunCmdOutput(t, nil, "events", "--limit", lim)
+		_, err := realdaemon.RunCmdOutput(t, nil, "events", "--limit", lim)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
@@ -465,7 +466,7 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 
 		ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 		defer cancel()
-		a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", clitest.Itoa(head+1000))
+		a := realdaemon.StartAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", clitest.Itoa(head+1000))
 		defer a.Stop()
 
 		wantReset := "OK events reset_required=true reset_after_id=" + clitest.Itoa(head)
@@ -474,7 +475,7 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 		}, 2*time.Second)
 		assert.Contains(t, out, wantReset)
 
-		probe := clitest.CreateIssueViaHTTP(t, env, dir, "probe")
+		probe := realdaemon.CreateIssueViaHTTP(t, env, dir, "probe")
 		out = a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, "issue="+probe)
 		}, 2*time.Second)
@@ -486,7 +487,7 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 
 		ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 		defer cancel()
-		a := clitest.StartAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
+		a := realdaemon.StartAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
 		defer a.Stop()
 
 		out := a.AwaitOutput(func(s string) bool {
@@ -495,7 +496,7 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 		assert.Contains(t, out, `"reset_required":true,"reset_after_id":0`)
 
 		dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
-		probe := clitest.CreateIssueViaHTTP(t, env, dir, "probe")
+		probe := realdaemon.CreateIssueViaHTTP(t, env, dir, "probe")
 		out = a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, `"issue_short_id":"`+probe+`"`)
 		}, 2*time.Second)

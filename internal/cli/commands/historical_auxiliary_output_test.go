@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -22,14 +23,14 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 				if operation == "scoped token" {
 					options = []testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}
 				}
-				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixture(t, options...)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixture(t, options...)
 				qualified := target.Name + "#" + moved.ShortID
 				var args []string
 				switch operation {
 				case "meta set":
 					args = []string{"meta", "set", oldRef, "example.key", "value"}
 				case "meta unset", "meta get whole", "meta get key":
-					clitest.RunCLI(t, env, dir, "meta", "set", oldRef, "example.key", "value")
+					realdaemon.RunCLI(t, env, dir, "meta", "set", oldRef, "example.key", "value")
 					args = []string{"meta", "get", oldRef}
 					switch operation {
 					case "meta unset":
@@ -46,7 +47,7 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 				case "scoped token":
 					args = []string{"tokens", "create", "--issue", oldRef, "--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t)}
 				}
-				output := clitest.RunCLI(t, env, dir, append(args, "--format", mode)...)
+				output := realdaemon.RunCLI(t, env, dir, append(args, "--format", mode)...)
 				fields := strings.Fields(strings.SplitN(output, "\n", 2)[0])
 				var ref string
 				switch {
@@ -78,19 +79,19 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 					return // The receipt retains the removed issue's project identity.
 				}
 				if operation == "delete" {
-					clitest.RunCLI(t, env, dir, "restore", ref)
+					realdaemon.RunCLI(t, env, dir, "restore", ref)
 				}
-				require.Contains(t, clitest.RunCLI(t, env, dir, "show", ref, "--json"), moved.UID)
+				require.Contains(t, realdaemon.RunCLI(t, env, dir, "show", ref, "--json"), moved.UID)
 			})
 		}
 	}
 }
 
 func TestHistoricalMetadataRetainsQualifiedRequestedRef(t *testing.T) {
-	env, dir, _, _, oldRef := clitest.HistoricalOutputFixture(t)
-	clitest.RunCLI(t, env, dir, "meta", "set", oldRef, "example.key", "value")
+	env, dir, _, _, oldRef := realdaemon.HistoricalOutputFixture(t)
+	realdaemon.RunCLI(t, env, dir, "meta", "set", oldRef, "example.key", "value")
 	qualifiedOldRef := "source-project#" + oldRef
-	output := clitest.RunCLI(t, env, dir, "--project", "target-project", "meta", "get", qualifiedOldRef, "--agent")
+	output := realdaemon.RunCLI(t, env, dir, "--project", "target-project", "meta", "get", qualifiedOldRef, "--agent")
 	require.Contains(t, output, fmt.Sprintf("OK meta get %s ", qualifiedOldRef))
 	require.Contains(t, output, "key=example.key value=")
 }

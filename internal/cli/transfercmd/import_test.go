@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -34,7 +35,7 @@ func setupImportTest(t *testing.T) (home, input, target string) {
 func TestImportCreatesTargetDB(t *testing.T) {
 	_, input, target := setupImportTest(t)
 
-	out, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.NoError(t, err)
 
 	d := clitest.OpenKataTestDB(t, target)
@@ -48,7 +49,7 @@ func TestImportCreatesTargetDB(t *testing.T) {
 func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 	_, input, target := setupImportTest(t)
 
-	out, err := clitest.RunCmdOutput(t, nil, "import", "--format", "agent", "--source-format", "kata", "--input", input, "--target", target)
+	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--format", "agent", "--source-format", "kata", "--input", input, "--target", target)
 	require.NoError(t, err)
 
 	d := clitest.OpenKataTestDB(t, target)
@@ -63,7 +64,7 @@ func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 func TestImportLegacyFormatConflictsWithSourceFormat(t *testing.T) {
 	clitest.SetupKataEnv(t)
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--format", "beads", "--source-format", "kata")
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--format", "beads", "--source-format", "kata")
 	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "--format beads cannot be combined with --source-format")
 }
@@ -113,7 +114,7 @@ func TestImportRejectsExistingTargetWithoutForce(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 }
@@ -122,7 +123,7 @@ func TestImportMergeRejectsReplacementFlags(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	for _, incompatible := range []string{"--force", "--new-instance"} {
 		t.Run(incompatible, func(t *testing.T) {
-			_, err := clitest.RunCmdOutput(t, nil,
+			_, err := realdaemon.RunCmdOutput(t, nil,
 				"import", "--merge", incompatible, "--input", "snapshot.jsonl", "--target", "target.db")
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, incompatible+" cannot be combined with --merge")
@@ -155,7 +156,7 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 			marker := target + tt.targetSuffix
 			require.NoError(t, os.WriteFile(marker, nil, 0o600))
 
-			_, err = clitest.RunCmdOutput(t, nil,
+			_, err = realdaemon.RunCmdOutput(t, nil,
 				"import", "--merge", "--input", input, "--target", target)
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, tt.wantErrorText)
@@ -237,7 +238,7 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	require.NoError(t, err)
 	require.NoError(t, targetStore.Close())
 
-	out, err := clitest.RunCmdOutput(t, nil,
+	out, err := realdaemon.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", target)
 	require.NoError(t, err)
 	assert.Contains(t, out, target)
@@ -360,7 +361,7 @@ func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, targetStore.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil,
+	_, err = realdaemon.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", target)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project merge requires one non-system project")
@@ -421,7 +422,7 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	input := filepath.Join(home, "spoke-links.jsonl")
 	require.NoError(t, os.WriteFile(input, importedSnapshot.Bytes(), 0o600))
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
 	require.NoError(t, err)
 
 	merged := clitest.OpenKataTestDB(t, target)
@@ -437,7 +438,7 @@ func TestImportRejectsExistingTargetSidecarWithoutForce(t *testing.T) {
 	_, input, target := setupImportTest(t)
 	require.NoError(t, os.WriteFile(target+"-wal", []byte("stale-wal"), 0o600))
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 
@@ -484,7 +485,7 @@ func TestImportForcePreservesExistingTargetOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", target)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", target)
 	require.Error(t, err)
 
 	d = clitest.OpenKataTestDB(t, target)
@@ -499,7 +500,7 @@ func TestImportFailureRemovesNewPartialTarget(t *testing.T) {
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	target := filepath.Join(home, "target.db")
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.Error(t, err)
 
 	_, statErr := os.Stat(target)

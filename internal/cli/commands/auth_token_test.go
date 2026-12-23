@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -31,7 +32,7 @@ func TestCLIInjectsAuthTokenAgainstProtectedDaemon(t *testing.T) {
 	_, err := env.DB.CreateProject(t.Context(), "alpha")
 	require.NoError(t, err)
 
-	out, err := clitest.RunCmdOutput(t, env, "projects", "list")
+	out, err := realdaemon.RunCmdOutput(t, env, "projects", "list")
 	require.NoError(t, err,
 		"projects list should succeed against a token-protected daemon when the CLI injects the bearer token")
 	assert.Contains(t, out, "alpha")
@@ -47,7 +48,7 @@ func TestCLIRejectedWithoutAuthTokenEnv(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("cli-test-tok"))
 	t.Setenv("KATA_AUTH_TOKEN", "") // strip the testenv-supplied value
 
-	_, err := clitest.RunCmdOutput(t, env, "projects", "list")
+	_, err := realdaemon.RunCmdOutput(t, env, "projects", "list")
 	require.Error(t, err,
 		"projects list without an auth token must surface a daemon error")
 	assert.Contains(t, strings.ToLower(err.Error()), "authorization bearer required",

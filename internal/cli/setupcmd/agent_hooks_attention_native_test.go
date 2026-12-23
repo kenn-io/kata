@@ -18,11 +18,12 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "native lifecycle work")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "native lifecycle work")
 	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
 	t.Setenv("KATA_REF", "unrelated")
 	t.Setenv("KATA_SESSION_ID", "example-launch")
@@ -38,7 +39,7 @@ func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	// Same-launch duplicate must preserve an explicit handoff.
-	clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
+	realdaemon.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
 	invoke("start", "old-session")
 	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "stuck", got)
@@ -316,8 +317,8 @@ func TestNativeAttentionSessionHelpersKeepNonActionableCasesSilent(t *testing.T)
 }
 
 func TestNativeAttentionExplicitHostResumeWithoutLauncherOverride(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "resumed native work")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "resumed native work")
 	t.Setenv("KATA_SESSION_ID", "")
 	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
 	invoke := func(mode string, host int) {
@@ -342,8 +343,8 @@ func TestNativeAttentionExplicitHostResumeWithoutLauncherOverride(t *testing.T) 
 }
 
 func TestE2E_NativeAttentionRejectsWrongEventAndSubagent(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "parent session work")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "parent session work")
 	t.Setenv("KATA_SESSION_ID", "event-launch")
 	t.Setenv("KATA_REF", ref)
 	clitest.ResetFlags(t)
@@ -406,8 +407,8 @@ func TestNativeAttentionLifecyclePayload(t *testing.T) {
 }
 
 func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "antigravity session work")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "antigravity session work")
 	t.Setenv("KATA_REF", ref)
 	t.Setenv("KATA_SESSION_ID", "antigravity-launch-1")
 
@@ -430,7 +431,7 @@ func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 
-	clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
+	realdaemon.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
 	beforeChild := attentionSnapshot(t, env, pid, ref)
 
 	// Subagents fire SessionStart with a new conversationId and no parent id

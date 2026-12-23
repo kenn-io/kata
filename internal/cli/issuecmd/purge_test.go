@@ -10,11 +10,12 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestPurge_ForceWithConfirmRemovesEverything(t *testing.T) {
-	f := clitest.NewFixture(t)
-	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "vaporize")
+	f := realdaemon.NewFixture(t)
+	short := realdaemon.CreateIssueViaHTTP(t, f.Env, f.Dir, "vaporize")
 
 	require.NoError(t, f.Execute("purge", short, "--force", "--confirm", "PURGE kata#"+short))
 	assert.Contains(t, f.Buf.String(), "purged")

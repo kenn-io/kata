@@ -12,14 +12,15 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestAssign_RoundTrip(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "x")
+	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "x")
 
-	assert.Equal(t, ref+" assigned to alice", clitest.RunCLI(t, env, dir, "assign", ref, "alice"))
-	assert.Equal(t, ref+" unassigned", clitest.RunCLI(t, env, dir, "unassign", ref))
-	assert.Equal(t, ref+" already unassigned (no-op)", clitest.RunCLI(t, env, dir, "unassign", ref))
+	assert.Equal(t, ref+" assigned to alice", realdaemon.RunCLI(t, env, dir, "assign", ref, "alice"))
+	assert.Equal(t, ref+" unassigned", realdaemon.RunCLI(t, env, dir, "unassign", ref))
+	assert.Equal(t, ref+" already unassigned (no-op)", realdaemon.RunCLI(t, env, dir, "unassign", ref))
 }
 
 const (

@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func cliTickTickResponse() map[string]any {
@@ -33,19 +33,19 @@ func TestTickTickSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliTickTickResponse()))
 	})
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "ticktick", "enable", "--ticktick-project", "project-1", "--interval", "10m", "--title-prefix=false"), "TickTick sync enabled")
-	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "ticktick", "once"), "OK ticktick-sync action=once")
-	status := clitest.RunCLI(t, env, dir, "sync", "ticktick", "status")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "ticktick", "enable", "--ticktick-project", "project-1", "--interval", "10m", "--title-prefix=false"), "TickTick sync enabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "--agent", "sync", "ticktick", "once"), "OK ticktick-sync action=once")
+	status := realdaemon.RunCLI(t, env, dir, "sync", "ticktick", "status")
 	for _, want := range []string{"TickTick", "TickTick project: project-1", "Title prefix: false"} {
 		require.Contains(t, status, want)
 	}
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "ticktick", "disable"), "TickTick sync disabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "ticktick", "disable"), "TickTick sync disabled")
 	require.Len(t, paths, 4)
 }
 func TestTickTickInvalidOptionsStayLocal(t *testing.T) {
 	for _, args := range [][]string{{"--ticktick-project", "../project"}, {"--interval", "0"}, {"--interval", "1ms"}, {"--status-sync", "everything"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Fatal("invalid option reached daemon") })
-		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "ticktick", "enable"}, args...)...)
+		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "ticktick", "enable"}, args...)...)
 		require.Error(t, err)
 	}
 }

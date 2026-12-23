@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -3063,7 +3064,7 @@ func newDaemonGitHubSyncStore(t *testing.T) (*sqlitestore.Store, db.Project, db.
 		SourceKey:       "github:R_example_repo",
 		RemoteID:        "R_example_repo",
 		DisplayName:     "example-owner/example-repo",
-		Config:          clitest.MustCmdGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 101),
+		Config:          realdaemon.MustCmdGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 101),
 		IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
