@@ -961,6 +961,18 @@ func TestList_SelectionPreservedAcrossRefetchWithParentInsertion(t *testing.T) {
 	}
 }
 
+func TestList_SelectionLostOnRefetchCancelsPriority(t *testing.T) {
+	issues := makeTestIssues(2)
+	lm := listModel{}.applyFetched(refetchedMsg{issues: issues})
+	lm = lm.armPendingPriority()
+	require.True(t, lm.pendingPriority)
+
+	lm = lm.applyFetched(refetchedMsg{issues: issues[1:]})
+	require.Equal(t, issues[1].UID, lm.selectedUID)
+	assert.False(t, lm.pendingPriority)
+	assert.Empty(t, lm.status)
+}
+
 func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 	lm := listModel{
 		filter:            ListFilter{Status: "closed"},

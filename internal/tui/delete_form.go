@@ -83,6 +83,7 @@ func (m Model) routeDeleteKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	expected, ok := m.deleteConfirmation(issue)
 	if !ok {
 		next, cmd := m.undoNotice("Cannot delete issue: project name is unknown", toastError)

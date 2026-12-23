@@ -114,6 +114,7 @@ func (m Model) routeDatesKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	m.nextFormGen++
 	m.input = newDatesForm(target, issue)
 	m.input.formGen = m.nextFormGen

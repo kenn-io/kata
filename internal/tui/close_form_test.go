@@ -444,6 +444,25 @@ func TestEvidenceKeyOpensTheCloseFormWithoutRequiredEvidence(t *testing.T) {
 	assert.Equal(t, inputNone, got.input.kind, "x keeps closing at once")
 }
 
+func TestImmediateCloseCancelsPriority(t *testing.T) {
+	for _, view := range []viewID{viewList, viewDetail} {
+		m := initialModel(Options{})
+		m.scope = scope{projectID: 7}
+		issue := attachmentIssue(t, "report.pdf")
+		m.list.issues = []Issue{issue}
+		m.list = m.list.armPendingPriority()
+		require.True(t, m.list.pendingPriority)
+		m.view = view
+		if view == viewDetail {
+			m.detail = detailModel{scopePID: 7, issue: &issue}
+		}
+		m, cmd := stepModel(m, runeKey('x'))
+		require.NotNil(t, cmd)
+		assert.False(t, m.list.pendingPriority)
+		assert.Empty(t, m.list.status)
+	}
+}
+
 func TestOpeningTheCloseFormClearsThePriorityPrefix(t *testing.T) {
 	for _, key := range []rune{'V', 'x'} {
 		t.Run(string(key), func(t *testing.T) {

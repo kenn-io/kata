@@ -945,6 +945,7 @@ func (lm listModel) refreshDay() listModel {
 	// Selection lost — clamp the prior index into the new visible range
 	// and re-record the issue under it so the next refetch tries to
 	// follow that one instead.
+	lm = lm.cancelPriorityPrompt()
 	if lm.cursor >= len(rows) {
 		lm.cursor = len(rows) - 1
 	}

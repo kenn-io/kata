@@ -236,21 +236,32 @@ func TestMouseSearchVisibilityGuards(t *testing.T) {
 }
 
 func TestListNavigationCancelsPriority(t *testing.T) {
-	for name, msg := range map[string]tea.Msg{
-		"j":     runeKey('j'),
-		"down":  tea.KeyPressMsg{Code: tea.KeyDown},
-		"click": mouseLeftClick(4, 5),
-		"wheel": mouseWheelDown(),
+	for _, tc := range []struct {
+		name   string
+		msg    tea.Msg
+		cursor int
+	}{
+		{"j", runeKey('j'), 1},
+		{"down", tea.KeyPressMsg{Code: tea.KeyDown}, 1},
+		{"click", mouseLeftClick(4, 5), 1},
+		{"selected row", mouseLeftClick(4, 4), 0},
+		{"wheel", mouseWheelDown(), 1},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			m := resizeModel(newTestModel(), 120, 30)
 			m.opts.Mouse = true
 			m.list.issues = makeTestIssues(2)
 			m = sendRune(m, '!')
 			require.True(t, m.list.pendingPriority)
 
-			m, _ = updateModel(m, msg)
-			require.Equal(t, 1, m.list.cursor)
+			hint := m.list.status
+			m, _ = updateModel(m, tc.msg)
+			require.Equal(t, tc.cursor, m.list.cursor)
+			if tc.cursor == 0 {
+				require.True(t, m.list.pendingPriority)
+				require.Equal(t, hint, m.list.status)
+				return
+			}
 			require.Empty(t, m.list.status)
 			_, cmd := updateModel(m, runeKey('0'))
 			require.Nil(t, cmd)
