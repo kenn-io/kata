@@ -178,6 +178,18 @@ function Test-DownloadSuppressesProgress {
     Assert-Equal 'Continue' $ProgressPreference 'caller progress'
 }
 
+function Test-HiddenInstallDirectory {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ".kata-install-$(Get-Random)"
+    $dir = New-Item -ItemType Directory -Path $tmp
+    try {
+        $dir.Attributes = $dir.Attributes -bor [IO.FileAttributes]::Hidden
+        Install-KataBinary $script:InstallerPath $tmp
+        Assert-True ([IO.File]::Exists((Join-Path $tmp 'kata.exe'))) 'install in hidden directory'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+}
+
 function Test-UpgradeMappedBinary {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -209,6 +221,7 @@ function Test-UpgradeMappedBinary {
 
 Test-DotSourceLoadsHelpersWithoutInstalling
 Test-DownloadSuppressesProgress
+Test-HiddenInstallDirectory
 Test-UpgradeMappedBinary
 Test-ResolveReleaseArchUsesDetectedWindowsArm64Asset
 Test-ResolveReleaseArchDoesNotFallbackFromArm64ToAmd64
