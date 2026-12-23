@@ -1417,7 +1417,7 @@ describe('IssueCollection', () => {
     expect(visibleRowTitles()).toEqual(['Review example project', 'Prepare summary'])
   })
 
-  it('lists the last closed task first when the saved sort column is hidden in Logbook', async () => {
+  it('lists the last closed task first in Logbook under any saved sort', () => {
     const oldDue = task({
       uid: 'zebra-task',
       short_id: 'zebra-task',
@@ -1443,7 +1443,11 @@ describe('IssueCollection', () => {
       groups: [{ id: '2026-05-16', title: 'May 16', issues: [noDue, oldDue] }],
     }
 
-    for (const savedSort of [null, JSON.stringify({ key: 'due', direction: 'asc' })]) {
+    for (const savedSort of [
+      null,
+      JSON.stringify({ key: 'title', direction: 'asc' }),
+      JSON.stringify({ key: 'due', direction: 'asc' }),
+    ]) {
       window.localStorage.clear()
       if (savedSort) window.localStorage.setItem('kata:issue-sort/v1', savedSort)
       const { unmount } = render(IssueCollection, {
@@ -1458,11 +1462,8 @@ describe('IssueCollection', () => {
 
       expect(visibleRowTitles()).toEqual(['Zebra task', 'Apple task'])
       expect(screen.getByText('Sorted by Closed, newest first')).toBeTruthy()
-      const title = screen.getByRole('button', { name: /Sort by Title/ })
-      expect(title.getAttribute('aria-pressed')).toBe('false')
-      await fireEvent.click(title)
-      expect(visibleRowTitles()).toEqual(['Apple task', 'Zebra task'])
-      expect(screen.queryByText('Sorted by Closed, newest first')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Sort by (Title|Owner|ID)/ })).toBeNull()
+      expect(localStorage.getItem('kata:issue-sort/v1')).toBe(savedSort)
       unmount()
     }
   })

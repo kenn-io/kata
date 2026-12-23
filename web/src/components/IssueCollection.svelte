@@ -131,7 +131,9 @@
   const restoredColumnWidths = loadKataTaskColumnWidths()
   const sortPreference = sortSetting()
   const restoredSort = sortPreference.value
+  // Logbook has its own order, so opening it leaves the saved sort alone.
   const initialSort =
+    untrack(() => currentView.name === 'logbook') ||
     restoredSort.key === 'id' ||
     (restoredSort.key === 'due' &&
       untrack(() => currentView.name === 'today' || currentView.name === 'scheduled'))
@@ -256,9 +258,9 @@
       ...taskColumns.filter((column) => column.id !== 'id' && column.id !== 'project'),
     ]
   })
-  // null is Logbook's own order, last closed first, under a saved sort whose
-  // column it doesn't show.
+  // null is Logbook's order, last closed first, which no saved sort changes.
   const effectiveSort = $derived.by((): KataTaskSort | null => {
+    if (logbookView) return null
     const keyColumn = optionalColumnForSort(sort.key)
     return keyColumn &&
       keyColumn !== 'id' &&
@@ -267,9 +269,7 @@
           (column.kind === 'task' && column.id === keyColumn) ||
           (column.kind === 'date' && keyColumn === 'due'),
       )
-      ? logbookView
-        ? null
-        : { key: 'title', direction: 'asc' }
+      ? { key: 'title', direction: 'asc' }
       : sort
   })
 
@@ -560,7 +560,7 @@
   function setColumnVisibility(next: KataTaskColumnVisibility): void {
     const activeSortColumn = optionalColumnForSort(sort.key)
     const nextSort =
-      activeSortColumn && columnVisibility[activeSortColumn]
+      !logbookView && activeSortColumn && columnVisibility[activeSortColumn]
         ? sortForColumnVisibility(sort, next)
         : sort
     if (nextSort !== sort) {
@@ -1291,20 +1291,24 @@
         {/snippet}
         <div class="table-header" bind:this={tableHeader}>
           <div class="column-heading column-heading-title">
-            <button
-              class="col col-title"
-              type="button"
-              aria-label={sortLabel('title', 'Title')}
-              aria-pressed={sortIndicator('title') !== null}
-              onclick={() => handleSortClick('title')}
-            >
-              <span>Title</span>
-              {#if sortIndicator('title') === 'asc'}
-                <ChevronUpIcon size={11} strokeWidth={2} />
-              {:else if sortIndicator('title') === 'desc'}
-                <ChevronDownIcon size={11} strokeWidth={2} />
-              {/if}
-            </button>
+            {#if logbookView}
+              <span class="col col-title col-static">Title</span>
+            {:else}
+              <button
+                class="col col-title"
+                type="button"
+                aria-label={sortLabel('title', 'Title')}
+                aria-pressed={sortIndicator('title') !== null}
+                onclick={() => handleSortClick('title')}
+              >
+                <span>Title</span>
+                {#if sortIndicator('title') === 'asc'}
+                  <ChevronUpIcon size={11} strokeWidth={2} />
+                {:else if sortIndicator('title') === 'desc'}
+                  <ChevronDownIcon size={11} strokeWidth={2} />
+                {/if}
+              </button>
+            {/if}
             {#if effectiveSort?.key === 'updated'}
               <!-- Names the order when a narrow list hides the Updated column. -->
               <span class="sort-hint">
@@ -1344,10 +1348,8 @@
               <div class="column-heading">
                 <span class="col col-static">
                   <span>Closed</span>
-                  {#if effectiveSort === null}
-                    <ChevronDownIcon size={11} strokeWidth={2} aria-hidden="true" />
-                    <span class="kit-sr-only">Sorted by Closed, newest first</span>
-                  {/if}
+                  <ChevronDownIcon size={11} strokeWidth={2} aria-hidden="true" />
+                  <span class="kit-sr-only">Sorted by Closed, newest first</span>
                 </span>{@render resizeHandle('closed', 'Closed')}
               </div>
             {:else if column.kind === 'task'}
@@ -1355,7 +1357,7 @@
                 KATA_OPTIONAL_TASK_COLUMNS.find((item) => item.id === column.id)?.label ??
                 column.id}
               <div class={`column-heading column-heading-${column.id}`}>
-                {#if ['id', 'due', 'updated', 'priority', 'owner'].includes(column.id)}
+                {#if !logbookView && ['id', 'due', 'updated', 'priority', 'owner'].includes(column.id)}
                   <button
                     class={`col col-${column.id}`}
                     type="button"
