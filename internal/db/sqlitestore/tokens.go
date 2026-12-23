@@ -278,7 +278,7 @@ func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APITo
 	}
 
 	// A later request can record usage if another writer holds the lock.
-	updateCtx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	updateCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	res, err := d.ExecContext(updateCtx, `
 		 UPDATE api_tokens

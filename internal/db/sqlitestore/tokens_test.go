@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -229,6 +230,29 @@ func TestResolveAPITokenEnforcesExpiry(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ResolveAPIToken(ctx, "expired-scoped-token")
 	assert.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestResolveAPITokenRecordsUsageAfterShortWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d := openTestDB(t)
+		_, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
+			PlaintextToken: "secret-token",
+			Actor:          "alice",
+			AdminActor:     db.BootstrapActor,
+		})
+		require.NoError(t, err)
+
+		tx, err := d.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		released := make(chan error, 1)
+		time.AfterFunc(50*time.Millisecond, func() { released <- tx.Rollback() })
+		got, err := d.ResolveAPIToken(ctx, "secret-token")
+		require.NoError(t, <-released)
+		require.NoError(t, err)
+		require.NotNil(t, got.LastUsedAt)
+	})
 }
 
 func TestResolveAPITokenBoundsWriterWait(t *testing.T) {
