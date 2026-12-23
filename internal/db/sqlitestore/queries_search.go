@@ -414,6 +414,7 @@ func pageMatchedIn(ctx context.Context, match, cjk string, page []db.SearchCandi
 	}
 	matched := make(map[int64][]string, len(page))
 	for _, column := range []string{"title", "body"} {
+		//nolint:gosec // Only the fixed column names above enter the query; values are bound.
 		query := fmt.Sprintf(`SELECT rowid FROM page_fts WHERE %[1]s MATCH ?
  UNION SELECT page_fts.rowid FROM json_each(?) phrase
  CROSS JOIN page_fts WHERE instr(lower(page_fts.%[1]s), lower(phrase.value)) > 0`, column)
