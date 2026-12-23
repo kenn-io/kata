@@ -82,7 +82,7 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 	}
 	var parent *cron.PreviewParent
 	if def.Enabled && native {
-		p, readErr := recurrenceclient.ReadCronParent(a.ctx, c.Client, projectID, def.Issue.ParentUID)
+		p, readErr := recurrenceclient.ReadIssueState(a.ctx, c.Client, projectID, def.Issue.ParentUID)
 		if readErr != nil {
 			mapped := recurrenceCLIError(readErr)
 			var cli *cliError

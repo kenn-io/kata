@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // resolveIssueRefForCommand parses one positional issue-ref argument, resolves
@@ -68,7 +69,7 @@ func resolveIssueRefForCommandWithOptions(
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
 	}
-	return a.ctx, a.baseURL, pid, issue, nil
+	return selection.WithTranscriptProject(a.ctx, issue.ProjectName), a.baseURL, pid, issue, nil
 }
 
 func refError(err error) *cliError {

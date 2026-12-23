@@ -637,13 +637,14 @@
   // relationship filter, hides it, and so does a search its title does not
   // match.
   function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
-    const text = filters.text?.trim().toLowerCase()
+    const words = filters.text?.toLowerCase().split(/\s+/) ?? []
+    const lowerTitle = title.toLowerCase()
     return (
       (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
       filters.owner.length > 0 ||
       filters.label.length > 0 ||
       filters.relationship.length > 0 ||
-      (Boolean(text) && !title.toLowerCase().includes(text!))
+      words.some((word) => !lowerTitle.includes(word))
     )
   }
 

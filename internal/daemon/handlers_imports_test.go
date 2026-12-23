@@ -679,6 +679,11 @@ func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *
 	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	_, err = env.DB.LinkByID(ctx, link.ID)
 	assert.NoError(t, err)
+
+	// A partial replay can't remove the link to the absent peer.
+	replay := updateWithoutLink["items"].([]map[string]any)[0]
+	replay["title"], replay["updated_at"] = "Source", "2026-05-01T10:00:00Z"
+	envPostJSON(t, env, importEndpointPath(project.ID), updateWithoutLink, &struct{}{})
 }
 
 func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {
