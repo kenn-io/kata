@@ -290,7 +290,7 @@ func pingDaemon(client *http.Client) bool {
 }
 
 // newUnixTransport builds an *http.Transport whose DialContext targets
-// a Unix socket. Mirrors cmd/kata/client.go's helper of the same name.
+// a Unix socket. Mirrors internal/cli/client.go's helper of the same name.
 func newUnixTransport(path string) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

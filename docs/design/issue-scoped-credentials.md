@@ -412,7 +412,7 @@ The main implementation locations are:
   atomic authorization, lifecycle persistence, replay, and migration support.
 - `internal/daemon/eventapi/handlers_events.go` and UI snapshot/session code for shared
   projections, stream revalidation, authority-aware caching, and browser scope.
-- `internal/api`, generated clients, `cmd/kata/tokens.go`, and
+- `internal/api`, generated clients, `internal/cli/commands/tokens.go`, and
   `internal/mcp/tokens.go` for the common issuance contract and safe file output.
 
 These responsibilities use existing daemon and storage interfaces.

@@ -557,8 +557,8 @@ func TestDatabaseOpenTerminologyAvoidsMigrationLanguage(t *testing.T) {
 	repoRoot := filepath.Clean("../../..")
 	files := []string{
 		"internal/cli/clitest/helpers.go",
-		"cmd/kata/export_test.go",
-		"cmd/kata/import_test.go",
+		"internal/cli/commands/export_test.go",
+		"internal/cli/commands/import_test.go",
 		"internal/db/pgstore/open.go",
 		"internal/db/pgstore/store.go",
 		"internal/db/pgstore/stubs_gen.go",

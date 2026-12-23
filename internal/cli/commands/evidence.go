@@ -1,0 +1,89 @@
+package commands
+
+import (
+	"encoding/json/jsontext"
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
+)
+
+func newEvidenceCmd() *cobra.Command {
+	var event string
+	var index int64
+	var content bool
+	cmd := &cobra.Command{
+		Use:   "evidence <issue-ref>",
+		Short: "retrieve or verify a retained file evidence reference",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, base, pid, issue, err := cli.ResolveIssueRefForCommand(cmd, args[0])
+			if err != nil {
+				return err
+			}
+			httpClient, err := cli.HTTPClientFor(ctx, base)
+			if err != nil {
+				return err
+			}
+			if err := cli.RequireDaemonAPIVersion(ctx, httpClient, base, cli.APIVersionFileEvidence, "file evidence"); err != nil {
+				return err
+			}
+			client, err := kataclient.NewWithHTTPClient(base, httpClient)
+			if err != nil {
+				return err
+			}
+			query := &generated.ReadFileEvidenceQuery{
+				Index:   &index,
+				Content: &content,
+			}
+			if event != "" {
+				query.EventUID = &event
+			}
+			response, callErr := client.ReadFileEvidenceWithResponse(ctx, &generated.ReadFileEvidenceRequestOptions{
+				PathParams: &generated.ReadFileEvidencePath{ProjectID: pid, Ref: issue.RefForAPI},
+				Query:      query,
+			})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
+				return err
+			}
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				return err
+			}
+			if cli.CurrentOutputMode() != cli.OutputHuman {
+				return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
+			}
+			r := response.JSON200
+			if r == nil {
+				return fmt.Errorf("file evidence response missing")
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s:%s (event %s, file %d)\n",
+				textsafe.Line(r.Status), textsafe.Line(r.Reference.Source), textsafe.Line(r.Reference.Path), r.EventUID, r.Index); err != nil {
+				return err
+			}
+			if r.Reference.Origin != nil {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Origin:", textsafe.Line(*r.Reference.Origin)); err != nil {
+					return err
+				}
+			}
+			if r.Reference.Sha256 != nil {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "SHA256:", *r.Reference.Sha256); err != nil {
+					return err
+				}
+			}
+			if content && r.Content != nil {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Content (base64):", *r.Content); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&event, "event", "", "retained close event UID; default effective current close")
+	cmd.Flags().Int64Var(&index, "index", 0, "zero-based index among file evidence entries")
+	cmd.Flags().BoolVar(&content, "content", false, "include complete bytes encoded as base64")
+	return cmd
+}

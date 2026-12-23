@@ -157,7 +157,7 @@ func (i Issue) deadlineOn() string  { return rawString(i.Metadata.DeadlineOn) }
 func (i Issue) timezone() string    { return rawString(i.Metadata.Timezone) }
 
 // The work.attention levels the TUI shows, in the issue list, the issue
-// detail and the Attention view. cmd/kata keeps its own copy in package main.
+// detail and the Attention view. internal/cli/commands keeps its own copy.
 const (
 	workAttentionOK         = "ok"
 	workAttentionStuck      = "stuck"
