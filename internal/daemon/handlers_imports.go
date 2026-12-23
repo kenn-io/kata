@@ -64,17 +64,16 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			items = append(items, item)
 		}
-		if err := requireFederatedImportClaims(ctx, cfg, in.ProjectID, in.Body.Source, actor, items); err != nil {
+		params := db.ImportBatchParams{
+			ProjectID: in.ProjectID, Source: in.Body.Source, Actor: actor, Items: items,
+			SourceOwnsContent:            true,
+			PreserveLocalParentConflicts: in.Body.Source == "beads",
+		}
+		if err := requireFederatedImportClaims(ctx, cfg, params); err != nil {
 			return nil, err
 		}
 
-		result, events, err := cfg.DB.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID:                    in.ProjectID,
-			Source:                       in.Body.Source,
-			Actor:                        actor,
-			Items:                        items,
-			PreserveLocalParentConflicts: in.Body.Source == "beads",
-		})
+		result, events, err := cfg.DB.ImportBatch(ctx, params)
 		switch {
 		case errors.Is(err, db.ErrExternalRootContentOwned):
 			return nil, externalRootContentOwnedAPIError()
@@ -109,11 +108,9 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 func requireFederatedImportClaims(
 	ctx context.Context,
 	cfg ServerConfig,
-	projectID int64,
-	source string,
-	actor string,
-	items []db.ImportItem,
+	params db.ImportBatchParams,
 ) error {
+	projectID, source, actor, items := params.ProjectID, params.Source, params.Actor, params.Items
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil
@@ -136,7 +133,7 @@ func requireFederatedImportClaims(
 	}
 	states := make(map[string]importClaimItemState, len(items))
 	for _, item := range items {
-		state, err := importItemFederatedClaimState(ctx, cfg.DB, projectID, source, item)
+		state, err := importItemFederatedClaimState(ctx, cfg.DB, params, item)
 		if err != nil {
 			return err
 		}
@@ -144,12 +141,12 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && state.sourceNewer {
+		if state.mapped && (state.sourceNewer || state.closesPublished) {
 			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
 				return err
 			}
 		}
-		if _, reconcile := db.ImportLinkReconcileFilter(db.ImportBatchParams{Source: source}, item, !state.mapped, state.sourceNewer, state.sourceCurrent); !reconcile {
+		if _, reconcile := db.ImportLinkReconcileFilter(params, item, !state.mapped, state.sourceNewer, state.sourceCurrent); !reconcile {
 			continue
 		}
 		peers, err := importItemLinkClaimPeers(ctx, cfg.DB, projectID, source, item, state, states, links[state.issue.ID])
@@ -164,21 +161,21 @@ func requireFederatedImportClaims(
 }
 
 type importClaimItemState struct {
-	item          db.ImportItem
-	issue         db.Issue
-	mapped        bool
-	sourceNewer   bool
-	sourceCurrent bool
+	item            db.ImportItem
+	issue           db.Issue
+	mapped          bool
+	sourceNewer     bool
+	sourceCurrent   bool
+	closesPublished bool
 }
 
 func importItemFederatedClaimState(
 	ctx context.Context,
 	store db.Storage,
-	projectID int64,
-	source string,
+	params db.ImportBatchParams,
 	item db.ImportItem,
 ) (importClaimItemState, error) {
-	mapping, err := store.ImportMappingBySource(ctx, projectID, source, "issue", item.ExternalID)
+	mapping, err := store.ImportMappingBySource(ctx, params.ProjectID, params.Source, "issue", item.ExternalID)
 	if errors.Is(err, db.ErrNotFound) {
 		return importClaimItemState{}, nil
 	}
@@ -199,11 +196,12 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
 	}
 	return importClaimItemState{
-		item:          item,
-		issue:         issue,
-		mapped:        true,
-		sourceNewer:   item.UpdatedAt.After(issue.UpdatedAt),
-		sourceCurrent: db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
+		item:            item,
+		issue:           issue,
+		mapped:          true,
+		sourceNewer:     db.ImportSourceNewer(mapping, issue, item, db.SnapshotImport(params, item)),
+		sourceCurrent:   db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
+		closesPublished: db.ImportClosesPublished(mapping, issue, item),
 	}, nil
 }
 

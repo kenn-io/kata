@@ -81,7 +81,7 @@ func (s *todoistPublishSession) Create(ctx context.Context, issue db.Issue, admi
 	if row.Checked || row.Deleted {
 		return remote, fmt.Errorf("todoist created task is not open")
 	}
-	return todoistPublicationObservation(row), nil
+	return todoistPublicationObservation(s.config, row), nil
 }
 func responseErrorOrEmpty(err error) error {
 	if err != nil {
@@ -89,9 +89,12 @@ func responseErrorOrEmpty(err error) error {
 	}
 	return emptyResponse("create Todoist task")
 }
-func todoistPublicationObservation(row Task) db.IssuePublicationRemote {
+func todoistPublicationObservation(c Config, row Task) db.IssuePublicationRemote {
 	obs := observation(row)
 	r := db.IssuePublicationRemote{ExternalID: "task:" + row.ID, URL: "https://app.todoist.com/app/task/" + row.ID, Status: obs.Status, RawStatus: obs.RawStatus, ClosedReason: obs.ClosedReason, Version: obs.Version}
+	if batch, err := BuildImportBatch(c, []Task{row}); err == nil {
+		r.SourceSnapshot = db.SnapshotImport(batch, batch.Items[0])
+	}
 	if !row.UpdatedAtUnknown {
 		r.SourceUpdatedAt = &obs.Version
 	}
@@ -113,7 +116,7 @@ func (s *todoistPublishSession) ReadCreated(ctx context.Context, identity db.Iss
 	if row.ID != id || row.ProjectID != s.config.ProjectID || row.Deleted {
 		return zero, fmt.Errorf("todoist task is outside the selected project")
 	}
-	return todoistPublicationObservation(row), nil
+	return todoistPublicationObservation(s.config, row), nil
 }
 
 var _ issuesync.PublishAdapter = (*Adapter)(nil)
