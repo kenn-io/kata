@@ -95,7 +95,7 @@ func countedStore(t *testing.T) (*Store, *prepareCounter) {
 	d.SetMaxOpenConns(1)
 	conn, err := d.Conn(t.Context())
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { require.NoError(t, conn.Close()) }()
 	counter := new(prepareCounter)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		c := raw.(*queuedConn)
