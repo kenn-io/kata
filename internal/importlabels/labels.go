@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/kata/internal/lazyre"
 )
@@ -21,7 +22,8 @@ func Normalize(s string) string {
 // NormalizeMax converts an external label into kata's import label alphabet
 // and bounds it to maxLen bytes.
 func NormalizeMax(s string, maxLen int) string {
-	normalized := strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	normalized := strings.ToLower(s)
 	normalized = strings.Join(strings.Fields(normalized), "-")
 	normalized = invalidChar.ReplaceAllString(normalized, "-")
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
@@ -29,16 +31,19 @@ func NormalizeMax(s string, maxLen int) string {
 	if normalized == "" {
 		normalized = "imported"
 	}
-	if len(normalized) <= maxLen {
+	digestInput := normalized
+	if strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) {
+		digestInput = s
+	} else if len(normalized) <= maxLen {
 		return normalized
 	}
-	sum := sha256.Sum256([]byte(normalized))
+	sum := sha256.Sum256([]byte(digestInput))
 	suffix := hex.EncodeToString(sum[:])[:8]
 	prefixLen := maxLen - len(suffix) - 1
 	if prefixLen < 1 {
 		return suffix[:maxLen]
 	}
-	prefix := strings.TrimRight(normalized[:prefixLen], "-._:")
+	prefix := strings.TrimRight(normalized[:min(prefixLen, len(normalized))], "-._:")
 	if prefix == "" {
 		prefix = "imported"
 	}

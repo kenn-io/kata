@@ -52,3 +52,10 @@ func TestAppendNormalizedDeduplicates(t *testing.T) {
 		t.Fatalf("AppendNormalized() = %#v, want %#v", got, want)
 	}
 }
+
+func TestAppendNormalizedPreservesDistinctUnicodeLabels(t *testing.T) {
+	got := AppendNormalized(nil, map[string]struct{}{}, "работа", "покупки", "重要", " работа ", "Büro", "Bäro", "b-ro")
+	if len(got) != 6 {
+		t.Fatalf("want six distinct labels, got %v", got)
+	}
+}
