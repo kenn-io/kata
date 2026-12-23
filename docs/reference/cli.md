@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # CLI reference
@@ -2127,9 +2127,11 @@ unknown.
 Notion completion maps to closed/done, and other statuses map to open. Local
 changes update Notion status only through explicit close and reopen events
 accepted while `--status-sync=two-way` is configured; other local fields stay in
-Kata. Equal or older source observations preserve local scalar edits, while
-newer Notion imports can overwrite those fields and clear local priority because
-Notion supplies nil priority. Deletion and archive reconciliation, dates,
+Kata. A field you changed only in Kata keeps your value, and Notion wins when
+both sides change the same field. A local comment or label doesn't block a
+Notion edit or close, and a local priority stays because Notion sync sends none.
+After upgrading to schema 66, the first newer Notion version can replace local
+edits. Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).

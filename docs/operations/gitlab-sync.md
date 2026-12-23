@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-22
 ---
 
 # GitLab sync
@@ -191,9 +191,12 @@ Only the first assignee maps to the Kata owner.
 ## Ownership and hierarchy
 
 GitLab owns the title, description, labels, owner, imported notes, and
-GitLab-sourced parent links. Local edits to those fields stay local, and a newer
-GitLab update can overwrite them. A GitLab parent never overwrites a local
-parent you set outside sync.
+GitLab-sourced parent links. Local edits to those fields stay local. A GitLab
+parent never overwrites a local parent you set outside sync.
+
+Kata compares the title, description, labels, first assignee, and one-way status with the last values it saw in GitLab. A field you changed only in Kata keeps your value. A local comment or label doesn't block a GitLab edit or close. If both sides change the same field, GitLab wins, except that a reopen in Kata made after GitLab closed the issue keeps the issue open. GitLab sync sends no priority, so a priority you set in Kata stays.
+
+After upgrading to schema 66, the first newer GitLab version supplies the title, description, labels, first assignee, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
 
 Kata reads parents through GraphQL `workItems(iids:)` and its hierarchy widget,
 in batches of at most 100 issues. GitLab does not advance a child's

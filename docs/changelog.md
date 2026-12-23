@@ -8,6 +8,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
+  GitLab, the import API, and `kata import --source-format beads` after someone
+  comments on or labels the issue in Kata. A field changed only in Kata keeps
+  its value, including a local priority that Notion, Twenty, or GitLab never
+  sends. If both sides changed a field, upstream wins. After upgrading, the
+  first upstream update to an issue can replace local edits. See
+  [schema 66](development/postgres-migrations.md#schema-66-import-source-snapshots).
+
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in

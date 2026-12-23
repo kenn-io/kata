@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # Todoist sync
@@ -26,7 +26,7 @@ kata sync todoist status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Todoist version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon token needs task-create access to the bound account and project. The project must be active.
@@ -108,10 +108,14 @@ broadening an existing binding.
 
 | Field | Ownership |
 |---|---|
-| Title, description, labels, priority, author and assignee | Imported from Todoist under Kata's existing import conflict rules; local edits are never sent upstream. |
+| Title, description, labels, priority, author and assignee | Imported from Todoist; local edits stay in Kata until Todoist changes the same field, and are never sent upstream. |
 | Open/closed status | Incoming in one-way mode; explicit Kata close/reopen events also deliver in two-way mode. |
 | Due dates, deadlines, recurrence, reminders, comments, sections and parent relationships | Remain in Todoist; not projected or written back. |
 | Task creation, deletion and project membership | Remain in Todoist; Kata never deletes or moves provider tasks and creates one only through `kata sync todoist publish`. |
+
+Kata compares the title, description, labels, priority, assignee, and one-way status with the last values it saw in Todoist. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Todoist edit or close. If both sides change the same field, Todoist wins, except that a reopen in Kata made after Todoist closed the issue keeps the issue open.
+
+After upgrading to schema 66, the first newer Todoist version supplies the title, description, labels, priority, assignee, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
 
 Todoist priority 4 maps to Kata priority 1, and Todoist priority 1 maps to Kata
 priority 4. Imported labels use Kata's canonical import spelling: lowercase
