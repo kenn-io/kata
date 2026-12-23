@@ -57,6 +57,28 @@ func TestManagedExternallyDoesNotAutostart(t *testing.T) {
 	}
 }
 
+func TestSupervisedProfileIdentityTimeoutPendingTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 125*time.Millisecond)
+		defer cancel()
+		probe := &profileIdentityTimeout{profile: "work"}
+		_, err := waitForSupervisedDaemon(ctx, "/example/config.toml", "SQLite",
+			func(context.Context) bool { return false },
+			func(ctx context.Context) (ensureDiscovery, error) {
+				if ctx.Err() != nil {
+					return ensureDiscovery{}, &LocalDaemonUnreachableError{cause: ctx.Err()}
+				}
+				// The identity request outlasts the retry interval.
+				<-ctx.Done()
+				return ensureDiscovery{}, probe
+			})
+		require.ErrorIs(t, err, probe)
+		var advised interface{ RecoveryAdvice() string }
+		require.ErrorAs(t, err, &advised)
+		require.Contains(t, advised.RecoveryAdvice(), probe.RecoveryAdvice())
+	})
+}
+
 func TestSupervisedProfileIdentityTimeout(t *testing.T) {
 	for _, migrating := range []bool{false, true} {
 		t.Run(fmt.Sprintf("migrating=%t", migrating), func(t *testing.T) {
