@@ -188,6 +188,9 @@ It does not import:
 
 Only the first assignee maps to the Kata owner.
 
+Labels with non-English letters get a short code, as described in
+[Todoist sync](todoist-sync.md#field-ownership-and-completion).
+
 ## Ownership and hierarchy
 
 GitLab owns the title, description, labels, owner, imported notes, and
