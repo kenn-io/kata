@@ -41,9 +41,9 @@ linters:
             - "**/internal/cli/issuecmd/*_test.go"
           deny:
             - pkg: go.kenn.io/kata/internal/cli/realdaemon
-              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/e2e.
+              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/endtoend.
             - pkg: go.kenn.io/kata/internal/testenv
-              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/e2e.
+              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/endtoend.
             - pkg: go.kenn.io/kata/internal/daemon$
               desc: Test a rule that the daemon decides in the package of its route.
             - pkg: go.kenn.io/kata/internal/daemon/
