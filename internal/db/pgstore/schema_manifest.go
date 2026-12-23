@@ -13,12 +13,12 @@ import (
 const (
 	canonicalColumnFingerprint     = "8e9c78b7fa52627fddb3f8820800b14fd52e579559a459ffc6eed8ca6ba18dd4"
 	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
-	canonicalIndexFingerprint      = "8d46b8eae6a45ef7ce2054a0ccf34e4c35b2af01c23e60ead48d0f8f0fb767e3"
+	canonicalIndexFingerprint      = "058ba543fa2d52dccc61c35869e0bd99d7ad945febfd817c06b99d8c197b6130"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "be74ea17e4c0192144ab7f75740b168dc1eb7cc45de15a34aaf3a69c1ffdb7f8"
+	canonicalFunctionFingerprint   = "c7fc65fd69f7064010688e44014b44c365624e1e6aa2ce80a2621db39e983e16"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
@@ -113,6 +113,7 @@ enforce_links_uid_consistency()
 enforce_uid_immutable()
 rewrite_project_uid_for_adoption(bigint,text)
 enforce_issue_sync_binding_immutable()
+kata_search_text(text)
 rebuild_issue_search(bigint)
 issues_search_trigger_on_issue()`)
 

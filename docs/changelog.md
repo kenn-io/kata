@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Find issues by file name, path component, or part of a dotted name on
+  PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
+  for existing issues and comments.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -17,7 +20,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 **Before upgrading**
 
 - **Back up your database first.** This release upgrades the database from
-  schema 62 to schema 65 (older binaries cannot open schema 65). SQLite release
+  schema 62 to schema 66 (older binaries cannot open schema 66). SQLite release
   builds upgrade automatically at startup; on PostgreSQL, stop daemons and
   imports and run `kata storage postgres migrate` as the schema owner. See the
   [PostgreSQL upgrade guide](operations/postgres.md#upgrade-ceremony).

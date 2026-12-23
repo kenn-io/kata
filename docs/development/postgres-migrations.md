@@ -724,3 +724,14 @@ indexes reads both tables once and blocks writes to them. Existing runtime
 grants remain sufficient; runtime credentials cannot migrate. Start the
 matching schema 65 binary after migration. Older binaries cannot open schema
 65; rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 66: file name search
+
+The 65→66 migration replaces ASCII punctuation with spaces when indexing
+titles, bodies, and comments. It rebuilds the comment index and updates
+every issue search document. Allow time for both scans and the index build.
+
+Back up the database, stop daemons and imports, and run
+`kata storage postgres migrate` as the schema owner. No new grants are needed.
+Restart with a schema 66 binary. To roll back, restore the backup and use
+the matching older binary.

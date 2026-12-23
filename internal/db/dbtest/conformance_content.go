@@ -1693,3 +1693,44 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 	assert.Equal(t, title, hits[0].Issue.ID)
 	return nil
 }
+
+func checkSearchPaths(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title, body string) int64 {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: body, Author: "tester"})
+		require.NoError(t, err)
+		return issue.ID
+	}
+	auth := create("Fix auth/session.go", "com.example.MenuService.save")
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: auth, Author: "tester", Body: "web/src/App.svelte"})
+	require.NoError(t, err)
+	api := create("GET /api/v1/users", "session-2.go")
+	create("session of the go", "")
+	create("ends in session", "go starts here")
+	check := func(query string, id int64, field string) {
+		t.Helper()
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err, query)
+		require.Len(t, hits, 1, query)
+		assert.Equal(t, id, hits[0].Issue.ID, query)
+		assert.Equal(t, []string{field}, hits[0].MatchedIn, query)
+	}
+	check("session.go", auth, "title")
+	check("auth/session.go", auth, "title")
+	check("session.go session/go", auth, "title")
+	check("MenuService", auth, "body")
+	check("App.svelte", auth, "comments")
+	check("users", api, "title")
+	check("2.go", api, "body")
+	hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "session.go"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, auth, hits[0].Issue.ID)
+	long := create("path", "long "+strings.Repeat("src ", 256)+"src/session.go")
+	check("src/session.go", long, "body")
+	check("long session.go", long, "body")
+	return nil
+}

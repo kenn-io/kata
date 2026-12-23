@@ -233,7 +233,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		   AND tablename = 'comments'
 		   AND indexname = 'idx_comments_search'`).Scan(&commentGinIndex)
 	require.NoError(t, err)
-	assert.Contains(t, commentGinIndex, "USING gin (to_tsvector('kata_simple_unaccent'::regconfig, body))")
+	assert.Contains(t, commentGinIndex, "USING gin (to_tsvector('kata_simple_unaccent'::regconfig, kata_search_text(body)))")
 
 	// --- text search config ---
 	var textSearchConfig string
