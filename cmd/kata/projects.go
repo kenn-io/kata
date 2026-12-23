@@ -476,11 +476,6 @@ func projectsShowCmd() *cobra.Command {
 				return err
 			}
 			project, err := resolveProjectSelectorOrID(a, args[0])
-			var cliErr *cliError
-			if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
-				// The daemon answers an archived project with the restore hint.
-				project, err = resolveProjectSelectorIncludingArchived(a, args[0])
-			}
 			if err != nil {
 				return err
 			}
@@ -526,10 +521,13 @@ func projectsShowCmd() *cobra.Command {
 }
 
 func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error) {
-	if id, err := strconv.ParseInt(strings.TrimSpace(selector), 10, 64); err == nil {
-		return projectRef{ID: id}, nil
+	project, err := resolveProjectSelector(a, selector)
+	var cliErr *cliError
+	if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
+		// Let the daemon return the restore hint for archived projects.
+		return resolveProjectSelectorIncludingArchived(a, selector)
 	}
-	return resolveProjectSelector(a, selector)
+	return project, err
 }
 
 func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {
@@ -537,11 +535,12 @@ func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {
 	if selector == "" {
 		return projectRef{}, &cliError{Message: "project selector must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 	}
-	projects, err := loadProjectRefs(a)
+	_, parseErr := strconv.ParseInt(selector, 10, 64)
+	projects, err := loadProjectRefsWithArchived(a, parseErr == nil)
 	if err != nil {
 		return projectRef{}, err
 	}
-	return resolveProjectSelectorFromRefs(selector, projects)
+	return resolveActiveProjectFromRefs(selector, projects)
 }
 
 // resolveProjectArgFlagOrWorkspace offers kata init when write is set and
@@ -580,21 +579,72 @@ func resolveProjectSelectorIncludingArchived(a daemonAPI, selector string) (proj
 	return resolveProjectSelectorFromRefs(selector, projects)
 }
 
+func resolveArchivedRefProject(a daemonAPI, name string) (projectRef, error) {
+	projects, err := loadProjectRefsIncludingArchived(a)
+	if err != nil {
+		return projectRef{}, err
+	}
+	matcher := projectMatchesSelector
+	if _, err := strconv.ParseInt(name, 10, 64); err == nil {
+		matcher = projectNameExact
+	}
+	return matchProjectName(name, projects, true, matcher)
+}
+
+func resolveActiveProjectFromRefs(selector string, projects []projectRef) (projectRef, error) {
+	return matchProjectSelector(selector, projects, false)
+}
+
 func resolveProjectSelectorFromRefs(selector string, projects []projectRef) (projectRef, error) {
-	if id, parseErr := strconv.ParseInt(selector, 10, 64); parseErr == nil {
-		for _, project := range projects {
-			if project.ID == id {
-				return project, nil
-			}
-		}
-		return projectRef{}, &cliError{
-			Message:  fmt.Sprintf("project #%d not found", id),
-			Kind:     kindNotFound,
-			ExitCode: ExitNotFound,
+	return matchProjectSelector(selector, projects, true)
+}
+
+func resolveProjectByID(a daemonAPI, id int64, includeArchived bool) (projectRef, error) {
+	projects, err := loadProjectRefsWithArchived(a, includeArchived)
+	if err != nil {
+		return projectRef{}, err
+	}
+	for _, project := range projects {
+		if project.ID == id && (includeArchived || project.DeletedAt == nil) {
+			return project, nil
 		}
 	}
-	if match, ok, err := uniqueProjectMatch(selector, projects, projectMatchesSelector); ok || err != nil {
+	return projectRef{}, projectIDNotFound(id)
+}
+
+func projectIDNotFound(id int64) error {
+	return &cliError{Message: fmt.Sprintf("project #%d not found", id), Kind: kindNotFound, ExitCode: ExitNotFound}
+}
+
+func matchProjectSelector(selector string, projects []projectRef, includeArchived bool) (projectRef, error) {
+	matcher := projectMatchesSelector
+	number, explicitID := strings.CutPrefix(selector, "id:")
+	if id, err := strconv.ParseInt(number, 10, 64); err == nil {
+		match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+			// Count archived collisions for bare numbers before checking availability.
+			return project.ID == id || (!explicitID && projectNameExact(project, value))
+		})
+		if err != nil {
+			return match, err
+		}
+		if !ok || (!includeArchived && match.DeletedAt != nil) {
+			return projectRef{}, projectIDNotFound(id)
+		}
+		return match, nil
+	}
+	if name, ok := strings.CutPrefix(selector, "name:"); ok {
+		matcher = func(project projectRef, _ string) bool { return projectNameExact(project, name) }
+	}
+	return matchProjectName(selector, projects, includeArchived, matcher)
+}
+
+func matchProjectName(selector string, projects []projectRef, includeArchived bool, matcher projectSelectorMatcher) (projectRef, error) {
+	if match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+		return (includeArchived || project.DeletedAt == nil) && matcher(project, value)
+	}); err != nil {
 		return match, err
+	} else if ok {
+		return match, nil
 	}
 	return projectRef{}, &cliError{
 		Message:  fmt.Sprintf("project selector %q did not match any project", selector),
@@ -731,7 +781,7 @@ func ambiguousProjectSelectorMessage(selector string, matches []projectRef) stri
 	for _, match := range matches {
 		parts = append(parts, fmt.Sprintf("#%d %s", match.ID, textsafe.Line(match.Name)))
 	}
-	return fmt.Sprintf("project selector %q is ambiguous: %s", selector, strings.Join(parts, ", "))
+	return fmt.Sprintf("project selector %q is ambiguous: %s; pass id:<ID> or name:<name>", selector, strings.Join(parts, ", "))
 }
 
 func pluralCount(n int64, noun string) string {

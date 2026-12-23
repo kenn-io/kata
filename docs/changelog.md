@@ -7,6 +7,21 @@ last_edited: 2026-12-22
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
+  GitLab, the import API, and `kata import --source-format beads` after someone
+  comments on or labels the issue in Kata. A field changed only in Kata keeps
+  its value, including a local priority that Notion, Twenty, or GitLab never
+  sends, except that a newer version still sets a Linear issue's owner and a
+  Beads issue's body. If both sides changed a field, upstream wins. An issue
+  published to Linear or Todoist keeps its Kata priority and owner until they're
+  set there. After upgrading, a sync that finds an issue unchanged protects its
+  local edits from the next upstream update. If the first sync already sees a
+  newer version, that version can replace them. Todoist title and label changes
+  arrive even when Todoist reports no update time. See
+  [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+
 ## 0.28.0
 <small>2026-12-23</small>
 
@@ -85,6 +100,23 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 **Bug fixes**
 
+- **Numbers no longer pick the wrong project.** When a number is one project's
+  ID and another's name, commands could change the wrong one.
+  `kata projects rename 2 garden` used to rename the project
+  whose ID is 2 even when another project was named `2`. These commands now stop
+  and list both; pass `id:2` or `name:2` to pick one:
+    - `kata move`, including `--refs-from` targets
+    - `kata projects show`, `meta`, `rename`, `merge`, `remove`, `restore`,
+      `purge`, `rewrite-author`, and `access`
+    - `kata cron` commands that use `--project`, `kata cron copy --to-project`,
+      `kata cron access`, and `--map-issue` targets in `kata cron import` and
+      `copy`
+    - `kata federation enable <project>` and `enroll <project>`, as an argument
+      only; their `--project` flag takes a literal project name
+    - `kata federation leave`, as an argument or with `--project`
+
+    A numeric name that is no project's ID now works alone.
+    See [Projects](reference/cli.md#projects).
 - **Same-named local repositories no longer share one project.** Running
   `kata init` in two local repositories with the same folder name and no remote
   now gives the second its own project instead of mixing their tasks.

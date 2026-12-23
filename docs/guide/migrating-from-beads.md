@@ -147,20 +147,31 @@ the issue.
 
 The import is idempotent. Because it keys each issue on its Beads ID, a second
 run updates issues whose Beads copy changed since the last import and leaves
-the rest alone. Issues you edited in Kata after importing are not overwritten
-when the Beads copy is older. You can run a staged migration safely: import,
-keep working in Beads, and re-import to catch up.
+the rest alone. You can run a staged migration: import, keep working in Beads,
+and re-import to catch up.
+
+When the Beads copy has changed, a title, status, owner, priority, or label you
+changed only in Kata keeps your value. If both sides changed the same field,
+Beads wins, except that a reopen in Kata made after the Beads close keeps the
+issue open. Comments and labels you added in Kata stay and don't block the
+update.
+
+Any newer Beads version replaces the body, including your Kata edits to it,
+because the footer records the Beads update time. Put notes you want to keep in
+comments.
+
+After upgrading to schema 67, re-importing an unchanged Beads issue protects your
+other local edits from its next Beads update. If the first import already has a
+newer version, it can replace them.
 
 Kata 0.28.0 and earlier did not import the design, acceptance criteria, notes,
 external reference, due date, or defer date. Re-importing with a later version
-adds them only to issues whose Beads copy is newer than the Kata issue.
+adds them to the body of each issue whose Beads copy has changed since your last
+import.
 
-To fill in one of the other issues, edit it in Beads so that its `updated_at` is
-later than the Kata issue's, then re-import. This replaces the title, body,
-status, close reason, owner, and priority in Kata with the Beads values, so any
-edits you made to them in Kata are lost. An issue you closed in Kata reopens if
-it is still open in Beads. Copy any edits you want to keep into Beads first.
-Comments, labels, and links you added in Kata stay.
+An issue that has not changed in Beads stays without them, even after you
+re-import. To fill it in, make an edit in Beads that changes its `updated_at`,
+such as adding a line to its notes, then re-import again.
 
 ## Not the same as a kata backup
 
