@@ -8,12 +8,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestE2E_InitWithCodexHooksRunsOwnershipMarkedCommands(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	t.Setenv("CODEX_HOME", t.TempDir())
 	configPath := filepath.Join(dir, ".codex", "hooks.json")
 	foreign := map[string]any{"type": "command", "command": "example-tool contract"}
@@ -46,9 +48,9 @@ func TestE2E_InitWithCodexHooksRunsOwnershipMarkedCommands(t *testing.T) {
 	require.NotEmpty(t, contractArgs)
 	require.Contains(t, contractArgs, "--ownership-marker")
 
-	ref := createIssue(t, env, pid, "session hook ownership")
+	ref := clitest.CreateIssue(t, env, pid, "session hook ownership")
 	t.Setenv("KATA_REF", ref)
-	contract := runCLI(t, env, dir, contractArgs...)
+	contract := clitest.RunCLI(t, env, dir, contractArgs...)
 	var response struct {
 		HookSpecificOutput struct {
 			AdditionalContext string `json:"additionalContext"`
@@ -61,13 +63,13 @@ func TestE2E_InitWithCodexHooksRunsOwnershipMarkedCommands(t *testing.T) {
 func TestE2E_InitWithCodexHooks_DedupeAndRestore(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 	t.Setenv("CODEX_HOME", t.TempDir())
-	runCLI(t, env, dir, "init", "--with-codex-hooks")
+	clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	userPath := userCodexContractFixture(t)
 	stderr := captureProcessStderr(t, func() {
-		runCLI(t, env, dir, "init", "--with-codex-hooks")
+		clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	})
 	assert.Contains(t, stderr, "removed workspace contract hook: "+userPath+" already injects it")
 	assert.NotContains(t, stderr, "re-trust")
@@ -78,7 +80,7 @@ func TestE2E_InitWithCodexHooks_DedupeAndRestore(t *testing.T) {
 	first, err := os.ReadFile(path) //nolint:gosec // test-owned config under TempDir
 	require.NoError(t, err)
 	stderr = captureProcessStderr(t, func() {
-		runCLI(t, env, dir, "init", "--with-codex-hooks")
+		clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	})
 	assert.Empty(t, stderr)
 	second, err := os.ReadFile(path) //nolint:gosec // test-owned config under TempDir
@@ -86,24 +88,24 @@ func TestE2E_InitWithCodexHooks_DedupeAndRestore(t *testing.T) {
 	assert.Equal(t, first, second)
 
 	require.NoError(t, os.Remove(userPath))
-	runCLI(t, env, dir, "init", "--with-codex-hooks")
+	clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	assert.Equal(t, expectedCodexSessionStartGroups(), readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"])
 }
 
 func TestE2E_InitWithCodexHooks_KeepsTrackedDuplicate(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 	t.Setenv("CODEX_HOME", t.TempDir())
-	runCLI(t, env, dir, "init", "--with-codex-hooks")
+	clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	path := filepath.Join(dir, ".codex", "hooks.json")
 	before, err := os.ReadFile(path) //nolint:gosec // test-owned config under TempDir
 	require.NoError(t, err)
-	runGit(t, dir, "add", "--", ".codex/hooks.json")
+	clitest.RunGit(t, dir, "add", "--", ".codex/hooks.json")
 	userPath := userCodexContractFixture(t)
 	stderr := captureProcessStderr(t, func() {
-		runCLI(t, env, dir, "init", "--with-codex-hooks")
+		clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	})
 	assert.Contains(t, stderr, "kept workspace contract hook: .codex/hooks.json is tracked; "+userPath+" also injects it")
 	after, err := os.ReadFile(path) //nolint:gosec // test-owned config under TempDir
@@ -116,14 +118,14 @@ func TestE2E_InitWithCodexHooks_DedupeMachineOutput(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			env := testenv.New(t)
 			dir := t.TempDir()
-			runGit(t, dir, "init", "--quiet")
-			runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+			clitest.RunGit(t, dir, "init", "--quiet")
+			clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 			t.Setenv("CODEX_HOME", t.TempDir())
-			runCLI(t, env, dir, "init", "--with-codex-hooks")
+			clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 			userCodexContractFixture(t)
 			var output string
 			stderr := captureProcessStderr(t, func() {
-				output = runCLI(t, env, dir, "init", "--with-codex-hooks", mode)
+				output = clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks", mode)
 			})
 			assert.Empty(t, stderr)
 			assert.Len(t, readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"], 1)

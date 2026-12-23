@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -19,13 +21,13 @@ import (
 // no agent docs. init binds the project and writes AGENTS.md, and does not
 // fabricate a CLAUDE.md.
 func TestE2E_InitWithAgents_NewEmptyRepo(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	out := runCLI(t, env, dir, "init", "--with-agents")
+	out := clitest.RunCLI(t, env, dir, "init", "--with-agents")
 	assert.Contains(t, out, "project")
 
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
@@ -41,11 +43,11 @@ func TestE2E_InitWithAgents_NewEmptyRepo(t *testing.T) {
 }
 
 func TestE2E_QuickstartContractDoesNotInitializeWorkspace(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	out, err := runCLICapture(t, env, dir,
+	out, err := clitest.RunCLICapture(t, env, dir,
 		"quickstart", "--format", "contract", "--workspace", dir)
 	require.NoError(t, err)
 	assert.Contains(t, out, agentContractText)
@@ -58,18 +60,18 @@ func TestE2E_QuickstartContractDoesNotInitializeWorkspace(t *testing.T) {
 // already ships a CLAUDE.md and an AGENTS.md full of unrelated guidance. Both
 // files keep their existing content and gain kata's appended block.
 func TestE2E_InitWithAgents_PreservesExistingAgentDocs(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
 	claude := "# Claude guidance\n\nProject-specific Claude rules. Leave this file alone.\n"
 	agents := "# Agent guidance\n\n## Build\n\nRun `make build` before pushing.\n\n## Conventions\n\nTabs, not spaces.\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(claude), 0o644)) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agents), 0o644)) //nolint:gosec // test fixture under TempDir
 
-	runCLI(t, env, dir, "init", "--with-agents")
+	clitest.RunCLI(t, env, dir, "init", "--with-agents")
 
 	// CLAUDE.md is part of the managed surface when it already exists.
 	gotClaude, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir
@@ -94,11 +96,11 @@ func TestE2E_InitWithAgents_PreservesExistingAgentDocs(t *testing.T) {
 // issues import and the AGENTS.md retains both the legacy content and kata's
 // block through the whole flow.
 func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
 	// A project migrating from Beads commonly already keeps an AGENTS.md.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
@@ -106,14 +108,14 @@ func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
 
 	installFakeBD(t)
 
-	runCLI(t, env, dir, "init", "--with-agents")
+	clitest.RunCLI(t, env, dir, "init", "--with-agents")
 
-	out, err := runCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
+	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err, "import output: %s", out)
 	assert.Contains(t, out, "imported beads: created 1")
 
 	// The imported issue is queryable through the normal read path.
-	listOut := runCLI(t, env, dir, "list", "--json")
+	listOut := clitest.RunCLI(t, env, dir, "list", "--json")
 	assert.Contains(t, listOut, "Live bead")
 
 	// AGENTS.md survived the migration: legacy content + kata block coexist.

@@ -12,7 +12,7 @@ import (
 )
 
 func TestAgentWorkflowHelpFollowsContract(t *testing.T) {
-	help := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
+	help := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--help"))
 	_, workflow, found := strings.Cut(help, "Agent workflow (add --agent to each command):\n")
 	require.True(t, found, "root help must include the agent workflow")
 	require.True(t, strings.HasPrefix(workflow, "  kata agent setup "))
@@ -60,7 +60,7 @@ func TestAgentFriendlyHelpGroupsAdministrationCommands(t *testing.T) {
 	if !root.ContainsGroup("admin") {
 		t.Error("root command does not define the admin command group")
 	}
-	rootHelp := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
+	rootHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--help"))
 	if !strings.Contains(rootHelp, "Administer (rarely needed by agents):") {
 		t.Error("root help does not render the admin command group")
 	}

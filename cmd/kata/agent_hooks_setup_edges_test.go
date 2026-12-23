@@ -101,14 +101,14 @@ func TestInitAgentHooksResultInMachineOutput(t *testing.T) {
 				home := isolateAgentHookHomes(t)
 				dir := t.TempDir()
 				daemon := newFakeDaemon(t)
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				root := clitest.NewRootCmd()
 				var output, diagnostic bytes.Buffer
 				root.SetOut(&output)
 				root.SetErr(&diagnostic)
 				root.SetIn(unreadableHookInput{})
 				root.SetArgs([]string{"init", "--agent-hooks=" + target, "--workspace", dir, "--project", "example-project", "--as", "example-actor", "--" + mode})
-				require.NoError(t, root.ExecuteContext(contextWithBaseURL(t.Context(), daemon.srv.URL)))
+				require.NoError(t, root.ExecuteContext(clitest.ContextWithBaseURL(t.Context(), daemon.srv.URL)))
 				require.Empty(t, diagnostic.String())
 				state := "installed"
 				if target == "muse" {

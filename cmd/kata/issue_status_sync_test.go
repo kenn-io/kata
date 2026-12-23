@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func statusSyncCLIHTTP(t *testing.T, supported bool, handler http.HandlerFunc) (*testenv.Env, string) {
 	t.Helper()
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -57,9 +58,9 @@ func TestIssueStatusSyncCLIRequestsAndCapability(t *testing.T) {
 			} else {
 				args = append(args, "--complete-group", "Complete", "--closed-status=")
 			}
-			runCLI(t, env, dir, args...)
+			clitest.RunCLI(t, env, dir, args...)
 			env, dir = statusSyncCLIHTTP(t, false, func(http.ResponseWriter, *http.Request) { t.Error("unsupported mode request reached daemon") })
-			_, _, err := runCLIWithErr(t, env, dir, args...)
+			_, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "upgrade")
 		})
@@ -68,8 +69,8 @@ func TestIssueStatusSyncCLIRequestsAndCapability(t *testing.T) {
 
 func TestNotionTwoWayRejectsExplicitDoneStatus(t *testing.T) {
 	env, dir := statusSyncCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid options reached daemon") })
-	_, _, err := runCLIWithErr(t, env, dir, "sync", "notion", "enable", "--status-sync=two-way", "--done-status", "Delivered")
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_, _, err := clitest.RunCLIWithErr(t, env, dir, "sync", "notion", "enable", "--status-sync=two-way", "--done-status", "Delivered")
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestIssueStatusSyncCLIStatusOutput(t *testing.T) {
@@ -86,7 +87,7 @@ func TestIssueStatusSyncCLIStatusOutput(t *testing.T) {
 				if mode == "agent" {
 					args = append([]string{"--agent"}, args...)
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				if mode == "agent" {
 					require.Contains(t, out, "status_sync=two-way")
 					require.Contains(t, out, "pending_count=3")
@@ -109,7 +110,7 @@ func TestNotionStatusSyncGroupDefaultsOutput(t *testing.T) {
 		config["open_status_id"] = "ready"
 		require.NoError(t, json.NewEncoder(w).Encode(response))
 	})
-	out := runCLI(t, env, dir, "sync", "notion", "status")
+	out := clitest.RunCLI(t, env, dir, "sync", "notion", "status")
 	require.Contains(t, out, "Complete group: complete-group")
 	require.Contains(t, out, "To-do group: todo-group")
 	require.Contains(t, out, "Closed target: live group default")
@@ -129,7 +130,7 @@ func TestIssueStatusSyncCLIOmittedModePreservesRequest(t *testing.T) {
 			if provider == "github" {
 				args = append(args, "--repo", "example-owner/example-repo")
 			}
-			runCLI(t, env, dir, args...)
+			clitest.RunCLI(t, env, dir, args...)
 		})
 	}
 }
@@ -138,8 +139,8 @@ func TestIssueStatusSyncCLIInvalidMode(t *testing.T) {
 	for _, provider := range []string{"github", "notion"} {
 		for _, mode := range []string{"", "invalid"} {
 			env, dir := statusSyncCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid mode reached daemon") })
-			_, _, err := runCLIWithErr(t, env, dir, "sync", provider, "enable", "--status-sync="+mode)
-			_ = requireCLIError(t, err, cli.ExitValidation)
+			_, _, err := clitest.RunCLIWithErr(t, env, dir, "sync", provider, "enable", "--status-sync="+mode)
+			_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 		}
 	}
 }
@@ -157,7 +158,7 @@ func TestIssueStatusSyncOnceOutputCountsInwardTransitions(t *testing.T) {
 				if mode == "agent" {
 					args = append([]string{"--agent"}, args...)
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				require.Contains(t, out, "status_updated=1")
 			})
 		}
@@ -170,7 +171,7 @@ func TestGitHubStatusSyncEnableShowsMode(t *testing.T) {
 		response["status"].(map[string]any)["status_sync"] = "two-way"
 		require.NoError(t, json.NewEncoder(w).Encode(response))
 	})
-	out := runCLI(t, env, dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--status-sync=two-way")
+	out := clitest.RunCLI(t, env, dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--status-sync=two-way")
 	require.Contains(t, out, "Status sync: two-way")
 }
 
@@ -191,7 +192,7 @@ func TestNotionStatusSyncDefaultRequiresCorrespondingGroup(t *testing.T) {
 				}
 				require.NoError(t, json.NewEncoder(w).Encode(response))
 			})
-			out := runCLI(t, env, dir, "sync", "notion", "status")
+			out := clitest.RunCLI(t, env, dir, "sync", "notion", "status")
 			require.Contains(t, out, "Closed target: live group default")
 			if tc.wantOpen {
 				require.Contains(t, out, "Open target: live group default")

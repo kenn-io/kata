@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -33,7 +35,7 @@ func TestBriefNumericProjectIDWithUID(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "target issue", Author: "tester"})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "brief", issue.UID, "--project", fmt.Sprint(target.ID))
+	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "brief", issue.UID, "--project", fmt.Sprint(target.ID))
 	require.NoError(t, err)
 	require.Contains(t, out, issue.Title)
 }

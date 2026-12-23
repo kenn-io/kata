@@ -23,23 +23,23 @@ import (
 )
 
 func TestCloseReopen_RoundTrip(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	out := runCLI(t, env, dir, "close", ref,
+	out := clitest.RunCLI(t, env, dir, "close", ref,
 		"--reason", "wontfix",
 		"--message", "Decided not to fix this; it doesn't match the current product direction.")
 	assert.Contains(t, out, "closed")
 	assert.Contains(t, out, "Reminder:")
 
-	out = runCLI(t, env, dir, "reopen", ref)
+	out = clitest.RunCLI(t, env, dir, "reopen", ref)
 	assert.Contains(t, out, "open")
 	assert.NotContains(t, out, "Reminder:")
 }
 
 func TestClose_AgentOutput(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	out := runCLI(t, env, dir, "--agent", "close", ref,
+	out := clitest.RunCLI(t, env, dir, "--agent", "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234")
@@ -52,35 +52,35 @@ func TestClose_AgentOutput(t *testing.T) {
 }
 
 func TestClose_AgentOpenChildren(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "Release bundle")
-	open := createIssue(t, env, pid, "Check labels")
-	closed := createIssue(t, env, pid, "Check packaging")
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "Release bundle")
+	open := clitest.CreateIssue(t, env, pid, "Check labels")
+	closed := clitest.CreateIssue(t, env, pid, "Check packaging")
 	for _, child := range []string{open, closed} {
-		createLinkViaHTTP(t, env, pid, child, "parent", parent)
+		clitest.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
 	}
-	runCLI(t, env, dir, "close", closed, "--done", "--test", "true",
+	clitest.RunCLI(t, env, dir, "close", closed, "--done", "--test", "true",
 		"-m", "Checked the packaging and verified the contents.")
 
-	other, _ := initLocalBoundWorkspace(t, env, "other")
+	other, _ := clitest.InitLocalBoundWorkspace(t, env, "other")
 	args := []string{"--workspace", other, "close", "kata#" + parent, "--done", "--test", "true",
 		"-m", "Checked the synthetic fixture and verified correct shipment."}
-	ctx := contextWithBaseURL(t.Context(), env.URL)
-	stdout, stderr, err := executeRootCapture(t, ctx, append(args, "--agent")...)
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, ctx, append(args, "--agent")...)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: 'kata#"+open+"'\n", stderr)
 
-	_, stderr, err = executeRootCapture(t, ctx, args...)
+	_, stderr, err = clitest.ExecuteRootCapture(t, ctx, args...)
 	require.Error(t, err)
 	assert.Contains(t, stderr, open+"  Check labels")
 	assert.NotContains(t, stderr, "hint:")
 }
 
 func TestClose_AgentOutputExternalEvidence(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "coordination task")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "coordination task")
 	account := "arranged by email with the venue; calendar hold sent"
 
-	out := runCLI(t, env, dir, "--agent", "close", ref,
+	out := clitest.RunCLI(t, env, dir, "--agent", "close", ref,
 		"--done",
 		"--message", "Arranged the meeting by email and sent the calendar hold.",
 		"--evidence", "external:"+account)
@@ -88,12 +88,12 @@ func TestClose_AgentOutputExternalEvidence(t *testing.T) {
 	assert.Contains(t, out, "Status: closed")
 	assert.Contains(t, out, `Evidence: "external:`+account+`"`)
 
-	audit := runCLI(t, env, dir, "audit", "closes", "--json")
+	audit := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, audit, `"evidence_types":["external"]`)
 }
 
 func TestCloseCmd_RetryFlagsReplayOriginalReceipt(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	args := []string{
 		"--json", "close", ref,
 		"--done",
@@ -102,18 +102,18 @@ func TestCloseCmd_RetryFlagsReplayOriginalReceipt(t *testing.T) {
 		"--idempotency-key", "close-request-1",
 		"--if-match", "1",
 	}
-	first := runCLI(t, env, dir, args...)
+	first := clitest.RunCLI(t, env, dir, args...)
 	assert.Contains(t, first, `"changed":true`)
 
-	second := runCLI(t, env, dir, args...)
+	second := clitest.RunCLI(t, env, dir, args...)
 	assert.Contains(t, second, `"changed":false`)
 	assert.Contains(t, second, `"reused":true`)
 	assert.Contains(t, second, `"original_event":`)
 }
 
 func TestCloseCmd_RejectsBlankIfMatch(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Implemented the requested behavior and ran the focused tests.",
@@ -124,8 +124,8 @@ func TestCloseCmd_RejectsBlankIfMatch(t *testing.T) {
 }
 
 func TestCloseCmd_RejectsBlankIdempotencyKey(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--wontfix",
 		"--message", "Reviewed the request and recorded why the work should stop here.",
@@ -133,14 +133,14 @@ func TestCloseCmd_RejectsBlankIdempotencyKey(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, stderr, "--idempotency-key must not be blank")
 
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }
 
 func TestClose_AgentDryRunSuppressesHumanBanner(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	stdout, stderr, err := runCLIWithErr(t, env, dir, "--agent", "close", ref,
+	stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--agent", "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
@@ -153,23 +153,23 @@ func TestClose_AgentDryRunSuppressesHumanBanner(t *testing.T) {
 }
 
 func TestReopen_AgentOutput(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	runCLI(t, env, dir, "close", ref,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	clitest.RunCLI(t, env, dir, "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234")
 
-	resetFlags(t)
-	out := runCLI(t, env, dir, "--agent", "reopen", ref)
+	clitest.ResetFlags(t)
+	out := clitest.RunCLI(t, env, dir, "--agent", "reopen", ref)
 
 	assert.Regexp(t, `(?m)^OK reopen \S+`, out)
 	assert.Contains(t, out, "Status: open")
 }
 
 func TestCloseCmd_CanonicalDoneRequiresEvidence(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--reason", "done",
 		"--message", "Fixed Safari callback double-submit and ran tests.")
@@ -178,9 +178,9 @@ func TestCloseCmd_CanonicalDoneRequiresEvidence(t *testing.T) {
 }
 
 func TestCloseCmd_CanonicalDoneWithCommitEvidence(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	out := runCLI(t, env, dir,
+	out := clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--reason", "done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
@@ -189,8 +189,8 @@ func TestCloseCmd_CanonicalDoneWithCommitEvidence(t *testing.T) {
 }
 
 func TestCloseCmd_SugarDoneWithCommit(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	out := runCLI(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	out := clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
@@ -202,8 +202,8 @@ func TestCloseCmd_SugarDoneWithCommit(t *testing.T) {
 // --pr, --commit, and --test value becomes its own evidence item, so work
 // fixed by two pull requests records both instead of only the last one.
 func TestCloseCmd_SugarEvidenceFlagsAreRepeatable(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	out := runCLI(t, env, dir, "--json", "close", ref,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	out := clitest.RunCLI(t, env, dir, "--json", "close", ref,
 		"--done",
 		"--message", "Fixed by two pull requests; both merged and the tests pass.",
 		"--pr", "https://example.com/pull/1", "--pr", "https://example.com/pull/2",
@@ -233,20 +233,20 @@ func TestCloseCmd_SugarEvidenceFlagsAreRepeatable(t *testing.T) {
 // TestCloseCmd_SugarEmptyPRRejected pins that an empty --pr value fails the
 // close even when other evidence is valid, instead of being silently dropped.
 func TestCloseCmd_SugarEmptyPRRejected(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, _, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--pr", "")
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_SugarDuplicateOf(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
-	target := createIssue(t, env, pid, "target")
-	out := runCLI(t, env, dir,
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	target := clitest.CreateIssue(t, env, pid, "target")
+	out := clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--duplicate-of", target,
 		"--message", "Same Safari race; merge there.")
@@ -254,8 +254,8 @@ func TestCloseCmd_SugarDuplicateOf(t *testing.T) {
 }
 
 func TestCloseCmd_SugarConflictsWithCanonical(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--reason", "done", "--done",
 		"--message", "Fixed it.",
@@ -268,8 +268,8 @@ func TestCloseCmd_SugarConflictsWithCanonical(t *testing.T) {
 // sugar flags (e.g. --done --wontfix) is refused with a clear conflict
 // error rather than silently picking the first match in source order.
 func TestCloseCmd_MultipleSugarFlagsRejected(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--done", "--wontfix",
 		"--message", "Fixed it.",
@@ -281,9 +281,9 @@ func TestCloseCmd_MultipleSugarFlagsRejected(t *testing.T) {
 }
 
 func TestCloseCmd_SugarDuplicateEvidenceConflict(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
-	target := createIssue(t, env, pid, "target")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	target := clitest.CreateIssue(t, env, pid, "target")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--duplicate-of", target,
 		"--evidence", "duplicate-of:"+target,
@@ -312,8 +312,8 @@ func TestParseEvidenceFlags_RejectsDuplicateReviewedPath(t *testing.T) {
 }
 
 func TestCloseCmd_SugarReviewedAndCanonicalReviewedPathConflict(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--audit-no-change",
 		"--message", "Reviewed and concluded no change is needed for this path.",
@@ -330,21 +330,21 @@ func TestCloseCmd_SugarReviewedAndCanonicalReviewedPathConflict(t *testing.T) {
 // and migrations" into three broken evidence items; the audit row's
 // stored evidence must reflect the original prose.
 func TestCloseCmd_EvidenceValueWithCommaIsPreserved(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	runCLI(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--audit-no-change",
 		"--message", "Reviewed; comma-laden rationale should round-trip cleanly through cobra parsing.",
 		"--evidence", "no-change-audit:Reviewed schemas, queries, and migrations")
 
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"closed"`,
 		"comma-bearing --evidence value must not be split into invalid sub-items")
 }
 
 func TestCloseCmd_DryRunDoesNotMutate(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
-	out := runCLI(t, env, dir,
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	out := clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
@@ -354,15 +354,15 @@ func TestCloseCmd_DryRunDoesNotMutate(t *testing.T) {
 	assert.Contains(t, out, "dry-run")
 	assert.Contains(t, out, "[open]")
 
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	assert.Empty(t, got.Comments)
 }
 
 func TestCloseCmd_DryRunAliasDoesNotMutate(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	out := runCLI(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	out := clitest.RunCLI(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed the issue and recorded evidence successfully.",
@@ -370,13 +370,13 @@ func TestCloseCmd_DryRunAliasDoesNotMutate(t *testing.T) {
 		"--dry-run", "--dry-run=true")
 	assert.Contains(t, out, "dry-run")
 
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }
 
 func TestCloseCmd_DryRunFlagsConflictBeforeResolution(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"close", ref,
 		"--done",
 		"--message", "Fixed the issue and recorded evidence.",
@@ -386,19 +386,19 @@ func TestCloseCmd_DryRunFlagsConflictBeforeResolution(t *testing.T) {
 	assert.Contains(t, stderr, "flag conflict")
 	assert.Contains(t, stderr, "--dry-run")
 	assert.Contains(t, stderr, "--dry")
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }
 
 func TestCloseCmd_DryRunRepeatedValuesConflict(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	_, stderr, err := runCLIWithErr(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "close", ref, "--done",
 		"--message", "Fixed the issue and recorded evidence.", "--commit", "abc1234",
 		"--dry-run", "--dry-run=false")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "flag conflict")
 	assert.Contains(t, stderr, "--dry-run")
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }
 
@@ -417,23 +417,23 @@ func TestCloseCmd_DryRunRepeatedValuesConflict(t *testing.T) {
 // runs, so the retry uses a different valid reason+message to verify
 // the short-circuit isn't gated on matching prior inputs.
 func TestCloseCmd_AlreadyClosedIsIdempotent(t *testing.T) {
-	env, dir, _, parent := setupWorkspaceWithIssue(t, "parent issue")
-	runCLI(t, env, dir, "close", parent, "--done",
+	env, dir, _, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	clitest.RunCLI(t, env, dir, "close", parent, "--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234")
 	// Link an OPEN child to the (now closed) parent. A fresh close of
 	// the parent would trip CheckParentCloseCompleteness and 409.
-	runCLI(t, env, dir, "create", "open child of closed parent", "--parent", parent)
+	clitest.RunCLI(t, env, dir, "create", "open child of closed parent", "--parent", parent)
 
 	// Second close attempt with a different reason and well-formed
 	// message. If the short-circuit broke and the guard ran, this would
 	// fail with "open children" 409.
-	out := runCLI(t, env, dir, "close", parent, "--wontfix",
+	out := clitest.RunCLI(t, env, dir, "close", parent, "--wontfix",
 		"--message", "Decided not to pursue this after further architectural review of the trade-offs.")
 	assert.Contains(t, out, "closed")
 
 	// Status remains closed; the original close-reason is preserved.
-	show := runCLI(t, env, dir, "show", parent, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", parent, "--json")
 	assert.Contains(t, show, `"status":"closed"`)
 }
 
@@ -445,28 +445,28 @@ func TestCloseCmd_AlreadyClosedIsIdempotent(t *testing.T) {
 // Pre-fix the validator ran first and returned 400 even though no state
 // transition was on the table.
 func TestCloseCmd_AlreadyClosed_RetryWithInvalidPayloadStillIdempotent(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
-	runCLI(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234")
 
 	// Retry with empty message and no evidence. A first close with this
 	// payload would 400 — but the issue is already closed, so the
 	// handler must short-circuit ahead of ValidateCloseInput.
-	out := runCLI(t, env, dir, "close", ref, "--done")
+	out := clitest.RunCLI(t, env, dir, "close", ref, "--done")
 	assert.Contains(t, out, "closed",
 		"already-closed retry with invalid payload must return success envelope")
 }
 
 func TestCloseCmd_HelpBannerNamesObligation(t *testing.T) {
-	out := string(executeRoot(t, clitest.NewRootCmd(), "close", "--help"))
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "close", "--help"))
 	assert.Contains(t, out, "asserts that the work it describes is complete")
 	assert.Contains(t, out, "do not close it")
 	assert.Contains(t, out, "needs-review")
 }
 
 func TestCloseCmd_ErrorTextNamesAlternative(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	for _, tc := range []struct {
 		name, message, errorText string
 	}{
@@ -474,7 +474,7 @@ func TestCloseCmd_ErrorTextNamesAlternative(t *testing.T) {
 		{"trivial message", "done", "trivial"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stderr, err := runCLIWithErr(t, env, dir,
+			_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 				"close", ref, "--done", "--message", tc.message)
 			require.Error(t, err)
 			assert.Contains(t, stderr, tc.errorText)
@@ -489,7 +489,7 @@ func TestCloseCmd_ErrorTextNamesAlternative(t *testing.T) {
 // CLI substance/evidence gate. Posts directly to the loopback daemon
 // endpoint to mirror the wire shape internal/tui/client.Close uses.
 func TestCloseAPI_TUISourceBypassesSubstanceAndEvidence(t *testing.T) {
-	env, _, pid, ref := setupWorkspaceWithIssue(t, "issue one")
+	env, _, pid, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
 	body, err := json.Marshal(map[string]any{
 		"actor":  "alice",
 		"source": "tui",
@@ -514,7 +514,7 @@ func TestCloseAPI_TUISourceBypassesSubstanceAndEvidence(t *testing.T) {
 // the TUI origin to skip the duplicate-of / superseded-by guard and
 // persist a corrupt audit row.
 func TestCloseAPI_TUISourceWithNonDoneReasonStillValidates(t *testing.T) {
-	env, _, pid, ref := setupWorkspaceWithIssue(t, "issue one")
+	env, _, pid, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
 	body, err := json.Marshal(map[string]any{
 		"actor":  "agent",
 		"source": "tui",
@@ -538,7 +538,7 @@ func TestCloseAPI_TUISourceWithNonDoneReasonStillValidates(t *testing.T) {
 // TestCloseAPI_NonTUIRequiresSubstance is the symmetric guard: without
 // source="tui", an empty message must surface as 400 validation.
 func TestCloseAPI_NonTUIRequiresSubstance(t *testing.T) {
-	env, _, pid, ref := setupWorkspaceWithIssue(t, "issue one")
+	env, _, pid, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
 	body, err := json.Marshal(map[string]any{
 		"actor": "alice",
 	})
@@ -558,35 +558,35 @@ func TestCloseAPI_NonTUIRequiresSubstance(t *testing.T) {
 // TestReopen_SingleRefWorks pins that kata reopen <ref> reopens a single
 // closed issue back to open.
 func TestReopen_SingleRefWorks(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLI(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done",
 		"--message", "Closed first issue after thorough review.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "reopen", ref)
+	out := clitest.RunCLI(t, env, dir, "reopen", ref)
 	assert.Contains(t, out, "open")
 
-	show := runCLI(t, env, dir, "show", ref, "--json")
+	show := clitest.RunCLI(t, env, dir, "show", ref, "--json")
 	assert.Contains(t, show, `"status":"open"`)
 }
 
 func TestClose_WithComment_AppendsComment(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 
-	runCLI(t, env, dir, "close", ref,
+	clitest.RunCLI(t, env, dir, "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--comment", "fixed in abc1234")
 
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, got.Comments, 1, "close --comment must append exactly one comment")
 	assert.Equal(t, "fixed in abc1234", got.Comments[0].Body)
 	assert.Equal(t, "closed", got.Issue.Status)
 }
 
 func TestClose_RetryWithCommentAppendsOneComment(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	args := []string{
 		"close", ref,
 		"--done",
@@ -595,16 +595,16 @@ func TestClose_RetryWithCommentAppendsOneComment(t *testing.T) {
 		"--comment", "fixed in abc1234",
 		"--idempotency-key", "close-request-with-comment-1",
 	}
-	runCLI(t, env, dir, args...)
-	runCLI(t, env, dir, args...)
+	clitest.RunCLI(t, env, dir, args...)
+	clitest.RunCLI(t, env, dir, args...)
 
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, got.Comments, 1)
 	assert.Equal(t, "fixed in abc1234", got.Comments[0].Body)
 }
 
 func TestClose_RetryWithCommentAfterMoveAppendsOneComment(t *testing.T) {
-	env, dir, sourceProjectID, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, sourceProjectID, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	args := []string{
 		"close", ref,
 		"--done",
@@ -613,7 +613,7 @@ func TestClose_RetryWithCommentAfterMoveAppendsOneComment(t *testing.T) {
 		"--comment", "fixed in abc1234",
 		"--idempotency-key", "close-request-with-comment-then-move",
 	}
-	runCLI(t, env, dir, args...)
+	clitest.RunCLI(t, env, dir, args...)
 	issue, err := env.DB.IssueByShortID(t.Context(), sourceProjectID, ref, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	target, err := env.DB.CreateProject(t.Context(), "target-project")
@@ -624,7 +624,7 @@ func TestClose_RetryWithCommentAfterMoveAppendsOneComment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	runCLI(t, env, dir, args...)
+	clitest.RunCLI(t, env, dir, args...)
 
 	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -633,54 +633,54 @@ func TestClose_RetryWithCommentAfterMoveAppendsOneComment(t *testing.T) {
 }
 
 func TestReopen_WithComment_AppendsComment(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
-	runCLI(t, env, dir, "close", ref,
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
+	clitest.RunCLI(t, env, dir, "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234")
 
-	runCLI(t, env, dir, "reopen", ref, "--comment", "regressed")
+	clitest.RunCLI(t, env, dir, "reopen", ref, "--comment", "regressed")
 
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, got.Comments, 1)
 	assert.Equal(t, "regressed", got.Comments[0].Body)
 	assert.Equal(t, "open", got.Issue.Status)
 }
 
 func TestClose_EmptyComment_Rejected(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	ref := createIssueViaHTTP(t, env, dir, "x")
+	env, dir := clitest.SetupCLIEnv(t)
+	ref := clitest.CreateIssueViaHTTP(t, env, dir, "x")
 
-	_, err := runCLICapture(t, env, dir, "close", ref,
+	_, err := clitest.RunCLICapture(t, env, dir, "close", ref,
 		"--done",
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--comment", "   ")
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_MessageShorthand(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	message := "Fixed the parser crash and ran the parser tests."
 
-	out := runCLI(t, env, dir, "close", ref, "--done", "-m", message, "--commit", "abc1234")
+	out := clitest.RunCLI(t, env, dir, "close", ref, "--done", "-m", message, "--commit", "abc1234")
 	assert.Contains(t, out, "closed")
 
-	audit := runCLI(t, env, dir, "audit", "closes", "--json")
+	audit := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, audit, message)
 }
 
 func TestCloseCmd_BodyAliasesMessage(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "test issue")
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "test issue")
 	message := "Fixed the parser crash and ran the parser tests."
 
-	out := runCLI(t, env, dir, "close", ref, "--done", "--body", message,
+	out := clitest.RunCLI(t, env, dir, "close", ref, "--done", "--body", message,
 		"--comment", "follow-up note", "--commit", "abc1234")
 	assert.Contains(t, out, "closed")
 
-	audit := runCLI(t, env, dir, "audit", "closes", "--json")
+	audit := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, audit, message)
-	issue := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, issue.Comments, 1)
 	assert.Equal(t, "follow-up note", issue.Comments[0].Body)
 }
@@ -692,10 +692,10 @@ func (failingHintWriter) Write([]byte) (int, error) { return 0, errors.New("stde
 func TestClose_CommentAndHintFailures(t *testing.T) {
 	for _, failure := range []string{"none", "stderr", "comment"} {
 		t.Run(failure, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
-			parent := createIssue(t, env, pid, "Parent")
-			child := createIssue(t, env, pid, "Child")
-			runCLI(t, env, dir, "edit", child, "--parent", parent)
+			env, dir, pid := clitest.SetupCLIWorkspace(t)
+			parent := clitest.CreateIssue(t, env, pid, "Parent")
+			child := clitest.CreateIssue(t, env, pid, "Child")
+			clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
 			baseURL := env.URL
 			if failure == "comment" {
 				target, err := url.Parse(env.URL)
@@ -711,7 +711,7 @@ func TestClose_CommentAndHintFailures(t *testing.T) {
 				t.Cleanup(server.Close)
 				baseURL = server.URL
 			}
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
 			cmd.SetOut(io.Discard)
 			var stderr bytes.Buffer
@@ -721,7 +721,7 @@ func TestClose_CommentAndHintFailures(t *testing.T) {
 				cmd.SetErr(&stderr)
 			}
 			cmd.SetArgs([]string{"--workspace", dir, "close", child, "--done", "--message", "Completed the requested work and verified the result.", "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"})
-			cmd.SetContext(contextWithBaseURL(t.Context(), baseURL))
+			cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
 			err := cmd.Execute()
 			switch failure {
 			case "none":
@@ -729,7 +729,7 @@ func TestClose_CommentAndHintFailures(t *testing.T) {
 				assert.Contains(t, stderr.String(), "Hint: parent kata#"+parent+" ")
 			case "stderr":
 				require.ErrorContains(t, err, "stderr unavailable")
-				issue := fetchIssueViaHTTPWithComments(t, env, pid, child)
+				issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, child)
 				require.Len(t, issue.Comments, 1)
 				assert.Equal(t, "follow-up note", issue.Comments[0].Body)
 			case "comment":
@@ -758,7 +758,7 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
 			hint := parentReadyHint(tc.ref)
 			assert.Equal(t, "parent_ready", hint.Code)

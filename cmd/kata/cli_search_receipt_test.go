@@ -14,12 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 )
 
 func TestCLIEmptySearchConcurrentReceipt(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	cmd := findCommand(t, "search")
 	target := client.ResolvedDaemon{BaseURL: "http://127.0.0.1:7777"}
 	cli.RecordCLIUseTarget(target)
@@ -54,7 +55,7 @@ func TestCLIEmptySearchConcurrentReceipt(t *testing.T) {
 
 func TestCLIEmptySearchRetriesFailedReceipt(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	cmd := findCommand(t, "search")
 	cli.RecordCLIUseTarget(client.ResolvedDaemon{BaseURL: "http://127.0.0.1:7777"})
 	t.Cleanup(func() { cli.UseTarget.Store(nil) })

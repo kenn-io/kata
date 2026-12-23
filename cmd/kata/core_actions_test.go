@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/version"
@@ -29,8 +30,8 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			case "dev":
 				version.Version = "dev"
 			}
-			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = &cliUseTelemetry{} })
-			ref := createIssue(t, env, pid, "Close target")
+			env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = &cliUseTelemetry{} })
+			ref := clitest.CreateIssue(t, env, pid, "Close target")
 			target, err := url.Parse(env.URL)
 			require.NoError(t, err)
 			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
@@ -52,15 +53,15 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			env.URL = server.URL
-			stubIsTTY(t, true)
+			clitest.StubIsTTY(t, true)
 			t.Setenv(hooks.HookVersionEnv, "")
 			t.Cleanup(func() { cli.UseTarget.Store(nil) })
 			settledCLIUse(t, func(t *testing.T) {
-				_, err = runCmdOutput(t, env, "create", "Example task", "--workspace", dir)
+				_, err = clitest.RunCmdOutput(t, env, "create", "Example task", "--workspace", dir)
 				require.NoError(t, err)
-				_, err = runCmdOutput(t, env, "close", ref, "--workspace", dir, "--done", "--message", "Completed the requested work and checked the result.", "--commit", "abc1234")
+				_, err = clitest.RunCmdOutput(t, env, "close", ref, "--workspace", dir, "--done", "--message", "Completed the requested work and checked the result.", "--commit", "abc1234")
 				require.NoError(t, err)
-				_, err = runCmdOutput(t, env, "agent-contract-hook")
+				_, err = clitest.RunCmdOutput(t, env, "agent-contract-hook")
 				require.NoError(t, err)
 			})
 			mu.Lock()

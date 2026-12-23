@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/testenv"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestSocketActivationControlProcess(t *testing.T) {
@@ -55,8 +57,8 @@ func managerControlProcess(t *testing.T) (*os.Process, <-chan struct{}) {
 }
 
 func TestSocketActivationLiveMetadataPreventsIdleStop(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	process, _ := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -67,7 +69,7 @@ func TestSocketActivationLiveMetadataPreventsIdleStop(t *testing.T) {
 }
 
 func TestSocketActivationLiveMetadataPreventsDetachedStart(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	process, _ := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
@@ -84,8 +86,8 @@ func TestSocketActivationLiveMetadataPreventsDetachedStart(t *testing.T) {
 }
 
 func TestSocketActivationDeadMetadataDoesNotBlockNativeStop(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	process, done := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -100,7 +102,7 @@ func TestSocketActivationDeadMetadataDoesNotBlockNativeStop(t *testing.T) {
 		PID: process.Pid, Network: "unix", Address: "unix:///tmp/native-control.sock", StartedAt: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "stop", "--json")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "stop", "--json")
 	require.NoError(t, err)
 	select {
 	case <-done:
@@ -112,8 +114,8 @@ func TestSocketActivationDeadMetadataDoesNotBlockNativeStop(t *testing.T) {
 // Enabling activation in a home whose ordinary daemon is still running must
 // leave a way to stop that daemon; otherwise its record blocks the service.
 func TestSocketActivationConfigAllowsStoppingUnmanagedDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	process, done := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -123,7 +125,7 @@ func TestSocketActivationConfigAllowsStoppingUnmanagedDaemon(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \"systemd\"\n"), 0o600))
-	stdout, _, err := executeRootCapture(t, t.Context(), "daemon", "stop")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "stop")
 	require.NoError(t, err)
 	require.Contains(t, stdout, fmt.Sprintf("stopped pid=%d", process.Pid))
 	select {
@@ -134,8 +136,8 @@ func TestSocketActivationConfigAllowsStoppingUnmanagedDaemon(t *testing.T) {
 }
 
 func TestSocketActivationLiveMetadataPreventsStop(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	process, _ := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -145,14 +147,14 @@ func TestSocketActivationLiveMetadataPreventsStop(t *testing.T) {
 		Metadata: map[string]string{daemonruntime.RuntimeSocketActivationKey: "systemd"},
 	})
 	require.NoError(t, err)
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "stop")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "stop")
 	requireActivationManagerRefusal(t, err, "systemd")
 	require.NoError(t, process.Signal(syscall.Signal(0)), "manager-owned daemon must keep running")
 }
 
 func TestSocketActivationUpdateRequiresManagerForLiveDaemon(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	process, _ := managerControlProcess(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)

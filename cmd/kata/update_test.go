@@ -49,7 +49,7 @@ func (f *fakeUpdateClient) Install(_ context.Context, info *selfupdate.Info, opt
 
 func stubUpdateClient(t *testing.T, client updateClient) {
 	t.Helper()
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	orig := newSelfUpdateClient
 	newSelfUpdateClient = func(string) (updateClient, error) {
 		return client, nil
@@ -58,7 +58,7 @@ func stubUpdateClient(t *testing.T, client updateClient) {
 }
 
 func TestUpdate_IsWiredOnRoot(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	_, _, err := root.Find([]string{"update"})
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestUpdateInstall_PackageManagedBuildFailsBeforeClientConstruction(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			stubDistribution(t, tt.distribution)
 			constructed := false
 			orig := newSelfUpdateClient
@@ -87,9 +87,9 @@ func TestUpdateInstall_PackageManagedBuildFailsBeforeClientConstruction(t *testi
 			}
 			t.Cleanup(func() { newSelfUpdateClient = orig })
 
-			_, _, err := executeRootCapture(t, t.Context(), "update", "--yes")
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--yes")
 
-			ce := requireCLIError(t, err, cli.ExitUsage)
+			ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 			assert.Equal(t, cli.KindUsage, ce.Kind)
 			assert.Contains(t, ce.Message, tt.want)
 			assert.False(t, constructed)
@@ -105,7 +105,7 @@ func TestUpdateInstall_PackageManagedFormsFailBeforeClientConstruction(t *testin
 	}
 	for _, args := range forms {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			stubDistribution(t, "homebrew")
 			constructed := false
 			orig := newSelfUpdateClient
@@ -115,9 +115,9 @@ func TestUpdateInstall_PackageManagedFormsFailBeforeClientConstruction(t *testin
 			}
 			t.Cleanup(func() { newSelfUpdateClient = orig })
 
-			_, _, err := executeRootCapture(t, t.Context(), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 
-			ce := requireCLIError(t, err, cli.ExitUsage)
+			ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 			assert.Equal(t, cli.KindUsage, ce.Kind)
 			assert.False(t, constructed)
 		})
@@ -131,7 +131,7 @@ func TestUpdateCheck_PackageManagedFlagCombinationsRemainReadOnly(t *testing.T) 
 	}
 	for _, args := range forms {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 			stubDistribution(t, "homebrew")
 			fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -140,7 +140,7 @@ func TestUpdateCheck_PackageManagedFlagCombinationsRemainReadOnly(t *testing.T) 
 			}}}
 			stubUpdateClient(t, fake)
 
-			_, _, err := executeRootCapture(t, t.Context(), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 
 			require.NoError(t, err)
 			assert.Len(t, fake.checks, 1)
@@ -150,12 +150,12 @@ func TestUpdateCheck_PackageManagedFlagCombinationsRemainReadOnly(t *testing.T) 
 }
 
 func TestUpdateCheck_HumanUpToDate(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.5.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "kata is up to date (v0.5.0)\n", stdout)
@@ -165,7 +165,7 @@ func TestUpdateCheck_HumanUpToDate(t *testing.T) {
 }
 
 func TestUpdateCheck_HumanUpdateAvailable(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -174,7 +174,7 @@ func TestUpdateCheck_HumanUpdateAvailable(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "update available: v0.4.0 -> v0.5.0\n", stdout)
@@ -182,7 +182,7 @@ func TestUpdateCheck_HumanUpdateAvailable(t *testing.T) {
 }
 
 func TestUpdateCheck_HomebrewHumanUpdateAvailable(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	stubDistribution(t, "homebrew")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -191,7 +191,7 @@ func TestUpdateCheck_HomebrewHumanUpdateAvailable(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "update available: v0.4.0 -> v0.5.0\n\nHomebrew manages this installation. Try 'brew upgrade kata' when the update is packaged; the formula may trail GitHub releases.\n", stdout)
@@ -199,7 +199,7 @@ func TestUpdateCheck_HomebrewHumanUpdateAvailable(t *testing.T) {
 }
 
 func TestUpdateCheck_DevBuildForcesFreshCheckAndShowsOfficialRelease(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.5.0-9-gcf994f5", "cf994f5", "2026-06-24T15:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.5.0-9-gcf994f5",
@@ -209,7 +209,7 @@ func TestUpdateCheck_DevBuildForcesFreshCheckAndShowsOfficialRelease(t *testing.
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "dev build: v0.5.0-9-gcf994f5\nlatest official release: v0.6.0\nUse 'kata update --force' to install the latest official release.\n", stdout)
@@ -219,7 +219,7 @@ func TestUpdateCheck_DevBuildForcesFreshCheckAndShowsOfficialRelease(t *testing.
 }
 
 func TestUpdateCheck_JSONOutput(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -229,7 +229,7 @@ func TestUpdateCheck_JSONOutput(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--json", "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--json", "update", "--check")
 
 	require.NoError(t, err)
 	var got struct {
@@ -257,7 +257,7 @@ func TestUpdateCheck_JSONOutput(t *testing.T) {
 }
 
 func TestUpdateCheck_HomebrewJSONOutput(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	stubDistribution(t, "homebrew")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -266,7 +266,7 @@ func TestUpdateCheck_HomebrewJSONOutput(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--json", "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--json", "update", "--check")
 
 	require.NoError(t, err)
 	var got struct {
@@ -281,7 +281,7 @@ func TestUpdateCheck_HomebrewJSONOutput(t *testing.T) {
 }
 
 func TestUpdateCheck_AgentOutput(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -289,14 +289,14 @@ func TestUpdateCheck_AgentOutput(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "OK update update_available=true current=v0.4.0 latest=v0.5.0 distribution=\"\" package_release_may_lag=false\n", stdout)
 }
 
 func TestUpdateCheck_HomebrewAgentOutput(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	stubDistribution(t, "homebrew")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -305,14 +305,14 @@ func TestUpdateCheck_HomebrewAgentOutput(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "update", "--check")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "update", "--check")
 
 	require.NoError(t, err)
 	assert.Equal(t, "OK update update_available=true current=v0.4.0 latest=v0.5.0 distribution=homebrew upgrade_hint=\"brew upgrade kata\" package_release_may_lag=true\n", stdout)
 }
 
 func TestUpdateInstall_HumanShowsDownloadDetailsBeforeConfirmation(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -326,7 +326,7 @@ func TestUpdateInstall_HumanShowsDownloadDetailsBeforeConfirmation(t *testing.T)
 
 	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
 
-	ce := requireCLIError(t, err, cli.ExitConfirm)
+	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Equal(t, "\nCurrent version: v0.4.0\nLatest version:  v0.5.0\n\nUpdate available.\n\nDownload:\n  URL:    https://example.test/kata_0.5.0_linux_amd64.tar.gz\n  Size:   2.0 KB\n  SHA256: abc123checksum\n\n", stdout)
 	assert.Contains(t, stderr, "Install kata update v0.4.0 -> v0.5.0?")
@@ -334,7 +334,7 @@ func TestUpdateInstall_HumanShowsDownloadDetailsBeforeConfirmation(t *testing.T)
 }
 
 func TestUpdateInstall_DevBuildRequiresForce(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.5.0-9-gcf994f5", "cf994f5", "2026-06-24T15:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.5.0-9-gcf994f5",
@@ -347,7 +347,7 @@ func TestUpdateInstall_DevBuildRequiresForce(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "update")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "update")
 
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -358,7 +358,7 @@ func TestUpdateInstall_DevBuildRequiresForce(t *testing.T) {
 }
 
 func TestUpdateInstall_DevBuildForceInstalls(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.5.0-9-gcf994f5", "cf994f5", "2026-06-24T15:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.5.0-9-gcf994f5",
@@ -368,7 +368,7 @@ func TestUpdateInstall_DevBuildForceInstalls(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--force", "--yes")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--force", "--yes")
 
 	require.NoError(t, err)
 	assert.Equal(t, "installed kata v0.6.0\n", stdout)
@@ -376,7 +376,7 @@ func TestUpdateInstall_DevBuildForceInstalls(t *testing.T) {
 }
 
 func TestUpdateInstall_RefetchesCachedInfoBeforeInstall(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	first := &selfupdate.Info{CurrentVersion: "v0.4.0", LatestVersion: "v0.5.0", AssetName: "kata_0.5.0_linux_amd64.tar.gz"}
 	second := &selfupdate.Info{CurrentVersion: "v0.4.0", LatestVersion: "v0.5.0", AssetName: "kata_0.5.0_linux_amd64.tar.gz", DownloadURL: "https://example.test/kata"}
@@ -387,7 +387,7 @@ func TestUpdateInstall_RefetchesCachedInfoBeforeInstall(t *testing.T) {
 	updateInfoNeedsRefetch = func(info *selfupdate.Info) bool { return info == first }
 	t.Cleanup(func() { updateInfoNeedsRefetch = origNeedsRefetch })
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "update", "--yes")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--yes")
 
 	require.NoError(t, err)
 	assert.Equal(t, "installed kata v0.5.0\n", stdout)
@@ -398,7 +398,7 @@ func TestUpdateInstall_RefetchesCachedInfoBeforeInstall(t *testing.T) {
 }
 
 func TestUpdateInstall_JSONRequiresConfirmation(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -409,7 +409,7 @@ func TestUpdateInstall_JSONRequiresConfirmation(t *testing.T) {
 
 	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "--json", "update")
 
-	ce := requireCLIError(t, err, cli.ExitConfirm)
+	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "Install kata update v0.4.0 -> v0.5.0?")
@@ -417,7 +417,7 @@ func TestUpdateInstall_JSONRequiresConfirmation(t *testing.T) {
 }
 
 func TestUpdateInstall_JSONOutputAfterConfirmation(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -447,7 +447,7 @@ func TestUpdateInstall_JSONOutputAfterConfirmation(t *testing.T) {
 }
 
 func TestUpdateInstall_AgentOutputAfterYes(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
 		CurrentVersion: "v0.4.0",
@@ -455,7 +455,7 @@ func TestUpdateInstall_AgentOutputAfterYes(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "update", "--yes")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "update", "--yes")
 
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -463,7 +463,7 @@ func TestUpdateInstall_AgentOutputAfterYes(t *testing.T) {
 }
 
 func TestUpdateInstall_OfficialKennDistributionInstalls(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	stubDistribution(t, "kenn")
 	fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -472,7 +472,7 @@ func TestUpdateInstall_OfficialKennDistributionInstalls(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "update", "--yes")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "update", "--yes")
 
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -490,7 +490,7 @@ func TestUpdateCheck_OfficialKennDistributionHasNoPackageGuidance(t *testing.T) 
 		{name: "agent", args: []string{"--agent", "update", "--check"}, want: "OK update update_available=true current=v0.4.0 latest=v0.5.0 distribution=\"\" package_release_may_lag=false\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 			stubDistribution(t, "kenn")
 			fake := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
@@ -499,7 +499,7 @@ func TestUpdateCheck_OfficialKennDistributionHasNoPackageGuidance(t *testing.T) 
 			}}}
 			stubUpdateClient(t, fake)
 
-			stdout, _, err := executeRootCapture(t, t.Context(), tt.args...)
+			stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), tt.args...)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, stdout)
@@ -508,7 +508,7 @@ func TestUpdateCheck_OfficialKennDistributionHasNoPackageGuidance(t *testing.T) 
 }
 
 func TestUpdateInstall_WrapsInstallError(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.4.0", "abc1234", "2026-06-19T12:00:00Z")
 	fake := &fakeUpdateClient{
 		checkResults: []*selfupdate.Info{{
@@ -520,16 +520,16 @@ func TestUpdateInstall_WrapsInstallError(t *testing.T) {
 	}
 	stubUpdateClient(t, fake)
 
-	_, _, err := executeRootCapture(t, t.Context(), "update", "--yes")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--yes")
 
-	ce := requireCLIError(t, err, cli.ExitInternal)
+	ce := clitest.RequireCLIError(t, err, cli.ExitInternal)
 	assert.Equal(t, cli.KindInternal, ce.Kind)
 	assert.True(t, strings.HasPrefix(ce.Message, "install update: "))
 	assert.Contains(t, ce.Message, "permission denied")
 }
 
 func TestUpdate_DefaultClientConfiguration(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 
@@ -571,7 +571,7 @@ func TestUpdate_DefaultClientGitHubToken(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("GH_TOKEN", tt.ghToken)
 			t.Setenv("GITHUB_TOKEN", tt.githubToken)
@@ -600,7 +600,7 @@ func requireDefaultSelfUpdateClient(t *testing.T, current string) selfupdate.Cli
 
 func executeRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)

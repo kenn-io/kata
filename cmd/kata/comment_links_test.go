@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,7 +22,7 @@ func checkCommentIdempotencyHeader(t *testing.T, data []byte) {
 	t.Helper()
 	t.Setenv("KATA_TEAMMATE", "")
 	key := hex.EncodeToString(data[:min(len(data), 8)])
-	env, dir, pid := setupCLIWorkspaceOptions(t, testenv.WithAuthToken("comment-proxy-test-token"))
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("comment-proxy-test-token"))
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Finding", Author: "tester"})
 	require.NoError(t, err)
 	ref := issue.ShortID
@@ -42,7 +44,7 @@ func checkCommentIdempotencyHeader(t *testing.T, data []byte) {
 	if key != "" {
 		args = append(args, "--idempotency-key", key)
 	}
-	runCLIAs(t, &proxied, dir, "example-agent", args...)
+	clitest.RunCLIAs(t, &proxied, dir, "example-agent", args...)
 	values := <-seen
 	if key == "" {
 		require.Empty(t, values, "plain comments must omit the optional idempotency header")
@@ -69,7 +71,7 @@ func TestPartialBacklinkEvidenceIsVisibleInHumanAndAgentOutput(t *testing.T) {
 }
 
 func TestShowAgentAuthorFilterInbound(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Discussion", Author: "tester"})
 	require.NoError(t, err)
@@ -77,7 +79,7 @@ func TestShowAgentAuthorFilterInbound(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "responder", Body: "Answer", ReplyToUID: root.UID, ReplyKind: "reply"})
 	require.NoError(t, err)
-	shown := runCLI(t, env, dir, "--agent", "show", issue.ShortID)
+	shown := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID)
 	require.Contains(t, shown, "author=Ana")
 	require.Contains(t, shown, "author_filter="+strconv.Quote(actor))
 	_, value, found := strings.Cut(shown, "author_filter=")
@@ -85,24 +87,24 @@ func TestShowAgentAuthorFilterInbound(t *testing.T) {
 	value, _, _ = strings.Cut(value, "\n")
 	filter, err := strconv.Unquote(value)
 	require.NoError(t, err)
-	inbound := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--inbound="+filter)
+	inbound := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--inbound="+filter)
 	require.Contains(t, inbound, "Answer")
 }
 
 func TestCommentTypedReplyCLI(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "Finding")
-	runCLI(t, env, dir, "comment", ref, "-m", "Finding")
-	shown := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "Finding")
+	clitest.RunCLI(t, env, dir, "comment", ref, "-m", "Finding")
+	shown := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	target := shown.Comments[0].UID
 	handle := "c:" + strings.ToLower(target[len(target)-6:])
-	runCLI(t, env, dir, "comment", ref, "--reply", handle, "--idempotency-key", "reply-key", "-m", "Answer")
-	runCLI(t, env, dir, "comment", ref, "--reply", target, "--idempotency-key", "reply-key", "-m", "Answer")
-	require.Len(t, fetchIssueViaHTTPWithComments(t, env, pid, ref).Comments, 2)
-	human := runCLI(t, env, dir, "show", ref, "--thread", handle, "--kind", "reply")
+	clitest.RunCLI(t, env, dir, "comment", ref, "--reply", handle, "--idempotency-key", "reply-key", "-m", "Answer")
+	clitest.RunCLI(t, env, dir, "comment", ref, "--reply", target, "--idempotency-key", "reply-key", "-m", "Answer")
+	require.Len(t, clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref).Comments, 2)
+	human := clitest.RunCLI(t, env, dir, "show", ref, "--thread", handle, "--kind", "reply")
 	require.Contains(t, human, "↳ reply "+handle)
 	require.Contains(t, human, "← reply")
-	agent := runCLI(t, env, dir, "--agent", "show", ref, "--inbound", "--kind", "reply")
+	agent := clitest.RunCLI(t, env, dir, "--agent", "show", ref, "--inbound", "--kind", "reply")
 	require.Contains(t, agent, "reply")
 	require.Contains(t, agent, target)
 }
@@ -113,7 +115,7 @@ func TestShowInboundDefaultsToAuthenticatedActor(t *testing.T) {
 
 func checkShowInboundActor(t *testing.T, authActor, workspaceActor string) {
 	t.Helper()
-	env, dir, pid := setupCLIWorkspaceOptions(t,
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -152,23 +154,23 @@ func checkShowInboundActor(t *testing.T, authActor, workspaceActor string) {
 	})
 	require.NoError(t, err)
 
-	out := runCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound")
+	out := clitest.RunCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound")
 	require.Contains(t, out, "operator reply")
 	require.NotContains(t, out, "workspace reply")
 
-	explicit := runCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound=workspace-agent")
+	explicit := clitest.RunCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound=workspace-agent")
 	require.Contains(t, explicit, "workspace reply")
 	require.NotContains(t, explicit, "operator reply")
 
-	explicitAs := runCLIAs(t, env, dir, workspaceActor, "--json", "show", issue.ShortID, "--inbound")
+	explicitAs := clitest.RunCLIAs(t, env, dir, workspaceActor, "--json", "show", issue.ShortID, "--inbound")
 	require.Contains(t, explicitAs, "workspace reply")
 	require.NotContains(t, explicitAs, "operator reply")
 }
 
 func TestCommentTypedFlagsMutuallyExclusive(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
-	_, stderr, err := executeRootCapture(t, t.Context(), "comment", "abc4", "--reply", "c:abc123", "--refute", "c:abc123", "-m", "body")
+	clitest.ResetFlags(t)
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "comment", "abc4", "--reply", "c:abc123", "--refute", "c:abc123", "-m", "body")
 	require.Error(t, err)
 	require.Contains(t, stderr, "reply")
 	require.Contains(t, stderr, "refute")

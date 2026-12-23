@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestNotifyClearIfFromMismatchJSONMutationResult(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "guarded clear")
-	runCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reader", "--message", "look")
-	out, err := runCLICapture(t, env, dir, "--json", "notify", ref, "--to", "reader", "--clear", "--if-from", "agent-b")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "guarded clear")
+	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reader", "--message", "look")
+	out, err := clitest.RunCLICapture(t, env, dir, "--json", "notify", ref, "--to", "reader", "--clear", "--if-from", "agent-b")
 	require.NoError(t, err)
 	var result struct {
 		Issue struct {

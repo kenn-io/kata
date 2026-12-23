@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -181,12 +183,12 @@ func TestInitMachineModesNameForeignHookOwner(t *testing.T) {
 				isolateAgentHookHomes(t)
 				env := testenv.New(t)
 				dir := t.TempDir()
-				runGit(t, dir, "init", "--quiet")
-				runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+				clitest.RunGit(t, dir, "init", "--quiet")
+				clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 				path := filepath.Join(dir, tc.file)
 				writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native " + tc.agent + " start", "_managedBy": "fixture-manager:x"}}}}}})
 				stderr := captureProcessStderr(t, func() {
-					runCLI(t, env, dir, append([]string{"init", mode}, tc.args...)...)
+					clitest.RunCLI(t, env, dir, append([]string{"init", mode}, tc.args...)...)
 				})
 				assert.Equal(t, 1, strings.Count(stderr, "fixture-manager"), stderr)
 			})

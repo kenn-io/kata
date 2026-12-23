@@ -25,7 +25,7 @@ import (
 )
 
 func TestLocalProfileSearchKeepsSelectedCredential(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	personalHome, workHome, root := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("KATA_HOME", personalHome)
 	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
@@ -96,7 +96,7 @@ func TestLocalProfileDestructiveCommandsUseSelectedCredential(t *testing.T) {
 		{name: "purge", verb: "purge", confirm: "PURGE spoke-project#abc4", response: `{"purge_log":{"short_id":"abc4","issue_title":"fixture"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			personalHome, workHome, root := t.TempDir(), t.TempDir(), t.TempDir()
 			t.Setenv("KATA_HOME", personalHome)
 			t.Setenv("KATA_DB", filepath.Join(personalHome, "kata.db"))

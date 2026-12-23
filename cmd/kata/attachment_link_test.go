@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 )
@@ -68,7 +69,7 @@ func TestAttachmentCLIReuseAPIVersion(t *testing.T) {
 					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + tc.version + `"}`))
 					return
 				}
-				base := "/api/v1/projects/" + itoa(project.ID) + "/issues/" + ref + "/attachments"
+				base := "/api/v1/projects/" + clitest.Itoa(project.ID) + "/issues/" + ref + "/attachments"
 				if r.Method == http.MethodPost && (r.URL.Path == base || r.URL.Path == base+"/links") {
 					writes.Add(1)
 					if r.URL.Path == base {

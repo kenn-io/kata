@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDaemonStop_UnreapedChild(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
 	child := exec.CommandContext(context.WithoutCancel(t.Context()), os.Args[0], "-test.run=TestDaemonCommandSleepHelperProcess", "--") //nolint:gosec // test helper starts this test binary
 	child.Env = append(os.Environ(), "KATA_DAEMON_CMD_SLEEP_HELPER=1", "KATA_DAEMON_CMD_REMOVE_RECORD=1")
@@ -36,7 +38,7 @@ func TestDaemonStop_UnreapedChild(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, _, err = executeRootCapture(t, ctx, "daemon", "stop")
+	_, _, err = clitest.ExecuteRootCapture(t, ctx, "daemon", "stop")
 	require.NoError(t, err)
 	require.NoFileExists(t, recordPath, "stop must wait for the child to remove its runtime record")
 }

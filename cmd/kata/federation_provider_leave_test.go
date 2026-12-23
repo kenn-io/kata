@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -24,7 +26,7 @@ import (
 )
 
 func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "credentials.toml"), []byte("[invalid"), 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -43,7 +45,7 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 }
 
 func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
@@ -74,7 +76,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	require.NoError(t, credentials.StoreFederationCredential(t.Context(), "peer-project", peer))
 	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Keep this task", Author: "Example User"})
 	require.NoError(t, err)
-	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--delete", "--yes")
+	_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--delete", "--yes")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "open issues")
 	untouched, found, err := credentials.FederationCredential(t.Context(), project.UID)
@@ -84,7 +86,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "3s")
 	t.Setenv("KATA_HTTP_TIMEOUT", "2s")
-	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	_, _, err = clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
 	t.Setenv("KATA_HTTP_TIMEOUT", "5s")
 	require.Error(t, err)
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "")
@@ -98,12 +100,12 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	assert.True(t, retained.Credential.LeavePending)
 	assert.Equal(t, c.Provider.RequestID, retained.Credential.Provider.RequestID)
 	assert.True(t, c.Token == retained.Credential.Token, "offline cleanup must retain the exact candidate")
-	status, err := runCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	status, err := clitest.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	assert.Contains(t, status, "cleanup pending")
 	assert.Contains(t, status, "2030-01-01")
 	assert.False(t, strings.Contains(status, c.Token), "status must not expose the credential")
-	statusJSON, err := runCmdOutput(t, env, "--json", "federation", "status", "--project", project.Name)
+	statusJSON, err := clitest.RunCmdOutput(t, env, "--json", "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	var wire api.FederationStatusBody
 	require.NoError(t, json.Unmarshal([]byte(statusJSON), &wire))
@@ -116,7 +118,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	assert.Zero(t, hubCalls.Load(), "a normal sync pass must make no request while cleanup is pending")
 
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "released")
-	out, _, err := runCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	out, _, err := clitest.RunCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
 	require.NoError(t, err)
 	assert.Contains(t, out, "standalone")
 	_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
@@ -131,7 +133,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, peer.Equal(peerAfter))
 	assert.Zero(t, hubCalls.Load(), "provider leave must not try catalog administration")
-	status, err = runCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	status, err = clitest.RunCmdOutput(t, env, "federation", "status", "--project", project.Name)
 	require.NoError(t, err)
 	assert.Contains(t, status, "released")
 

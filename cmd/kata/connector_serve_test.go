@@ -20,7 +20,7 @@ import (
 )
 
 func TestConnectorServeForgejoSingleRPC(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("FORGEJO_TOKEN", "example-forgejo-token")
 	t.Setenv("KATA_HOME", t.TempDir())
 	var daemonCalls atomic.Int32
@@ -30,7 +30,7 @@ func TestConnectorServeForgejoSingleRPC(t *testing.T) {
 	}))
 	defer daemon.Close()
 	t.Setenv("KATA_SERVER", daemon.URL)
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/user", r.URL.Path)
 		assert.Equal(t, "token example-forgejo-token", r.Header.Get("Authorization"))
@@ -78,7 +78,7 @@ func TestConnectorServeForgejoMissingCredentialsAndMalformedFraming(t *testing.T
 		{name: "trailing", input: `{"protocol":"kata.connector.v1","id":"request-example","method":"describe","instance":"forgejo-example","settings":{"origin":"https://forge.example"},"params":{}} {}`, errorContains: "trailing JSON", invalid: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			t.Setenv("FORGEJO_TOKEN", "")
 			t.Setenv("KATA_HOME", t.TempDir())
 			var out bytes.Buffer

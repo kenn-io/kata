@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -83,7 +84,7 @@ func appendHookLogAsync(path string, delay time.Duration, entries ...map[string]
 // the db hash used to derive hooksDir.
 func setupHooksDir(t *testing.T) (home, hooksDir, dbHash string) {
 	t.Helper()
-	home = setupKataEnv(t)
+	home = clitest.SetupKataEnv(t)
 	if err := os.WriteFile(filepath.Join(home, "kata.db"), []byte{0}, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func setupHooksDir(t *testing.T) (home, hooksDir, dbHash string) {
 }
 
 func TestHookRunsRootSeparatesPostgresSchemas(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "postgres://user@db.example/kata?sslmode=verify-full")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "alpha")
 	alpha, err := hookRunsRoot()
@@ -117,8 +118,8 @@ func TestDaemonLogs_Hooks_PrintsChronological(t *testing.T) {
 		"runs.jsonl.1": {{"event_id": 2, "result": "ok"}},
 		"runs.jsonl":   {{"event_id": 3, "result": "ok"}, {"event_id": 4, "result": "ok"}},
 	})
-	resetFlags(t)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--hooks")
+	clitest.ResetFlags(t)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "logs", "--hooks")
 	require.NoError(t, err)
 	idx1 := strings.Index(out, `"event_id":1`)
 	idx2 := strings.Index(out, `"event_id":2`)
@@ -138,8 +139,8 @@ func TestDaemonLogs_Hooks_FailedOnly(t *testing.T) {
 			{"event_id": 3, "result": "timed_out", "exit_code": -1},
 		},
 	})
-	resetFlags(t)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--hooks", "--failed-only")
+	clitest.ResetFlags(t)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "logs", "--hooks", "--failed-only")
 	require.NoError(t, err)
 	if strings.Contains(out, `"event_id":1`) {
 		t.Fatal("--failed-only should exclude ok exit_code=0")
@@ -155,8 +156,8 @@ func TestDaemonLogs_Hooks_MalformedLineSkippedWithStderrWarning(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resetFlags(t)
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--hooks")
+	clitest.ResetFlags(t)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "logs", "--hooks")
 	require.NoError(t, err)
 	if !strings.Contains(stdout, `"event_id":1`) || !strings.Contains(stdout, `"event_id":2`) {
 		t.Fatal("valid lines should still print")
@@ -172,8 +173,8 @@ func TestDaemonLogs_Hooks_AgentSkipsMalformedLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resetFlags(t)
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "logs", "--hooks")
+	clitest.ResetFlags(t)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "logs", "--hooks")
 	require.NoError(t, err)
 
 	assert.Contains(t, stdout, "OK daemon_log event_id=1 result=ok")
@@ -195,9 +196,9 @@ func TestDaemonLogs_Hooks_AgentOutputOneLinePerRecord(t *testing.T) {
 			"stderr":     "first line\nsecond line",
 		}},
 	})
-	resetFlags(t)
+	clitest.ResetFlags(t)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "logs", "--hooks")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "logs", "--hooks")
 	require.NoError(t, err)
 
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
@@ -233,13 +234,13 @@ func TestDaemonLogs_Hooks_Tail_RotatedOnlyWaitsForActive(t *testing.T) {
 		// Only a rotated file exists at startup.
 		writeHookLog(t, dir, "runs.jsonl.1", map[string]any{"event_id": 99, "result": "ok"})
 
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		appendHookLogAsync(filepath.Join(dir, "runs.jsonl"), 300*time.Millisecond,
 			map[string]any{"event_id": 7, "result": "ok"})
 
-		out, _, _ := executeRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
+		out, _, _ := clitest.ExecuteRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
 		if !strings.Contains(out, `"event_id":7`) {
 			t.Fatalf("tail must follow runs.jsonl after it appears: %q", out)
 		}
@@ -252,7 +253,7 @@ func TestDaemonLogs_Hooks_Tail_RotatedOnlyWaitsForActive(t *testing.T) {
 // `read` by len(line)+1, which over-counted the unflushed mid-line by
 // 1 byte and caused later ticks to miss content.
 func TestEmitNewLines_PartialTrailingLine_NotConsumed(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runs.jsonl")
 	first := `{"event_id":1,"result":"ok"}` + "\n"
@@ -398,13 +399,13 @@ func TestDaemonLogs_Hooks_Tail_PicksUpNewLines(t *testing.T) {
 		path := filepath.Join(dir, "runs.jsonl")
 		writeHookLog(t, dir, "runs.jsonl", map[string]any{"event_id": 1, "result": "ok"})
 
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		appendHookLogAsync(path, 200*time.Millisecond,
 			map[string]any{"event_id": 2, "result": "ok"})
 
-		out, _, _ := executeRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
+		out, _, _ := clitest.ExecuteRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
 		if !strings.Contains(out, `"event_id":1`) || !strings.Contains(out, `"event_id":2`) {
 			t.Fatalf("tail should print initial + appended: %q", out)
 		}
@@ -417,8 +418,8 @@ func TestDaemonLogs_Hooks_Tail_PicksUpNewLines(t *testing.T) {
 // KindValidation so the user sees what actually happened.
 func TestDaemonLogs_RejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
-		resetFlags(t)
-		_, _, err := executeRootCapture(t, t.Context(),
+		clitest.ResetFlags(t)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(),
 			"daemon", "logs", "--hooks", "--limit", lim)
 		require.Errorf(t, err, "--limit %s should reject", lim)
 		var ce *cli.Error
@@ -432,8 +433,8 @@ func TestDaemonLogs_RejectsNonPositiveLimit(t *testing.T) {
 // contradicting the help text where -1 means "all". Anything below
 // -1 is meaningless; reject loudly.
 func TestDaemonLogs_RejectsHookIndexBelowMinusOne(t *testing.T) {
-	resetFlags(t)
-	_, _, err := executeRootCapture(t, t.Context(),
+	clitest.ResetFlags(t)
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"daemon", "logs", "--hooks", "--hook-index", "-2")
 	require.Error(t, err)
 	var ce *cli.Error

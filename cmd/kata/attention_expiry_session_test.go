@@ -11,11 +11,11 @@ import (
 )
 
 func TestE2E_LegacyStartSupersedesNativeSession(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "native session")
-	resetFlags(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "native session")
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
-	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 	cli.Flags.Workspace = dir
 	d := &liveAttnDaemon{cmd: cmd}
 	require.NoError(t, attnStartSession(d, ref, "old-session"))

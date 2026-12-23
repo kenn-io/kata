@@ -694,12 +694,12 @@ func TestCronEditEachConflictNeedsAcknowledgment(t *testing.T) {
 func TestCronEditAcceptedSaveOutputFailureKeepsDraft(t *testing.T) {
 	env, project, id, original := cronEditTestDefinition(t, "job")
 	session := cronEditTestEditor(t, func(_ int, raw []byte) ([]byte, error) { return cronEditTestRename(raw, "Saved inspection"), nil })
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	command := clitest.NewRootCmd()
 	var diagnostic bytes.Buffer
 	command.SetOut(cronEditFailWriter{})
 	command.SetErr(&diagnostic)
-	command.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	command.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 	command.SetArgs([]string{"--project", "spoke-project", "--json", "cron", "job", "edit", id})
 	require.Error(t, command.Execute())
 	require.Contains(t, diagnostic.String(), "definition saved")
@@ -988,12 +988,12 @@ func TestCronEditCancellationRetainsDraft(t *testing.T) {
 		cancel()
 		return cronEditTestRename(raw, "Canceled draft"), nil
 	})
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	command := clitest.NewRootCmd()
 	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&diagnostic)
-	command.SetContext(contextWithBaseURL(ctx, env.URL))
+	command.SetContext(clitest.ContextWithBaseURL(ctx, env.URL))
 	command.SetArgs([]string{"--project", "spoke-project", "--json", "cron", "job", "edit", id})
 	require.ErrorIs(t, command.Execute(), context.Canceled)
 	require.Contains(t, diagnostic.String(), "draft kept:")

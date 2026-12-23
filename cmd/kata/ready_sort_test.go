@@ -11,10 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestReady_SortPriorityBeforeLimit(t *testing.T) {
-	env, dir, projectID := setupCLIWorkspace(t)
+	env, dir, projectID := clitest.SetupCLIWorkspace(t)
 	other, err := env.DB.CreateProject(t.Context(), "other-ready-project")
 	require.NoError(t, err)
 	setUpdated := func(projectID int64, shortID, day string) {
@@ -45,7 +46,7 @@ func TestReady_SortPriorityBeforeLimit(t *testing.T) {
 		{"all projects", []string{"--json", "ready", "--all", "--sort", "priority", "--limit", "2"}, []string{p0, p1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := runCmdOutput(t, env, tc.args...)
+			out, err := clitest.RunCmdOutput(t, env, tc.args...)
 			require.NoError(t, err)
 			var result struct {
 				Issues []struct {
@@ -64,7 +65,7 @@ func TestReady_SortPriorityBeforeLimit(t *testing.T) {
 
 func TestReady_RejectsUnknownSort(t *testing.T) {
 	for _, sort := range []string{"updated", ""} {
-		_, _, err := executeRootCapture(t, t.Context(), "ready", "--all", "--sort", sort)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "ready", "--all", "--sort", sort)
 		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
 		assert.Equal(t, cli.ExitUsage, cliErr.ExitCode)
@@ -91,7 +92,7 @@ func TestReady_PrioritySortRejectsOldDaemonWithoutFallback(t *testing.T) {
 
 	for _, scope := range [][]string{{"--all"}, {"--project", "example-project"}} {
 		args := append([]string{"ready", "--sort", "priority", "--limit", "2"}, scope...)
-		stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+		stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
 		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
 		assert.Equal(t, "daemon_api_too_old", cliErr.Code)
@@ -100,7 +101,7 @@ func TestReady_PrioritySortRejectsOldDaemonWithoutFallback(t *testing.T) {
 	}
 	assert.Zero(t, readyCalls.Load(), "explicit sorted ready must not query the old daemon's ready route")
 
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--json", "next", "--all")
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--json", "next", "--all")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"kata_api_version":1,"issue":{"short_id":"high","priority":0}}`, stdout)
 	assert.EqualValues(t, 1, readyCalls.Load(), "next retains its existing full-queue fallback")

@@ -106,7 +106,7 @@ func TestCLIUseSkipsTaggedGoInstall(t *testing.T) {
 	t.Setenv("KATA_TELEMETRY_ENABLED", "")
 	t.Setenv(hooks.HookVersionEnv, "")
 	t.Setenv("KATA_HOME", t.TempDir())
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	assert.False(t, cli.ReportsCLIUse(findCommand(t, "projects", "list")))
 	target := newCLIUseDaemon(t)
 	settledCLIUse(t, func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestCLIUseSkipsTaggedGoInstall(t *testing.T) {
 func newCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
 	t.Helper()
 	t.Setenv(hooks.HookVersionEnv, "")
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	t.Cleanup(func() { cli.UseTarget.Store(nil) })
 	return testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = reporter })
 }
@@ -139,7 +139,7 @@ func newCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
 // findCommand returns the command a fresh root would run for path, with flags reset.
 func findCommand(t *testing.T, path ...string) *cobra.Command {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd, _, err := clitest.NewRootCmd().Find(path)
 	require.NoError(t, err)
 	return cmd
@@ -155,12 +155,12 @@ func closedLoopbackAddr(t *testing.T) string {
 }
 
 func TestCLIUseReportsThroughDaemon(t *testing.T) {
-	baseline, err := runCmdOutput(t, newCLIUseEnv(t, nil), "projects", "list")
+	baseline, err := clitest.RunCmdOutput(t, newCLIUseEnv(t, nil), "projects", "list")
 	require.NoError(t, err)
 	capture := &cliUseTelemetry{}
 	env := newCLIUseEnv(t, capture)
 
-	first, err := runCmdOutput(t, env, "projects", "list")
+	first, err := clitest.RunCmdOutput(t, env, "projects", "list")
 	require.NoError(t, err)
 	target := cli.UseTarget.Load()
 	require.NotNil(t, target, "the command's own resolution records its target")
@@ -190,7 +190,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 				t.Setenv(hooks.HookVersionEnv, test.hook)
 
 				settledCLIUse(t, func(t *testing.T) {
-					_, err := runCmdOutput(t, env, test.args...)
+					_, err := clitest.RunCmdOutput(t, env, test.args...)
 					require.NoError(t, err)
 				})
 				require.NotNil(t, cli.UseTarget.Load(), "the command resolved a daemon")
@@ -206,7 +206,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 	for _, args := range [][]string{{"attention-hook", "start"}, {"agent-hook", "attention", "start"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			capture := &cliUseTelemetry{}
-			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = capture })
+			env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = capture })
 			t.Setenv(hooks.HookVersionEnv, "")
 			t.Cleanup(func() { cli.UseTarget.Store(nil) })
 			if args[0] == "attention-hook" {
@@ -220,7 +220,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 					{"agent-hook", "attention", "start"},
 				} {
 					settledCLIUse(t, func(t *testing.T) {
-						_, _, err := runCmdCapture(t, env, args...)
+						_, _, err := clitest.RunCmdCapture(t, env, args...)
 						require.NoError(t, err)
 					})
 					require.Nil(t, cli.UseTarget.Load(), args)
@@ -233,7 +233,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 				require.Nil(t, cli.UseTarget.Load())
 				require.Empty(t, capture.recorded())
 			}
-			t.Setenv("KATA_REF", createIssue(t, env, pid, "launcher-tracked work"))
+			t.Setenv("KATA_REF", clitest.CreateIssue(t, env, pid, "launcher-tracked work"))
 
 			settledCLIUse(t, func(t *testing.T) {
 				require.NoError(t, runAttnHook(t, env, dir, args...))
@@ -246,7 +246,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 
 	t.Run("command classification", func(t *testing.T) {
 		t.Setenv(hooks.HookVersionEnv, "")
-		stubIsTTY(t, true)
+		clitest.StubIsTTY(t, true)
 		for _, test := range []struct {
 			path []string
 			want bool
@@ -273,7 +273,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 		t.Setenv(hooks.HookVersionEnv, "")
 		t.Setenv("KATA_SERVER", "http://"+closedLoopbackAddr(t))
 
-		_, err := runCmdOutput(t, nil, "projects", "list")
+		_, err := clitest.RunCmdOutput(t, nil, "projects", "list")
 
 		require.Error(t, err)
 		assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
@@ -288,7 +288,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 		t.Setenv("KATA_HOME", t.TempDir())
 		t.Setenv("KATA_SERVER", "")
 		t.Setenv(hooks.HookVersionEnv, "")
-		stubIsTTY(t, true)
+		clitest.StubIsTTY(t, true)
 		cmd := findCommand(t, "projects", "list")
 		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: "http://" + closedLoopbackAddr(t)})
 		t.Cleanup(func() { cli.UseTarget.Store(nil) })
@@ -310,7 +310,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 		t.Setenv("KATA_HOME", t.TempDir())
 		t.Setenv("KATA_SERVER", "http://"+closedLoopbackAddr(t))
 		t.Setenv("KATA_AUTH_TOKEN", "")
-		output, stderr, err := runCmdCapture(t, nil, "agent-contract-hook")
+		output, stderr, err := clitest.RunCmdCapture(t, nil, "agent-contract-hook")
 		require.NoError(t, err)
 		require.Contains(t, output, "SessionStart")
 		require.Empty(t, stderr)
@@ -335,7 +335,7 @@ func TestCLIUseSkipsProbes(t *testing.T) {
 		t.Setenv(hooks.HookVersionEnv, test.hook)
 		cli.UseTarget.Store(nil)
 		settledCLIUse(t, func(t *testing.T) {
-			_, err := runCmdOutput(t, env, test.args...)
+			_, err := clitest.RunCmdOutput(t, env, test.args...)
 			require.NoError(t, err)
 		})
 		assert.Nil(t, cli.UseTarget.Load())
@@ -414,7 +414,7 @@ func reportCLIUseTo(t *testing.T, url string) {
 func TestCLIUseReportsOncePerDayPerDaemon(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv(hooks.HookVersionEnv, "")
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	first, second := newCLIUseDaemon(t), newCLIUseDaemon(t)
 	setCLIUseClock(t, time.Date(2026, 10, 2, 23, 0, 0, 0, time.UTC))
 
@@ -435,7 +435,7 @@ func TestCLIUseReportsOncePerDayPerDaemon(t *testing.T) {
 func TestCLIUseRetriesUntilTheDaemonAccepts(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv(hooks.HookVersionEnv, "")
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	target := newCLIUseDaemon(t)
 	target.status.Store(http.StatusServiceUnavailable)
 
@@ -517,7 +517,7 @@ func TestCLIUseBackoffProcess(t *testing.T) {
 	}
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv(hooks.HookVersionEnv, "")
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	now, err := time.Parse(time.RFC3339, os.Getenv("KATA_CLI_USE_TEST_NOW"))
 	require.NoError(t, err)
 	setCLIUseClock(t, now)
@@ -539,7 +539,7 @@ func TestCLIUseBoundsExitWait(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(hooks.HookVersionEnv, hook)
-			stubIsTTY(t, true)
+			clitest.StubIsTTY(t, true)
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
 				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +576,7 @@ func TestAgentUseExitWaitsForTheReportToBeWritten(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(hooks.HookVersionEnv, "1")
-			stubIsTTY(t, true)
+			clitest.StubIsTTY(t, true)
 			synctest.Test(t, func(t *testing.T) {
 				var posts atomic.Int32
 				release := make(chan struct{})
@@ -612,20 +612,20 @@ func TestAgentUseExitWaitsForTheReportToBeWritten(t *testing.T) {
 
 func TestCLIUseSkipsOutputThatIsNotATerminal(t *testing.T) {
 	t.Setenv(hooks.HookVersionEnv, "")
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 
 	assert.False(t, cli.ReportsCLIUse(findCommand(t, "projects", "list")),
 		"agents and scripts read output through a pipe")
 }
 
 func TestAgentContractUsePreservesOutput(t *testing.T) {
-	baseline, err := runCmdOutput(t, newCLIUseEnv(t, nil), "agent-contract-hook")
+	baseline, err := clitest.RunCmdOutput(t, newCLIUseEnv(t, nil), "agent-contract-hook")
 	require.NoError(t, err)
 	capture := &cliUseTelemetry{}
 	env := newCLIUseEnv(t, capture)
 	var output, stderr string
 	settledCLIUse(t, func(t *testing.T) {
-		output, stderr, err = runCmdCapture(t, env, "agent-contract-hook")
+		output, stderr, err = clitest.RunCmdCapture(t, env, "agent-contract-hook")
 	})
 	require.NoError(t, err)
 	require.Equal(t, baseline, output)
@@ -706,7 +706,7 @@ func TestDisabledTelemetrySharedAcrossTerminalCallers(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
-			stubIsTTY(t, true)
+			clitest.StubIsTTY(t, true)
 			target := newCLIUseDaemon(t)
 			target.receipt.Store("disabled")
 			synctest.Test(t, func(t *testing.T) {
@@ -765,7 +765,7 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			capture := &cliUseTelemetry{}
 			env := newCLIUseEnv(t, capture)
-			stubIsTTY(t, tc.tty)
+			clitest.StubIsTTY(t, tc.tty)
 			if tc.name == "continuation page" {
 				project, err := env.DB.CreateProject(t.Context(), "kata")
 				require.NoError(t, err)
@@ -775,7 +775,7 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 					require.NoError(t, err)
 					issues = append(issues, issue)
 				}
-				output, err := runCmdOutput(t, env, "search", "needle", "--lexical", "--limit", "1", "--json")
+				output, err := clitest.RunCmdOutput(t, env, "search", "needle", "--lexical", "--limit", "1", "--json")
 				require.NoError(t, err)
 				var page struct {
 					Next string `json:"next_cursor"`
@@ -806,7 +806,7 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 					return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
 				})
 				defer func() { http.DefaultTransport = transport }()
-				output, err := runCmdOutput(t, env, tc.args...)
+				output, err := clitest.RunCmdOutput(t, env, tc.args...)
 				require.NoError(t, err)
 				if tc.name == "continuation page" {
 					require.Contains(t, output, "no matches")
@@ -814,7 +814,7 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 				if tc.want > 0 {
 					args := append([]string(nil), tc.args...)
 					args[1] = "other"
-					_, err = runCmdOutput(t, env, args...)
+					_, err = clitest.RunCmdOutput(t, env, args...)
 					require.NoError(t, err)
 					tc.want = 2
 				} else {

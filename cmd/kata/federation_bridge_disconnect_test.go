@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // R9: the CLI selects one bridge on the local daemon and never reads or sends
@@ -56,7 +58,7 @@ func TestFederationBridgeDisconnectLocalOnlyWarns(t *testing.T) {
 	})
 	t.Setenv("KATA_SERVER", server.URL)
 	t.Setenv("KATA_AUTH_TOKEN", "spoke-daemon-secret")
-	stdout, stderr, err := runCmdCapture(t, nil, "--project", "shared-replica", "federation", "bridge", "disconnect", "--local-only")
+	stdout, stderr, err := clitest.RunCmdCapture(t, nil, "--project", "shared-replica", "federation", "bridge", "disconnect", "--local-only")
 	require.NoError(t, err)
 	require.Equal(t, true, body["local_only"])
 	require.Contains(t, stdout, "bridge shared-replica: disconnected")

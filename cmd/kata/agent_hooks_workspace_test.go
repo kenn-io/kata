@@ -7,17 +7,19 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestAgentHooksStatusDiscoversWorkspaceFromSubdirectory(t *testing.T) {
 	isolateAgentHookHomes(t)
 	repo := t.TempDir()
-	runGit(t, repo, "init", "-q")
-	runGit(t, repo, "config", "user.name", "Example Actor")
-	runGit(t, repo, "config", "user.email", "actor@example.invalid")
+	clitest.RunGit(t, repo, "init", "-q")
+	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
+	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
-	runGit(t, repo, "add", "AGENTS.md")
-	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+	clitest.RunGit(t, repo, "add", "AGENTS.md")
+	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 	workspaceConfig := filepath.Join(repo, ".codex", "hooks.json")
 	installHookFixture(t, agenthook.AgentCodex, workspaceConfig, "kata", legacyAgentContractHookSource, agenthook.Hook{Event: agenthook.EventSessionStart})
 	userConfig, err := agenthook.ConfigPath(agenthook.AgentCodex)
@@ -39,12 +41,12 @@ func TestAgentHooksStatusDiscoversWorkspaceFromSubdirectory(t *testing.T) {
 
 func TestAgentHooksStatusReadsCommittedGuidanceFromAliasedWorkspace(t *testing.T) {
 	repo := t.TempDir()
-	runGit(t, repo, "init", "-q")
-	runGit(t, repo, "config", "user.name", "Example Actor")
-	runGit(t, repo, "config", "user.email", "actor@example.invalid")
+	clitest.RunGit(t, repo, "init", "-q")
+	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
+	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
-	runGit(t, repo, "add", "AGENTS.md")
-	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+	clitest.RunGit(t, repo, "add", "AGENTS.md")
+	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 
 	alias := filepath.Join(t.TempDir(), "workspace-alias")
 	require.NoError(t, os.Symlink(repo, alias))

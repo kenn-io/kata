@@ -21,14 +21,14 @@ import (
 )
 
 func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "native lifecycle work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "native lifecycle work")
 	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
 	t.Setenv("KATA_REF", "unrelated")
 	t.Setenv("KATA_SESSION_ID", "example-launch")
 	invoke := func(mode, session string) {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		out, stderr, err := executeAttentionAtDaemon(t, env, unreadableHookInput{}, "agent-hook", "attention-native", "pi", mode, "--session", session, "--host-pid", strconv.Itoa(os.Getpid()), "--ref", ref, "--workspace", dir, "--source", "kata-agent-hook-"+mode)
 		require.NoError(t, err)
 		require.Empty(t, out)
@@ -38,7 +38,7 @@ func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	// Same-launch duplicate must preserve an explicit handoff.
-	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
+	clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
 	invoke("start", "old-session")
 	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "stuck", got)
@@ -68,7 +68,7 @@ func TestNativeAttentionInvalidPayloadIsSilent(t *testing.T) {
 }
 
 func TestNativeAttentionReportsTransientDaemonLookupFailure(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	var issueLookups atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -100,7 +100,7 @@ func TestNativeAttentionReportsTransientDaemonLookupFailure(t *testing.T) {
 func TestNativeAttentionReportsTransientMetadataWriteFailure(t *testing.T) {
 	for _, mode := range []string{"start", "end"} {
 		t.Run(mode, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			const session = "retry-session"
 			hostPID := os.Getpid()
 			generation, err := nativeAttentionLaunchGeneration(hostPID)
@@ -154,10 +154,10 @@ func executeNativeAttentionForTest(t *testing.T, baseURL string, args ...string)
 
 func executeNativeAttentionPayloadForTest(t *testing.T, baseURL, payload string, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cli.Flags.Project = "example-project"
-	cmd.SetContext(contextWithBaseURL(t.Context(), baseURL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
 	var output bytes.Buffer
 	cmd.SetIn(strings.NewReader(payload))
 	cmd.SetOut(&output)
@@ -234,7 +234,7 @@ func TestNativeAttentionRejectsAmbiguousWorkspaceIdentity(t *testing.T) {
 }
 
 func TestNativeAttentionAmbiguousWorkspaceStopsBeforeDaemonLookup(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_REF", "abc4")
 	t.Setenv("KATA_SESSION_ID", "test-launch")
 	one := nativeAttentionTestWorkspace(t, "one")
@@ -316,13 +316,13 @@ func TestNativeAttentionSessionHelpersKeepNonActionableCasesSilent(t *testing.T)
 }
 
 func TestNativeAttentionExplicitHostResumeWithoutLauncherOverride(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "resumed native work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "resumed native work")
 	t.Setenv("KATA_SESSION_ID", "")
 	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
 	invoke := func(mode string, host int) {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		_, _, err := executeAttentionAtDaemon(t, env, unreadableHookInput{}, "agent-hook", "attention-native", "pi", mode, "--session", "resumed-id", "--host-pid", strconv.Itoa(host), "--ref", ref, "--workspace", dir)
 		require.NoError(t, err)
 	}
@@ -342,11 +342,11 @@ func TestNativeAttentionExplicitHostResumeWithoutLauncherOverride(t *testing.T) 
 }
 
 func TestE2E_NativeAttentionRejectsWrongEventAndSubagent(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "parent session work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "parent session work")
 	t.Setenv("KATA_SESSION_ID", "event-launch")
 	t.Setenv("KATA_REF", ref)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAttentionAtDaemon(t, env, unreadableHookInput{}, "agent-hook", "attention-native", "grok", "start", "--session", "parent-session", "--host-pid", strconv.Itoa(os.Getpid()), "--ref", ref, "--workspace", dir)
 	require.NoError(t, err)
 	for _, payload := range []string{
@@ -355,13 +355,13 @@ func TestE2E_NativeAttentionRejectsWrongEventAndSubagent(t *testing.T) {
 		`{"sessionId":"parent-session","hookEventName":"SessionEnd","subagentType":"explorer"}`,
 		`{"sessionId":"parent-session"}`,
 	} {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		_, _, err = executeAttentionAtDaemon(t, env, strings.NewReader(payload), "agent-hook", "attention-native", "grok", "end", "--workspace", dir)
 		require.NoError(t, err)
 		got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 		require.Equal(t, "ok", got, payload)
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAttentionAtDaemon(t, env, strings.NewReader(`{"sessionId":"parent-session","hookEventName":"SessionEnd"}`), "agent-hook", "attention-native", "grok", "end", "--workspace", dir)
 	require.NoError(t, err)
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
@@ -406,14 +406,14 @@ func TestNativeAttentionLifecyclePayload(t *testing.T) {
 }
 
 func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "antigravity session work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "antigravity session work")
 	t.Setenv("KATA_REF", ref)
 	t.Setenv("KATA_SESSION_ID", "antigravity-launch-1")
 
 	invoke := func(conversationID string) {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		payload := nativeAttentionTestPayload(t, map[string]any{
 			"hookEventName":  "SessionStart",
 			"conversationId": conversationID,
@@ -430,7 +430,7 @@ func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 
-	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
+	clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
 	beforeChild := attentionSnapshot(t, env, pid, ref)
 
 	// Subagents fire SessionStart with a new conversationId and no parent id

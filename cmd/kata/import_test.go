@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -24,7 +25,7 @@ const projectMergeHLCSafeBoundary = int64(math.MaxInt64 / 2)
 
 func setupImportTest(t *testing.T) (home, input, target string) {
 	t.Helper()
-	home = setupKataEnv(t)
+	home = clitest.SetupKataEnv(t)
 	input = writeExportFixture(t, home)
 	target = filepath.Join(home, "target.db")
 	return home, input, target
@@ -33,10 +34,10 @@ func setupImportTest(t *testing.T) (home, input, target string) {
 func TestImportCreatesTargetDB(t *testing.T) {
 	_, input, target := setupImportTest(t)
 
-	out, err := runCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	out, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	d := openKataTestDB(t, target)
+	d := clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	got, err := d.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
@@ -47,10 +48,10 @@ func TestImportCreatesTargetDB(t *testing.T) {
 func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 	_, input, target := setupImportTest(t)
 
-	out, err := runCmdOutput(t, nil, "import", "--format", "agent", "--source-format", "kata", "--input", input, "--target", target)
+	out, err := clitest.RunCmdOutput(t, nil, "import", "--format", "agent", "--source-format", "kata", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	d := openKataTestDB(t, target)
+	d := clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	got, err := d.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
@@ -60,19 +61,19 @@ func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 }
 
 func TestImportLegacyFormatConflictsWithSourceFormat(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 
-	_, err := runCmdOutput(t, nil, "import", "--format", "beads", "--source-format", "kata")
-	ce := requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCmdOutput(t, nil, "import", "--format", "beads", "--source-format", "kata")
+	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "--format beads cannot be combined with --source-format")
 }
 
 func TestImportLegacyFormatBeadsAllowsAgentOutputMode(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	_, stderr, err := executeRootCapture(t, t.Context(),
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"import", "--format", "beads", "--agent", "--input", "beads.jsonl")
 	require.Error(t, err)
 	assert.Truef(t, strings.HasPrefix(stderr, "ERR import validation:"),
@@ -82,10 +83,10 @@ func TestImportLegacyFormatBeadsAllowsAgentOutputMode(t *testing.T) {
 
 func TestImportLegacyFormatBeadsParseErrorPreservesAgentMode(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	_, stderr, err := executeRootCapture(t, t.Context(),
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"import", "--format", "beads", "--agent", "--bogus")
 	require.Error(t, err)
 	assert.Truef(t, strings.HasPrefix(stderr, "ERR import usage:"),
@@ -94,36 +95,36 @@ func TestImportLegacyFormatBeadsParseErrorPreservesAgentMode(t *testing.T) {
 
 func TestImportLegacyFormatBeadsParseErrorPreservesJSONMode(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	_, stderr, err := executeRootCapture(t, t.Context(),
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"import", "--format", "beads", "--json", "--bogus")
 	require.Error(t, err)
-	got := parseErrorEnvelope(t, []byte(stderr))
+	got := clitest.ParseErrorEnvelope(t, []byte(stderr))
 	assert.Equal(t, "usage", got.Error.Kind)
 	assert.Contains(t, got.Error.Message, "unknown flag: --bogus")
 }
 
 func TestImportRejectsExistingTargetWithoutForce(t *testing.T) {
 	_, input, target := setupImportTest(t)
-	d := openKataTestDB(t, target)
+	d := clitest.OpenKataTestDB(t, target)
 	_, err := d.CreateProject(t.Context(), "existing")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	_, err = runCmdOutput(t, nil, "import", "--input", input, "--target", target)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 }
 
 func TestImportMergeRejectsReplacementFlags(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	for _, incompatible := range []string{"--force", "--new-instance"} {
 		t.Run(incompatible, func(t *testing.T) {
-			_, err := runCmdOutput(t, nil,
+			_, err := clitest.RunCmdOutput(t, nil,
 				"import", "--merge", incompatible, "--input", "snapshot.jsonl", "--target", "target.db")
-			ce := requireCLIError(t, err, cli.ExitValidation)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, incompatible+" cannot be combined with --merge")
 		})
 	}
@@ -140,9 +141,9 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 		{name: "orphan SHM sidecar", targetSuffix: "-shm", wantErrorText: "merge target does not exist"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			ctx := t.Context()
-			source := openKataTestDB(t, filepath.Join(home, "source.db"))
+			source := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 			project, err := source.CreateProject(ctx, "spoke-project")
 			require.NoError(t, err)
 			var snapshot bytes.Buffer
@@ -154,9 +155,9 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 			marker := target + tt.targetSuffix
 			require.NoError(t, os.WriteFile(marker, nil, 0o600))
 
-			_, err = runCmdOutput(t, nil,
+			_, err = clitest.RunCmdOutput(t, nil,
 				"import", "--merge", "--input", input, "--target", target)
-			ce := requireCLIError(t, err, cli.ExitValidation)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, tt.wantErrorText)
 
 			if tt.targetSuffix != "" {
@@ -171,11 +172,11 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 }
 
 func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
 
 	sourcePath := filepath.Join(home, "source.db")
-	source := openKataTestDB(t, sourcePath)
+	source := clitest.OpenKataTestDB(t, sourcePath)
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	importedIssue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{
@@ -211,7 +212,7 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	require.NoError(t, os.WriteFile(input, snapshot.Bytes(), 0o600))
 
 	target := filepath.Join(home, "target.db")
-	targetStore := openKataTestDB(t, target)
+	targetStore := clitest.OpenKataTestDB(t, target)
 	existingProject, err := targetStore.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	existingIssue, _, err := targetStore.CreateIssue(ctx, db.CreateIssueParams{
@@ -236,12 +237,12 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	require.NoError(t, err)
 	require.NoError(t, targetStore.Close())
 
-	out, err := runCmdOutput(t, nil,
+	out, err := clitest.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", target)
 	require.NoError(t, err)
 	assert.Contains(t, out, target)
 
-	merged := openKataTestDB(t, target)
+	merged := clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = merged.Close() })
 	gotExisting, err := merged.ProjectByUID(ctx, existingProject.UID)
 	require.NoError(t, err)
@@ -330,9 +331,9 @@ func mergeTargetRows(t *testing.T, target string) []jsonl.Envelope {
 func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
 	t.Helper()
 	before := mergeTargetRows(t, target)
-	_, stderr, err := executeRootCapture(t, t.Context(),
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"import", "--merge", "--input", input, "--target", target, "--json")
-	ce := requireCLIError(t, err, cli.ExitConflict)
+	ce := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_merge_uid_conflict", ce.Code)
 	var result struct {
 		Error struct {
@@ -354,17 +355,17 @@ func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
 func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {
 	_, input, target := setupImportTest(t)
 	ctx := t.Context()
-	targetStore := openKataTestDB(t, target)
+	targetStore := clitest.OpenKataTestDB(t, target)
 	existing, err := targetStore.CreateProject(ctx, "existing-project")
 	require.NoError(t, err)
 	require.NoError(t, targetStore.Close())
 
-	_, err = runCmdOutput(t, nil,
+	_, err = clitest.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", target)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project merge requires one non-system project")
 
-	unchanged := openKataTestDB(t, target)
+	unchanged := clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = unchanged.Close() })
 	got, err := unchanged.ProjectByUID(ctx, existing.UID)
 	require.NoError(t, err)
@@ -383,9 +384,9 @@ func TestImportMergeCreatesCrossProjectLink(t *testing.T) {
 // the local IDs of the imported issue and its peer.
 func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	t.Helper()
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := openKataTestDB(t, filepath.Join(home, "source-links.db"))
+	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source-links.db"))
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	peerProject, err := source.CreateProject(ctx, "hub-project")
@@ -413,17 +414,17 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	require.NoError(t, source.Close())
 
 	target := filepath.Join(home, "target-links.db")
-	targetStore := openKataTestDB(t, target)
+	targetStore := clitest.OpenKataTestDB(t, target)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(peerSnapshot.Bytes()), targetStore,
 		jsonl.ImportOptions{RequireFreshTarget: true}))
 	require.NoError(t, targetStore.Close())
 	input := filepath.Join(home, "spoke-links.jsonl")
 	require.NoError(t, os.WriteFile(input, importedSnapshot.Bytes(), 0o600))
 
-	_, err = runCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	merged := openKataTestDB(t, target)
+	merged := clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = merged.Close() })
 	gotImported, err := merged.IssueByUID(ctx, importedIssue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -436,8 +437,8 @@ func TestImportRejectsExistingTargetSidecarWithoutForce(t *testing.T) {
 	_, input, target := setupImportTest(t)
 	require.NoError(t, os.WriteFile(target+"-wal", []byte("stale-wal"), 0o600))
 
-	_, err := runCmdOutput(t, nil, "import", "--input", input, "--target", target)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 
 	_, statErr := os.Stat(target)
@@ -473,32 +474,32 @@ func TestInstallImportedTargetMovesTempSidecars(t *testing.T) {
 }
 
 func TestImportForcePreservesExistingTargetOnFailure(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	input := filepath.Join(home, "bad.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	target := filepath.Join(home, "target.db")
 	ctx := t.Context()
-	d := openKataTestDB(t, target)
+	d := clitest.OpenKataTestDB(t, target)
 	_, err := d.CreateProject(ctx, "existing")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	_, err = runCmdOutput(t, nil, "import", "--force", "--input", input, "--target", target)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", target)
 	require.Error(t, err)
 
-	d = openKataTestDB(t, target)
+	d = clitest.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.ProjectByName(ctx, "existing")
 	require.NoError(t, err)
 }
 
 func TestImportFailureRemovesNewPartialTarget(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	input := filepath.Join(home, "bad.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	target := filepath.Join(home, "target.db")
 
-	_, err := runCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.Error(t, err)
 
 	_, statErr := os.Stat(target)
@@ -531,15 +532,15 @@ func TestMoveSQLiteFileSetRollsBackAlreadyMovedSidecarOnError(t *testing.T) {
 func TestImportRefusesDaemon(t *testing.T) {
 	home, input, target := setupImportTest(t)
 	dbPath := filepath.Join(home, "kata.db")
-	d := openKataTestDB(t, dbPath)
+	d := clitest.OpenKataTestDB(t, dbPath)
 	require.NoError(t, d.Close())
-	addr, cleanup := pipeServer(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, writeRuntimeFor(home, addr))
+	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
 	args := []string{"import", "--input", input, "--target", target, "--agent"}
-	_, stderr, err := executeRootCapture(t, t.Context(), args...)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, stderr, "ERR import validation: daemon is running in the current KATA_HOME")
 	assert.Contains(t, stderr, "separate idle KATA_HOME")
 	assert.NotContains(t, ce.Message, "--allow-running-daemon")
@@ -547,7 +548,7 @@ func TestImportRefusesDaemon(t *testing.T) {
 
 	// The same fresh target can be restored without stopping the source.
 	t.Setenv("KATA_HOME", t.TempDir())
-	_, _, err = executeRootCapture(t, t.Context(), args...)
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), args...)
 	require.NoError(t, err)
 	assert.FileExists(t, target)
 }
@@ -555,7 +556,7 @@ func TestImportRefusesDaemon(t *testing.T) {
 func writeExportFixture(t *testing.T, home string) string {
 	t.Helper()
 	srcPath := filepath.Join(home, "source.db")
-	src := openKataTestDB(t, srcPath)
+	src := clitest.OpenKataTestDB(t, srcPath)
 	p, err := src.CreateProject(t.Context(), "kata")
 	require.NoError(t, err)
 	_, _, err = src.CreateIssue(t.Context(), db.CreateIssueParams{

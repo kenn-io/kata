@@ -107,12 +107,12 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 	require.Equal(t, []any{issueIDs[0], issueIDs[1]}, page.Filters["issue_uid"])
 	require.Equal(t, "2000-01-01T00:00:00Z", page.Filters["since"])
 	for _, handle := range []string{"runner-a", ""} {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		command := clitest.NewRootCmd()
 		var out, diagnostic bytes.Buffer
 		command.SetOut(&out)
 		command.SetErr(&diagnostic)
-		command.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		command.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 		command.SetArgs([]string{"--json", "--teammate", handle, "cron", "run", "list", "--all"})
 		require.NoError(t, command.Execute())
 		require.Contains(t, out.String(), a.run)
@@ -131,14 +131,14 @@ func TestCronFleetCLIAllIgnoresWorkspaceProject(t *testing.T) {
 	require.NoError(t, err)
 	workspace := testfix.InitGitRepo(t)
 	testfix.RunGit(t, workspace, "remote", "add", "origin", "https://github.com/example/spoke-project.git")
-	scoped := runCLI(t, env, workspace, "cron", "run", "list")
+	scoped := clitest.RunCLI(t, env, workspace, "cron", "run", "list")
 	require.Contains(t, scoped, a.run)
 	require.NotContains(t, scoped, b.run)
 	for _, tc := range []struct {
 		resource string
 		want     []string
 	}{{"run", []string{a.run, b.run}}, {"job", []string{a.job.UID, b.job.UID}}} {
-		out := runCLI(t, env, workspace, "cron", tc.resource, "list", "--all")
+		out := clitest.RunCLI(t, env, workspace, "cron", tc.resource, "list", "--all")
 		for _, want := range tc.want {
 			require.Contains(t, out, want)
 		}

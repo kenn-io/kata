@@ -165,7 +165,7 @@ func newAuthenticatedMCPHTTPTestTransport(endpoint string) *sdkmcp.StreamableCli
 }
 
 func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !serveMCPTestHealth(w, r) {
@@ -203,7 +203,7 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 }
 
 func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -234,7 +234,7 @@ func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {
 }
 
 func TestMCPServeHTTPBearerProtectsMCPButNotHealth(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -272,7 +272,7 @@ func TestMCPServeHTTPBearerProtectsMCPButNotHealth(t *testing.T) {
 
 // Native per-request clients share the endpoint with legacy sessions.
 func TestMCPServeHTTPPerRequestProtocolListsTools(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -309,7 +309,7 @@ func TestMCPServeHTTPPerRequestProtocolListsTools(t *testing.T) {
 }
 
 func TestMCPServeHTTPCrossOriginBrowserMutationRejected(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -334,7 +334,7 @@ func TestMCPServeHTTPCrossOriginBrowserMutationRejected(t *testing.T) {
 }
 
 func TestMCPServeHTTPLocalhostProtectionRejectsForeignHost(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -356,7 +356,7 @@ func TestMCPServeHTTPLocalhostProtectionRejectsForeignHost(t *testing.T) {
 }
 
 func TestMCPServeHTTPRejectsLoopbackHostThatDoesNotMatchConfiguredAuthority(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -504,7 +504,7 @@ func TestMCPServeHTTPTokenEnvMustBeSet(t *testing.T) {
 }
 
 func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var requests int
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -528,7 +528,7 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 }
 
 func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	keepalive := make(chan struct{}, 1)
 	daemonServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -600,7 +600,7 @@ func TestMCPIdleKeepaliveWaitsAFullIntervalAfterSlowFailure(t *testing.T) {
 }
 
 func TestMCPServeRejectsDaemonBeforeRelationshipPinning(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var otherRequests int
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -627,7 +627,7 @@ func TestMCPServeRejectsDaemonBeforeRelationshipPinning(t *testing.T) {
 }
 
 func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Chdir(t.TempDir())
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -649,12 +649,12 @@ func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
 }
 
 func TestMCPStorageRootRejectsExplicitLocalProfileBeforeStorageSetup(t *testing.T) {
-	home := setupKataEnv(t)
-	currentDB := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	home := clitest.SetupKataEnv(t)
+	currentDB := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	require.NoError(t, currentDB.Close())
 
 	profileHome := t.TempDir()
-	profileDB := openKataTestDB(t, filepath.Join(profileHome, "kata.db"))
+	profileDB := clitest.OpenKataTestDB(t, filepath.Join(profileHome, "kata.db"))
 	profileUID := profileDB.InstanceUID()
 	require.NoError(t, profileDB.Close())
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
@@ -667,10 +667,10 @@ instance_uid = %q
 	t.Chdir(t.TempDir())
 
 	storageRoot := t.TempDir()
-	_, err := runCmdOutput(t, nil,
+	_, err := clitest.RunCmdOutput(t, nil,
 		"--daemon", "work", "mcp", "serve", "--all",
 		"--storage-root", storageRoot, "--runtime-dir", t.TempDir())
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "--daemon")
 	entries, readErr := os.ReadDir(storageRoot)
@@ -694,7 +694,7 @@ func TestParseMCPStorageTargets(t *testing.T) {
 const currentMCPProtocolVersion = "2026-07-28"
 
 func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
 	savedHandshake := cli.SSEHandshakeTimeout
@@ -774,7 +774,7 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 }
 
 func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
 	workspace := t.TempDir()
@@ -869,7 +869,7 @@ func mcpTestSender(t *testing.T, inputWriter io.Writer, responses *bufio.Reader)
 }
 
 func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	var requestCanceled atomic.Bool
@@ -924,7 +924,7 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 }
 
 func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	workspace := t.TempDir()
 	var resolved bool

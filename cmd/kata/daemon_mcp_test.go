@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -77,7 +78,7 @@ func TestDaemonServesMCPWithSeparateBearer(t *testing.T) {
 			if tt.listen == "" && runtime.GOOS == "windows" {
 				t.Skip("Unix sockets are not supported on Windows")
 			}
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := deploymentHome(t)
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			t.Setenv("KATA_AUTH_TOKEN", "example-daemon-token")
@@ -101,7 +102,7 @@ all_projects = true
 `+tokenConfig+"\n"+tt.startup+`
 [web]
 `+tt.web), 0o600))
-			store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			_, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			if tt.identity {
@@ -265,7 +266,7 @@ func TestDaemonMCPSelfCallsBypassHTTPProxy(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := deploymentHome(t)
-			store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 			authorization := ""
@@ -357,7 +358,7 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(contents), 0o600))
 			cfg, err := config.ReadDaemonConfig()
 			require.NoError(t, err)
-			store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			alpha, err := store.CreateProject(t.Context(), "alpha")
 			require.NoError(t, err)
@@ -413,7 +414,7 @@ func TestDaemonMCPPreflightRejectsInvalidAuthority(t *testing.T) {
 		{"blank configured actor", "127.0.0.1:7777", "[mcp]\nenabled = true\nactor = '  '\ntoken_env = 'KATA_MCP_TEST_TOKEN'\n", "kata actor is required"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := deploymentHome(t)
 			t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tt.config), 0o600))

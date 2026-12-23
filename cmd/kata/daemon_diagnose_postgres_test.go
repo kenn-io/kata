@@ -13,6 +13,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -24,7 +25,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -60,7 +61,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 
 	// When no daemon is ready and the migration lock is held, diagnose must
 	// report storage_busy with neutral next-action wording.
-	out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	var busyResult cli.DaemonDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &busyResult))
@@ -71,7 +72,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	// Definitive project errors from readable metadata must not be masked by a
 	// database-wide migration lock held by another schema.
 	t.Run("definitive_missing_project_not_masked_by_db_wide_lock", func(t *testing.T) {
-		out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+		out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 		require.NoError(t, err)
 		var projResult cli.DaemonDiagnosis
 		require.NoError(t, json.Unmarshal([]byte(out), &projResult))
@@ -85,7 +86,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	require.NoError(t, err)
 	t.Run("blocked_metadata_timeout_still_reports_storage_busy", func(t *testing.T) {
 		t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
-		out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+		out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 		require.NoError(t, err)
 		var blockedResult cli.DaemonDiagnosis
 		require.NoError(t, json.Unmarshal([]byte(out), &blockedResult))
@@ -117,7 +118,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 
 		t.Setenv("KATA_POSTGRES_SCHEMA", "mismatch_schema")
 		t.Setenv("KATA_POSTGRES_SCHEMA_MODE", "validate")
-		out, _, diagErr := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+		out, _, diagErr := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 		require.NoError(t, diagErr)
 		var mismatchResult cli.DaemonDiagnosis
 		require.NoError(t, json.Unmarshal([]byte(out), &mismatchResult))
@@ -152,7 +153,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 
 	// A healthy, ready daemon must stay ready even while another session holds
 	// the database-wide PostgreSQL migration lock.
-	out, _, err = executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	var readyResult cli.DaemonDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &readyResult))

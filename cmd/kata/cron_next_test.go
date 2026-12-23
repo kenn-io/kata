@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -126,7 +127,7 @@ func TestCronNextSavedSchedules(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, out, tc.want)
 			if tc.name == "archived parent" {
-				out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "spoke-project", "cron", "job", "next", id)
+				out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--project", "spoke-project", "cron", "job", "next", id)
 				require.NoError(t, err)
 				require.Equal(t, "Next native occurrences (UTC, parent closed)\n", out)
 			}
@@ -196,10 +197,10 @@ func TestCronNextLeavesProgressUnchanged(t *testing.T) {
 }
 
 func TestCronNextRootErrorEnvelope(t *testing.T) {
-	out, diagnostic, err := executeRootCapture(t, t.Context(), "--json", "cron", "job", "next", "bad")
+	out, diagnostic, err := clitest.ExecuteRootCapture(t, t.Context(), "--json", "cron", "job", "next", "bad")
 	require.Error(t, err)
 	require.Empty(t, out)
-	envelope := parseErrorEnvelope(t, []byte(diagnostic))
+	envelope := clitest.ParseErrorEnvelope(t, []byte(diagnostic))
 	require.Equal(t, "validation", envelope.Error.Kind)
 	require.Equal(t, "cron identity must be a 26-character ULID", envelope.Error.Message)
 }
@@ -214,7 +215,7 @@ func TestCronNextModes(t *testing.T) {
 	jobID := cronCLIUID(t)
 	_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", jobID, "--file", cronCLIFile(t, def))
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--project", project.Name, "cron", "job", "next", jobID, "--from", "2091-01-01T00:00:00Z")
+	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--project", project.Name, "cron", "job", "next", jobID, "--from", "2091-01-01T00:00:00Z")
 	require.NoError(t, err)
 	require.Equal(t, "Adapter trigger times (UTC, exhausted)\n", out)
 	for _, tc := range []struct {
@@ -229,7 +230,7 @@ func TestCronNextModes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append(tc.flags, "--project", project.Name, "cron", "job", "next", jobID, "--from", "2089-01-01T00:00:00Z")
-			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), args...)
+			out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), args...)
 			require.NoError(t, err)
 			if tc.want == "" {
 				require.Empty(t, out)

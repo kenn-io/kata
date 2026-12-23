@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -183,8 +184,8 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv("KATA_SERVER", "")
 			t.Setenv("KATA_DSN", "")
@@ -291,7 +292,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
 			}
 			search := func() (string, int, error) {
-				out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), baseURL), "--json", "--project", "example-project", "search", "bicycle")
+				out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), "--json", "--project", "example-project", "search", "bicycle")
 				if err != nil {
 					return "", 0, fmt.Errorf("search: %w: %s", err, stderr)
 				}
@@ -323,7 +324,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 
 func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	original := []byte("[search.embeddings]\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"nomic-embed-text\"\ndims = 768\n")
 	path := filepath.Join(home, "config.toml")
 	require.NoError(t, os.WriteFile(path, original, 0o600))
@@ -386,7 +387,7 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 				return
 			}
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.baseURL)
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
@@ -411,8 +412,8 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 	for _, scenario := range []string{"vector path directory", "preflight", "enabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
@@ -438,20 +439,20 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
 			}
 			baseURL := launchDaemonWithTimeout(t, 10*time.Second)
-			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+			status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
 				require.Equal(t, embedlocal.Granite30MModel, status.Model)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
-			project := postJSON[struct {
+			project := clitest.PostJSON[struct {
 				Project struct {
 					ID int64 `json:"id"`
 				} `json:"project"`
 			}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
 			projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
-			postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
+			clitest.PostJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
 			type searchResult struct {
 				Mode           string          `json:"mode"`
 				DegradedReason string          `json:"degraded_reason"`
@@ -460,14 +461,14 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			var result searchResult
 			if scenario == "enabled" {
 				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the initial embedding generation
-					result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
+					result = clitest.GetJSON[searchResult](t, projectURL+"/search?q=bicycle")
 					assert.Equal(c, "hybrid", result.Mode, "degraded reason: %s", result.DegradedReason)
 					if assert.Len(c, result.Results, 1) {
 						assert.Equal(c, "Repair bicycle", result.Results[0].Issue.Title)
 					}
 				}, 10*time.Second, 20*time.Millisecond)
 			} else {
-				result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
+				result = clitest.GetJSON[searchResult](t, projectURL+"/search?q=bicycle")
 				require.Equal(t, "lexical", result.Mode)
 			}
 			require.Len(t, result.Results, 1)
@@ -496,8 +497,8 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			resetFlags(t)
-			setupKataEnv(t)
+			clitest.ResetFlags(t)
+			clitest.SetupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
@@ -505,9 +506,9 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			createTask := func(t *testing.T, baseURL, name, title, body string) string {
 				t.Helper()
-				project := postJSON[generated.InitProjectResponse](t, baseURL+"/api/v1/projects", map[string]string{"name": name, "actor": "user-a"})
+				project := clitest.PostJSON[generated.InitProjectResponse](t, baseURL+"/api/v1/projects", map[string]string{"name": name, "actor": "user-a"})
 				path := fmt.Sprintf("/api/v1/projects/%d", project.Project.ID)
-				postJSONOK(t, baseURL+path+"/issues", map[string]string{"title": title, "body": body, "actor": "user-a"})
+				clitest.PostJSONOK(t, baseURL+path+"/issues", map[string]string{"title": title, "body": body, "actor": "user-a"})
 				return path
 			}
 			var projectPath string
@@ -570,7 +571,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			search := baseURL + projectPath + "/search?q="
 			enabled := tc.listed && !tc.wrongWidth
 			if enabled {
-				status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+				status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 				require.Equal(t, provider.URL+"/v1", status.Endpoint)
 				client, err := kataapi.New(baseURL)
 				require.NoError(t, err)
@@ -580,14 +581,14 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 						assert.Equal(c, int64(2), health.Embeddings.Embedded)
 					}
 				}, 30*time.Second, 20*time.Millisecond)
-				result := getJSON[generated.SearchIssuesResponse](t, search+"puncture")
+				result := clitest.GetJSON[generated.SearchIssuesResponse](t, search+"puncture")
 				require.Equal(t, "hybrid", result.Mode)
 				require.Len(t, result.Results, 1)
 				require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
 				require.Equal(t, []string{"semantic"}, result.Results[0].MatchedIn)
 				provider.Close()
 			}
-			result := getJSON[generated.SearchIssuesResponse](t, search+"bicycle")
+			result := clitest.GetJSON[generated.SearchIssuesResponse](t, search+"bicycle")
 			require.Equal(t, "lexical", result.Mode)
 			require.Len(t, result.Results, 1)
 			require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
@@ -613,7 +614,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 	for _, spoke := range []bool{false, true} {
 		t.Run(fmt.Sprintf("spoke=%t", spoke), func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			var bindings func(context.Context) ([]db.FederationBinding, error)
 			var embeddings config.EmbeddingsConfig
 			if spoke {
@@ -660,7 +661,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 
 func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	path := filepath.Join(home, "config.toml")
 	bindings := func(context.Context) ([]db.FederationBinding, error) {
 		return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
@@ -697,7 +698,7 @@ func TestLocalEmbeddingsOffChecksPgvector(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.file), 0o600))
 			if tc.env {
 				t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "http://localhost:11434/v1")
@@ -733,7 +734,7 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			path := filepath.Join(home, "config.toml")
 			original := []byte(tc.file)
 			require.NoError(t, os.WriteFile(path, original, 0o600))
@@ -756,7 +757,7 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 	for _, choice := range []string{"saved", "environment", "server", "recorded", "postgres", "install"} {
 		t.Run(choice, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			input := "[search.embeddings]\noff = true\n"
 			if choice == "saved" {
 				input += "base_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n"

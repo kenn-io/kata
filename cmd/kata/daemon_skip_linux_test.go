@@ -15,8 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 // startForeignNamespaceProcess starts a helper in new user and PID namespaces
@@ -71,11 +73,11 @@ func writeForeignRuntimeRecord(t *testing.T) {
 // A record written in another PID namespace names its PID there, so stop must
 // skip it and say why.
 func TestDaemonStopNamesForeignNamespaceSkip(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	writeForeignRuntimeRecord(t)
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "stop")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "stop")
 
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "skipping daemon pid=1 (another PID namespace)\n")
@@ -87,8 +89,8 @@ func TestDaemonStopNamesForeignNamespaceSkip(t *testing.T) {
 func TestStartRefusesStoreOwnedFromAnotherPIDNamespace(t *testing.T) {
 	for _, entry := range []string{"foreground", "detached"} {
 		t.Run(entry, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("PORT", "")
 			writeForeignRuntimeRecord(t)

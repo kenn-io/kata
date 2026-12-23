@@ -29,8 +29,8 @@ func linkedCreateWorkspace(t *testing.T, name string) string {
 }
 
 func TestMCPAllowlistRenamedProjectDoesNotLinkReplacement(t *testing.T) {
-	setupKataEnv(t)
-	resetFlags(t)
+	clitest.SetupKataEnv(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -46,12 +46,12 @@ func TestMCPAllowlistRenamedProjectDoesNotLinkReplacement(t *testing.T) {
 	_, resolveErr := hook(t.Context())
 	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
-	_ = requireCLIError(t, resolveErr, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, resolveErr, cli.ExitNotFound)
 }
 
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	command := clitest.NewRootCmd()
 	in, input := io.Pipe()
 	output, out := io.Pipe()
@@ -81,7 +81,7 @@ func TestMCPLinkedCreateRealDaemon(t *testing.T) {
 		{"allowlist in freshly linked workspace", []string{"--projects", "example-project"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			env := testenv.New(t)
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestMCPLinkedCreateRealDaemon(t *testing.T) {
 }
 
 func TestMCPUnlinkedCreateRequiresProject(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	env := testenv.New(t)
 	workspace := linkedCreateWorkspace(t, "")
 	t.Chdir(workspace)

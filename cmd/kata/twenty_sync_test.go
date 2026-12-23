@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 const cliTwentyProject = "11111111-1111-4111-8111-111111111111"
@@ -34,13 +36,13 @@ func TestTwentySyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliTwentyResponse()))
 	})
-	require.Contains(t, runCLI(t, env, dir, "sync", "twenty", "enable", "--closed-status", "DONE", "--open-status", "TODO", "--open-statuses", "TODO,IN_PROGRESS", "--interval", "10m", "--title-prefix=false"), "Twenty sync enabled")
-	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "twenty", "once"), "OK twenty-sync action=once")
-	out := runCLI(t, env, dir, "--json", "sync", "twenty", "status")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "twenty", "enable", "--closed-status", "DONE", "--open-status", "TODO", "--open-statuses", "TODO,IN_PROGRESS", "--interval", "10m", "--title-prefix=false"), "Twenty sync enabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "twenty", "once"), "OK twenty-sync action=once")
+	out := clitest.RunCLI(t, env, dir, "--json", "sync", "twenty", "status")
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
 	require.Equal(t, "twenty", body["binding"].(map[string]any)["provider"])
-	require.Contains(t, runCLI(t, env, dir, "sync", "twenty", "disable"), "Twenty sync disabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "twenty", "disable"), "Twenty sync disabled")
 	for i, a := range []string{"enable", "once", "status", "disable"} {
 		m := "POST"
 		if a == "status" {
@@ -66,13 +68,13 @@ func TestTwentyOptionsPresence(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(cliTwentyResponse()))
 		})
-		runCLI(t, env, dir, append([]string{"sync", "twenty", "enable"}, tc.args...)...)
+		clitest.RunCLI(t, env, dir, append([]string{"sync", "twenty", "enable"}, tc.args...)...)
 	}
 }
 func TestTwentyInvalidInputsRejectBeforeDaemon(t *testing.T) {
 	for _, args := range [][]string{{"--open-status", ""}, {"--closed-status", ""}, {"--open-statuses", ""}, {"--open-statuses", "TODO,TODO"}, {"--since", "0000-01-01"}, {"--since", "bad"}, {"--interval", "0"}, {"--interval", "bad"}, {"--interval", "1ms"}, {"--token", "secret"}, {"--api-origin", "https://twenty.example"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
-		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "twenty", "enable"}, args...)...)
+		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "twenty", "enable"}, args...)...)
 		require.Error(t, err)
 	}
 }
@@ -88,7 +90,7 @@ func TestTwentyStatusModes(t *testing.T) {
 		if mode != "human" {
 			args = append([]string{"--" + mode}, args...)
 		}
-		out := runCLI(t, env, dir, args...)
+		out := clitest.RunCLI(t, env, dir, args...)
 		require.NotContains(t, out, "token_env")
 		if mode == "json" {
 			var decoded map[string]any

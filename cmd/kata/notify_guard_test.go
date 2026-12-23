@@ -19,22 +19,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestNotifyNoReplaceReportsHeldRequest(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "review the callback")
-	runCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reviewer", "--message", "first pass")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "review the callback")
+	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reviewer", "--message", "first pass")
 
-	_, err := runCLICapture(t, env, dir, "--as", "agent-b", "notify", ref, "--to", "reviewer", "--message", "second pass", "--no-replace")
-	cli := requireCLIError(t, err, cli.ExitConflict)
+	_, err := clitest.RunCLICapture(t, env, dir, "--as", "agent-b", "notify", ref, "--to", "reviewer", "--message", "second pass", "--no-replace")
+	cli := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "notification_held", cli.Code)
 	assert.Contains(t, cli.Hint, "--no-replace")
 }
 
 func TestNotifyNoReplaceRejectsOldDaemon(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "review the callback")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "review the callback")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -52,7 +53,7 @@ func TestNotifyNoReplaceRejectsOldDaemon(t *testing.T) {
 	defer server.Close()
 	old := *env
 	old.URL = server.URL
-	_, err = runCLICapture(t, &old, dir, "notify", ref, "--to", "reviewer", "--message", "m", "--no-replace")
+	_, err = clitest.RunCLICapture(t, &old, dir, "notify", ref, "--to", "reviewer", "--message", "m", "--no-replace")
 	require.ErrorContains(t, err, "requires daemon API 0.78.0")
 	assert.Zero(t, writes.Load())
 }
@@ -67,7 +68,7 @@ func TestNotificationAPIErrorShowsStoredFederatedSender(t *testing.T) {
 }
 
 func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "guarded clear", Author: "worker"})
 	require.NoError(t, err)
 	ref := issue.ShortID
@@ -98,12 +99,12 @@ func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
 	t.Cleanup(server.Close)
 	proxied := *env
 	proxied.URL = server.URL
-	out, err := runCLICapture(t, &proxied, dir, "notify", ref, "--to", "reader", "--clear", "--if-from", "Ana")
+	out, err := clitest.RunCLICapture(t, &proxied, dir, "notify", ref, "--to", "reader", "--clear", "--if-from", "Ana")
 	require.NoError(t, err)
 	require.Contains(t, out, "left unchanged")
 	require.Zero(t, writes.Load())
 	require.Equal(t, int32(1), reads.Load(), "an unchanged clear should reuse its first snapshot")
-	out, err = runCLICapture(t, &proxied, dir, "notify", ref, "--to", "reader", "--clear", "--if-from", sender)
+	out, err = clitest.RunCLICapture(t, &proxied, dir, "notify", ref, "--to", "reader", "--clear", "--if-from", sender)
 	require.NoError(t, err)
 	require.Contains(t, out, "cleared")
 	require.Equal(t, int32(1), writes.Load())
@@ -121,7 +122,7 @@ func TestNotifyClearIfFromUsesMetadataGuard(t *testing.T) {
 }
 
 func TestNotifyClearIfFromMatchesTeammate(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Teammate request", Author: "worker"})
 	require.NoError(t, err)
 	key := notificationMetadataKey("reader")
@@ -129,20 +130,20 @@ func TestNotifyClearIfFromMatchesTeammate(t *testing.T) {
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "lead", Patch: map[string]jsontext.Value{key: slot}})
 	require.NoError(t, err)
 	for _, from := range []string{"lead/tester", "lead/reviewer"} {
-		out, err := runCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", from)
+		out, err := clitest.RunCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", from)
 		require.NoError(t, err)
 		require.Contains(t, out, "left unchanged")
 	}
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.JSONEq(t, string(slot), notificationMetadata(t, jsontext.Value(stored.Metadata))[key])
-	out, err := runCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", "lead")
+	out, err := clitest.RunCLICapture(t, env, dir, "notify", issue.ShortID, "--to", "reader", "--clear", "--if-from", "lead")
 	require.NoError(t, err)
 	require.Contains(t, out, "cleared")
 }
 
 func TestNotifyClearIfFromScopedReferences(t *testing.T) {
-	env, dir, pid := setupCLIWorkspaceOptions(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 	root, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Scoped issue", Author: "worker"})
@@ -166,7 +167,7 @@ func TestNotifyClearIfFromScopedReferences(t *testing.T) {
 			slot := jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"look","re":%q}`, tc.ref))
 			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: root.ID, Actor: "lead", Patch: map[string]jsontext.Value{key: slot}})
 			require.NoError(t, err)
-			out, err := runCLICapture(t, env, dir, "notify", root.ShortID, "--to", "reader", "--clear", "--if-from", "lead")
+			out, err := clitest.RunCLICapture(t, env, dir, "notify", root.ShortID, "--to", "reader", "--clear", "--if-from", "lead")
 			require.NoError(t, err)
 			issue, err := env.DB.IssueByID(t.Context(), root.ID)
 			require.NoError(t, err)

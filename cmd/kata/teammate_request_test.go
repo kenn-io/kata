@@ -23,13 +23,13 @@ import (
 func TestTeammateInterruptedCloseContribution(t *testing.T) {
 	for _, original := range []string{"reviewer-1", ""} {
 		t.Run("original="+original, func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Retained close")
+			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Retained close")
 			t.Setenv("KATA_TEAMMATE", original)
 			args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "retained-close"}
 			// Recreate the committed-close / missing-followup state of an interrupted command.
-			runCLI(t, env, dir, args...)
+			clitest.RunCLI(t, env, dir, args...)
 			t.Setenv("KATA_TEAMMATE", "new-worker")
-			runCLI(t, env, dir, append(args, "--comment", "Recovered followup")...)
+			clitest.RunCLI(t, env, dir, append(args, "--comment", "Recovered followup")...)
 			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
 			require.NoError(t, err)
 			var found bool
@@ -66,7 +66,7 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 		_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true}`))
 	}))
 	defer server.Close()
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "edit", "abc1", "--title", "Updated")
+	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "edit", "abc1", "--title", "Updated")
 	require.NoError(t, err)
 	require.Equal(t, []string{"worker-1"}, headers)
 }
@@ -89,13 +89,13 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 // A retried close's follow-up shares the close event's contribution while its
 // explicit comment identity stays independent.
 func TestTeammateCloseFollowupContribution(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close contribution")
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Close contribution")
 	t.Setenv("KATA_TEAMMATE", "worker-1")
 	args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--idempotency-key", "close-contribution"}
-	runCLI(t, env, dir, args...)
+	clitest.RunCLI(t, env, dir, args...)
 	t.Setenv("KATA_TEAMMATE", "new-worker")
-	runCLI(t, env, dir, append(args, "--comment", "Validation note")...)
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	clitest.RunCLI(t, env, dir, append(args, "--comment", "Validation note")...)
+	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, got.Comments, 1)
 	require.Equal(t, "new-worker", got.Comments[0].Teammate)
 	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
@@ -114,21 +114,21 @@ func TestTeammateCloseFollowupContribution(t *testing.T) {
 }
 
 func TestTeammateInvalidDefaultAllowsNonIssueCommands(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	t.Setenv("KATA_TEAMMATE", "bad/handle")
-	_, err := runCLICapture(t, env, dir, "projects", "rename", itoa(pid), "renamed-project")
+	_, err := clitest.RunCLICapture(t, env, dir, "projects", "rename", clitest.Itoa(pid), "renamed-project")
 	require.NoError(t, err)
-	_, err = runCLICapture(t, env, dir, "tokens", "create", "--actor", "worker", "--expires-in", "1h")
+	_, err = clitest.RunCLICapture(t, env, dir, "tokens", "create", "--actor", "worker", "--expires-in", "1h")
 	require.NoError(t, err)
 }
 
 func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 	for _, mode := range []string{"missing", "malformed", "reused-missing"} {
 		t.Run(mode, func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close with old response")
+			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Close with old response")
 			t.Setenv("KATA_TEAMMATE", "worker-1")
 			if mode == "reused-missing" {
-				runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close")
+				clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close")
 			}
 			var commentHeader string
 			target, err := url.Parse(env.URL)
@@ -165,7 +165,7 @@ func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 			}}
 			server := httptest.NewServer(proxy)
 			t.Cleanup(server.Close)
-			_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close", "--comment", "Follow-up")
+			_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close", "--comment", "Follow-up")
 			require.NoError(t, err)
 			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
 			require.NoError(t, err)

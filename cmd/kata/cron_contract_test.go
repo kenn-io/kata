@@ -34,12 +34,12 @@ func TestCronNamespaceExecutesAgainstDaemon(t *testing.T) {
 		{"run", "list", "--limit", "100"},
 	} {
 		t.Run(command[0]+fmt.Sprint(command[1:]), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			root := clitest.NewRootCmd()
 			var out bytes.Buffer
 			root.SetOut(&out)
 			root.SetErr(&out)
-			root.SetContext(contextWithBaseURL(t.Context(), env.URL))
+			root.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 			root.SetArgs(append([]string{"--project", "spoke-project", "--json", "cron"}, command...))
 			require.NoError(t, root.Execute(), out.String())
 			var response map[string]any
@@ -70,13 +70,13 @@ func TestCronRecurringChildrenContract(t *testing.T) {
 	require.NoError(t, e)
 	execute := func(args []string, input string) []byte {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		root := clitest.NewRootCmd()
 		var out, diagnostics bytes.Buffer
 		root.SetOut(&out)
 		root.SetErr(&diagnostics)
 		root.SetIn(strings.NewReader(input))
-		root.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		root.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 		root.SetArgs(append([]string{"--project", "recurring-project", "--json"}, args...))
 		require.NoError(t, root.Execute(), diagnostics.String())
 		return out.Bytes()

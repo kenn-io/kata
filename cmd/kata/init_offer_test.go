@@ -31,14 +31,14 @@ const closeReason = "superseded by the rewritten login flow tracked in another t
 // offerEnv is a daemon plus an unlinked git checkout of offerOrigin.
 func offerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, string) {
 	t.Helper()
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTHOR", "tester")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t, opts...)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", offerOrigin)
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", offerOrigin)
 	return env, dir
 }
 
@@ -66,7 +66,7 @@ func aliasedProject(t *testing.T, env *testenv.Env, dir string) db.Project {
 func archivedCheckout(args ...string) func(*testing.T, *testenv.Env, string) []string {
 	return func(t *testing.T, env *testenv.Env, dir string) []string {
 		project := aliasedProject(t, env, dir)
-		_, err := runCmdOutput(t, env, "projects", "remove", project.Name)
+		_, err := clitest.RunCmdOutput(t, env, "projects", "remove", project.Name)
 		require.NoError(t, err)
 		return args
 	}
@@ -84,7 +84,7 @@ func checkoutAlias(t *testing.T, dir string) string {
 // runAtTerminal runs kata in dir as a person at a terminal typing input.
 func runAtTerminal(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	return runTyped(t, env, dir, input, args...)
 }
 
@@ -101,7 +101,7 @@ func runTyped(t *testing.T, env *testenv.Env, dir, input string, args ...string)
 
 func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stdoutPath := filepath.Join(t.TempDir(), "stdout")
 	out, err := os.Create(stdoutPath) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
 	ctx := t.Context()
 	if env != nil {
-		ctx = contextWithBaseURL(ctx, env.URL)
+		ctx = clitest.ContextWithBaseURL(ctx, env.URL)
 	}
 	cmd.SetContext(ctx)
 	runErr := cmd.Execute()
@@ -135,7 +135,7 @@ func runAtPTY(t *testing.T, env *testenv.Env, dir, typed string, args ...string)
 	if runtime.GOOS == "windows" {
 		t.Skip("pseudo-terminals are POSIX-only")
 	}
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	master, tty, err := pty.Open()
 	require.NoError(t, err)
 	defer func() { _ = master.Close(); _ = tty.Close() }()
@@ -169,7 +169,7 @@ func issueByTitle(t *testing.T, env *testenv.Env, projectName, title string) db.
 func offeredCreate(t *testing.T, origin string) {
 	t.Helper()
 	env, dir := offerEnv(t)
-	runGit(t, dir, "remote", "set-url", "origin", origin)
+	clitest.RunGit(t, dir, "remote", "set-url", "origin", origin)
 	name := strings.TrimSuffix(path.Base(origin), ".git")
 
 	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
@@ -185,7 +185,7 @@ func offeredCreate(t *testing.T, origin string) {
 			Actor string `json:"actor"`
 		} `json:"events"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "events", "--json")), &events))
+	require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "events", "--json")), &events))
 	var creators []string
 	for _, event := range events.Events {
 		if event.Type == "project.created" {
@@ -195,7 +195,7 @@ func offeredCreate(t *testing.T, origin string) {
 	assert.Equal(t, []string{"reviewer"}, creators)
 
 	// Rerunning with the same key reuses the issue.
-	runCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
+	clitest.RunCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
 	project, err := env.DB.ProjectByName(t.Context(), name)
 	require.NoError(t, err)
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
@@ -214,13 +214,13 @@ func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
 
 func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
 	env, dir := offerEnv(t)
-	stubIsTTY(t, false)
-	_, _, want := runCLIWithErr(t, env, dir, "create", "fix login")
-	wantErr := requireCLIError(t, want, cli.ExitNotFound)
+	clitest.StubIsTTY(t, false)
+	_, _, want := clitest.RunCLIWithErr(t, env, dir, "create", "fix login")
+	wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
 	_, stderr, err := runAtTerminal(t, env, dir, "n\n", "create", "fix login")
 
-	got := requireCLIError(t, err, wantErr.ExitCode)
+	got := clitest.RequireCLIError(t, err, wantErr.ExitCode)
 	assert.Equal(t, wantErr.Message, got.Message)
 	assert.Contains(t, stderr, cli.InitOfferPrompt)
 	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
@@ -327,7 +327,7 @@ func TestInitOfferBatchMoveAsksOnce(t *testing.T) {
 
 func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 	_, dir := offerEnv(t)
-	stubIsTTY(t, true)
+	clitest.StubIsTTY(t, true)
 	stdin, err := os.Open(os.DevNull)
 	require.NoError(t, err)
 	defer func() { _ = stdin.Close() }()
@@ -372,8 +372,8 @@ func TestInitOfferOtherLookups(t *testing.T) {
 	t.Run("sync github enable", func(t *testing.T) {
 		f := newGitHubSyncCLIFixture(t)
 		dir := t.TempDir()
-		runGit(t, dir, "init", "--quiet")
-		runGit(t, dir, "remote", "add", "origin", offerOrigin)
+		clitest.RunGit(t, dir, "init", "--quiet")
+		clitest.RunGit(t, dir, "remote", "add", "origin", offerOrigin)
 
 		_, stderr, err := runAtTerminal(t, f.env, dir, "y\n", "sync", "github", "enable", "--repo", "example-owner/example-repo")
 
@@ -441,7 +441,7 @@ func TestInitOfferKeepsWorkspaceLimits(t *testing.T) {
 
 	_, stderr, err := runAtTerminal(t, env, child, "y\n", "create", "fix login")
 
-	assert.Equal(t, "project_binding_conflict", requireCLIError(t, err, cli.ExitConflict).Code)
+	assert.Equal(t, "project_binding_conflict", clitest.RequireCLIError(t, err, cli.ExitConflict).Code)
 	assert.Contains(t, stderr, cli.InitOfferPrompt)
 	got, readErr := os.ReadFile(filepath.Join(parent, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
@@ -498,19 +498,19 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 			args := tc.setup(t, env, dir)
 			var want *cli.Error
 			if tc.fails {
-				stubIsTTY(t, false)
+				clitest.StubIsTTY(t, false)
 				_, _, wantErr := runTyped(t, env, dir, "y\n", args...)
 				require.Error(t, wantErr)
 				require.ErrorAs(t, wantErr, &want)
 			}
-			stubIsTTY(t, tc.terminal)
+			clitest.StubIsTTY(t, tc.terminal)
 
 			_, stderr, err := runTyped(t, env, dir, "y\n", args...)
 
 			assert.NotContains(t, stderr, cli.InitOfferPrompt)
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 			if tc.fails {
-				assert.Equal(t, want.Message, requireCLIError(t, err, want.ExitCode).Message)
+				assert.Equal(t, want.Message, clitest.RequireCLIError(t, err, want.ExitCode).Message)
 			}
 			if tc.noProject {
 				_, err := env.DB.ProjectByName(t.Context(), "spoke-project")
@@ -525,9 +525,9 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 // original error without prompting or reading stdin.
 func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	env, dir := offerEnv(t)
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 	_, _, want := runTyped(t, env, dir, "y\n", "create", "fix login")
-	wantErr := requireCLIError(t, want, cli.ExitNotFound)
+	wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
 	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr")) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
@@ -539,7 +539,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	pr, pw, err := os.Pipe()
 	require.NoError(t, err)
 	defer func() { _ = pr.Close(); _ = pw.Close() }()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, err := os.Create(filepath.Join(t.TempDir(), "stdout")) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = out.Close() }()
@@ -548,7 +548,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)
 	cmd.SetArgs([]string{"--workspace", dir, "create", "fix login"})
-	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 	done := make(chan error, 1)
 	go func() { done <- cmd.Execute() }()
 
@@ -563,7 +563,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	got, readErr := os.ReadFile(errFile.Name())
 	require.NoError(t, readErr)
 	assert.NotContains(t, string(got), cli.InitOfferPrompt)
-	assert.Equal(t, wantErr.Message, requireCLIError(t, runErr, wantErr.ExitCode).Message)
+	assert.Equal(t, wantErr.Message, clitest.RequireCLIError(t, runErr, wantErr.ExitCode).Message)
 	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 }
 
@@ -579,14 +579,14 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 	t.Run("alias unregistered, no", func(t *testing.T) {
 		env, dir := offerEnv(t)
 		before := bind(t, dir, "named-project")
-		stubIsTTY(t, false)
-		_, _, want := runCLIWithErr(t, env, dir, "close", "abc4", "--wontfix", "-m", reason)
-		wantErr := requireCLIError(t, want, cli.ExitNotFound)
+		clitest.StubIsTTY(t, false)
+		_, _, want := clitest.RunCLIWithErr(t, env, dir, "close", "abc4", "--wontfix", "-m", reason)
+		wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
 		_, stderr, err := runAtTerminal(t, env, dir, "n\n", "close", "abc4", "--wontfix", "-m", reason)
 
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
-		assert.Equal(t, wantErr.Message, requireCLIError(t, err, wantErr.ExitCode).Message)
+		assert.Equal(t, wantErr.Message, clitest.RequireCLIError(t, err, wantErr.ExitCode).Message)
 		after, readErr := os.ReadFile(filepath.Join(dir, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 		require.NoError(t, readErr)
 		assert.Equal(t, before, after)
@@ -604,16 +604,16 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		_, lookupErr := env.DB.ProjectByName(t.Context(), "named-project")
 		require.NoError(t, lookupErr)
-		assert.Equal(t, "issue_not_found", requireCLIError(t, err, cli.ExitNotFound).Code)
+		assert.Equal(t, "issue_not_found", clitest.RequireCLIError(t, err, cli.ExitNotFound).Code)
 	})
 	for _, answer := range []string{"y", "n"} {
 		t.Run("alias on active project, "+answer, func(t *testing.T) {
 			env, dir := offerEnv(t)
 			_, issue := registeredCheckout(t, env, dir)
 			before := bind(t, dir, "named-project")
-			stubIsTTY(t, false)
-			_, _, want := runCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
-			wantErr := requireCLIError(t, want, cli.ExitNotFound)
+			clitest.StubIsTTY(t, false)
+			_, _, want := clitest.RunCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
+			wantErr := clitest.RequireCLIError(t, want, cli.ExitNotFound)
 
 			_, stderr, err := runAtTerminal(t, env, dir, answer+"\n", "close", issue.ShortID, "--wontfix", "-m", reason)
 
@@ -639,7 +639,7 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 // missing workspace project, rather than a complaint about missing edit options.
 func TestInitOfferEmptyEditKeepsMissingWorkspaceError(t *testing.T) {
 	env, dir := offerEnv(t)
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 
 	_, _, wantErr := runTyped(t, env, dir, "", "edit", "abc4", "--title", "x", "--json")
 	require.Error(t, wantErr)
@@ -649,7 +649,7 @@ func TestInitOfferEmptyEditKeepsMissingWorkspaceError(t *testing.T) {
 
 	_, _, err := runTyped(t, env, dir, "", "edit", "abc4", "--json")
 
-	got := requireCLIError(t, err, want.ExitCode)
+	got := clitest.RequireCLIError(t, err, want.ExitCode)
 	assert.Equal(t, want.Message, got.Message)
 	assert.NotContains(t, got.Message, "pass at least one of")
 }

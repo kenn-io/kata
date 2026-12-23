@@ -13,10 +13,12 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestMCPServeHTTPPublicIcon(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !serveMCPTestHealth(w, r) {

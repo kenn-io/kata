@@ -15,24 +15,25 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
 
 func TestWaitReplyInitialSlotIsBaseline(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	t.Setenv("KATA_INBOX_USER", "reader")
 	issue, _, e := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Existing reply", Author: "worker"})
 	require.NoError(t, e)
 	_, e = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(`{"from":"worker","message":"old","re":"old"}`)}})
 	require.NoError(t, e)
-	_, _, e = runCLIWithErr(t, env, dir, "wait", issue.ShortID, "--until", "reply", "--poll-interval", waitFastPoll, "--timeout", "200ms")
-	_ = requireCLIError(t, e, ExitWaitTimeout)
+	_, _, e = clitest.RunCLIWithErr(t, env, dir, "wait", issue.ShortID, "--until", "reply", "--poll-interval", waitFastPoll, "--timeout", "200ms")
+	_ = clitest.RequireCLIError(t, e, ExitWaitTimeout)
 }
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
 	stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 
 	result := parseWaitJSON(t, stdout)
 	require.True(t, result.TimedOut)
@@ -66,14 +67,14 @@ func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTime
 	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_INBOX_USER", "")
 
-	ctx := contextWithBaseURL(t.Context(), server.URL)
+	ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
 	if parentTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, parentTimeout)
 		t.Cleanup(cancel)
 	}
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, ctx,
+	clitest.ResetFlags(t)
+	stdout, _, err := clitest.ExecuteRootCapture(t, ctx,
 		"--json", "wait", "example-project#abcd", "--until", "reply",
 		"--timeout", waitTimeout.String(), "--poll-interval", "10ms")
 	require.Equal(t, int32(1), instanceRequests.Load(), "the test must reach instance discovery")
@@ -106,9 +107,9 @@ func TestWaitReplyTransientBaselineAndRecipientIsolation(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_INBOX_USER", "reader")
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--json", "wait", "example-project#abcd", "--until", "reply", "--timeout", "5s", "--poll-interval", "25ms")
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--json", "wait", "example-project#abcd", "--until", "reply", "--timeout", "5s", "--poll-interval", "25ms")
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, polls.Load(), int32(4))
 	out := parseWaitJSON(t, stdout)
@@ -145,8 +146,8 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_AUTHOR", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+	clitest.ResetFlags(t)
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL),
 		"--as", "requested-user", "--json", "wait", "example-project#abcd", "--until", "reply",
 		"--timeout", "250ms", "--poll-interval", "10ms")
 	require.NoError(t, err)
@@ -199,8 +200,8 @@ func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 	t.Setenv("KATA_INBOX_USER", "")
 	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_AUTHOR", "")
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
+	clitest.ResetFlags(t)
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL),
 		"--as", "worker ", "--teammate", "review", "--json", "wait", "example-project#abcd", "--until", "reply",
 		"--timeout", "2s", "--poll-interval", "10ms")
 	require.NoError(t, err)

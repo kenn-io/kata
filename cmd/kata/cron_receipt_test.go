@@ -154,11 +154,11 @@ func TestCronReceiptFallbackQuietAndFailedMutation(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		cmd := clitest.NewRootCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+		cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 		cmd.SetArgs([]string{"--project", "spoke-project", "--quiet", "--json", "cron", "job", "create", "--uid", receiptJobUID, "--file", file, "--receipt"})
 		require.NoError(t, cmd.Execute())
 		require.Zero(t, validateCalls)

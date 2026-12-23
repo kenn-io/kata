@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
@@ -18,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDetachedDaemonReceivesMigrationConsent(t *testing.T) {
@@ -49,7 +51,7 @@ func TestDaemonStartResolvesMigrationConsent(t *testing.T) {
 	} {
 		for _, foreground := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/foreground=%t", tc.name, foreground), func(t *testing.T) {
-				setupKataEnv(t)
+				clitest.SetupKataEnv(t)
 				t.Setenv("KATA_ALLOW_DEV_MIGRATION", tc.env)
 				originalRun, originalStart := runDaemonForeground, startDetachedDaemon
 				t.Cleanup(func() { runDaemonForeground, startDetachedDaemon = originalRun, originalStart })
@@ -73,7 +75,7 @@ func TestDaemonStartResolvesMigrationConsent(t *testing.T) {
 				if tc.flag {
 					args = append(args, "--allow-dev-migration")
 				}
-				_, _, err := executeRootCapture(t, t.Context(), args...)
+				_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				require.NoError(t, err)
 				require.True(t, called)
 			})
@@ -82,7 +84,7 @@ func TestDaemonStartResolvesMigrationConsent(t *testing.T) {
 }
 
 func TestDevelopmentDaemonRefusesUpgradeWithoutConsent(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_ALLOW_DEV_MIGRATION", "")
 	original := version.Version
 	version.Version = "dev"
@@ -95,7 +97,7 @@ func TestDevelopmentDaemonRefusesUpgradeWithoutConsent(t *testing.T) {
 	require.NoError(t, s.Close())
 	before, err := os.ReadFile(path) //nolint:gosec // G304: temporary test database.
 	require.NoError(t, err)
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "start", "--foreground", "--listen", "127.0.0.1:0")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "start", "--foreground", "--listen", "127.0.0.1:0")
 	require.ErrorContains(t, err, "development build")
 	require.ErrorContains(t, err, home)
 	require.ErrorContains(t, err, path)
@@ -108,7 +110,7 @@ func TestDevelopmentDaemonRefusesUpgradeWithoutConsent(t *testing.T) {
 func TestDaemonMigrationConsentPreservesData(t *testing.T) {
 	for _, build := range []string{"dev", "v0.18.0"} {
 		t.Run(build, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_ALLOW_DEV_MIGRATION", "")
 			original := version.Version
 			version.Version = build
@@ -135,7 +137,7 @@ func TestDaemonMigrationConsentPreservesData(t *testing.T) {
 			if build == "dev" {
 				args = append(args, "--allow-dev-migration")
 			}
-			_, _, err = executeRootCapture(t, ctx, args...)
+			_, _, err = clitest.ExecuteRootCapture(t, ctx, args...)
 			require.NoError(t, err)
 			s, err = sqlitestore.Open(t.Context(), path, db.ReadOnly())
 			require.NoError(t, err)
@@ -151,7 +153,7 @@ func TestDaemonMigrationConsentPreservesData(t *testing.T) {
 }
 
 func TestDaemonCheckStartupEnforcesMigrationConsent(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_ALLOW_DEV_MIGRATION", "")
 	original := version.Version
 	version.Version = "dev"
@@ -163,10 +165,10 @@ func TestDaemonCheckStartupEnforcesMigrationConsent(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
 
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "start", "--check-startup")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "start", "--check-startup")
 	require.ErrorIs(t, err, storeopen.ErrMigrationConsentRequired)
 
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "start", "--check-startup", "--allow-dev-migration")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "start", "--check-startup", "--allow-dev-migration")
 	require.NoError(t, err)
 }
 
@@ -176,7 +178,7 @@ func TestDaemonIdleReplacementChecksConsentBeforeStopping(t *testing.T) {
 	}
 	for _, consent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("consent=%t", consent), func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_ALLOW_DEV_MIGRATION", "")
 			if consent {
 				t.Setenv("KATA_ALLOW_DEV_MIGRATION", "1")
@@ -200,7 +202,7 @@ func TestDaemonIdleReplacementChecksConsentBeforeStopping(t *testing.T) {
 				launched = true
 				return daemonStartOutput{}, errors.New("test replacement launch reached")
 			}
-			_, _, err = executeRootCapture(t, t.Context(), "daemon", "start")
+			_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "start")
 			if consent {
 				require.ErrorContains(t, err, "test replacement launch reached")
 				require.True(t, launched)

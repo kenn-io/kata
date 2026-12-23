@@ -20,6 +20,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -33,7 +34,7 @@ import (
 func TestDetachedStartSurvivesReadinessTimeout(t *testing.T) {
 	for _, mode := range []string{"readiness-timeout", "caller-cancel", "foreign-runtime"} {
 		t.Run(mode, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_STARTUP_FIXTURE", "1")
 			t.Setenv("KATA_STARTUP_FIXTURE_MODE", mode)
@@ -125,7 +126,7 @@ func TestDetachedStartSurvivesReadinessTimeout(t *testing.T) {
 // A replaced daemon can hold the store owner lock through its shutdown drain,
 // longer than the ordinary readiness budget. Detached start must keep waiting.
 func TestDetachedStartWaitsForStoreOwner(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	for _, key := range []string{"KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "PORT"} {
 		t.Setenv(key, "")
@@ -156,7 +157,7 @@ func copyStartupFixtureExecutable(t *testing.T) string {
 }
 
 func TestDetachedStartRetryJoinsConcurrentCutoverOwner(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	dbPath := filepath.Join(home, "kata.db")
 	source, err := sqlitestore.Open(t.Context(), dbPath)

@@ -23,12 +23,12 @@ func TestCronCLIDefinitionEditors(t *testing.T) {
 	require.NoError(t, err)
 	run := func(args ...string) map[string]any {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		command := clitest.NewRootCmd()
 		var out, diagnostic bytes.Buffer
 		command.SetOut(&out)
 		command.SetErr(&diagnostic)
-		command.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		command.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 		command.SetArgs(append([]string{"--project", "spoke-project", "--json", "cron"}, args...))
 		require.NoError(t, command.Execute(), diagnostic.String())
 		var result map[string]any

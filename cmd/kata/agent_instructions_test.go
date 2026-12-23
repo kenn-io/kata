@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // Clean uninstall must preserve foreign files and their modes even if a later
@@ -174,7 +175,7 @@ func TestAgentInstructionsForeignSuffixesAndActorUpdate(t *testing.T) {
 // ne8p's explicit contract: one shared briefing in all three artifacts, a
 // write-free dry-run, stable reinstallation and lossless removal.
 func TestAgentInstructionsMuseLifecycle(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Chdir(t.TempDir())
 	home := filepath.Join(t.TempDir(), "home", "muse-home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -271,7 +272,7 @@ func TestMusePollSpecDocumentsClientTokenFileOptions(t *testing.T) {
 }
 
 func TestAgentInstructionsUninstallDryPreviewDoesNotWrite(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	installOut, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--json")
 	require.NoError(t, err, stderr)
@@ -318,7 +319,7 @@ func TestAgentInstructionsUninstallDryPreviewDoesNotWrite(t *testing.T) {
 }
 
 func TestAgentInstructionsJSONOmitsContentsOutsideDryRuns(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	privateText := "private-instruction-fixture-7d2c"
 	require.NoError(t, os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte(privateText), 0o600)) //nolint:gosec // G306: private-data fixture under TempDir.
@@ -355,7 +356,7 @@ func TestAgentInstructionsJSONOmitsContentsOutsideDryRuns(t *testing.T) {
 }
 
 func TestAgentInstructionsDryRunFlagsConflictBeforePlanning(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--dry-run=false", "--dry=true")
 	require.Error(t, err)
@@ -368,7 +369,7 @@ func TestAgentInstructionsDryRunFlagsConflictBeforePlanning(t *testing.T) {
 }
 
 func TestAgentInstructionsUninstallDryRunFlagsConflictPreservesFiles(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
@@ -390,7 +391,7 @@ func TestAgentInstructionsUninstallDryRunFlagsConflictPreservesFiles(t *testing.
 }
 
 func TestAgentInstructionsRefusesForeignAndMalformedBeforeWriting(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	for _, content := range []string{"Unowned skill\n", "---\n# BEGIN KATA HOOKLESS MUSE\nunfinished"} {
 		t.Run(content, func(t *testing.T) {
 			home := t.TempDir()
@@ -410,7 +411,7 @@ func TestAgentInstructionsRefusesForeignAndMalformedBeforeWriting(t *testing.T) 
 }
 
 func TestAgentInstructionsUsageAndQuickstartHelp(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	for _, tail := range [][]string{
 		{"install", "muse", "--home", home},
@@ -448,7 +449,7 @@ func TestAgentInstructionsUninstallAfterLineEndingEdits(t *testing.T) {
 		{"CRLF", func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }, "# Existing\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := t.TempDir()
 			instructions := filepath.Join(home, "AGENTS.md")
 			require.NoError(t, os.WriteFile(instructions, []byte("# Existing\n"), 0o600))
@@ -477,7 +478,7 @@ func TestAgentInstructionsUninstallAfterLineEndingEdits(t *testing.T) {
 
 // Removing the blank separator must not make uninstall join foreign lines.
 func TestAgentInstructionsUninstallAfterBlankLineRemoved(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	path := filepath.Join(home, "AGENTS.md")
 	require.NoError(t, os.WriteFile(path, []byte("# Existing\n"), 0o600))
@@ -498,7 +499,7 @@ func TestAgentInstructionsUninstallAfterBlankLineRemoved(t *testing.T) {
 func TestAgentInstructionsActorContainingMarkerPhrase(t *testing.T) {
 	for _, actor := range []string{"x END KATA HOOKLESS MUSE", "<!-- END KATA HOOKLESS MUSE -->"} {
 		t.Run(actor, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := t.TempDir()
 			_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", actor)
 			require.NoError(t, err, stderr)
@@ -525,7 +526,7 @@ func TestAgentInstructionsActorContainingMarkerPhrase(t *testing.T) {
 // Uninstall keeps AGENTS.md even when only the managed block remained, so a
 // file that existed empty before installation is not deleted.
 func TestAgentInstructionsUninstallKeepsEmptyAgentsFile(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := t.TempDir()
 	instructions := filepath.Join(home, "AGENTS.md")
 	require.NoError(t, os.WriteFile(instructions, nil, 0o600))
@@ -860,7 +861,7 @@ func TestAgentInstructionsSkillsDirOverride(t *testing.T) {
 		{"", "workspace/custom-skills"}, {"workspace/skills", "workspace/skills"}, {"skills", "skills"},
 	} {
 		t.Run(tc.rel, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := realTempHome(t)
 			want := map[string]string{
 				"AGENTS.md": "installed", tc.rel + "/kata/SKILL.md": "installed",
@@ -887,7 +888,7 @@ func TestAgentInstructionsSkillsDirMustStayInsideHome(t *testing.T) {
 	home := realTempHome(t)
 	for _, dir := range []string{"../outside", filepath.Join(filepath.Dir(home), "outside"), filepath.Join(home, "skills")} {
 		t.Run(dir, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			for _, verb := range []string{"install", "status", "uninstall"} {
 				args := []string{"agent-hook", "instructions", verb, "muse", "--home", home, "--skills-dir", dir}
 				if verb == "install" {
@@ -918,7 +919,7 @@ func installLegacyBundle(t *testing.T, home string) (skill, poll string) {
 }
 
 func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	skill, poll := installLegacyBundle(t, home)
 	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
@@ -942,7 +943,7 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 func TestAgentInstructionsLegacyMigrationCollision(t *testing.T) {
 	for _, name := range []string{"SKILL.md", "POLL.md"} {
 		t.Run(name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := realTempHome(t)
 			runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
 			skill, poll := installLegacyBundle(t, home)
@@ -992,7 +993,7 @@ func TestAgentInstructionsLegacyMigrationCollision(t *testing.T) {
 }
 
 func TestAgentInstructionsRemovesManagedOnlyDuplicate(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	skill, _ := installLegacyBundle(t, home)
 	active := filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md")
@@ -1009,7 +1010,7 @@ func TestAgentInstructionsReadOnlyLegacyStillInstalls(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires Unix permission checks")
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	skill, _ := installLegacyBundle(t, home)
 	dir := filepath.Dir(skill)
@@ -1027,7 +1028,7 @@ func TestAgentInstructionsReadOnlyLegacyStillInstalls(t *testing.T) {
 func TestAgentInstructionsLegacyAccessibleWithSymlinkedDestination(t *testing.T) {
 	for _, alias := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy_alias=%t", alias), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := realTempHome(t)
 			skill, poll := installLegacyBundle(t, home)
 			shared := filepath.Join(t.TempDir(), "shared")
@@ -1061,7 +1062,7 @@ func TestAgentInstructionsLegacyAccessibleWithSymlinkedDestination(t *testing.T)
 }
 
 func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
 	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
@@ -1101,7 +1102,7 @@ func TestAgentInstructionsLegacyMigrationWritesDestinationsFirst(t *testing.T) {
 func TestAgentInstructionsIgnoresUnsafeLegacySkills(t *testing.T) {
 	for _, symlink := range []bool{false, true} {
 		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			home := realTempHome(t)
 			legacy := filepath.Join(home, "workspace", "skills")
 			require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
@@ -1134,7 +1135,7 @@ func TestAgentInstructionsIgnoresUnsafeLegacySkills(t *testing.T) {
 // An existing skill.yaml without Kata's markers belongs to someone else:
 // install leaves it untouched, reports it, and still installs the rest.
 func TestAgentInstructionsLeavesUnmanagedSkillYAML(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -1151,7 +1152,7 @@ func TestAgentInstructionsLeavesUnmanagedSkillYAML(t *testing.T) {
 // On a case-insensitive file system, another spelling of workspace/skills is
 // the legacy directory itself and must not be migrated onto itself.
 func TestAgentInstructionsLegacySpellingIsNotMigratedOntoItself(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := realTempHome(t)
 	_, poll := installLegacyBundle(t, home)
 	if _, err := os.Stat(filepath.Join(home, "workspace", "Skills")); err != nil {

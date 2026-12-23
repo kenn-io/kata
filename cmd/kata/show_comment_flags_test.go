@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -35,24 +36,24 @@ func createShowFlagsIssue(t *testing.T, env *testenv.Env, pid int64, body string
 }
 
 func TestShowCommentFlagReadsOneComment(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, comments := createShowFlagsIssue(t, env, pid, "issue body text", "first comment", "second comment")
 
-	last := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "last")
+	last := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "last")
 	assert.True(t, strings.HasPrefix(last, "OK show "+issue.ShortID+"\n"))
 	assert.Contains(t, last, "```text\nsecond comment\n```")
 	assert.NotContains(t, last, "first comment")
 	assert.NotContains(t, last, "issue body text")
 
-	first := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", strings.ToLower(comments[0].UID))
+	first := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", strings.ToLower(comments[0].UID))
 	assert.Contains(t, first, "first comment")
 	assert.NotContains(t, first, "second comment")
 
 	// The handle the index prints reads the same comment.
-	index := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comments", "index")
+	index := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comments", "index")
 	handle := regexp.MustCompile(`(?m)^- handle=(c:[0-9a-z]+) uid=` + comments[1].UID).FindStringSubmatch(index)
 	require.Len(t, handle, 2, index)
-	second := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
+	second := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
 	assert.Contains(t, second, "second comment")
 	assert.NotContains(t, second, "first comment")
 
@@ -64,46 +65,46 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	require.Len(t, args, 8)
 	assert.Equal(t, []string{"show", "--comment", "last", "--workspace", dir, "--agent", "--"}, args[:7])
 	assert.True(t, strings.HasSuffix(args[7], "#"+issue.ShortID), "the issue is named with its project: %q", args[7])
-	newest := runCLI(t, env, dir, args...)
+	newest := clitest.RunCLI(t, env, dir, args...)
 	assert.Contains(t, newest, "second comment")
 	assert.NotContains(t, newest, "first comment")
 
-	human := runCLI(t, env, dir, "show", issue.ShortID, "--comment", "last")
+	human := clitest.RunCLI(t, env, dir, "show", issue.ShortID, "--comment", "last")
 	assert.Contains(t, human, "second comment")
 	assert.NotContains(t, human, "first comment")
 	assert.NotContains(t, human, "issue body text")
 
-	_, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
-	cliErr := requireCLIError(t, err, cli.ExitNotFound)
+	_, err := clitest.RunCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, cliErr.Message, `"c:zzzzzz"`)
 
-	_, err = runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "zzzzzz")
-	cliErr = requireCLIError(t, err, cli.ExitUsage)
+	_, err = clitest.RunCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "zzzzzz")
+	cliErr = clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, cliErr.Message, `"zzzzzz"`)
 
 	// A well-formed read that finds nothing is not found, like an unknown handle.
 	quiet, _ := createShowFlagsIssue(t, env, pid, "no discussion yet")
-	_, err = runCLICapture(t, env, dir, "--agent", "show", quiet.ShortID, "--comment", "last")
-	cliErr = requireCLIError(t, err, cli.ExitNotFound)
+	_, err = clitest.RunCLICapture(t, env, dir, "--agent", "show", quiet.ShortID, "--comment", "last")
+	cliErr = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, cliErr.Message, "has no comments")
 }
 
 func TestShowCommentFlagLeavesOutTheCommentsReplies(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, root := createShowFlagsIssue(t, env, pid, "body", "question here")
 	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: issue.ID, Author: "responder", Body: "the reply", ReplyToUID: root[0].UID, ReplyKind: "reply",
 	})
 	require.NoError(t, err)
 
-	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", root[0].UID)
+	out := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", root[0].UID)
 
 	assert.Contains(t, out, "question here")
 	assert.NotContains(t, out, "the reply")
 }
 
 func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T) {
-	env, bound, pid := setupCLIWorkspace(t)
+	env, bound, pid := clitest.SetupCLIWorkspace(t)
 	team, err := env.DB.CreateProject(t.Context(), "team-project")
 	require.NoError(t, err)
 	issue, _ := createShowFlagsIssue(t, env, pid, "body", "first comment", "second comment")
@@ -114,7 +115,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 		UID: issue.UID[:10] + "ZZZZZZZZZZZZ" + issue.UID[22:],
 	})
 	require.NoError(t, err)
-	runCLI(t, env, bound, "move", issue.ShortID, team.Name)
+	clitest.RunCLI(t, env, bound, "move", issue.ShortID, team.Name)
 	moved, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.NotEqual(t, issue.ShortID, moved.ShortID)
@@ -126,7 +127,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/"+itoa(team.ID) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/"+clitest.Itoa(team.ID) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -149,7 +150,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 		{"UID through the workspace", bound, []string{issue.UID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := runCLI(t, &proxied, tc.from, append([]string{"--agent", "show", "--comments", "index"}, tc.read...)...)
+			out := clitest.RunCLI(t, &proxied, tc.from, append([]string{"--agent", "show", "--comments", "index"}, tc.read...)...)
 
 			hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
 			require.Len(t, hint, 2, out)
@@ -160,14 +161,14 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 				require.GreaterOrEqual(t, project, 0, "the hint names the project the read resolved through: %q", args)
 				assert.Equal(t, "kata", args[project+1])
 			}
-			newest := runCLI(t, env, dir, args...)
+			newest := clitest.RunCLI(t, env, dir, args...)
 			assert.Contains(t, newest, "second comment")
 		})
 	}
 }
 
 func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, root := createShowFlagsIssue(t, env, pid, "body", "question here")
 	other, _ := createShowFlagsIssue(t, env, pid, "other body")
 	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -176,17 +177,17 @@ func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	index := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID, "--comments", "index")
+	index := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID, "--comments", "index")
 	handle := regexp.MustCompile(`(?m)^- handle=(` + other.ShortID + `:[0-9a-z]+) `).FindStringSubmatch(index)
 	require.Len(t, handle, 2, index)
 
-	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
+	out := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
 	assert.Contains(t, out, "answer from the other issue")
 	assert.NotContains(t, out, "question here")
 }
 
 func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, comments := createShowFlagsIssue(t, env, pid, "body", "only comment")
 
 	for _, args := range [][]string{
@@ -194,8 +195,8 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		{"--json", "show", issue.ShortID, "--comment", "last"},
 		{"show", issue.ShortID, "--comments", "some"},
 	} {
-		_, err := runCLICapture(t, env, dir, args...)
-		cliErr := requireCLIError(t, err, cli.ExitUsage)
+		_, err := clitest.RunCLICapture(t, env, dir, args...)
+		cliErr := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Contains(t, cliErr.Message, "--comment", "args %v", args)
 	}
 
@@ -203,23 +204,23 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		{"--thread", comments[0].UID}, {"--inbound=tester"}, {"--kind", "reply"},
 		{"--since", comments[0].UID}, {"--comments", "index"},
 	} {
-		_, err := runCLICapture(t, env, dir, append([]string{"show", issue.ShortID, "--comment", "last"}, other...)...)
-		cliErr := requireCLIError(t, err, cli.ExitUsage)
+		_, err := clitest.RunCLICapture(t, env, dir, append([]string{"show", issue.ShortID, "--comment", "last"}, other...)...)
+		cliErr := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, "--comment cannot be combined with "+strings.SplitN(other[0], "=", 2)[0], cliErr.Message)
 	}
 
 	// An empty reference (say, an unset shell variable) is refused rather
 	// than read as no --comment at all.
-	_, err := runCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "", "--comments", "index")
-	cliErr := requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "", "--comments", "index")
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, cliErr.Message, "--comment needs a comment reference")
 }
 
 func TestShowCommentsIndexInHumanOutput(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, _ := createShowFlagsIssue(t, env, pid, "body", "a comment worth indexing\nwith a second line")
 
-	out := runCLI(t, env, dir, "show", issue.ShortID, "--comments", "index")
+	out := clitest.RunCLI(t, env, dir, "show", issue.ShortID, "--comments", "index")
 
 	assert.Contains(t, out, "--- comment index ---")
 	assert.Regexp(t, `(?m)^c:[0-9a-z]{6,26}  tester  \S+  43 bytes  a comment worth indexing$`, out)
@@ -227,7 +228,7 @@ func TestShowCommentsIndexInHumanOutput(t *testing.T) {
 }
 
 func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, root := createShowFlagsIssue(t, env, pid, "body", "thread root")
 	for i := 1; i <= 51; i++ {
 		_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -237,7 +238,7 @@ func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID)
+	out := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID)
 
 	require.Contains(t, out, "\nComments truncated: true\nNext: ")
 	assert.Contains(t, out, "reply 49")
@@ -249,21 +250,21 @@ func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
 	assert.Equal(t, []string{"show", "--since"}, args[:2])
 	assert.Equal(t, []string{"--agent", "--thread", root[0].UID, "--", issue.ShortID}, args[len(args)-5:])
 
-	rest := runCLI(t, env, dir, args...)
+	rest := clitest.RunCLI(t, env, dir, args...)
 	assert.Contains(t, rest, "reply 50")
 	assert.Contains(t, rest, "reply 51")
 	assert.NotContains(t, rest, "reply 49")
 }
 
 func TestShowAgentWrapsInOMPAndWarnsOnBadSettings(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	paragraph := strings.TrimSpace(strings.Repeat("alpha beta gamma ", 400)) // 6,799 bytes on one line
 	issue, _ := createShowFlagsIssue(t, env, pid, paragraph, paragraph, paragraph, "short last comment")
 	t.Setenv("OMPCODE", "1")
 	t.Setenv("KATA_AGENT_INDEX_THRESHOLD", "100")
 
-	out, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID)
+	out, err := clitest.RunCLICapture(t, env, dir, "--agent", "show", issue.ShortID)
 
 	require.NoError(t, err)
 	assert.Contains(t, out, `warning: ignoring KATA_AGENT_INDEX_THRESHOLD="100"`)

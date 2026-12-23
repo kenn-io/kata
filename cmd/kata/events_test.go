@@ -26,13 +26,13 @@ import (
 )
 
 func TestEvents_OneShotPlainOutput(t *testing.T) {
-	f := newCLIFixture(t)
-	createIssueViaHTTP(t, f.env, f.dir, "first")
-	createIssueViaHTTP(t, f.env, f.dir, "second")
+	f := clitest.NewFixture(t)
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
 
-	require.NoError(t, f.execute("events"))
+	require.NoError(t, f.Execute("events"))
 
-	out := f.buf.String()
+	out := f.Buf.String()
 	assert.Contains(t, out, "project.created")
 	assert.Contains(t, out, "issue.created")
 	lines := 0
@@ -45,12 +45,12 @@ func TestEvents_OneShotPlainOutput(t *testing.T) {
 }
 
 func TestEventsHumanOutputDoesNotExposeReplayInternals(t *testing.T) {
-	f := newCLIFixture(t)
-	createIssueViaHTTP(t, f.env, f.dir, "first")
+	f := clitest.NewFixture(t)
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
 
-	require.NoError(t, f.execute("events"))
+	require.NoError(t, f.Execute("events"))
 
-	out := f.buf.String()
+	out := f.Buf.String()
 	lower := strings.ToLower(out)
 	assert.NotContains(t, lower, "hlc")
 	assert.NotContains(t, lower, "content_hash")
@@ -58,10 +58,10 @@ func TestEventsHumanOutputDoesNotExposeReplayInternals(t *testing.T) {
 }
 
 func TestEvents_OneShotJSON(t *testing.T) {
-	f := newCLIFixture(t)
-	createIssueViaHTTP(t, f.env, f.dir, "only")
+	f := clitest.NewFixture(t)
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "only")
 
-	require.NoError(t, f.execute("events", "--json"))
+	require.NoError(t, f.Execute("events", "--json"))
 
 	var b struct {
 		KataAPIVersion int `json:"kata_api_version"`
@@ -74,9 +74,9 @@ func TestEvents_OneShotJSON(t *testing.T) {
 		} `json:"events"`
 		NextAfterID int64 `json:"next_after_id"`
 	}
-	assert.Contains(t, f.buf.String(), `"hlc_physical_ms"`)
-	assert.Contains(t, f.buf.String(), `"content_hash"`)
-	require.NoError(t, json.Unmarshal(f.buf.Bytes(), &b))
+	assert.Contains(t, f.Buf.String(), `"hlc_physical_ms"`)
+	assert.Contains(t, f.Buf.String(), `"content_hash"`)
+	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &b))
 	assert.Equal(t, 1, b.KataAPIVersion)
 	require.Len(t, b.Events, 2)
 	assert.Equal(t, "project.created", b.Events[0].Type)
@@ -86,16 +86,16 @@ func TestEvents_OneShotJSON(t *testing.T) {
 	assert.Equal(t, "issue.created", b.Events[1].Type)
 	require.NotNil(t, b.Events[1].IssueUID)
 	assert.NotEmpty(t, *b.Events[1].IssueUID)
-	assert.NotContains(t, f.buf.String(), `"hints"`)
+	assert.NotContains(t, f.Buf.String(), `"hints"`)
 	assert.Equal(t, int64(2), b.NextAfterID)
 }
 
 func TestEvents_OneShotAgentOutput(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	first := runCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "first")
-	second := runCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "second")
+	env, dir := clitest.SetupCLIEnv(t)
+	first := clitest.RunCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "first")
+	second := clitest.RunCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "second")
 
-	out := runCLI(t, env, dir, "--agent", "events")
+	out := clitest.RunCLI(t, env, dir, "--agent", "events")
 
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 4, "agent output should be header plus one row per event: %q", out)
@@ -106,12 +106,12 @@ func TestEvents_OneShotAgentOutput(t *testing.T) {
 }
 
 func TestEvents_OneShotAgentResetRequired(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "doomed")
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
 
-	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
 
-	out := runCLI(t, env, dir, "--agent", "events", "--after", "0")
+	out := clitest.RunCLI(t, env, dir, "--agent", "events", "--after", "0")
 
 	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
 	require.NoError(t, err)
@@ -123,11 +123,11 @@ func TestEvents_OneShotAgentResetRequired(t *testing.T) {
 }
 
 func TestEvents_OneShotHumanResetRequired(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "doomed")
-	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
+	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
 
-	out := runCLI(t, env, dir, "events", "--after", "0")
+	out := clitest.RunCLI(t, env, dir, "events", "--after", "0")
 
 	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
 	require.NoError(t, err)
@@ -140,20 +140,20 @@ func TestEvents_OneShotHumanResetRequired(t *testing.T) {
 
 func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	env := testenv.New(t)
-	dir, _ := initLocalBoundWorkspace(t, env, "spoke-project")
+	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
 	workspace := filepath.Join(t.TempDir(), "reader's workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o700))
-	ctx := contextWithBaseURL(t.Context(), env.URL)
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
 
-	doomed := createIssueViaHTTP(t, env, dir, "doomed")
-	createIssueViaHTTP(t, env, dir, "survivor")
-	_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "purge", doomed, "--force", "--confirm", "PURGE spoke-project#"+doomed)
+	doomed := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
+	clitest.CreateIssueViaHTTP(t, env, dir, "survivor")
+	_, stderr, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "purge", doomed, "--force", "--confirm", "PURGE spoke-project#"+doomed)
 	require.NoError(t, err, stderr)
 	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
 	require.NoError(t, err)
 	require.Positive(t, resetID)
 
-	out, stderr, err := executeRootCapture(t, ctx, "events", "--project", "spoke-project", "--workspace", workspace, "--as", "example-agent", "--after", "0", "--limit", "50", "--json", "--quiet")
+	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project", "spoke-project", "--workspace", workspace, "--as", "example-agent", "--after", "0", "--limit", "50", "--json", "--quiet")
 	require.NoError(t, err, stderr)
 	assert.Empty(t, stderr)
 
@@ -184,8 +184,8 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	}, got.Hints[0])
 
 	// Running the emitted next command advances past the purge marker and picks up new events.
-	afterPurge := createIssueViaHTTP(t, env, dir, "after purge")
-	followOut, followStderr, err := executeRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
+	afterPurge := clitest.CreateIssueViaHTTP(t, env, dir, "after purge")
+	followOut, followStderr, err := clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, followStderr)
 	assert.Empty(t, followStderr)
 	var follow struct {
@@ -206,16 +206,16 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 }
 
 func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "doomed")
-	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
+	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
 	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
 	require.NoError(t, err)
 	resetStr := strconv.FormatInt(resetID, 10)
-	ctx := contextWithBaseURL(t.Context(), env.URL)
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
 
 	t.Run("all_agent", func(t *testing.T) {
-		out, stderr, err := executeRootCapture(t, ctx, "events", "--all", "--after", "0", "--limit", "25", "--agent")
+		out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "events", "--all", "--after", "0", "--limit", "25", "--agent")
 		require.NoError(t, err, stderr)
 		assert.Empty(t, stderr)
 		wantNext := "kata events --after " + resetStr + " --agent --all --limit 25"
@@ -226,9 +226,9 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 	})
 
 	t.Run("project_id_json", func(t *testing.T) {
-		pid := resolvePIDViaHTTP(t, env.URL, dir)
+		pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 		pidStr := strconv.FormatInt(pid, 10)
-		out, stderr, err := executeRootCapture(t, ctx, "events", "--project-id", pidStr, "--after", "0", "--format", "json")
+		out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project-id", pidStr, "--after", "0", "--format", "json")
 		require.NoError(t, err, stderr)
 		assert.Empty(t, stderr)
 		var got struct {
@@ -245,8 +245,8 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 }
 
 func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "events", "--help"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "events", "--help"))
 	assert.Contains(t, out, "reset_required")
 	assert.Contains(t, out, "no events")
 	assert.Contains(t, out, "--after <reset_after_id>")
@@ -254,12 +254,12 @@ func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
 
 func TestEvents_OneShotAllProjectsHitsCrossProject(t *testing.T) {
 	env := testenv.New(t)
-	dirA := initBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
-	dirB := initBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
-	createIssueViaHTTP(t, env, dirA, "a-issue")
-	createIssueViaHTTP(t, env, dirB, "b-issue")
+	dirA := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
+	dirB := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
+	clitest.CreateIssueViaHTTP(t, env, dirA, "a-issue")
+	clitest.CreateIssueViaHTTP(t, env, dirB, "b-issue")
 
-	out := requireCmdOutput(t, env, "events", "--all", "--json")
+	out := clitest.RequireCmdOutput(t, env, "events", "--all", "--json")
 
 	var b struct {
 		Events []struct {
@@ -272,12 +272,12 @@ func TestEvents_OneShotAllProjectsHitsCrossProject(t *testing.T) {
 
 func TestEvents_OneShotAllProjectsAgentIncludesProject(t *testing.T) {
 	env := testenv.New(t)
-	dirA := initBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
-	dirB := initBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
-	createIssueViaHTTP(t, env, dirA, "a-issue")
-	createIssueViaHTTP(t, env, dirB, "b-issue")
+	dirA := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
+	dirB := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
+	clitest.CreateIssueViaHTTP(t, env, dirA, "a-issue")
+	clitest.CreateIssueViaHTTP(t, env, dirB, "b-issue")
 
-	out := requireCmdOutput(t, env, "events", "--all", "--agent")
+	out := clitest.RequireCmdOutput(t, env, "events", "--all", "--agent")
 
 	assert.Contains(t, out, "project=a")
 	assert.Contains(t, out, "project=b")
@@ -285,18 +285,18 @@ func TestEvents_OneShotAllProjectsAgentIncludesProject(t *testing.T) {
 
 func TestEvents_TailAgentEmitsOneLinePerEvent(t *testing.T) {
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
 
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 	defer cancel()
-	a := startAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id=1")
-	defer a.stop()
+	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id=1")
+	defer a.Stop()
 
 	time.Sleep(200 * time.Millisecond)
-	first := createIssueViaHTTP(t, env, dir, "first")
-	second := createIssueViaHTTP(t, env, dir, "second")
+	first := clitest.CreateIssueViaHTTP(t, env, dir, "first")
+	second := clitest.CreateIssueViaHTTP(t, env, dir, "second")
 
-	out := a.awaitOutput(func(s string) bool {
+	out := a.AwaitOutput(func(s string) bool {
 		return completeAgentEventLineCount(s) >= 2
 	}, 2*time.Second)
 
@@ -362,18 +362,18 @@ func TestEvents_TailAgentResetRequired(t *testing.T) {
 
 func TestEvents_TailEmitsNDJSON(t *testing.T) {
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
 
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 	defer cancel()
-	a := startAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json", "--last-event-id=1")
-	defer a.stop()
+	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json", "--last-event-id=1")
+	defer a.Stop()
 
 	time.Sleep(200 * time.Millisecond)
-	createIssueViaHTTP(t, env, dir, "first")
-	createIssueViaHTTP(t, env, dir, "second")
+	clitest.CreateIssueViaHTTP(t, env, dir, "first")
+	clitest.CreateIssueViaHTTP(t, env, dir, "second")
 
-	out := a.awaitOutput(func(s string) bool {
+	out := a.AwaitOutput(func(s string) bool {
 		return strings.Count(s, "issue.created") >= 2
 	}, 2*time.Second)
 
@@ -394,14 +394,14 @@ func TestEvents_TailEmitsNDJSON(t *testing.T) {
 }
 
 func TestEvents_NegativeAfterRejected(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "events", "--all", "--after=-1")
-	ce := requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCmdOutput(t, nil, "events", "--all", "--after=-1")
+	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
 func TestEvents_NegativeLastEventIDRejected(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "events", "--all", "--tail", "--last-event-id=-1")
-	ce := requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCmdOutput(t, nil, "events", "--all", "--tail", "--last-event-id=-1")
+	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
@@ -409,32 +409,32 @@ func TestEvents_NegativeLastEventIDRejected(t *testing.T) {
 // are terminal, not retryable. A bad cursor or unknown project must surface
 // to the caller, not spin in the reconnect loop.
 func TestEvents_TailFailsFastOn4xx(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 	defer cancel()
-	_, _, err := executeRootCapture(t, ctx, "events", "--project-id", "99999", "--tail")
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project-id", "99999", "--tail")
 	require.Error(t, err, "tail must surface 404 instead of looping")
 	assert.Contains(t, err.Error(), "404")
 }
 
 func TestEvents_TailFollowsResetRequired(t *testing.T) {
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-	short := createIssueViaHTTP(t, env, dir, "doomed")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
 
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 	defer cancel()
 	// --json so the reset envelope is emitted as JSON for the assertion;
 	// text mode would surface a reset line in a different shape.
-	a := startAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json")
-	defer a.stop()
+	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json")
+	defer a.Stop()
 
 	time.Sleep(300 * time.Millisecond)
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 	project, err := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
-	purgeURL := env.URL + "/api/v1/projects/" + itoa(pid) + "/issues/" + short + "/actions/purge"
+	purgeURL := env.URL + "/api/v1/projects/" + clitest.Itoa(pid) + "/issues/" + short + "/actions/purge"
 	body := strings.NewReader(`{"actor":"tester"}`)
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, purgeURL, body)
 	req.Header.Set("Content-Type", "application/json")
@@ -444,7 +444,7 @@ func TestEvents_TailFollowsResetRequired(t *testing.T) {
 	_ = resp.Body.Close()
 	require.Equal(t, 200, resp.StatusCode)
 
-	out := a.awaitOutput(func(s string) bool {
+	out := a.AwaitOutput(func(s string) bool {
 		return strings.Contains(s, `"reset_required":true`)
 	}, 2*time.Second)
 	assert.Contains(t, out, `"reset_required":true`,
@@ -460,8 +460,8 @@ func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 		{"events", "--tail", "--limit", "1"},
 		{"events", "--tail", "--after", "5"},
 	} {
-		_, err := runCmdOutput(t, nil, args...)
-		ce := requireCLIError(t, err, cli.ExitUsage)
+		_, err := clitest.RunCmdOutput(t, nil, args...)
+		ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equalf(t, cli.KindUsage, ce.Kind, "args %v: wrong kind", args)
 	}
 }
@@ -470,8 +470,8 @@ func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 // --last-event-id is documented as --tail-only, so passing it without
 // --tail should reject loudly instead of being silently ignored.
 func TestEvents_OneShotRejectsTailFlag(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "events", "--last-event-id", "5")
-	_ = requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCmdOutput(t, nil, "events", "--last-event-id", "5")
+	_ = clitest.RequireCLIError(t, err, cli.ExitUsage)
 }
 
 // TestEvents_OneShotRejectsNonPositiveLimit: parallel to list/ready,
@@ -479,8 +479,8 @@ func TestEvents_OneShotRejectsTailFlag(t *testing.T) {
 // has the same check after hammer-test #5.
 func TestEvents_OneShotRejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
-		_, err := runCmdOutput(t, nil, "events", "--limit", lim)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, err := clitest.RunCmdOutput(t, nil, "events", "--limit", lim)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -488,14 +488,14 @@ func TestEvents_OneShotRejectsNonPositiveLimit(t *testing.T) {
 // issue_short_id (display) and issue_uid (canonical); the legacy
 // issue_number field is gone.
 func TestEvents_PayloadShape(t *testing.T) {
-	f := newCLIFixture(t)
-	createIssueViaHTTP(t, f.env, f.dir, "first")
+	f := clitest.NewFixture(t)
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
 
-	require.NoError(t, f.execute("--json", "events"))
+	require.NoError(t, f.Execute("--json", "events"))
 	var got struct {
 		Events []map[string]any `json:"events"`
 	}
-	require.NoError(t, json.Unmarshal(f.buf.Bytes(), &got))
+	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &got))
 	require.NotEmpty(t, got.Events)
 	var ev map[string]any
 	for _, candidate := range got.Events {
@@ -572,11 +572,14 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 3*time.Second)
+	clitest.ResetFlags(t)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), server.URL), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1"); done <- err }()
+	go func() {
+		_, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
+		done <- err
+	}()
 	select {
 	case <-connected:
 		assert.EqualValues(t, 13, calls.Load())
@@ -591,45 +594,45 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.T) {
 	t.Run("agent", func(t *testing.T) {
 		env := testenv.New(t)
-		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
 		head, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
 		require.Positive(t, head)
 
-		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 		defer cancel()
-		a := startAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", itoa(head+1000))
-		defer a.stop()
+		a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", clitest.Itoa(head+1000))
+		defer a.Stop()
 
-		wantReset := "OK events reset_required=true reset_after_id=" + itoa(head)
-		out := a.awaitOutput(func(s string) bool {
+		wantReset := "OK events reset_required=true reset_after_id=" + clitest.Itoa(head)
+		out := a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, wantReset+"\n")
 		}, 2*time.Second)
 		assert.Contains(t, out, wantReset)
 
-		probe := createIssueViaHTTP(t, env, dir, "probe")
-		out = a.awaitOutput(func(s string) bool {
+		probe := clitest.CreateIssueViaHTTP(t, env, dir, "probe")
+		out = a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, "issue="+probe)
 		}, 2*time.Second)
-		assert.Contains(t, out, "OK event id="+itoa(head+1)+" type=issue.created issue="+probe)
+		assert.Contains(t, out, "OK event id="+clitest.Itoa(head+1)+" type=issue.created issue="+probe)
 	})
 
 	t.Run("json_empty_daemon", func(t *testing.T) {
 		env := testenv.New(t)
 
-		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
 		defer cancel()
-		a := startAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
-		defer a.stop()
+		a := clitest.StartAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
+		defer a.Stop()
 
-		out := a.awaitOutput(func(s string) bool {
+		out := a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, `"reset_required":true,"reset_after_id":0`)
 		}, 2*time.Second)
 		assert.Contains(t, out, `"reset_required":true,"reset_after_id":0`)
 
-		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
-		probe := createIssueViaHTTP(t, env, dir, "probe")
-		out = a.awaitOutput(func(s string) bool {
+		dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		probe := clitest.CreateIssueViaHTTP(t, env, dir, "probe")
+		out = a.AwaitOutput(func(s string) bool {
 			return strings.Contains(s, `"issue_short_id":"`+probe+`"`)
 		}, 2*time.Second)
 		assert.Contains(t, out, `"type":"issue.created"`)
@@ -663,8 +666,8 @@ func TestEventsTailReconnectsAfterSilentStream(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 10*time.Second)
+	clitest.ResetFlags(t)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), server.URL), 10*time.Second)
 	defer cancel()
 	type result struct {
 		stdout string
@@ -672,7 +675,7 @@ func TestEventsTailReconnectsAfterSilentStream(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		stdout, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
+		stdout, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
 		done <- result{stdout, err}
 	}()
 	select {
@@ -724,8 +727,8 @@ func TestEventsTailHeartbeatsKeepStreamOpen(t *testing.T) {
 		eventSent.Store(true)
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 10*time.Second)
+	clitest.ResetFlags(t)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), server.URL), 10*time.Second)
 	defer cancel()
 	type result struct {
 		stdout string
@@ -733,7 +736,7 @@ func TestEventsTailHeartbeatsKeepStreamOpen(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		stdout, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
+		stdout, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
 		done <- result{stdout, err}
 	}()
 	select {

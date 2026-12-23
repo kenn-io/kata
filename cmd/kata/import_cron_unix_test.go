@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
@@ -21,7 +23,7 @@ func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
 	require.NoError(t, unix.Mkfifo(fifo, 0600))
 	done := make(chan error, 1)
 	go func() {
-		_, err := runCmdOutput(t, nil, "import", "--force", "--input", fifo, "--target", path)
+		_, err := clitest.RunCmdOutput(t, nil, "import", "--force", "--input", fifo, "--target", path)
 		done <- err
 	}()
 	// Opening the FIFO writer rendezvous with the command's input open, which
@@ -30,7 +32,7 @@ func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
 	//nolint:gosec // FIFO is an owned temporary fixture, not an external path.
 	writer, err := os.OpenFile(fifo, os.O_WRONLY, 0600)
 	require.NoError(t, err)
-	concurrent := openKataTestDB(t, path)
+	concurrent := clitest.OpenKataTestDB(t, path)
 	project, err := concurrent.CreateProject(t.Context(), "newly-created-project")
 	require.NoError(t, err)
 	expectedUID := concurrent.InstanceUID()
@@ -44,7 +46,7 @@ func TestImportForceDoesNotReplaceNewlyAppearedDestination(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("import did not finish")
 	}
-	retained := openKataTestDB(t, path)
+	retained := clitest.OpenKataTestDB(t, path)
 	defer func() { _ = retained.Close() }()
 	require.Equal(t, expectedUID, retained.InstanceUID())
 	_, err = retained.ProjectByUID(t.Context(), project.UID)

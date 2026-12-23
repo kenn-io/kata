@@ -26,26 +26,26 @@ import (
 )
 
 func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	for _, title := range []string{"inventory export first", "inventory export second", "inventory export third"} {
-		ref := createIssue(t, env, pid, title)
-		runCLI(t, env, dir, "label", "add", ref, "bug")
-		runCLI(t, env, dir, "label", "add", ref, "ui")
-		runCLI(t, env, dir, "label", "add", ref, "wont")
+		ref := clitest.CreateIssue(t, env, pid, title)
+		clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
+		clitest.RunCLI(t, env, dir, "label", "add", ref, "ui")
+		clitest.RunCLI(t, env, dir, "label", "add", ref, "wont")
 	}
-	createIssue(t, env, pid, "inventory export distractor")
+	clitest.CreateIssue(t, env, pid, "inventory export distractor")
 	workspace := filepath.Join(t.TempDir(), "reader's workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o700))
 	t.Chdir(t.TempDir())
-	ctx := contextWithBaseURL(t.Context(), env.URL)
-	out, stderr, err := executeRootCapture(t, ctx, "search", "--project", "kata", "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--no-label", ",excluded", "--", "inventory", "--export")
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "search", "--project", "kata", "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--no-label", ",excluded", "--", "inventory", "--export")
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "inventory export first")
 	for _, title := range []string{"inventory export second", "inventory export third"} {
 		_, command, ok := strings.Cut(stderr, "search results are incomplete; continue with ")
 		require.True(t, ok, stderr)
 		command, _, _ = strings.Cut(command, "\n")
-		out, stderr, err = executeRootCapture(t, ctx, retryShellArgs(t, command)...)
+		out, stderr, err = clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, command)...)
 		require.NoError(t, err, stderr)
 		assert.Contains(t, out, title)
 		assert.NotContains(t, out, "distractor")
@@ -69,7 +69,7 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Mode, cli.Flags.Quiet = tc.mode, tc.quiet
 			cmd := newSearchCmd()
 			var out, stderr bytes.Buffer
@@ -100,7 +100,7 @@ func renderSearch(t *testing.T, mode cli.OutputMode, body string) string {
 // which decides whether a closed row's successor prints bare or qualified.
 func renderSearchIn(t *testing.T, mode cli.OutputMode, body, project string) string {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = mode
 	cmd := &cobra.Command{}
 	var buf bytes.Buffer
@@ -121,10 +121,10 @@ func TestSearchShowsWebURLs(t *testing.T) {
 // TestSearch_OutputsShortIDNotNumber pins the JSON wire shape: each search
 // result's nested issue carries short_id; the legacy `number` field is gone.
 func TestSearch_OutputsShortIDNotNumber(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	createIssue(t, env, pid, "matchable title")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	clitest.CreateIssue(t, env, pid, "matchable title")
 
-	out, err := runCmdOutput(t, env, "--workspace", dir, "--json", "search", "matchable")
+	out, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--json", "search", "matchable")
 	require.NoError(t, err)
 	var got struct {
 		Results []struct {
@@ -141,19 +141,19 @@ func TestSearch_OutputsShortIDNotNumber(t *testing.T) {
 }
 
 func TestSearch_ReturnsMatchedIssues(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	createIssue(t, env, pid, "fix login crash on Safari")
-	createIssue(t, env, pid, "unrelated issue")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	clitest.CreateIssue(t, env, pid, "fix login crash on Safari")
+	clitest.CreateIssue(t, env, pid, "unrelated issue")
 
-	out := runCLI(t, env, dir, "search", "login Safari")
+	out := clitest.RunCLI(t, env, dir, "search", "login Safari")
 	assert.Contains(t, out, "fix login crash on Safari")
 	assert.NotContains(t, out, "unrelated issue")
 }
 
 func TestSearch_AgentOutputEmptyEmitsOnlyHeader(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
+	env, dir, _ := clitest.SetupCLIWorkspace(t)
 
-	out, stderr, err := runCLIWithErr(t, env, dir, "--agent", "search", "login")
+	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "login")
 
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -164,39 +164,39 @@ func TestSearch_AgentOutputEmptyEmitsOnlyHeader(t *testing.T) {
 // adds context words to its query gets nothing back and files a duplicate, so
 // an empty multi-word search says why on stderr.
 func TestSearch_EmptyMultiWordSearchHintsEveryWordMustMatch(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	createIssue(t, env, pid, "paginate drops the last partial page")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	clitest.CreateIssue(t, env, pid, "paginate drops the last partial page")
 	const hint = "Hint: no issue contains every word; search again with fewer words\n"
 
-	out, stderr, err := runCLIWithErr(t, env, dir, "--agent", "search", "paginate inventory")
+	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "paginate inventory")
 	require.NoError(t, err)
 	assert.Equal(t, "OK search count=0 query=\"paginate inventory\" mode=lexical complete=true\n", out)
 	assert.Equal(t, hint, stderr)
 
-	out, stderr, err = runCLIWithErr(t, env, dir, "search", "paginate", "inventory")
+	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, "search", "paginate", "inventory")
 	require.NoError(t, err)
 	assert.Equal(t, "no matches\n", out)
 	assert.True(t, strings.HasPrefix(stderr, hint))
 
-	_, stderr, err = runCLIWithErr(t, env, dir, "--quiet", "search", "paginate inventory")
+	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--quiet", "search", "paginate inventory")
 	require.NoError(t, err)
 	assert.Empty(t, stderr, "--quiet suppresses hints")
 
-	out, stderr, err = runCLIWithErr(t, env, dir, "--agent", "search", "paginate partial")
+	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "paginate partial")
 	require.NoError(t, err)
 	assert.Contains(t, out, "count=1")
 	assert.Empty(t, stderr, "a search with results needs no hint")
 }
 
 func TestSearch_EmptyQueryIsValidationError(t *testing.T) {
-	f := newCLIFixture(t)
-	_ = requireCLIError(t, f.execute("search", "  "), cli.ExitValidation)
+	f := clitest.NewFixture(t)
+	_ = clitest.RequireCLIError(t, f.Execute("search", "  "), cli.ExitValidation)
 }
 
 func TestSearch_JSONEmptyMultiWordHint(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	createIssue(t, env, pid, "inventory export stalls")
-	out, stderr, err := runCLIWithErr(t, env, dir, "--json", "search", "paginate inventory")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	clitest.CreateIssue(t, env, pid, "inventory export stalls")
+	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "search", "paginate inventory")
 	require.NoError(t, err, stderr)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -205,14 +205,14 @@ func TestSearch_JSONEmptyMultiWordHint(t *testing.T) {
 }
 
 func TestSearch_EmptyContinuationHasNoHint(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	var ids []int64
 	for _, title := range []string{"inventory export stalls", "inventory export retries"} {
 		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Author: "tester", Title: title})
 		require.NoError(t, err)
 		ids = append(ids, issue.ID)
 	}
-	out, _, err := runCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "inventory export")
+	out, _, err := clitest.RunCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "inventory export")
 	require.NoError(t, err)
 	var first map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &first))
@@ -221,7 +221,7 @@ func TestSearch_EmptyContinuationHasNoHint(t *testing.T) {
 		_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{IssueID: id, Title: new("unrelated"), Actor: "tester"})
 		require.NoError(t, err)
 	}
-	out, _, err = runCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "--cursor", first["next_cursor"].(string), "inventory export")
+	out, _, err = clitest.RunCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "--cursor", first["next_cursor"].(string), "inventory export")
 	require.NoError(t, err)
 	var continued map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &continued))
@@ -233,11 +233,11 @@ func TestSearch_EmptyContinuationHasNoHint(t *testing.T) {
 // (no quotes) joins the args with spaces and matches the same way as the
 // quoted form. Required by the BM25 implicit-AND contract.
 func TestSearch_UnquotedMultiTerm(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	createIssue(t, env, pid, "fix login crash on Safari")
-	createIssue(t, env, pid, "unrelated issue")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	clitest.CreateIssue(t, env, pid, "fix login crash on Safari")
+	clitest.CreateIssue(t, env, pid, "unrelated issue")
 
-	out := runCLI(t, env, dir, "search", "login", "Safari")
+	out := clitest.RunCLI(t, env, dir, "search", "login", "Safari")
 	assert.Contains(t, out, "fix login crash on Safari")
 	assert.NotContains(t, out, "unrelated issue")
 }
@@ -349,8 +349,8 @@ func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
 	}
 	for _, p := range pairs {
 		args := append([]string{"search", "x"}, p...)
-		_, err := runCmdOutput(t, nil, args...)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, err := clitest.RunCmdOutput(t, nil, args...)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -385,14 +385,14 @@ func TestSearchHumanOldDaemonEmptyModeRendersAsLexical(t *testing.T) {
 // `kata search` must AND together, matching only issues carrying every
 // named label.
 func TestSearch_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	alphaOnly := createIssue(t, env, pid, "sprocket alpha only")
-	alphaBeta := createIssue(t, env, pid, "sprocket alpha beta")
-	runCLI(t, env, dir, "label", "add", alphaOnly, "alpha")
-	runCLI(t, env, dir, "label", "add", alphaBeta, "alpha")
-	runCLI(t, env, dir, "label", "add", alphaBeta, "beta")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	alphaOnly := clitest.CreateIssue(t, env, pid, "sprocket alpha only")
+	alphaBeta := clitest.CreateIssue(t, env, pid, "sprocket alpha beta")
+	clitest.RunCLI(t, env, dir, "label", "add", alphaOnly, "alpha")
+	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "alpha")
+	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "beta")
 
-	out := runCLI(t, env, dir, "search", "sprocket", "--label", "alpha", "--label", "beta")
+	out := clitest.RunCLI(t, env, dir, "search", "sprocket", "--label", "alpha", "--label", "beta")
 	assert.Contains(t, out, "sprocket alpha beta")
 	assert.NotContains(t, out, "sprocket alpha only")
 }
@@ -401,14 +401,14 @@ func TestSearch_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 // TestList_RepeatedNoLabelFiltersExcludeEveryLabel: repeated --no-label
 // flags on `kata search` exclude any issue carrying any named label.
 func TestSearch_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	alpha := createIssue(t, env, pid, "widget alpha candidate")
-	beta := createIssue(t, env, pid, "widget beta candidate")
-	createIssue(t, env, pid, "widget plain candidate")
-	runCLI(t, env, dir, "label", "add", alpha, "alpha")
-	runCLI(t, env, dir, "label", "add", beta, "beta")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	alpha := clitest.CreateIssue(t, env, pid, "widget alpha candidate")
+	beta := clitest.CreateIssue(t, env, pid, "widget beta candidate")
+	clitest.CreateIssue(t, env, pid, "widget plain candidate")
+	clitest.RunCLI(t, env, dir, "label", "add", alpha, "alpha")
+	clitest.RunCLI(t, env, dir, "label", "add", beta, "beta")
 
-	out := runCLI(t, env, dir, "search", "widget", "--no-label", "alpha", "--no-label", "beta")
+	out := clitest.RunCLI(t, env, dir, "search", "widget", "--no-label", "alpha", "--no-label", "beta")
 	assert.Contains(t, out, "widget plain candidate")
 	assert.NotContains(t, out, "widget alpha candidate")
 	assert.NotContains(t, out, "widget beta candidate")
@@ -420,15 +420,15 @@ func TestSearch_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
 // list/ready/events/daemon-logs validation.
 func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
-		_, err := runCmdOutput(t, nil, "search", "x", "--limit", lim)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, err := clitest.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
 func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
 	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		t.Run(string(mode), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Mode = mode
 			cmd := &cobra.Command{}
 			var out, stderr bytes.Buffer
@@ -448,7 +448,7 @@ func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
 }
 
 func TestSearchPlainLexicalHasNoFallbackWarning(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputHuman
 	cmd := &cobra.Command{}
 	var out, stderr bytes.Buffer
@@ -476,8 +476,8 @@ func TestSearchSuggestsSettings(t *testing.T) {
 		{name: "continuation", flags: []string{"--lexical"}, cursor: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
-			createIssue(t, env, pid, "login crash")
+			env, dir, pid := clitest.SetupCLIWorkspace(t)
+			clitest.CreateIssue(t, env, pid, "login crash")
 			if tc.missingHeader || tc.configured {
 				upstream := env.URL
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -507,8 +507,8 @@ func TestSearchSuggestsSettings(t *testing.T) {
 			}
 			args := append([]string{"search", "login"}, tc.flags...)
 			if tc.cursor {
-				createIssue(t, env, pid, "login crash again")
-				first, _, err := runCLIWithErr(t, env, dir, "search", "login", "--lexical", "--json", "--limit", "1")
+				clitest.CreateIssue(t, env, pid, "login crash again")
+				first, _, err := clitest.RunCLIWithErr(t, env, dir, "search", "login", "--lexical", "--json", "--limit", "1")
 				require.NoError(t, err)
 				var page struct {
 					NextCursor string `json:"next_cursor"`
@@ -519,12 +519,12 @@ func TestSearchSuggestsSettings(t *testing.T) {
 			}
 			run := func(args []string) (string, string, error) {
 				if !tc.remote {
-					return runCLIWithErr(t, env, dir, args...)
+					return clitest.RunCLIWithErr(t, env, dir, args...)
 				}
 				t.Chdir(dir)
 				t.Setenv("KATA_SERVER", "")
 				require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", env.URL)), 0600))
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				cmd := clitest.NewRootCmd()
 				var out, stderr bytes.Buffer
 				cmd.SetOut(&out)
@@ -564,15 +564,15 @@ func TestSearchDefaultStatus(t *testing.T) {
 		{name: "invalid flag", args: []string{"--status", "bogus"}, wantErr: "--status must be open, closed or all"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
+			env, dir, pid := clitest.SetupCLIWorkspace(t)
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
 			}
-			createIssue(t, env, pid, "needle still open")
-			closedRef := createIssue(t, env, pid, "needle already closed")
-			runCLI(t, env, dir, "close", closedRef, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
+			clitest.CreateIssue(t, env, pid, "needle still open")
+			closedRef := clitest.CreateIssue(t, env, pid, "needle already closed")
+			clitest.RunCLI(t, env, dir, "close", closedRef, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
 			args := append([]string{"search", "needle", "--json"}, tc.args...)
-			out, _, err := runCLIWithErr(t, env, dir, args...)
+			out, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return
@@ -595,15 +595,15 @@ func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
 		{name: "no status", want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
+			env, dir, pid := clitest.SetupCLIWorkspace(t)
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
 			}
 			for _, title := range []string{"paging first", "paging second"} {
-				createIssue(t, env, pid, title)
+				clitest.CreateIssue(t, env, pid, title)
 			}
 			args := append([]string{"search", "paging", "--lexical", "--limit", "1"}, tc.args...)
-			_, stderr, err := runCLIWithErr(t, env, dir, args...)
+			_, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err, stderr)
 			_, command, ok := strings.Cut(stderr, "continue with ")
 			require.True(t, ok, stderr)
@@ -622,11 +622,11 @@ func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
 // An empty first page narrowed by [search].default_status names the hidden
 // status, and its retry finds the issue the default hid.
 func TestSearch_DefaultStatusHint(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte("[search]\ndefault_status = 'open'\n"), 0o600))
-	ref := createIssue(t, env, pid, "needle hidden match")
-	runCLI(t, env, dir, "close", ref, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
-	out, stderr, err := runCLIWithErr(t, env, dir, "search", "needle", "--json")
+	ref := clitest.CreateIssue(t, env, pid, "needle hidden match")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
+	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "search", "needle", "--json")
 	require.NoError(t, err, stderr)
 	var got struct {
 		Results []any      `json:"results"`
@@ -636,16 +636,16 @@ func TestSearch_DefaultStatusHint(t *testing.T) {
 	require.Empty(t, got.Results)
 	require.Len(t, got.Hints, 1)
 	assert.Equal(t, cli.Hint{Code: "excluded_closed", Message: "no open issues match; [search].default_status hides closed matches; see " + got.Hints[0].Next, Next: got.Hints[0].Next}, got.Hints[0])
-	out, stderr, err = runCLIWithErr(t, env, dir, retryShellArgs(t, got.Hints[0].Next)...)
+	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, retryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "needle hidden match")
 
-	_, stderr, err = runCLIWithErr(t, env, dir, "--agent", "search", "needle")
+	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "needle")
 	require.NoError(t, err)
 	assert.Equal(t, "Hint: "+strings.Replace(got.Hints[0].Message, "--json", "--agent", 1)+"\n", stderr)
 
 	// Human output may also carry the search-by-meaning setup hint.
-	_, stderr, err = runCLIWithErr(t, env, dir, "search", "needle")
+	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "search", "needle")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "Hint: "+strings.NewReplacer(" --json", "", " '--json'", "").Replace(got.Hints[0].Message)+"\n")
 }
@@ -735,7 +735,7 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), append(slices.Clone(tt.args), strings.Fields(tt.query)...)...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), append(slices.Clone(tt.args), strings.Fields(tt.query)...)...)
 			require.NoError(t, err, stderr)
 			assert.Empty(t, stderr)
 			assert.Equal(t, tt.calls, calls.Load())

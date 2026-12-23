@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func agentHooksStatusJSON(t *testing.T, args ...string) map[string]any {
@@ -162,9 +163,9 @@ func TestAgentHooksStatusCommittedOverlap(t *testing.T) {
 	for _, state := range []string{"untracked", "staged", "committed", "modified", "ordinary"} {
 		t.Run(state, func(t *testing.T) {
 			repo := t.TempDir()
-			runGit(t, repo, "init", "-q")
-			runGit(t, repo, "config", "user.name", "Example Actor")
-			runGit(t, repo, "config", "user.email", "actor@example.invalid")
+			clitest.RunGit(t, repo, "init", "-q")
+			clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
+			clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
 			guidance := agentsBlockBegin + "\nfixture\n" + agentsBlockEnd + "\n"
 			if state == "ordinary" {
 				guidance = "ordinary guidance\n"
@@ -172,11 +173,11 @@ func TestAgentHooksStatusCommittedOverlap(t *testing.T) {
 			path := filepath.Join(repo, "AGENTS.md")
 			require.NoError(t, os.WriteFile(path, []byte(guidance), 0o600))
 			if state != "untracked" {
-				runGit(t, repo, "add", "AGENTS.md")
+				clitest.RunGit(t, repo, "add", "AGENTS.md")
 			}
 			committed := state == "committed" || state == "modified" || state == "ordinary"
 			if committed {
-				runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture guidance")
+				clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture guidance")
 			}
 			if state == "modified" {
 				require.NoError(t, os.WriteFile(path, []byte("local edit\n"), 0o600))
@@ -233,12 +234,12 @@ func TestAgentHooksStatusHermesEventAndNestedGuidance(t *testing.T) {
 	repo := t.TempDir()
 	workspace := filepath.Join(repo, "workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o700))
-	runGit(t, repo, "init", "-q")
-	runGit(t, repo, "config", "user.name", "Example Actor")
-	runGit(t, repo, "config", "user.email", "actor@example.invalid")
+	clitest.RunGit(t, repo, "init", "-q")
+	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
+	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, "CLAUDE.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
-	runGit(t, repo, "add", "workspace/CLAUDE.md")
-	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+	clitest.RunGit(t, repo, "add", "workspace/CLAUDE.md")
+	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 	config, err := agenthook.ConfigPath(agenthook.AgentHermes)
 	require.NoError(t, err)
 	installHookFixture(t, agenthook.AgentHermes, config, "kata", legacyAgentContractHookSource, agenthook.Hook{Event: agenthook.EventSessionStart})

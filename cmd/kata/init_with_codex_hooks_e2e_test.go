@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -16,13 +18,13 @@ import (
 
 // TestE2E_InitWithCodexHooks installs the Codex SessionStart wiring on its own.
 func TestE2E_InitWithCodexHooks(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 
-	out := runCLI(t, env, dir, "init", "--with-codex-hooks")
+	out := clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	assert.Contains(t, out, "project")
 
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
@@ -38,13 +40,13 @@ func TestE2E_InitWithCodexHooks(t *testing.T) {
 // workspace-wiring flags together: guidance block, Claude Code hooks, and
 // Codex hooks all land in one init, and a second identical init is a no-op.
 func TestE2E_InitWithCodexHooks_ComposesWithAgentsAndHooks(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 
-	runCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
+	clitest.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
 
 	// All three artifacts exist.
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -75,7 +77,7 @@ func TestE2E_InitWithCodexHooks_ComposesWithAgentsAndHooks(t *testing.T) {
 	// Re-running the same init leaves the Codex hooks byte-for-byte unchanged.
 	before, err := os.ReadFile(codexPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	runCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
+	clitest.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
 	after, err := os.ReadFile(codexPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Equal(t, before, after)

@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -43,7 +45,7 @@ func TestProjectedHoldStateDistinguishesLeaseAndAssignment(t *testing.T) {
 }
 
 func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
-	env, dir, pid := setupCLIWorkspaceOptions(t,
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -64,7 +66,7 @@ func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", operatorToken)
 
-	out := runCLI(t, env, dir, "--agent", "status", issue.ShortID)
+	out := clitest.RunCLI(t, env, dir, "--agent", "status", issue.ShortID)
 
 	assert.Contains(t, out, "OK status issue="+issue.ShortID+" project=kata issue_status=open revision=1")
 	assert.Contains(t, out, "actor=operator actor_source=daemon auth=db_token")
@@ -75,9 +77,9 @@ func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
 
 func TestStatusAgentReportsActiveTimedLease(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "report active lease")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
 
-	out := runCLIAs(t, env, dir, "alice", "--agent", "status", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "--agent", "status", ref)
 
 	assert.Contains(t, out, "hold=active")
 	assert.Contains(t, out, "holder=alice")
@@ -86,7 +88,7 @@ func TestStatusAgentReportsActiveTimedLease(t *testing.T) {
 }
 
 func TestStatusJSONReportsDaemonActorAndHold(t *testing.T) {
-	env, dir, pid := setupCLIWorkspaceOptions(t,
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -105,7 +107,7 @@ func TestStatusJSONReportsDaemonActorAndHold(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", operatorToken)
 
-	out := runCLI(t, env, dir, "--json", "status", issue.ShortID)
+	out := clitest.RunCLI(t, env, dir, "--json", "status", issue.ShortID)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -119,9 +121,9 @@ func TestStatusJSONReportsDaemonActorAndHold(t *testing.T) {
 
 func TestStatusHumanShowsLeaseExpiry(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "report lease expiry")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
 
-	out := runCLIAs(t, env, dir, "alice", "status", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "status", ref)
 
 	assert.Contains(t, out, "hold=active")
 	assert.Contains(t, out, "lease: alice from instance "+env.DB.InstanceUID()+" (timed)")
@@ -129,12 +131,12 @@ func TestStatusHumanShowsLeaseExpiry(t *testing.T) {
 }
 
 func TestStatusDisplaysTimedAssignmentExpiry(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "timed assignment status")
-	runCLIAs(t, env, dir, "worker", "claim", ref, "--ttl", "2m")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "timed assignment status")
+	clitest.RunCLIAs(t, env, dir, "worker", "claim", ref, "--ttl", "2m")
 
-	human := runCLI(t, env, dir, "status", ref)
-	agent := runCLI(t, env, dir, "--agent", "status", ref)
+	human := clitest.RunCLI(t, env, dir, "status", ref)
+	agent := clitest.RunCLI(t, env, dir, "--agent", "status", ref)
 
 	assert.Contains(t, human, "owner: worker")
 	assert.Regexp(t, `(?m)^assignment expires: \d{4}-\d{2}-\d{2}T`, human)

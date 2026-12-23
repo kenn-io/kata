@@ -29,12 +29,12 @@ func executeAttachmentCLI(t *testing.T, base string, args ...string) (string, er
 
 func executeAttachmentCLIWithRootFlags(t *testing.T, base string, rootFlags []string, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var b bytes.Buffer
 	cmd.SetOut(&b)
 	cmd.SetErr(&b)
-	cmd.SetContext(contextWithBaseURL(t.Context(), base))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), base))
 	commandArgs := append([]string(nil), rootFlags...)
 	commandArgs = append(commandArgs, "--project", "spoke-project", "docbank", "attachments")
 	cmd.SetArgs(append(commandArgs, args...))

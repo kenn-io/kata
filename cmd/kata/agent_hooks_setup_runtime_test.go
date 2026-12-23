@@ -106,7 +106,7 @@ func TestAgentHooksRuntimeOpenCodeMismatchPreservesFiles(t *testing.T) {
 func TestAgentHooksRuntimeOpenCodeTimeoutAndAutomaticSkip(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	installOpenCodeVersionFixture(t, "exec sleep 30")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	cmd := clitest.NewRootCmd()
@@ -139,7 +139,7 @@ func TestAgentHooksRuntimeOpenCodeTimeoutAndAutomaticSkip(t *testing.T) {
 
 func runMuseSetup(t *testing.T, terminal bool, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	group, _, err := root.Find([]string{"agent-hook"})
 	require.NoError(t, err)

@@ -17,11 +17,11 @@ func TestDryRunParseErrorPreservesOutputMode(t *testing.T) {
 		for _, mode := range []string{"--json", "--agent"} {
 			t.Run(flag+"/"+mode, func(t *testing.T) {
 				resetRunEEntered(t)
-				resetFlags(t)
-				_, stderr, err := executeRootCapture(t, t.Context(), "close", flag, mode, "--bogus")
+				clitest.ResetFlags(t)
+				_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "close", flag, mode, "--bogus")
 				require.Error(t, err)
 				if mode == "--json" {
-					got := parseErrorEnvelope(t, []byte(stderr))
+					got := clitest.ParseErrorEnvelope(t, []byte(stderr))
 					assert.Equal(t, "usage", got.Error.Kind)
 					assert.Contains(t, got.Error.Message, "unknown flag: --bogus")
 				} else {
@@ -262,7 +262,7 @@ func TestPreParseIsTotal(t *testing.T) {
 func TestErrorPathArgvResolvesMode(t *testing.T) {
 	for _, tc := range errorPathArgvCases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			root := clitest.NewRootCmd()
 			got, err := cli.ResolvedOutputModeForError(root, tc.args)
 			require.NoError(t, err)

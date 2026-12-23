@@ -17,9 +17,11 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 )
 
 type agentSetupReport struct {
@@ -788,7 +790,7 @@ func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
 	require.Equal(t, "foreign", report.Rows[0].State)
 	require.Contains(t, report.Rows[0].Reason, "other-manager")
 	require.Contains(t, report.Rows[0].NextStep, "--replace")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "claude", "--replace", "--executable", os.Args[0])
 	require.NoError(t, err)
 	doc = readAgentHookConfig(t, path)

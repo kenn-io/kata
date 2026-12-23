@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedlocal"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -26,10 +27,10 @@ import (
 // R7/runtime: daemon startup publishes its root producer assignment through the
 // same broadcaster as ordinary committed project metadata changes.
 func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(ctx, "root-producer-project")
 	require.NoError(t, err)
@@ -84,9 +85,9 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 }
 
 func TestSharedNomicFallback(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	current := config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}
 	nomic := current

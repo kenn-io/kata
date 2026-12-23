@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -33,14 +34,14 @@ func deploymentHome(t *testing.T) string {
 }
 
 func TestDeploymentStatusReportsConfigSources(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	deploymentHome(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: "127.0.0.1:7777", Metadata: map[string]string{"config_listen_source": "KATA_LISTEN", "config_auth_source": "persisted_file", "db_path": "database", "unrelated": "ignored"}})
 	require.NoError(t, err)
-	out, _, _ := executeRootCapture(t, t.Context(), "--json", "daemon", "status")
+	out, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "--json", "daemon", "status")
 	var response struct {
 		Daemons []struct {
 			ConfigSources map[string]string `json:"config_sources"`

@@ -25,12 +25,12 @@ import (
 
 func executeCloseAttachmentCLI(t *testing.T, base string, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var b bytes.Buffer
 	cmd.SetOut(&b)
 	cmd.SetErr(&b)
-	cmd.SetContext(contextWithBaseURL(t.Context(), base))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), base))
 	cmd.SetArgs(append([]string{"--project", "spoke-project"}, args...))
 	err := cmd.Execute()
 	return b.String(), err

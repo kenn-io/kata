@@ -16,34 +16,35 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestDelete_NoForceIsValidationError(t *testing.T) {
-	f := newCLIFixture(t)
-	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
+	f := clitest.NewFixture(t)
+	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
 
-	err := f.execute("delete", short)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	err := f.Execute("delete", short)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--force")
 }
 
 func TestDelete_ForceWithConfirmSoftDeletes(t *testing.T) {
-	f := newCLIFixture(t)
-	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
+	f := clitest.NewFixture(t)
+	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
 
-	require.NoError(t, f.execute("delete", short, "--force", "--confirm", "DELETE kata#"+short))
-	assert.Contains(t, f.buf.String(), "deleted")
+	require.NoError(t, f.Execute("delete", short, "--force", "--confirm", "DELETE kata#"+short))
+	assert.Contains(t, f.Buf.String(), "deleted")
 }
 
 func TestDelete_ReasonIsRecordedOnTheDeleteEvent(t *testing.T) {
-	f := newCLIFixture(t)
-	issue := createIssueViaHTTPFull(t, f.env, f.dir, "to be deleted")
+	f := clitest.NewFixture(t)
+	issue := clitest.CreateIssueViaHTTPFull(t, f.Env, f.Dir, "to be deleted")
 
-	require.NoError(t, f.execute("delete", issue.ShortID, "--force", "--confirm", "DELETE kata#"+issue.ShortID,
+	require.NoError(t, f.Execute("delete", issue.ShortID, "--force", "--confirm", "DELETE kata#"+issue.ShortID,
 		"--reason", "duplicate of the import task"))
 
-	events, err := f.env.DB.EventsAfter(t.Context(), db.EventsAfterParams{
+	events, err := f.Env.DB.EventsAfter(t.Context(), db.EventsAfterParams{
 		IssueUID: issue.UID, Types: []string{"issue.soft_deleted"}, Limit: 10,
 	})
 	require.NoError(t, err)
@@ -56,8 +57,8 @@ func TestDelete_ReasonIsRecordedOnTheDeleteEvent(t *testing.T) {
 }
 
 func TestDelete_ReasonRejectsOldDaemon(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
-	short := createIssueViaHTTP(t, env, dir, "to be deleted")
+	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "to be deleted")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -76,17 +77,17 @@ func TestDelete_ReasonRejectsOldDaemon(t *testing.T) {
 	old := *env
 	old.URL = server.URL
 
-	_, err = runCLICapture(t, &old, dir, "delete", short, "--force", "--confirm", "DELETE kata#"+short,
+	_, err = clitest.RunCLICapture(t, &old, dir, "delete", short, "--force", "--confirm", "DELETE kata#"+short,
 		"--reason", "duplicate of the import task")
 	require.ErrorContains(t, err, "requires daemon API 0.73.0")
 	assert.Zero(t, deletes.Load())
 }
 
 func TestDelete_AgentOutput(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
-	short := createIssueViaHTTP(t, env, dir, "to be deleted")
+	env, dir, _ := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "to be deleted")
 
-	out := runCLI(t, env, dir, "--agent", "delete", short, "--force", "--confirm", "DELETE kata#"+short)
+	out := clitest.RunCLI(t, env, dir, "--agent", "delete", short, "--force", "--confirm", "DELETE kata#"+short)
 
 	assert.Regexp(t, `(?m)^OK delete \S+`, out)
 	assert.Contains(t, out, "Status: deleted")
@@ -95,7 +96,7 @@ func TestDelete_AgentOutput(t *testing.T) {
 }
 
 func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputAgent
 	var buf bytes.Buffer
 	cmd := &cobra.Command{}
@@ -110,7 +111,7 @@ func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
 }
 
 func TestDelete_AgentUndoQuotesQualifiedRefForShell(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputAgent
 	var buf bytes.Buffer
 	cmd := &cobra.Command{}
@@ -125,22 +126,22 @@ func TestDelete_AgentUndoQuotesQualifiedRefForShell(t *testing.T) {
 }
 
 func TestDelete_ConfirmMismatchIsExit6(t *testing.T) {
-	f := newCLIFixture(t)
-	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
+	f := clitest.NewFixture(t)
+	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
 
-	err := f.execute("delete", short, "--force", "--confirm", "DELETE wrong")
-	ce := requireCLIError(t, err, cli.ExitConfirm)
+	err := f.Execute("delete", short, "--force", "--confirm", "DELETE wrong")
+	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.True(t, strings.Contains(ce.Code, "confirm_mismatch"))
 }
 
 // TestDelete_NoTTYNoConfirmIsConfirmRequired pins the ResolveConfirm branch
 // where stdin isn't a TTY and --confirm wasn't passed.
 func TestDelete_NoTTYNoConfirmIsConfirmRequired(t *testing.T) {
-	stubIsTTY(t, false)
-	f := newCLIFixture(t)
-	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
+	clitest.StubIsTTY(t, false)
+	f := clitest.NewFixture(t)
+	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
 
-	err := f.execute("delete", short, "--force")
-	ce := requireCLIError(t, err, cli.ExitConfirm)
+	err := f.Execute("delete", short, "--force")
+	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "confirm_required", ce.Code)
 }

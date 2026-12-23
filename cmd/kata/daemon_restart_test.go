@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -29,7 +30,7 @@ import (
 func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 	for _, listen := range []string{"127.0.0.1:0", ""} {
 		t.Run("listen="+listen, func(t *testing.T) {
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			for _, key := range []string{"KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "PORT"} {
 				t.Setenv(key, "")
 			}
@@ -90,7 +91,7 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "http://127.0.0.1:9999", []string{"127.0.0.1:0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			for _, key := range []string{"KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN", "PORT"} {
 				t.Setenv(key, "")
 			}
@@ -136,7 +137,7 @@ func TestRestartLockDeadline(t *testing.T) {
 	defer cancelOrdinary()
 	_, bounded := ordinary.Deadline()
 	require.False(t, bounded)
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	release, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).AcquireStartLock(t.Context())
@@ -266,7 +267,7 @@ func TestDaemonArgs(t *testing.T) {
 }
 
 func TestDaemonRestartExec_ReportsExecFailureToWaitingCaller(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)

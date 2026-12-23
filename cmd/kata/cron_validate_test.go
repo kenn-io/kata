@@ -137,7 +137,7 @@ func TestCronCLIValidate(t *testing.T) {
 		}
 	})
 	// Rendered recurring example is valid once its parent is resolved.
-	examples := cronHelpRequests(t, string(executeRoot(t, clitest.NewRootCmd(), "cron", "job", "create", "--help")))
+	examples := cronHelpRequests(t, string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "cron", "job", "create", "--help")))
 	out, _, err := executeCronCLI(t, env.URL, bytes.NewReader(examples[0].body), "job", "validate", "--file", "-", "--parent", parent.ShortID, "--count", "2", "--from", "2026-11-03T00:00:00Z")
 	require.NoError(t, err)
 	var result db.CronValidation

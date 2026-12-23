@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,16 +27,16 @@ func TestProjectsMetaScopedRead(t *testing.T) {
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "full-token", Actor: "coordinator", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "full-token")
-	requireCmdOutput(t, env, "projects", "meta", "set", project.Name, "group", "research")
-	assert.Equal(t, "research\n", requireCmdOutput(t, env, "projects", "meta", "get", project.Name, "group"))
+	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", project.Name, "group", "research")
+	assert.Equal(t, "research\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, "group"))
 	expiry := time.Now().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "scoped-reader-token", Actor: "reader", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "scoped-reader-token")
-	_, writeErr := runCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
-	write := requireCLIError(t, writeErr, cli.ExitInternal)
-	out, err := runCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
-	read := requireCLIError(t, err, write.ExitCode)
+	_, writeErr := clitest.RunCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
+	write := clitest.RequireCLIError(t, writeErr, cli.ExitInternal)
+	out, err := clitest.RunCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
+	read := clitest.RequireCLIError(t, err, write.ExitCode)
 	assert.Equal(t, write.Kind, read.Kind)
 	assert.Empty(t, out)
 	assert.Contains(t, err.Error(), "project metadata")
@@ -55,7 +56,7 @@ func TestProjectsMetaUnknownScope(t *testing.T) {
 		_, _ = w.Write([]byte(`{"project":{"id":7,"name":"example","revision":1,"metadata":{}}}`))
 	}))
 	t.Cleanup(srv.Close)
-	out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL), "projects", "meta", "get", "7", "key")
+	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), srv.URL), "projects", "meta", "get", "7", "key")
 	require.Error(t, err)
 	assert.Empty(t, out)
 }
@@ -64,15 +65,15 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	ref := itoa(project.ID)
-	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
-	_ = requireCLIError(t, err, cli.ExitConfirm)
-	requireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
-	_, err = runCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
-	_ = requireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, "value\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
-	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
-	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
+	ref := clitest.Itoa(project.ID)
+	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
+	_ = clitest.RequireCLIError(t, err, cli.ExitConfirm)
+	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
+	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
+	_ = clitest.RequireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, "value\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
+	clitest.RequireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
+	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
 	require.Error(t, err)
 }
 
@@ -89,7 +90,7 @@ func TestProjectsMetaRoundTrip(t *testing.T) {
 		settings = "fixture.settings"
 		raw      = `{"threshold":9007199254740993,"flags":[true,"true"]}`
 	)
-	requireCmdOutput(t, env, "projects", "meta", "set", alias, label, "true")
+	clitest.RequireCmdOutput(t, env, "projects", "meta", "set", alias, label, "true")
 	decode := func(s string) projectMetaOutput {
 		t.Helper()
 		var got projectMetaOutput
@@ -99,33 +100,33 @@ func TestProjectsMetaRoundTrip(t *testing.T) {
 		return got
 	}
 
-	labelJSON := decode(requireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json"))
+	labelJSON := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json"))
 	assert.Equal(t, label, labelJSON.Key)
 	assert.Equal(t, `"true"`, string(labelJSON.Value))
 	assert.Nil(t, labelJSON.Changed)
-	assert.Equal(t, "true\n", requireCmdOutput(t, env, "projects", "meta", "get", project.Name, label))
+	assert.Equal(t, "true\n", clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label))
 
-	saved := decode(requireCmdOutput(t, env, "projects", "meta", "set", itoa(project.ID), settings, raw, "--json-value", "--json"))
+	saved := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "set", clitest.Itoa(project.ID), settings, raw, "--json-value", "--json"))
 	require.NotNil(t, saved.Changed)
 	assert.True(t, *saved.Changed)
-	got := decode(requireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
+	got := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
 	assert.Equal(t, saved.Revision, got.Revision)
 	var fields map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(got.Value, &fields))
 	assert.Equal(t, "9007199254740993", string(fields["threshold"]))
 	assert.Equal(t, `[true,"true"]`, string(fields["flags"]))
 
-	removed := decode(requireCmdOutput(t, env, "projects", "meta", "unset", alias, settings, "--json"))
+	removed := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "unset", alias, settings, "--json"))
 	require.NotNil(t, removed.Changed)
 	assert.True(t, *removed.Changed)
 	assert.Equal(t, "null", string(removed.Value))
-	assert.Empty(t, requireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings))
-	missing := decode(requireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
+	assert.Empty(t, clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings))
+	missing := decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, settings, "--json"))
 	assert.Equal(t, "null", string(missing.Value))
-	assert.Equal(t, `"true"`, string(decode(requireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json")).Value))
+	assert.Equal(t, `"true"`, string(decode(clitest.RequireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json")).Value))
 
-	_, err = runCmdOutput(t, env, "projects", "meta", "get", "absent-project", label)
-	ce := requireCLIError(t, err, cli.ExitNotFound)
+	_, err = clitest.RunCmdOutput(t, env, "projects", "meta", "get", "absent-project", label)
+	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }
 
@@ -145,9 +146,9 @@ func TestProjectsMetaRejectsInvalidValueBeforeDaemon(t *testing.T) {
 		{"fixture.key", "{", "invalid JSON"},
 		{" ", "true", "key must be non-empty"},
 	} {
-		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+		_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), srv.URL),
 			"projects", "meta", "set", "example-project", tc.key, tc.value, "--json-value")
-		assert.Contains(t, requireCLIError(t, err, cli.ExitValidation).Message, tc.want)
+		assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, tc.want)
 	}
 	assert.Zero(t, calls.Load())
 }
@@ -180,7 +181,7 @@ func TestProjectsMetaMutationUsesTypedRouteWithoutPreRead(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), srv.URL),
 		"--as", "test-actor", "projects", "meta", "set", "example-project", "fixture.flag", "true", "--json-value")
 	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
@@ -214,7 +215,7 @@ func TestProjectsMetaPreservesTransportError(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
-			stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+			stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), srv.URL),
 				"--as", "test-actor", "projects", "meta", tc.action, "example-project", "fixture.flag")
 			var transportErr *cli.DaemonTransportError
 			require.ErrorAs(t, err, &transportErr)

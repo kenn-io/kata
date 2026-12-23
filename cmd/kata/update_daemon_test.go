@@ -29,6 +29,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -89,7 +90,7 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 	t.Chdir(workspace)
 	return func(t *testing.T, scenario string) *daemonLifecycleFixture {
 		t.Helper()
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		home, err := config.KataHome()
 		require.NoError(t, err)
 		binary := filepath.Join(t.TempDir(), "kata")
@@ -202,7 +203,7 @@ func TestDaemonLifecycle(t *testing.T) {
 	t.Run("update", func(t *testing.T) { testUpdateInstallDaemonLifecycle(t, fixture) })
 	t.Run("restart", func(t *testing.T) { testDaemonRestartLifecycle(t, fixture) })
 	t.Run("settings helper exit", func(t *testing.T) {
-		setupKataEnv(t)
+		clitest.SetupKataEnv(t)
 		f := fixture(t, "settings helper exit")
 		path := filepath.Join(f.home, "config.toml")
 		cfg := []byte("[search.embeddings]\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'nomic-embed-text'\ndims = 768\n")
@@ -228,7 +229,7 @@ func TestDaemonLifecycle(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond)
 	})
 	t.Run("restart selected generation", func(t *testing.T) {
-		setupKataEnv(t)
+		clitest.SetupKataEnv(t)
 		f := fixture(t, "selected generation")
 		before := f.record()
 		stale := before
@@ -242,7 +243,7 @@ func TestDaemonLifecycle(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("holds an HTTP request over a Unix socket")
 		}
-		setupKataEnv(t)
+		clitest.SetupKataEnv(t)
 		f := fixture(t, "stop waits for held request")
 		before := f.record()
 		socket := strings.TrimPrefix(before.Address, "unix://")
@@ -341,17 +342,17 @@ func testUpdateInstallDaemonLifecycle(t *testing.T, fixture func(*testing.T, str
 			}
 			if scenario == "check only" || scenario == "cancelled" {
 				if scenario == "check only" {
-					_, _, err := executeRootCapture(t, t.Context(), "update", "--check")
+					_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 					require.NoError(t, err)
 				} else {
 					_, _, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
-					assert.Equal(t, cli.KindConfirm, requireCLIError(t, err, cli.ExitConfirm).Kind)
+					assert.Equal(t, cli.KindConfirm, clitest.RequireCLIError(t, err, cli.ExitConfirm).Kind)
 				}
 				assert.Empty(t, fake.installed)
 				assert.Equal(t, before.StartedAt, f.record().StartedAt)
 				return
 			}
-			stdout, stderr, updateErr := executeRootCapture(t, t.Context(), "update", "--yes", "--json")
+			stdout, stderr, updateErr := clitest.ExecuteRootCapture(t, t.Context(), "update", "--yes", "--json")
 			if scenario == "signal-only second installation" {
 				after := f.record()
 				require.True(t, after.StartedAt.After(before.StartedAt), "signal-only daemon must attempt restart")
@@ -456,7 +457,7 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 			if strings.Contains(scenario, "during drain") && runtime.GOOS != "linux" {
 				t.Skip("holds drain with a shell hook and observes the start lock through inotify")
 			}
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			f := fixture(t, scenario)
 			before := f.record()
 			if scenario != "older daemon" && scenario != "replacement fails after exec" && runtime.GOOS != "windows" {
@@ -539,7 +540,7 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 				address := listener.Addr().String()
 				output, err := f.restart(t, "--json", "--listen="+address)
 				require.Error(t, err)
-				assert.Contains(t, parseErrorEnvelope(t, []byte(output)).Error.Message, "listen tcp "+address)
+				assert.Contains(t, clitest.ParseErrorEnvelope(t, []byte(output)).Error.Message, "listen tcp "+address)
 				assert.Zero(t, f.record().PID)
 				return
 			}
@@ -592,7 +593,7 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 			}
 			if scenario == "restart failure" {
 				require.Error(t, updateErr)
-				message := parseErrorEnvelope(t, []byte(stdout)).Error.Message
+				message := clitest.ParseErrorEnvelope(t, []byte(stdout)).Error.Message
 				assert.Contains(t, message, "restart failed")
 				assert.Contains(t, message, "parse "+filepath.Join(f.home, "config.toml"))
 				assert.NotContains(t, message, "did not restart within")
@@ -627,7 +628,7 @@ func TestWaitForDaemonReplacement(t *testing.T) {
 	identity, ok := kitdaemon.ReadProcessIdentity(os.Getpid())
 	require.True(t, ok)
 	t.Run("readiness after drain and startup", func(t *testing.T) {
-		setupKataEnv(t)
+		clitest.SetupKataEnv(t)
 		t.Setenv("KATA_DSN", "")
 		store := kitdaemon.RuntimeStore{Dir: t.TempDir()}
 		readyAfter := 40 * time.Second

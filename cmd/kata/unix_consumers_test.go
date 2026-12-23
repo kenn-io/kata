@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -50,7 +51,7 @@ func unixConsumerEndpoint(t *testing.T, target string, observers ...func(*http.R
 }
 
 func TestUnixConsumerHealthAndDiagnosisPreserveEndpoint(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t, testenv.WithAuthToken("endpoint-test-token"))
 	path, _ := unixConsumerEndpoint(t, env.URL)
 	t.Setenv("KATA_SERVER", "unix://"+path)
@@ -63,7 +64,7 @@ func TestUnixConsumerHealthAndDiagnosisPreserveEndpoint(t *testing.T) {
 		{"locate", []string{"daemon", "locate", "--json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, _, err := executeRootCapture(t, t.Context(), tc.args...)
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), tc.args...)
 			require.NoError(t, err)
 			var response struct {
 				Selected struct {
@@ -90,7 +91,7 @@ func TestUnixConsumerHealthAndDiagnosisPreserveEndpoint(t *testing.T) {
 }
 
 func TestUnixConsumerTransportErrorPreservesEndpoint(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	path := filepath.Join(t.TempDir(), "missing.sock")
 	resolved := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: clientpkg.UnixBase, Address: "unix://" + path, Network: "unix", UnixSocket: path}
 	hc, err := cli.HTTPClientForResolved(t.Context(), resolved)
@@ -112,7 +113,7 @@ func TestUnixConsumerFederationKeepsSelectedTransportAndCredentialPolicy(t *test
 func testUnixConsumerFederationTarget(t *testing.T, selection string) {
 	t.Helper()
 	t.Run(selection, func(t *testing.T) {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		spoke := testenv.New(t, testenv.WithAuthToken("spoke-token"))
 		_, err := spoke.DB.CreateProject(t.Context(), "only-spoke")
 		require.NoError(t, err)

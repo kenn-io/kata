@@ -25,9 +25,9 @@ import (
 )
 
 func TestFederationEnrollFailsWhenWorkspaceLocalDaemonIsStopped(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
@@ -50,7 +50,7 @@ func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *tes
 	for _, network := range []string{"tcp", "unix"} {
 		for _, source := range []string{"environment", "workspace"} {
 			t.Run(network+"/"+source, func(t *testing.T) {
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 				const spokeUID = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 				var mu sync.Mutex
@@ -118,7 +118,7 @@ func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *tes
 }
 
 func TestFederationEnrollSelectedSpokeCredentialFailureIsNotDiscarded(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 	spoke := testenv.New(t)
 	selectedFile := filepath.Join(t.TempDir(), "missing-selected-token")
@@ -141,7 +141,7 @@ func TestFederationEnrollSelectedSpokeCredentialFailureIsNotDiscarded(t *testing
 func TestFederationEnrollUnixCatalogSpokeKeepsIndependentHubAuth(t *testing.T) {
 	for _, hubSource := range []string{"environment", "catalog"} {
 		t.Run(hubSource, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Workspace = t.TempDir()
 			hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 			spoke := testenv.New(t, testenv.WithAuthToken("spoke-token"))
@@ -176,8 +176,8 @@ func TestFederationEnrollUnixCatalogSpokeKeepsIndependentHubAuth(t *testing.T) {
 }
 
 func TestFederationWorkspaceHTTPSpokeDoesNotInheritActiveCatalogToken(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	authorization := make(chan []string, 1)
 	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/projects" {
@@ -213,8 +213,8 @@ func TestFederationWorkspaceHTTPSpokeDoesNotInheritActiveCatalogToken(t *testing
 }
 
 func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
 	cli.Flags.Workspace = t.TempDir()
@@ -246,8 +246,8 @@ func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
 }
 
 func TestFederationNamedSpokeTokenStaysWithResolvedEndpoint(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	authorizations := make(chan []string, 1)
 	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/projects" {
@@ -297,8 +297,8 @@ func TestFederationNamedLocalSpokeTokenRequiresUnchangedHome(t *testing.T) {
 		{"moved to another home", fmt.Sprintf("home = %q\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZ09\"\n", filepath.Join(t.TempDir(), "other-home")), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_AUTH_TOKEN", "hub-token")
 			// Resolution chose the current home's daemon for this local entry.
 			resolved := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceNamedCatalog, Name: "spoke"}

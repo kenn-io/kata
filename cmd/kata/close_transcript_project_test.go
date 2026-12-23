@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
 )
@@ -44,7 +46,7 @@ func closeReceiptTranscript(t *testing.T, output string) *transcript.Transcript 
 func TestCloseTranscriptProjectSelection(t *testing.T) {
 	for _, selector := range []string{"workspace", "flag", "qualified", "moved", "ulid"} {
 		t.Run(selector, func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Complete project work")
+			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Complete project work")
 			team, err := env.DB.CreateProject(t.Context(), "team-project")
 			require.NoError(t, err)
 			args := []string{}
@@ -53,13 +55,13 @@ func TestCloseTranscriptProjectSelection(t *testing.T) {
 			case "workspace":
 				project = "kata"
 			case "flag":
-				ref = createIssue(t, env, team.ID, "Team work")
+				ref = clitest.CreateIssue(t, env, team.ID, "Team work")
 				args = []string{"--project", team.Name}
 			case "qualified":
-				ref = team.Name + "#" + createIssue(t, env, team.ID, "Qualified work")
+				ref = team.Name + "#" + clitest.CreateIssue(t, env, team.ID, "Qualified work")
 				args = []string{"--project", "kata"}
 			case "moved":
-				runCLI(t, env, dir, "move", ref, team.Name)
+				clitest.RunCLI(t, env, dir, "move", ref, team.Name)
 				ref = "kata#" + ref
 			case "ulid":
 				issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
@@ -76,7 +78,7 @@ agentsview_url="https://workspace.example"
 agentsview_url="https://team.example/archive"
 `)
 			args = append(args, "--json", "close", ref, "--done", "--message", "Implemented project behavior and checked the focused tests.", "--test", "go test ./internal/example")
-			out, stderr, err := runCLIWithErr(t, env, dir, args...)
+			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err)
 			require.Empty(t, stderr)
 			got := closeReceiptTranscript(t, out)
@@ -103,14 +105,14 @@ func TestCloseTranscriptProjectLookupFailure(t *testing.T) {
 		{"retry during failed lookup", "", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 			project := "kata"
 			var teamID int64
 			if tc.projectFailure {
 				team, err := env.DB.CreateProject(t.Context(), "team-project")
 				require.NoError(t, err)
 				teamID, project = team.ID, team.Name
-				runCLI(t, env, dir, "move", ref, team.Name)
+				clitest.RunCLI(t, env, dir, "move", ref, team.Name)
 			}
 			entry := "enabled=false"
 			if tc.keyed {
@@ -141,7 +143,7 @@ func TestCloseTranscriptProjectLookupFailure(t *testing.T) {
 			if tc.keyed {
 				args = append(args, "--idempotency-key", "lookup-retry")
 			}
-			out, stderr, err := runCLIWithErr(t, env, dir, args...)
+			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err)
 			got := closeReceiptTranscript(t, out)
 			if tc.failFirst && tc.override == "" {
@@ -161,7 +163,7 @@ func TestCloseTranscriptProjectLookupFailure(t *testing.T) {
 			}
 			if tc.keyed {
 				fail.Store(!tc.failFirst)
-				out, _, err = runCLIWithErr(t, env, dir, args...)
+				out, _, err = clitest.RunCLIWithErr(t, env, dir, args...)
 				require.NoError(t, err)
 				assert.Contains(t, out, `"reused":true`)
 			}
@@ -179,9 +181,9 @@ func TestCloseTranscriptProjectAuto(t *testing.T) {
 		{"project false under global auto", "[close.transcript]\nenabled=\"auto\"\n[close.transcript.project.kata]\nenabled=false\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 			transcriptProjectConfig(t, tc.config)
-			out, stderr, err := runCLIWithErr(t, env, dir, "--json", "close", ref, "--done", "--message", "Implemented behavior and ran the example package tests.", "--test", "go test ./internal/example")
+			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "close", ref, "--done", "--message", "Implemented behavior and ran the example package tests.", "--test", "go test ./internal/example")
 			require.NoError(t, err)
 			got := closeReceiptTranscript(t, out)
 			if tc.attach {
@@ -197,7 +199,7 @@ func TestCloseTranscriptProjectAuto(t *testing.T) {
 func TestCloseTranscriptProjectKeyedRetry(t *testing.T) {
 	for _, change := range []string{"deleted", "moved"} {
 		t.Run(change, func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 			transcriptProjectConfig(t, `[close.transcript]
 enabled=true
 [close.transcript.project.kata]
@@ -207,7 +209,7 @@ enabled=false
 agentsview_url="https://second.example"
 `)
 			args := []string{"--json", "close", ref, "--done", "--message", "Implemented behavior and checked the focused example tests.", "--test", "go test ./internal/example", "--idempotency-key", "project-retry"}
-			out, _, err := runCLIWithErr(t, env, dir, args...)
+			out, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err)
 			require.NotNil(t, closeReceiptTranscript(t, out))
 			issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
@@ -221,7 +223,7 @@ agentsview_url="https://second.example"
 				_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: pid, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 			}
 			require.NoError(t, err)
-			out, stderr, err := runCLIWithErr(t, env, dir, args...)
+			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.NoError(t, err)
 			assert.Contains(t, out, `"reused":true`)
 			assert.NotContains(t, stderr, "project unavailable")
@@ -232,7 +234,7 @@ agentsview_url="https://second.example"
 func TestCloseTranscriptProjectMoveBeforePost(t *testing.T) {
 	for _, record := range []bool{false, true} {
 		t.Run(fmt.Sprintf("record=%t", record), func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 			issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			target, err := env.DB.CreateProject(t.Context(), "other")
@@ -253,7 +255,7 @@ func TestCloseTranscriptProjectMoveBeforePost(t *testing.T) {
 			}))
 			defer server.Close()
 			env.URL = server.URL
-			_, _, err = runCLIWithErr(t, env, dir, "close", ref, "--done", "--message", "Implemented behavior and checked the focused example tests.", "--test", "go test ./internal/example")
+			_, _, err = clitest.RunCLIWithErr(t, env, dir, "close", ref, "--done", "--message", "Implemented behavior and checked the focused example tests.", "--test", "go test ./internal/example")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "moved")
 			current, err := env.DB.IssueByID(t.Context(), issue.ID)
@@ -264,7 +266,7 @@ func TestCloseTranscriptProjectMoveBeforePost(t *testing.T) {
 }
 
 func TestCloseTranscriptProjectRetryAfterCommentFailure(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Complete example work")
+	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 	transcriptProjectConfig(t, "[close.transcript]\nenabled=true\n[close.transcript.project.kata]\nagentsview_url=\"https://team.example\"\n")
 	issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -283,9 +285,9 @@ func TestCloseTranscriptProjectRetryAfterCommentFailure(t *testing.T) {
 	defer server.Close()
 	env.URL = server.URL
 	args := []string{"--json", "close", ref, "--done", "--message", "Implemented behavior and checked the focused example tests.", "--test", "go test ./internal/example", "--comment", "completed", "--idempotency-key", "comment-retry"}
-	_, _, err = runCLIWithErr(t, env, dir, args...)
+	_, _, err = clitest.RunCLIWithErr(t, env, dir, args...)
 	require.Error(t, err)
-	out, _, err := runCLIWithErr(t, env, dir, args...)
+	out, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 	require.NoError(t, err)
 	assert.Contains(t, out, `"reused":true`)
 	var receipt api.MutationResponse
@@ -315,9 +317,9 @@ func TestCloseTranscriptProjectOverride(t *testing.T) {
 		{"invalid URL", `agentsview_url="https://user:secret@team.example"`, true, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, _, ref := setupWorkspaceWithIssue(t, "Complete example work")
+			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Complete example work")
 			transcriptProjectConfig(t, fmt.Sprintf("[close.transcript]\nenabled=%t\nagentsview_url=\"https://default.example\"\n[close.transcript.project.kata]\n%s\n", tc.global, tc.entry))
-			out, stderr, err := runCLIWithErr(t, env, dir, "--json", "close", ref, "--done", "--message", "Implemented behavior and ran the example package tests.", "--test", "go test ./internal/example")
+			out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "close", ref, "--done", "--message", "Implemented behavior and ran the example package tests.", "--test", "go test ./internal/example")
 			require.NoError(t, err)
 			got := closeReceiptTranscript(t, out)
 			if tc.attach {

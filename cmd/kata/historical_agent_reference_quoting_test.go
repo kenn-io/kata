@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
@@ -23,7 +25,7 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 			case "delete", "purge":
 				args = append(args, "--force", "--confirm", strings.ToUpper(operation)+" "+qualified)
 			}
-			output := runCLI(t, env, dir, append(args, "--agent")...)
+			output := clitest.RunCLI(t, env, dir, append(args, "--agent")...)
 			lines := strings.Split(output, "\n")
 			var displayed string
 			for _, prefix := range []string{"OK " + operation + " ", "Issue: "} {
@@ -44,14 +46,14 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 				return // The receipt identifies the removed issue in its former project.
 			}
 			if operation == "delete" {
-				runCLI(t, env, dir, "restore", displayed)
+				clitest.RunCLI(t, env, dir, "restore", displayed)
 			}
 			var response struct {
 				Issue struct {
 					UID string `json:"uid"`
 				} `json:"issue"`
 			}
-			require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", displayed, "--json")), &response))
+			require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", displayed, "--json")), &response))
 			require.Equal(t, moved.UID, response.Issue.UID, "decoded agent reference must roundtrip to the moved issue")
 		})
 	}

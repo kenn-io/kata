@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // writeStringFile is a test-only helper for building --body-file fixtures.
@@ -116,7 +117,7 @@ func TestResolveBody(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				ce := requireCLIError(t, err, tc.code)
+				ce := clitest.RequireCLIError(t, err, tc.code)
 				assert.Equal(t, tc.kind, ce.Kind)
 				return
 			}

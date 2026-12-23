@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestAgentHooksLocalExecutableIsPortable(t *testing.T) {
@@ -76,7 +77,7 @@ func TestAgentHooksStatusKeepsUserRowsDistinctFromProjects(t *testing.T) {
 }
 
 func TestAgentHooksStatusReturnsParseFailureWithFileAndPartialReport(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home := isolateAgentHookHomes(t)
 	path := filepath.Join(home, "claude", "settings.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))

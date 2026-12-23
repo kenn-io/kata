@@ -38,7 +38,7 @@ func TestUICommandAssetRequirement(t *testing.T) {
 				assert.Equal(t, tc.wantAssets, opts.RequireWebAssets)
 				return client.PreparedWebUI{}, errors.New("stop after selection")
 			}
-			_, err := runCmdOutput(t, nil, "ui")
+			_, err := clitest.RunCmdOutput(t, nil, "ui")
 			require.ErrorContains(t, err, "stop after selection")
 		})
 	}
@@ -47,7 +47,7 @@ func TestUICommandAssetRequirement(t *testing.T) {
 func TestUICommandRejectsCompilationStub(t *testing.T) {
 	stubUICommandLaunch(t, client.PreparedWebUI{})
 	validateWebUIAssetsForCommand = func() error { return errors.New("stub") }
-	_, err := runCmdOutput(t, nil, "ui")
+	_, err := clitest.RunCmdOutput(t, nil, "ui")
 	require.ErrorContains(t, err, "release binary")
 }
 
@@ -57,7 +57,7 @@ func TestUICommandNoArgOpensInbox(t *testing.T) {
 		ConfiguredRemote: true,
 	})
 
-	_, err := runCmdOutput(t, nil, "ui")
+	_, err := clitest.RunCmdOutput(t, nil, "ui")
 	require.NoError(t, err)
 	assert.Equal(t, "/kata", openedUIReturnPath)
 	assert.Contains(t, openedUIURL, "https://daemon.example/kata#")
@@ -79,7 +79,7 @@ func TestUICommandBrowserFailurePrintsReachableURL(t *testing.T) {
 				Runtime: client.DiscoveredWebRuntime{Origin: env.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
 			})
 			openWebBrowserForCommand = func(context.Context, client.WebUILaunch) error { return openerErr }
-			stdout, stderr, err := runCmdCapture(t, nil, "ui")
+			stdout, stderr, err := clitest.RunCmdCapture(t, nil, "ui")
 			require.NoError(t, err)
 			assert.Equal(t, "Could not open a browser: "+openerErr.Error()+". Open the URL above.\n", stderr)
 			printedURL := strings.TrimSpace(strings.TrimPrefix(stdout, "Opening "))
@@ -107,7 +107,7 @@ func TestUICommandOutputModesBeforeBrowser(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: "https://daemon.example", ConfiguredRemote: true})
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
 			var stdout, stderr bytes.Buffer
 			cmd.SetOut(&stdout)
@@ -132,7 +132,7 @@ func TestUICommandPropagatesCancellation(t *testing.T) {
 		cancel()
 		return errors.New("signal: killed")
 	}
-	_, _, err := executeRootCapture(t, ctx, "ui")
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "ui")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -142,7 +142,7 @@ func TestUICommandOutputFailurePreventsBrowser(t *testing.T) {
 		t.Fatal("browser launched after output failure")
 		return nil
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cmd.SetOut(extraFailWriter{})
 	cmd.SetArgs([]string{"ui"})
@@ -152,8 +152,8 @@ func TestUICommandOutputFailurePreventsBrowser(t *testing.T) {
 
 func TestUICommandResolvesRefsToCanonicalUIDRoutes(t *testing.T) {
 	env := testenv.New(t)
-	workspace, _ := initLocalBoundWorkspace(t, env, "example-project")
-	created := createIssueViaHTTPFull(t, env, workspace, "Open in browser")
+	workspace, _ := clitest.InitLocalBoundWorkspace(t, env, "example-project")
+	created := clitest.CreateIssueViaHTTPFull(t, env, workspace, "Open in browser")
 
 	stubUICommandLaunch(t, client.PreparedWebUI{
 		BaseURL:          env.URL,
@@ -168,7 +168,7 @@ func TestUICommandResolvesRefsToCanonicalUIDRoutes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			openedUIReturnPath = ""
-			out, err := runCmdOutput(t, nil, args...)
+			out, err := clitest.RunCmdOutput(t, nil, args...)
 			require.NoError(t, err)
 			assert.Equal(t, "/kata?scope="+created.ProjectUID+"&issue="+created.UID, openedUIReturnPath)
 			assert.Equal(t, "Opening "+openedUIURL+"\n", out)
@@ -184,12 +184,12 @@ func TestUICommandRefusesUnresolvedOrAmbiguousBeforeOpen(t *testing.T) {
 		Client:           env.HTTP,
 	})
 
-	_, err := runCmdOutput(t, nil, "--workspace", t.TempDir(), "ui", "abc4")
+	_, err := clitest.RunCmdOutput(t, nil, "--workspace", t.TempDir(), "ui", "abc4")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no project bound")
 	assert.Empty(t, openedUIURL)
 
-	_, err = runCmdOutput(t, nil, "ui", "example-project#missing")
+	_, err = clitest.RunCmdOutput(t, nil, "ui", "example-project#missing")
 	require.Error(t, err)
 	assert.Empty(t, openedUIURL)
 }
@@ -227,7 +227,7 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 			Capabilities: []string{"loopback", "sse"},
 		},
 	})
-	_, err := runCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
+	_, err := clitest.RunCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"resolve", "issue"}, calls)
 	assert.Equal(t,
@@ -269,7 +269,7 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 			Capabilities: []string{"loopback", "sse"},
 		},
 	})
-	_, err := runCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
+	_, err := clitest.RunCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"resolve", "issue"}, calls)
 }

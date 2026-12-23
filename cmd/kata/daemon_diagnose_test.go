@@ -22,6 +22,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -66,7 +67,7 @@ func TestDaemonDiagnoseStoppedProfileReadOnly(t *testing.T) {
 		if mode != "" {
 			args = append(args, mode)
 		}
-		out, _, err := executeRootCapture(t, t.Context(), args...)
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.NoError(t, err)
 		assert.Contains(t, out, "stopped_local_profile")
 		if mode == "--json" {
@@ -116,7 +117,7 @@ func TestDaemonDiagnoseReportsLivePrincipalCapabilities(t *testing.T) {
 				if mode != "" {
 					args = append(args, mode)
 				}
-				out, _, err := executeRootCapture(t, t.Context(), args...)
+				out, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				require.NoError(t, err)
 				if mode == "--json" {
 					var body map[string]any
@@ -136,10 +137,10 @@ func TestDaemonDiagnoseReportsLivePrincipalCapabilities(t *testing.T) {
 
 func TestDaemonDiagnoseRefusesWrongProjectRecovery(t *testing.T) {
 	home, _, _, _ := stoppedProfileCLI(t)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "wrong_project")
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 	require.Error(t, err)
 	_, err = os.Stat(filepath.Join(home, "runtime"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -148,7 +149,7 @@ func TestDaemonDiagnoseRefusesWrongProjectRecovery(t *testing.T) {
 func TestDaemonDiagnoseNeverAcceptsAnUnverifiedProjectAssertion(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(fmt.Sprint(remote), func(t *testing.T) {
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			t.Chdir(t.TempDir())
 			t.Setenv("KATA_SERVER", "")
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -164,7 +165,7 @@ func TestDaemonDiagnoseNeverAcceptsAnUnverifiedProjectAssertion(t *testing.T) {
 				_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 				require.NoError(t, err)
 			}
-			out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 			require.NoError(t, err)
 			assertDiagnosticState(t, out, "project_unverifiable")
 		})
@@ -174,12 +175,12 @@ func TestDaemonDiagnoseNeverAcceptsAnUnverifiedProjectAssertion(t *testing.T) {
 func TestDaemonDiagnoseUnknownLoopbackStaysPinned(t *testing.T) {
 	home, _, _, _ := stoppedProfileCLI(t)
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1/secret-path?token=remote-secret")
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unknown_loopback_endpoint")
 	assert.NotContains(t, out, "remote-secret")
 	assert.NotContains(t, out, "secret-path")
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover")
 	require.Error(t, err)
 	_, err = os.Stat(filepath.Join(home, "runtime"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -196,8 +197,8 @@ func TestDaemonStatusSelectedProfileDoesNotReportPersonalReady(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(personal.URL, "http://")})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
+	assert.Equal(t, cli.KindDaemonUnavail, clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 	var body struct {
 		Daemons  []any          `json:"daemons"`
 		Selected map[string]any `json:"selected"`
@@ -227,7 +228,7 @@ func TestDaemonStatusHumanScopesCurrentHomeAbsenceWithReadyProfile(t *testing.T)
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{Service: "kata", PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "Selected daemon: ready")
@@ -242,8 +243,8 @@ func TestDaemonStatusKeepsCurrentHomeListWhenSelectionIsInvalid(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: "127.0.0.1:7777"})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	assert.Equal(t, cli.KindValidation, requireCLIError(t, err, cli.ExitValidation).Kind)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
+	assert.Equal(t, cli.KindValidation, clitest.RequireCLIError(t, err, cli.ExitValidation).Kind)
 	var body struct {
 		Daemons  []any          `json:"daemons"`
 		Selected map[string]any `json:"selected"`
@@ -251,12 +252,12 @@ func TestDaemonStatusKeepsCurrentHomeListWhenSelectionIsInvalid(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
 	require.Len(t, body.Daemons, 1)
 	require.Equal(t, "selection_error", body.Selected["state"])
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover")
 	require.Error(t, err, "partial status must not allow recovery of another home")
 }
 
 func TestDaemonDiagnoseBoundsCurrentHomeStorageProbe(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Chdir(t.TempDir())
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "50ms")
@@ -275,7 +276,7 @@ func TestDaemonDiagnoseBoundsCurrentHomeStorageProbe(t *testing.T) {
 	t.Setenv("KATA_DSN", fmt.Sprintf("postgres://profile_test@%s/example_db?sslmode=disable", listener.Addr()))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	require.NoError(t, ctx.Err(), "a stalled database must not hold diagnosis past its configured budget")
 	assertDiagnosticState(t, out, "unreadable_storage")
@@ -284,7 +285,7 @@ func TestDaemonDiagnoseBoundsCurrentHomeStorageProbe(t *testing.T) {
 func TestDaemonHomeCommandsRejectDaemonSelectorBeforeEffects(t *testing.T) {
 	home, _, _, _ := stoppedProfileCLI(t)
 	for _, command := range []string{"start", "stop", "restart", "reload", "logs"} {
-		_, _, err := executeRootCapture(t, t.Context(), "--daemon", "work", "daemon", command)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--daemon", "work", "daemon", command)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "KATA_HOME")
 	}
@@ -295,7 +296,7 @@ func TestDaemonHomeCommandsRejectDaemonSelectorBeforeEffects(t *testing.T) {
 func TestDaemonDiagnoseMissingProfileStorage(t *testing.T) {
 	home, _, _, _ := stoppedProfileCLI(t)
 	require.NoError(t, os.Remove(filepath.Join(home, "kata.db")))
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "missing_profile_storage")
 	_, err = os.Stat(filepath.Join(home, "kata.db"))
@@ -311,7 +312,7 @@ func assertDiagnosticState(t *testing.T, body, state string) {
 
 func TestDaemonLocateStoppedProfileDoesNotStart(t *testing.T) {
 	home, _, _, _ := stoppedProfileCLI(t)
-	_, _, err := executeRootCapture(t, t.Context(), "daemon", "locate", "--json")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate", "--json")
 	require.Error(t, err)
 	var target *cli.Error
 	require.ErrorAs(t, err, &target)
@@ -335,7 +336,7 @@ func TestHealthSelectedProfileDoesNotUsePersonalRuntime(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(personal.URL, "http://")})
 	require.NoError(t, err)
-	_, _, err = executeRootCapture(t, t.Context(), "health", "--json")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "health", "--json")
 	require.Error(t, err)
 	var target *cli.Error
 	require.ErrorAs(t, err, &target)
@@ -351,7 +352,7 @@ func TestDaemonDiagnoseEmptyCurrentHomeDoesNotInitialize(t *testing.T) {
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Chdir(t.TempDir())
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "local_stopped")
 	for _, name := range []string{"kata.db", "kata.db.import.lock", "runtime"} {
@@ -367,7 +368,7 @@ func TestDaemonStatusEmptyHomeDoesNotInitialize(t *testing.T) {
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Chdir(t.TempDir())
-	_, _, _ = executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	_, _, _ = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	_, err := os.Stat(filepath.Join(home, "runtime"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -395,7 +396,7 @@ func TestHealthReadyProfileIncludesSelectedIdentity(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "health", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "health", "--json")
 	require.NoError(t, err)
 	var body struct {
 		Selected map[string]any `json:"selected"`
@@ -407,7 +408,7 @@ func TestHealthReadyProfileIncludesSelectedIdentity(t *testing.T) {
 	assert.NotContains(t, out, "work-token")
 	assert.NotContains(t, out, "personal-token")
 	for _, mode := range []string{"--agent", "--format=human"} {
-		out, _, err = executeRootCapture(t, t.Context(), "health", mode)
+		out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "health", mode)
 		require.NoError(t, err)
 		if mode == "--agent" {
 			assert.Contains(t, out, cli.AgentValue(home))
@@ -427,13 +428,13 @@ local = true
 home = %q
 instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 `, home)), 0600))
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "wrong_database")
 	var result map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	assert.Equal(t, observed, result["observed_instance_uid"])
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover")
 	require.Error(t, err)
 	_, err = os.Stat(filepath.Join(home, "runtime"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -442,13 +443,13 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 func TestDaemonDiagnoseMissingProjectDoesNotCreate(t *testing.T) {
 	home, workspace, _, _ := stoppedProfileCLI(t)
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"missing-project\"\n"), 0600))
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
-	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "missing_project")
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01")
 	require.Error(t, err)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"), db.ReadOnly())
 	require.NoError(t, err)
@@ -470,7 +471,7 @@ func TestDaemonDiagnoseProjectReadFailureIsUnreadableStorage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
 }
@@ -482,10 +483,10 @@ func TestDaemonDiagnoseUnsupportedSchemaCannotRecover(t *testing.T) {
 	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(db.CurrentSchemaVersion()+1))
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover")
 	require.Error(t, err)
 	_, err = os.Stat(filepath.Join(home, "runtime"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -507,7 +508,7 @@ func TestDaemonDiagnoseCurrentHomeUnreadableSchema(t *testing.T) {
 	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", "unreadable")
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
 	assert.Contains(t, out, uid)
@@ -526,7 +527,7 @@ func TestDaemonDiagnoseCurrentHomeUnreadableDatabase(t *testing.T) {
 	t.Chdir(t.TempDir())
 	require.NoError(t, os.WriteFile(filepath.Join(home, "kata.db"), []byte("not a sqlite database"), 0o600))
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
@@ -549,7 +550,7 @@ func TestDaemonDiagnoseCurrentHomeUnreadableIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
 	assert.Contains(t, out, "restore access")
@@ -574,7 +575,7 @@ func TestHealthRespondingUnhealthyRemote(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("KATA_SERVER", server.URL)
-	out, _, err := executeRootCapture(t, t.Context(), "health", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "health", "--json")
 	require.NoError(t, err)
 	var result struct {
 		OK       bool                `json:"ok"`
@@ -602,7 +603,7 @@ func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ping", nil)
@@ -629,7 +630,7 @@ func TestDaemonDiagnoseWrongLiveDatabaseReportsLiveUID(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "wrong_database")
 	var result map[string]any
@@ -652,7 +653,7 @@ func TestDaemonInspectionDoesNotRepairCurrentHomeRuntimePermissions(t *testing.T
 	require.NoError(t, ns.EnsureDirs())
 	for _, command := range []string{"status", "diagnose"} {
 		require.NoError(t, os.Chmod(ns.DataDir, 0755)) //nolint:gosec // Deliberately non-private regression fixture.
-		_, _, _ = executeRootCapture(t, t.Context(), "daemon", command, "--json")
+		_, _, _ = clitest.ExecuteRootCapture(t, t.Context(), "daemon", command, "--json")
 		info, err := os.Stat(ns.DataDir)
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0755), info.Mode().Perm(), command)
@@ -686,7 +687,7 @@ func TestLocalProfileLocateRetainsConfiguredSource(t *testing.T) {
 			if selector == "explicit" {
 				args = append(args, "--daemon", "work")
 			}
-			out, _, err := executeRootCapture(t, t.Context(), args...)
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 			require.NoError(t, err)
 			var result struct{ Source string }
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -702,7 +703,7 @@ func TestLocalProfileLocateRetainsConfiguredSource(t *testing.T) {
 func TestDaemonLocateDoesNotRequireCurrentHomeStorage(t *testing.T) {
 	for _, contents := range []string{"missing project", "unreadable storage"} {
 		t.Run(contents, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_SERVER", "")
 			workspace := t.TempDir()
@@ -715,10 +716,10 @@ func TestDaemonLocateDoesNotRequireCurrentHomeStorage(t *testing.T) {
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "kata.db"), []byte("not a sqlite database"), 0600))
 			}
-			addr, cleanup := pipeServer(t)
+			addr, cleanup := clitest.PipeServer(t)
 			t.Cleanup(cleanup)
-			require.NoError(t, writeRuntimeFor(home, addr))
-			out, _, err := executeRootCapture(t, t.Context(), "daemon", "locate", "--json")
+			require.NoError(t, clitest.WriteRuntimeFor(home, addr))
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate", "--json")
 			require.NoError(t, err)
 			var result daemonLocateOutput
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -728,7 +729,7 @@ func TestDaemonLocateDoesNotRequireCurrentHomeStorage(t *testing.T) {
 }
 
 func TestDaemonDefaultVersionDifferenceIsInformational(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Chdir(t.TempDir())
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
@@ -740,12 +741,12 @@ func TestDaemonDefaultVersionDifferenceIsInformational(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
 	}))
 	t.Cleanup(server.Close)
-	require.NoError(t, writeRuntimeFor(home, strings.TrimPrefix(server.URL, "http://")))
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, clitest.WriteRuntimeFor(home, strings.TrimPrefix(server.URL, "http://")))
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "ready")
 	assert.Contains(t, out, "earlier-test-version")
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "locate", "--json")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate", "--json")
 	require.NoError(t, err)
 }
 
@@ -753,14 +754,14 @@ func TestDaemonSelectionErrorExplainsRoutingFailure(t *testing.T) {
 	stoppedProfileCLI(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	for _, mode := range []string{"--json", "--agent", "--format=human"} {
-		out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", mode)
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
 		require.NoError(t, err)
 		assert.Contains(t, out, "selection_error")
 		assert.Contains(t, out, "named daemon not found")
 		assert.Contains(t, out, "work")
 
-		out, _, err = executeRootCapture(t, t.Context(), "daemon", "status", mode)
-		assert.Equal(t, cli.KindValidation, requireCLIError(t, err, cli.ExitValidation).Kind)
+		out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", mode)
+		assert.Equal(t, cli.KindValidation, clitest.RequireCLIError(t, err, cli.ExitValidation).Kind)
 		assert.Contains(t, out, "selection_error")
 		assert.Contains(t, out, "named daemon not found")
 		assert.Contains(t, out, "work")
@@ -774,7 +775,7 @@ func TestDaemonDiagnoseFederationReadFailureIsUnreadableStorage(t *testing.T) {
 	_, err = store.ExecContext(t.Context(), "ALTER TABLE federation_bindings RENAME TO unavailable_bindings")
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
 	assert.Contains(t, out, "federation_bindings")
@@ -797,7 +798,7 @@ func TestDaemonRunningProfileDoesNotRequireProject(t *testing.T) {
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
 	for _, command := range []string{"diagnose", "recover", "locate"} {
-		out, _, err := executeRootCapture(t, t.Context(), "daemon", command, "--json")
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", command, "--json")
 		require.NoError(t, err)
 		if command != "locate" {
 			assertDiagnosticState(t, out, "ready")
@@ -806,7 +807,7 @@ func TestDaemonRunningProfileDoesNotRequireProject(t *testing.T) {
 			assert.Equal(t, "missing_project", result["project_state"])
 		}
 	}
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing_project")
 }
@@ -828,7 +829,7 @@ func TestDaemonRecoverWaitsThroughSupervisedRestartGap(t *testing.T) {
 		}
 		_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
 	})
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "recover", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover", "--json")
 	require.NoError(t, err)
 	assert.Contains(t, out, `"ready"`)
 	assert.GreaterOrEqual(t, pings.Load(), int32(2))
@@ -846,7 +847,7 @@ func TestDaemonRecoverRejectsSupervisedAuthFailureWithoutWaiting(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, _, err := executeRootCapture(t, ctx, "daemon", "recover")
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "recover")
 	require.ErrorContains(t, err, "authentication failed")
 }
 
@@ -894,16 +895,16 @@ func TestDaemonUnreachableProfileRecoveryAdvice(t *testing.T) {
 			require.NoError(t, err)
 			if tc.managed {
 				settledCLIUse(t, func(t *testing.T) {
-					_, _, err := executeRootCapture(t, t.Context(), "--daemon", "work", tc.command)
-					cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+					_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--daemon", "work", tc.command)
+					cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 					require.Equal(t, 1, strings.Count(cliErr.Message, "autostart = false"))
 					require.NotContains(t, cliErr.Message, "service manager")
 					require.Contains(t, cliErr.Hint, "service manager")
 				})
 				return
 			}
-			_, _, err = executeRootCapture(t, t.Context(), "--daemon", "work", tc.command)
-			cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+			_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "--daemon", "work", tc.command)
+			cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 			require.Equal(t, "local_unreachable", cliErr.Code)
 			require.Contains(t, cliErr.Message, "503")
 			require.Contains(t, cliErr.Hint, "daemon recover")
@@ -927,12 +928,12 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 			if tc.profile {
 				home, _, uid, _ = stoppedProfileCLI(t)
 			} else {
-				home = setupKataEnv(t)
+				home = clitest.SetupKataEnv(t)
 			}
 			t.Setenv("KATA_SERVER", "")
 			t.Setenv("KATA_DSN", "")
 			t.Chdir(t.TempDir())
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Daemon = tc.catalog
 			if tc.catalog != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = 'work'\nlocal = true\n"), 0600))
@@ -969,7 +970,7 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 			require.NoError(t, err)
 			var result cli.DaemonDiagnosis
 			if tc.profile {
-				out, _, err := executeRootCapture(t, ctx, "--daemon", "work", "daemon", "diagnose", "--json")
+				out, _, err := clitest.ExecuteRootCapture(t, ctx, "--daemon", "work", "daemon", "diagnose", "--json")
 				require.NoError(t, err)
 				require.NoError(t, json.Unmarshal([]byte(out), &result))
 			} else {
@@ -1011,25 +1012,25 @@ func TestDaemonDiagnoseStorageBusy(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, locked)
 	defer func() { _ = lock.Close() }()
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "storage_busy")
 	for _, suffix := range []string{"-wal", "-shm"} {
 		_, err = os.Stat(path + suffix)
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	}
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "recover")
 	require.ErrorContains(t, err, "wait for the storage migration or import")
-	_ = requireCLIError(t, err, cli.ExitDaemonUnavail)
+	_ = clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 	require.NoError(t, lock.Close())
-	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
 	require.NoError(t, os.Remove(path))
 	locked, err = lock.TryLock()
 	require.NoError(t, err)
 	require.True(t, locked)
-	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "storage_busy")
 }
@@ -1045,7 +1046,7 @@ func TestDaemonDiagnoseMissingSymlinkTargetStorageBusy(t *testing.T) {
 	lock := flock.New(target + ".import.lock")
 	require.NoError(t, lock.Lock())
 	defer func() { _ = lock.Close() }()
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "storage_busy")
 }
@@ -1070,7 +1071,7 @@ func TestDaemonDiagnoseCurrentHomeStorageBusy(t *testing.T) {
 	defer func() { require.NoError(t, lock.Close()) }()
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	var result cli.DaemonDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -1097,7 +1098,7 @@ func TestDaemonDiagnoseUpgradeBeginsDuringDiscovery(t *testing.T) {
 			if tc.profile {
 				home, _, uid, _ = stoppedProfileCLI(t)
 			} else {
-				home = setupKataEnv(t)
+				home = clitest.SetupKataEnv(t)
 				t.Setenv("KATA_DSN", "")
 				t.Setenv("KATA_SERVER", "")
 				t.Chdir(t.TempDir())
@@ -1132,7 +1133,7 @@ func TestDaemonDiagnoseUpgradeBeginsDuringDiscovery(t *testing.T) {
 			record := kitdaemon.NewRuntimeRecord("kata", version.Version, kitdaemon.Endpoint{Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 			_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(record)
 			require.NoError(t, err)
-			out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 			require.NoError(t, err)
 			select {
 			case lockErr := <-acquired:
@@ -1155,7 +1156,7 @@ func TestDaemonDiagnoseIgnoresOtherDatabaseCutover(t *testing.T) {
 	lock := flock.New(path + ".import.lock")
 	require.NoError(t, lock.Lock())
 	defer func() { _ = lock.Close() }()
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
 	var body map[string]any
@@ -1182,12 +1183,12 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(releaseOwner)
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "local_stopped")
 
-	statusOut, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	statusOut, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Equal(t, "local_stopped", cliErr.Code)
 	var status struct {
 		Selected struct {
@@ -1200,7 +1201,7 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	// Releasing the owner lock means no daemon is initializing storage, so the
 	// uninitialized database file must report unreadable_storage again.
 	releaseOwner()
-	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
 }

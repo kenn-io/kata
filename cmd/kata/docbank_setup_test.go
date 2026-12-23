@@ -12,13 +12,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
 
 func setupDocbankEnv(t *testing.T) string {
 	t.Helper()
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	for _, key := range []string{"KATA_DOCBANK_URL", "KATA_DOCBANK_API_KEY_FILE", "KATA_DOCBANK_FOLDER", "KATA_DOCBANK_TRUST_PRIVATE_NETWORK"} {
 		t.Setenv(key, "")
@@ -52,7 +54,7 @@ func TestDocbankSetupRemote(t *testing.T) {
 	original := "# operator notes stay\nlisten = \"127.0.0.1:7777\"\n"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes")
 	require.NoError(t, err, stderr)
 
 	require.Contains(t, fake.Requests(), "GET /api/v1/path")
@@ -85,7 +87,7 @@ func TestDocbankSetupPrivateNetworkFlagWritesTrust(t *testing.T) {
 	keyFile := writeDocbankKey(t, "test-key")
 	path := filepath.Join(home, "config.toml")
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--trust-private-network", "--yes", "--json")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--trust-private-network", "--yes", "--json")
 	require.NoError(t, err, stderr)
 
 	require.Contains(t, fake.Requests(), "GET /api/v1/path")
@@ -100,7 +102,7 @@ func TestDocbankSetupPrivateNetworkWithoutFlagNamesIt(t *testing.T) {
 	fake := routePlainHTTPToFake(t)
 	path := filepath.Join(home, "config.toml")
 
-	_, _, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", "http://192.168.1.5:8080", "--key-file", writeDocbankKey(t, "test-key"), "--yes")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", "http://192.168.1.5:8080", "--key-file", writeDocbankKey(t, "test-key"), "--yes")
 
 	require.ErrorContains(t, err, "--url uses plain HTTP: pass --trust-private-network")
 	require.NotContains(t, err.Error(), "trust_private_network", "a hand-written section is refused, so only the flag is named")
@@ -124,7 +126,7 @@ func TestDocbankSetupPassesConfigRefusalThroughWhenTrustWouldNotHelp(t *testing.
 			fake := routePlainHTTPToFake(t)
 			args := append([]string{"docbank", "setup", "--key-file", writeDocbankKey(t, "test-key"), "--yes"}, tc.args...)
 
-			_, _, err := executeRootCapture(t, t.Context(), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 
 			require.EqualError(t, err, mainText)
 			require.Empty(t, fake.Requests())
@@ -158,7 +160,7 @@ func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
 			args := append([]string{"docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes"}, tc.extraArgs...)
-			_, _, err := executeRootCapture(t, t.Context(), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 
 			require.ErrorContains(t, err, tc.wantErr)
 			written, readErr := os.ReadFile(path) // #nosec G304 -- test-owned configuration
@@ -173,13 +175,13 @@ func TestDocbankSetupRerunChangesNothing(t *testing.T) {
 	home := setupDocbankEnv(t)
 	fake := docbanktest.New(t)
 	keyFile := writeDocbankKey(t, "test-key")
-	_, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes")
 	require.NoError(t, err, stderr)
 	path := filepath.Join(home, "config.toml")
 	first, err := os.ReadFile(path) // #nosec G304 -- test-owned configuration
 	require.NoError(t, err)
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--json")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--json")
 	require.NoError(t, err, stderr)
 
 	require.JSONEq(t, `{"kata_api_version":1,"local":false,"url":"`+fake.Server.URL+`","folder":"/kata","key_file":`+strconv.Quote(keyFile)+`,"changed":false}`, out)
@@ -196,7 +198,7 @@ func TestDocbankSetupLocal(t *testing.T) {
 	fake := docbanktest.New(t)
 	fake.Publish(t, docbankHome)
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "--agent", "docbank", "setup", "--yes")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "docbank", "setup", "--yes")
 	require.NoError(t, err, stderr)
 
 	require.Contains(t, fake.Requests(), "GET /api/v1/path")
@@ -224,7 +226,7 @@ func TestDocbankSetupLocalRefusesBeforeWriting(t *testing.T) {
 			original := "# operator notes stay\n"
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
-			_, _, err := executeRootCapture(t, t.Context(), append([]string{"docbank", "setup"}, tc.args...)...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), append([]string{"docbank", "setup"}, tc.args...)...)
 
 			require.ErrorContains(t, err, tc.wantErr)
 			written, readErr := os.ReadFile(path) // #nosec G304 -- test-owned configuration
@@ -236,14 +238,14 @@ func TestDocbankSetupLocalRefusesBeforeWriting(t *testing.T) {
 
 func TestDocbankSetupWithoutApprovalStartsNothing(t *testing.T) {
 	home := setupDocbankEnv(t)
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 	started := false
 	stubLocalDocbank(t, func(context.Context, string) error { started = true; return nil })
 	path := filepath.Join(home, "config.toml")
 	original := "# operator notes stay\n"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
-	_, _, err := executeRootCapture(t, t.Context(), "docbank", "setup")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup")
 
 	require.ErrorContains(t, err, "no TTY")
 	require.False(t, started, "Docbank must not start before the change is approved")
@@ -254,9 +256,9 @@ func TestDocbankSetupWithoutApprovalStartsNothing(t *testing.T) {
 
 func TestDocbankSetupReportsMissingKeyFileBeforeAsking(t *testing.T) {
 	setupDocbankEnv(t)
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", "https://docbank.example", "--key-file", filepath.Join(t.TempDir(), "missing.key"))
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", "https://docbank.example", "--key-file", filepath.Join(t.TempDir(), "missing.key"))
 
 	require.ErrorContains(t, err, "file is missing")
 	require.NotContains(t, err.Error(), "missing.key")
@@ -271,14 +273,14 @@ func TestDocbankSetupExistingTrustedSection(t *testing.T) {
 	path := filepath.Join(home, "config.toml")
 	original := "[docbank]\nurl = " + strconv.Quote(docbankURL) + "\napi_key_file = " + strconv.Quote(keyFile) + "\nfolder = \"/kata\"\ntrust_private_network = true\n"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--yes")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--yes")
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "already set up")
 	written, err := os.ReadFile(path) // #nosec G304 -- test-owned configuration
 	require.NoError(t, err)
 	require.Equal(t, original, string(written))
 
-	out, stderr, err = executeRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--trust-private-network", "--yes")
+	out, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--url", docbankURL, "--key-file", keyFile, "--trust-private-network", "--yes")
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "already set up")
 	written, err = os.ReadFile(path) // #nosec G304 -- test-owned configuration

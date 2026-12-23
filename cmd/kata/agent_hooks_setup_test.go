@@ -9,13 +9,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 )
 
 func runHookSetup(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook"}, args...)...)
 	return out, err
 }

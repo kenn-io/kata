@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -109,7 +110,7 @@ func TestCronBundleRejectsRedirectWithoutFollowing(t *testing.T) {
 }
 
 func TestCronBundleProjectLoadsResolvedProjectDirectly(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Chdir(t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

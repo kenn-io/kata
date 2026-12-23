@@ -31,7 +31,7 @@ func TestMCPServeRequiresTransactionalScopeSupport(t *testing.T) {
 		{name: "all projects retains minimum", version: "0.11.0", args: []string{"--all"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			t.Setenv("KATA_AUTHOR", "example-agent")
 			t.Chdir(t.TempDir())
 			var otherRequests atomic.Int64

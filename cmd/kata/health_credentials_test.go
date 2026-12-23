@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/embedding"
@@ -16,7 +17,7 @@ import (
 func TestHealthCredentialWarningVisibleInHumanAndAgent(t *testing.T) {
 	for _, args := range [][]string{{"health"}, {"--agent", "health"}, {"--json", "health"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			emb, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2,
 				Credential: config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"},
 			})
@@ -27,7 +28,7 @@ func TestHealthCredentialWarningVisibleInHumanAndAgent(t *testing.T) {
 					return httpd.ReconcilerHealth{Configured: true}
 				}
 			})
-			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), args...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), args...)
 			require.NoError(t, err)
 			if args[0] != "--json" {
 				assert.Contains(t, stderr, "EXAMPLE_KEY")

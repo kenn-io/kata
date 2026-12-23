@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -23,8 +25,8 @@ func TestSocketActivationStoppedLifecycleGuards(t *testing.T) {
 	mode := "systemd"
 	for _, action := range []string{"start", "restart"} {
 		t.Run(action, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \""+mode+"\"\n"), 0600))
 			old := startDetachedDaemon
 			called := false
@@ -33,7 +35,7 @@ func TestSocketActivationStoppedLifecycleGuards(t *testing.T) {
 				return daemonStartOutput{}, nil
 			}
 			t.Cleanup(func() { startDetachedDaemon = old })
-			_, _, err := executeRootCapture(t, t.Context(), "daemon", action)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", action)
 			requireActivationManagerRefusal(t, err, mode)
 			require.False(t, called, "manager-owned daemon must never be spawned")
 		})
@@ -41,8 +43,8 @@ func TestSocketActivationStoppedLifecycleGuards(t *testing.T) {
 }
 
 func TestSocketActivationConfigSaveRefusesBeforeWrite(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	path := filepath.Join(home, "config.toml")
 	original := []byte("socket_activation = \"systemd\"\n")
 	require.NoError(t, os.WriteFile(path, original, 0600))
@@ -54,8 +56,8 @@ func TestSocketActivationConfigSaveRefusesBeforeWrite(t *testing.T) {
 }
 
 func TestSocketActivationUpdateLeavesStoppedManagedHomeStopped(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \"systemd\"\n"), 0600))
 	require.NoError(t, restartDaemonAfterUpdate(t.Context(), new(bytes.Buffer), "", "v1.0.0"))
 }
@@ -63,8 +65,8 @@ func TestSocketActivationUpdateLeavesStoppedManagedHomeStopped(t *testing.T) {
 func TestSocketActivationRejectsBindConflictBeforePreparation(t *testing.T) {
 	for _, source := range []string{"cli", "config", "environment", "port"} {
 		t.Run(source, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			for _, name := range []string{"KATA_DSN", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_AUTOSTART", "KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES", "PORT", daemonruntime.AutoStartMarkerEnv} {
 				t.Setenv(name, "")
 			}
@@ -104,8 +106,8 @@ func TestSocketActivationRejectsBindConflictBeforePreparation(t *testing.T) {
 }
 
 func TestSocketActivationAutoStartIgnoresPORTAndRequiresManager(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_LISTEN", "")
 	t.Setenv("PORT", "7777")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")

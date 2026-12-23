@@ -54,14 +54,14 @@ type agentHookAttentionSnapshot struct {
 
 func attentionSnapshot(t *testing.T, env *testenv.Env, pid int64, ref string) agentHookAttentionSnapshot {
 	t.Helper()
-	return getJSON[agentHookAttentionSnapshot](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues/"+ref)
+	return clitest.GetJSON[agentHookAttentionSnapshot](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues/"+ref)
 }
 
 func executeAttentionAtDaemon(t *testing.T, env *testenv.Env, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
-	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -72,7 +72,7 @@ func executeAttentionAtDaemon(t *testing.T, env *testenv.Env, input io.Reader, a
 }
 
 func TestE2E_AgentHooksAttentionParity(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", dir)
 	for _, scenario := range []struct {
 		name        string
@@ -95,17 +95,17 @@ func TestE2E_AgentHooksAttentionParity(t *testing.T) {
 			var snapshots []agentHookAttentionSnapshot
 			var deltas []int64
 			for _, visible := range []bool{false, true} {
-				ref := createIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
-				runCLI(t, env, dir, "meta", "set", ref, cli.AttentionMsgKey, "existing context")
+				ref := clitest.CreateIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
+				clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionMsgKey, "existing context")
 				if scenario.name == "end number" {
 					// Seed a legacy value that metadata validation now rejects.
 					_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=json_set(metadata, '$."work.attention"', 7) WHERE short_id=?`, ref)
 					require.NoError(t, err)
 				} else if scenario.initial != "" {
-					runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, scenario.initial, "--json-value")
+					clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, scenario.initial, "--json-value")
 				}
 				if scenario.closed {
-					runCLIAs(t, env, dir, "example-actor", "close", ref, "--done", "--message",
+					clitest.RunCLIAs(t, env, dir, "example-actor", "close", ref, "--done", "--message",
 						"Completed example work before the session ended; lifecycle must preserve it.", "--commit", "deadbeef")
 				}
 				before := attentionSnapshot(t, env, pid, ref)

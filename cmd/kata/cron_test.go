@@ -48,13 +48,13 @@ func executeCronCLIWithoutJSON(t *testing.T, base string, stdin io.Reader, args 
 }
 func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput, bound bool, args ...string) (string, string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	command := clitest.NewRootCmd()
 	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&diagnostic)
 	command.SetIn(stdin)
-	command.SetContext(contextWithBaseURL(t.Context(), base))
+	command.SetContext(clitest.ContextWithBaseURL(t.Context(), base))
 	var rootArgs []string
 	if bound {
 		rootArgs = []string{"--project", "spoke-project"}
@@ -639,12 +639,12 @@ func cronCLIRecurringJob(t *testing.T) api.PutCronJobBody {
 
 func executeCronParentCLI(t *testing.T, base, workspace, project string, input any, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	var out, diagnostics bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&diagnostics)
-	root.SetContext(contextWithBaseURL(t.Context(), base))
+	root.SetContext(clitest.ContextWithBaseURL(t.Context(), base))
 	global := []string{"--workspace", workspace, "--json"}
 	if project != "" {
 		global = append(global, "--project", project)
@@ -962,7 +962,7 @@ func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "cron", "run", "stats")
+	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "cron", "run", "stats")
 	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, "daemon_api_too_old", cliErr.Code)

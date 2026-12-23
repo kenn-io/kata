@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -20,7 +22,7 @@ import (
 // sqlitestore.Open against the path.
 func TestDaemonStartUpgradesLegacyDBThroughStoreopen(t *testing.T) {
 	t.Setenv("KATA_ALLOW_DEV_MIGRATION", "1")
-	dbPath := filepath.Join(setupKataEnv(t), "kata.db")
+	dbPath := filepath.Join(clitest.SetupKataEnv(t), "kata.db")
 	ctx := t.Context()
 	d, err := sqlitestore.Open(ctx, dbPath)
 	require.NoError(t, err)

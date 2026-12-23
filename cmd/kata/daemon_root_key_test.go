@@ -15,17 +15,19 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 // A hub restored onto a new host without federation-root.key still starts.
 // Only signed writes to its pinned project fail, with the recovery command.
 func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	orig := newTelemetryReporter
@@ -33,7 +35,7 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	t.Cleanup(func() { newTelemetryReporter = orig })
 
 	ctx := t.Context()
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	hub, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectID: hub.ID, HubProjectUID: hub.UID, Enabled: true})
@@ -113,7 +115,7 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 
 	t.Chdir(t.TempDir())
-	out, err := runCmdOutput(t, nil, "daemon", "status")
+	out, err := clitest.RunCmdOutput(t, nil, "daemon", "status")
 	require.NoError(t, err)
 	require.Contains(t, out, "root signing key "+filepath.Join(ns.DataDir, "federation-root.key")+" is unavailable (key file is missing)")
 	require.Contains(t, out, "signed writes to hub-project fail")

@@ -136,7 +136,7 @@ func TestMoveBatchMovesOnlyListedIssues(t *testing.T) {
 				args = append(args, "--project", source.Name)
 			}
 			args = append(args, "move", firstRef, second.ShortID, target.Name, "--json")
-			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), args...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), args...)
 			require.NoError(t, err, "stdout: %s\nstderr: %s", out, stderr)
 			require.Contains(t, out, `"moved":2`)
 			for _, issue := range []db.Issue{first, second} {
@@ -169,7 +169,7 @@ func TestMoveBatchCancelMarksOnlyDispatchedMovesUnknown(t *testing.T) {
 		}
 		return false
 	})
-	ctx, cancel := context.WithCancel(contextWithBaseURL(t.Context(), baseURL))
+	ctx, cancel := context.WithCancel(clitest.ContextWithBaseURL(t.Context(), baseURL))
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
@@ -181,7 +181,7 @@ func TestMoveBatchCancelMarksOnlyDispatchedMovesUnknown(t *testing.T) {
 	}()
 	path := filepath.Join(t.TempDir(), "refs")
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(refs, "\n")), 0600))
-	out, _, err := executeRootCapture(t, ctx, "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
 	close(done)
 	close(release)
 	require.Error(t, err)
@@ -259,7 +259,7 @@ func TestMoveBatchGatewayAndResponseOutcomes(t *testing.T) {
 			t.Cleanup(server.Close)
 			path := filepath.Join(t.TempDir(), "refs")
 			require.NoError(t, os.WriteFile(path, []byte(source.Name+"#"+issue.ShortID+"\n"), 0600))
-			out, _, _ := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--comment", "moved", "--json")
+			out, _, _ := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--comment", "moved", "--json")
 			var reply struct {
 				Results []moveBatchResult `json:"results"`
 			}
@@ -286,7 +286,7 @@ func TestMoveBatchNumericSourceName(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "refs")
 	require.NoError(t, os.WriteFile(path, []byte(source.Name+"#"+issue.ShortID+"\n"), 0600))
-	out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
 	require.NoError(t, err, out)
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestMoveBatchDuplicateUIDAndLookupOutage(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "refs")
 			input := issue.UID + "\t" + target.Name + "\n" + source.Name + "#" + issue.ShortID + "\t" + secondTarget + "\n"
 			require.NoError(t, os.WriteFile(path, []byte(input), 0600))
-			out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), baseURL), "--workspace", dir, "move", "--refs-from", path, "--json")
+			out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), "--workspace", dir, "move", "--refs-from", path, "--json")
 			require.Error(t, err)
 			var reply struct {
 				Results []moveBatchResult `json:"results"`
@@ -373,7 +373,7 @@ func TestMoveBatchCommentFailureVisibleInRowAndQuiet(t *testing.T) {
 			} else {
 				args = append(args, "--json")
 			}
-			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), baseURL), args...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), args...)
 			require.Error(t, err)
 			require.NotEmpty(t, commentKey)
 			retry := "kata comment " + issue.UID + " --project " + strconv.FormatInt(target.ID, 10) + " --body ... --idempotency-key " + cli.ShellQuote(commentKey) + " --workspace " + cli.ShellQuote(dir) + " --as test-actor --teammate test-teammate"
@@ -439,7 +439,7 @@ func TestMoveBatchInvalidDefaultTargetWithRowOverrides(t *testing.T) {
 	env, dir, _, target, issue := setupMoveCLIProjects(t)
 	path := filepath.Join(t.TempDir(), "refs")
 	require.NoError(t, os.WriteFile(path, []byte(issue.UID+"\t"+target.Name+"\n"), 0600))
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", "missing-project", "--refs-from", path, "--json")
+	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", "missing-project", "--refs-from", path, "--json")
 	require.NoError(t, err)
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -450,7 +450,7 @@ func TestMoveBatchBareRefFollowsWorkspaceAlias(t *testing.T) {
 	for _, change := range []string{"rename", "merge"} {
 		t.Run(change, func(t *testing.T) {
 			env := testenv.New(t)
-			dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+			dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
 			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Example task", Author: "tester"})
 			require.NoError(t, err)
 			if change == "rename" {
@@ -468,7 +468,7 @@ func TestMoveBatchBareRefFollowsWorkspaceAlias(t *testing.T) {
 			require.NoError(t, err)
 			path := filepath.Join(t.TempDir(), "refs")
 			require.NoError(t, os.WriteFile(path, []byte(issue.ShortID+"\n"), 0600))
-			_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
+			_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
 			require.NoError(t, err)
 			stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
@@ -508,11 +508,11 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 				})
 			}
 			if mode == "write-error" || mode == "unsent-write-error" {
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				cmd := clitest.NewRootCmd()
 				cmd.SetOut(cliSearchErrorWriter{})
 				cmd.SetArgs(args)
-				err := cmd.ExecuteContext(contextWithBaseURL(t.Context(), baseURL))
+				err := cmd.ExecuteContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
 				require.ErrorIs(t, err, errCLISearchWrite)
 				var stderr bytes.Buffer
 				cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
@@ -525,7 +525,7 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 				return
 			}
 			if mode == "unsent" || mode == "unsent-cancelled" {
-				out, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, baseURL), args...)
+				out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(ctx, baseURL), args...)
 				require.Error(t, err)
 				require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 				require.Contains(t, out, "0 unknown, 1 unattempted")
@@ -544,7 +544,7 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 				flag = "quiet"
 			}
 			args = append(args, "--"+flag)
-			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), args...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), args...)
 			if mode == "quiet-all-moved" {
 				require.NoError(t, err)
 				require.Empty(t, out)

@@ -28,7 +28,7 @@ func TestInitAgentModeSwitch(t *testing.T) {
 	path := filepath.Join(dir, "AGENTS.md")
 	require.NoError(t, os.WriteFile(path, []byte(prefix+agentsBlockBegin+"\nstale\n"+agentsBlockEnd+suffix), 0o600))
 	for _, mode := range []string{"mcp", "cli", "mcp"} {
-		_, err := runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode", mode)
+		_, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode", mode)
 		require.NoError(t, err)
 		data, err := os.ReadFile(path) //nolint:gosec // test fixture under t.TempDir
 		require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestInitAgentModeSwitch(t *testing.T) {
 		}
 		before, err := os.Stat(path)
 		require.NoError(t, err)
-		_, err = runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode", mode)
+		_, err = clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode", mode)
 		require.NoError(t, err)
 		after, err := os.Stat(path)
 		require.NoError(t, err)
@@ -74,9 +74,9 @@ func TestInitAgentModeValidationBeforeEffects(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 			}))
 			t.Cleanup(server.Close)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
-			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+			cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 			cmd.SetArgs(append([]string{"--workspace", dir, "--project", "spoke-project", "init"}, tc.args...))
 			require.ErrorContains(t, cmd.Execute(), tc.want)
 			require.Zero(t, requests.Load())
@@ -95,9 +95,9 @@ func TestInitAgentModePathBasedFlow(t *testing.T) {
 		_, _ = w.Write([]byte(`{"project":{"name":"spoke-project"},"created":true}`))
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
-	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 	cmd.SetArgs([]string{"--workspace", dir, "init", "--with-agents", "--agent-mode=mcp"})
 	require.NoError(t, cmd.Execute())
 	data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under t.TempDir
@@ -139,7 +139,7 @@ func TestInitMCPGuidanceSafety(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 			}
 			stderr := captureProcessStderr(t, func() {
-				_, err := runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=mcp")
+				_, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=mcp")
 				require.NoError(t, err) // Existing init reports guidance conflicts as warnings.
 			})
 			readPath := path
@@ -155,7 +155,7 @@ func TestInitMCPGuidanceSafety(t *testing.T) {
 				require.Contains(t, string(proposal), agentguide.MCPContract)
 				require.NotContains(t, string(proposal), beadsBlockBeginPrefix)
 				captureProcessStderr(t, func() {
-					_, err = runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=cli")
+					_, err = clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=cli")
 					require.NoError(t, err)
 				})
 				again, err := os.ReadFile(path + agentsProposalSuffix) //nolint:gosec // test fixture under t.TempDir
@@ -180,7 +180,7 @@ func TestInitReportsGuidanceConflictInMachineOutput(t *testing.T) {
 	}
 	t.Run("json", func(t *testing.T) {
 		env, dir := setup(t)
-		out, err := runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "--json", "init", "--with-agents", "--agent-mode=mcp")
+		out, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "--json", "init", "--with-agents", "--agent-mode=mcp")
 		require.NoError(t, err)
 		var body struct {
 			Warning string `json:"agent_guidance_warning"`
@@ -190,7 +190,7 @@ func TestInitReportsGuidanceConflictInMachineOutput(t *testing.T) {
 	})
 	t.Run("agent", func(t *testing.T) {
 		env, dir := setup(t)
-		out, err := runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "--agent", "init", "--with-agents", "--agent-mode=mcp")
+		out, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "--agent", "init", "--with-agents", "--agent-mode=mcp")
 		require.NoError(t, err)
 		require.Contains(t, out, "agent_guidance_warning=")
 		require.Contains(t, out, "malformed or duplicate Kata markers")
@@ -208,7 +208,7 @@ func TestInitGuidanceConflictStillUpdatesOtherFile(t *testing.T) {
 	claude := filepath.Join(dir, "CLAUDE.md")
 	require.NoError(t, os.WriteFile(claude, []byte("# Claude rules\n"), 0o600))
 	stderr := captureProcessStderr(t, func() {
-		_, err := runCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=mcp")
+		_, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode=mcp")
 		require.NoError(t, err)
 	})
 	require.Contains(t, stderr, "AGENTS.md")

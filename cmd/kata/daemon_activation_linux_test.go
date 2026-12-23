@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestSocketActivationInheritedProcess(t *testing.T) {
@@ -41,8 +43,8 @@ func TestSocketActivationInheritedProcess(t *testing.T) {
 }
 
 func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: private fixture directory requires owner search permission.
 	socket := filepath.Join(home, "manager-api.sock")
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
@@ -133,8 +135,8 @@ func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
 func TestSocketActivationInheritedInvalidDescriptors(t *testing.T) {
 	for _, kind := range []string{"missing", "regular-file", "datagram", "multiple", "wrong-pid", "malformed-count"} {
 		t.Run(kind, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \"systemd\"\n"), 0600))
 			var files []*os.File
 			count := "1"

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -22,15 +23,15 @@ const wontfixMessage = "Decided not to fix; out of scope for this milestone and 
 // close event in the default (open) window surfaces in the JSON output
 // with its reason intact.
 func TestAuditCloses_ListsAllClosesInWindow(t *testing.T) {
-	env, dir, pid, refOne := setupWorkspaceWithIssue(t, "issue one")
-	refTwo := createIssue(t, env, pid, "issue two")
-	runCLI(t, env, dir, "close", refOne, "--done",
+	env, dir, pid, refOne := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	refTwo := clitest.CreateIssue(t, env, pid, "issue two")
+	clitest.RunCLI(t, env, dir, "close", refOne, "--done",
 		"--message", "Fixed first issue and ran the auth tests.",
 		"--commit", "abc1234")
-	runCLI(t, env, dir, "close", refTwo, "--wontfix",
+	clitest.RunCLI(t, env, dir, "close", refTwo, "--wontfix",
 		"--message", wontfixMessage)
 
-	out := runCLI(t, env, dir, "audit", "closes", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, out, `"issue":"`+refOne+`"`)
 	assert.Contains(t, out, `"issue":"`+refTwo+`"`)
 	assert.Contains(t, out, `"reason":"done"`)
@@ -43,12 +44,12 @@ func TestAuditCloses_ListsAllClosesInWindow(t *testing.T) {
 // AuditClosesResponse shape (with nested Body.Rows) while huma emits
 // the body content directly, leaving Rows empty and the table blank.
 func TestAuditCloses_TextOutputRendersRows(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLI(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done",
 		"--message", "Fixed the issue and ran the auth tests thoroughly.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "audit", "closes")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes")
 	assert.Contains(t, out, "TIME")
 	assert.Contains(t, out, ref,
 		"text output must include the closed issue's short_id")
@@ -57,12 +58,12 @@ func TestAuditCloses_TextOutputRendersRows(t *testing.T) {
 }
 
 func TestAuditCloses_AgentOutputShape(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLIAs(t, env, dir, "tester", "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLIAs(t, env, dir, "tester", "close", ref, "--done",
 		"--message", "Fixed the issue and ran the auth tests thoroughly.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "--agent", "audit", "closes")
+	out := clitest.RunCLI(t, env, dir, "--agent", "audit", "closes")
 
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.GreaterOrEqual(t, len(lines), 2, "agent audit should include header and rows: %q", out)
@@ -78,28 +79,28 @@ func TestAuditCloses_AgentOutputShape(t *testing.T) {
 // single actor's closes.
 func TestAuditCloses_FilterByActor(t *testing.T) {
 	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	env, dir, pid, refOne := setupWorkspaceWithIssue(t, "issue one")
-	refTwo := createIssue(t, env, pid, "issue two")
-	runCLIAs(t, env, dir, actor, "close", refOne, "--done",
+	env, dir, pid, refOne := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	refTwo := clitest.CreateIssue(t, env, pid, "issue two")
+	clitest.RunCLIAs(t, env, dir, actor, "close", refOne, "--done",
 		"--message", "Fixed the issue alice owned and ran the auth tests.",
 		"--commit", "abc1234")
-	runCLIAs(t, env, dir, "bob", "close", refTwo, "--done",
+	clitest.RunCLIAs(t, env, dir, "bob", "close", refTwo, "--done",
 		"--message", "Fixed the issue bob owned and ran the cache tests.",
 		"--commit", "def5678")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", actor, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", actor, "--json")
 	assert.Contains(t, out, actor)
-	human := runCLI(t, env, dir, "audit", "closes", "--actor", actor)
+	human := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", actor)
 	assert.Contains(t, human, "Ana")
 	assert.NotContains(t, human, "member:")
-	agent := runCLI(t, env, dir, "--agent", "audit", "closes")
+	agent := clitest.RunCLI(t, env, dir, "--agent", "audit", "closes")
 	assert.Contains(t, agent, "actor=Ana")
 	_, value, found := strings.Cut(agent, "actor_filter=")
 	require.True(t, found)
 	value, _, _ = strings.Cut(value, "\n")
 	filter, err := strconv.Unquote(value)
 	require.NoError(t, err)
-	filtered := runCLI(t, env, dir, "--agent", "audit", "closes", "--actor", filter)
+	filtered := clitest.RunCLI(t, env, dir, "--agent", "audit", "closes", "--actor", filter)
 	assert.Contains(t, filtered, "issue="+refOne)
 	assert.NotContains(t, filtered, "issue="+refTwo)
 	assert.NotContains(t, out, `"actor":"bob"`)
@@ -108,15 +109,15 @@ func TestAuditCloses_FilterByActor(t *testing.T) {
 // TestAuditCloses_FilterByReason verifies --reason narrows to a single
 // close reason (here, the wontfix close is filtered out).
 func TestAuditCloses_FilterByReason(t *testing.T) {
-	env, dir, pid, refOne := setupWorkspaceWithIssue(t, "issue one")
-	refTwo := createIssue(t, env, pid, "issue two")
-	runCLI(t, env, dir, "close", refOne, "--done",
+	env, dir, pid, refOne := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	refTwo := clitest.CreateIssue(t, env, pid, "issue two")
+	clitest.RunCLI(t, env, dir, "close", refOne, "--done",
 		"--message", "Fixed first issue and ran the auth tests.",
 		"--commit", "abc1234")
-	runCLI(t, env, dir, "close", refTwo, "--wontfix",
+	clitest.RunCLI(t, env, dir, "close", refTwo, "--wontfix",
 		"--message", wontfixMessage)
 
-	out := runCLI(t, env, dir, "audit", "closes", "--reason", "done", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--reason", "done", "--json")
 	assert.Contains(t, out, `"issue":"`+refOne+`"`)
 	assert.NotContains(t, out, `"issue":"`+refTwo+`"`)
 	assert.Contains(t, out, `"reason":"done"`)
@@ -128,11 +129,11 @@ func TestAuditCloses_FilterByReason(t *testing.T) {
 // "no-evidence" flag — that flag is reserved for closes that should
 // have carried evidence and didn't.
 func TestAuditCloses_WontfixHasNoNoEvidenceFlag(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLI(t, env, dir, "close", ref, "--wontfix",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLI(t, env, dir, "close", ref, "--wontfix",
 		"--message", wontfixMessage)
 
-	out := runCLI(t, env, dir, "audit", "closes", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, out, `"reason":"wontfix"`)
 	assert.NotContains(t, out, `"no-evidence"`)
 }
@@ -142,12 +143,12 @@ func TestAuditCloses_WontfixHasNoNoEvidenceFlag(t *testing.T) {
 // rows (the projection's Rows field is an empty list rather than
 // missing or nil).
 func TestAuditCloses_FilterByNoEvidenceEmptyByDefault(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLI(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done",
 		"--message", "Fixed first issue and ran the auth tests.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--no-evidence", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--no-evidence", "--json")
 	assert.NotContains(t, out, `"issue":"`+ref+`"`)
 	assert.Contains(t, out, `"rows":[]`)
 }
@@ -156,30 +157,30 @@ func TestAuditCloses_FilterByNoEvidenceEmptyByDefault(t *testing.T) {
 // evidence_types projection lists the evidence kinds attached to a
 // close (here, "commit" from --commit abc1234).
 func TestAuditCloses_EvidenceTypesSurfaceInRow(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "issue one")
-	runCLI(t, env, dir, "close", ref, "--done",
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "issue one")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done",
 		"--message", "Fixed first issue and ran the auth tests.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	assert.Contains(t, out, `"evidence_types":["commit"]`)
 }
 
 // TestAuditCloses_FilterByParent verifies --parent narrows to closes
 // of children of the given parent issue.
 func TestAuditCloses_FilterByParent(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "parent issue")
-	childOfParent := createIssue(t, env, pid, "child of parent")
-	runCLI(t, env, dir, "edit", childOfParent, "--parent", parent)
-	unrelated := createIssue(t, env, pid, "unrelated issue")
-	runCLI(t, env, dir, "close", childOfParent, "--done",
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	childOfParent := clitest.CreateIssue(t, env, pid, "child of parent")
+	clitest.RunCLI(t, env, dir, "edit", childOfParent, "--parent", parent)
+	unrelated := clitest.CreateIssue(t, env, pid, "unrelated issue")
+	clitest.RunCLI(t, env, dir, "close", childOfParent, "--done",
 		"--message", "Fixed the child of the parent issue and ran the unit tests.",
 		"--commit", "abc1234")
-	runCLI(t, env, dir, "close", unrelated, "--done",
+	clitest.RunCLI(t, env, dir, "close", unrelated, "--done",
 		"--message", "Fixed the unrelated issue and ran the integration tests.",
 		"--commit", "def5678")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", parent, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", parent, "--json")
 	assert.Contains(t, out, `"issue":"`+childOfParent+`"`)
 	assert.NotContains(t, out, `"issue":"`+unrelated+`"`)
 }
@@ -192,29 +193,29 @@ func TestAuditCloses_FilterByParent(t *testing.T) {
 // and then reparent them to B to shift their audit rows out of
 // `audit closes --parent A`.
 func TestAuditCloses_ParentFrozenAtCloseTime(t *testing.T) {
-	env, dir, pid, parentA := setupWorkspaceWithIssue(t, "parent A")
-	parentB := createIssue(t, env, pid, "parent B")
-	child := createIssue(t, env, pid, "child of A")
-	runCLI(t, env, dir, "edit", child, "--parent", parentA)
-	runCLI(t, env, dir, "close", child, "--done",
+	env, dir, pid, parentA := clitest.SetupWorkspaceWithIssue(t, "parent A")
+	parentB := clitest.CreateIssue(t, env, pid, "parent B")
+	child := clitest.CreateIssue(t, env, pid, "child of A")
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parentA)
+	clitest.RunCLI(t, env, dir, "close", child, "--done",
 		"--message", "Fixed the child of parent A and ran the unit tests.",
 		"--commit", "abc1234")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", parentA, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", parentA, "--json")
 	assert.Contains(t, out, `"issue":"`+child+`"`,
 		"audit before reparent must include the close under parent A")
 
 	// Reparent the now-closed child onto B and re-query. The original
 	// close happened under A — the audit row must still attribute it
 	// to A, and the --parent B filter must NOT pick it up.
-	runCLI(t, env, dir, "reopen", child)
-	runCLI(t, env, dir, "edit", child, "--remove-parent", parentA)
-	runCLI(t, env, dir, "edit", child, "--parent", parentB)
+	clitest.RunCLI(t, env, dir, "reopen", child)
+	clitest.RunCLI(t, env, dir, "edit", child, "--remove-parent", parentA)
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parentB)
 
-	outA := runCLI(t, env, dir, "audit", "closes", "--parent", parentA, "--json")
+	outA := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", parentA, "--json")
 	assert.Contains(t, outA, `"issue":"`+child+`"`,
 		"audit after reparent must still attribute the close to A")
-	outB := runCLI(t, env, dir, "audit", "closes", "--parent", parentB, "--json")
+	outB := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", parentB, "--json")
 	assert.NotContains(t, outB, `"issue":"`+child+`"`,
 		"audit after reparent must not migrate the historical close onto B")
 }
@@ -227,33 +228,33 @@ func TestAuditCloses_ParentFrozenAtCloseTime(t *testing.T) {
 // would keep stamping "throttled" on closes that have nothing to do
 // with the original refusal.
 func TestAuditCloses_ThrottledFlagDoesNotBleedAcrossReopenCycles(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssueOptions(
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssueOptions(
 		t, "parent issue", testenv.WithCloseThrottleEnabled())
-	childA := createIssue(t, env, pid, "child a")
-	childB := createIssue(t, env, pid, "child b")
-	runCLI(t, env, dir, "edit", childA, "--parent", parent)
-	runCLI(t, env, dir, "edit", childB, "--parent", parent)
+	childA := clitest.CreateIssue(t, env, pid, "child a")
+	childB := clitest.CreateIssue(t, env, pid, "child b")
+	clitest.RunCLI(t, env, dir, "edit", childA, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "edit", childB, "--parent", parent)
 	msg := "Verified end-to-end and confirmed no regressions in the test suite."
 	// First close cycle: A closes, B trips the repeated-message guard,
 	// then B succeeds with distinct prose. B's successful close should
 	// be flagged throttled.
-	runCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
 		"--message", msg, "--commit", "abc1234")
-	_, _, _ = runCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
+	_, _, _ = clitest.RunCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
 		"--done", "--message", msg, "--commit", "abc1234")
-	runCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
 		"--message", "Different prose for child B; independent verification path.",
 		"--commit", "def5678")
 	// Second cycle on B: reopen, then close again with a fresh message.
 	// This close happens AFTER the prior close.throttled event in the
 	// window, but it belongs to a separate cycle and must NOT carry the
 	// throttled flag.
-	runCLIAs(t, env, dir, "agent-a", "reopen", childB)
-	runCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "reopen", childB)
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
 		"--message", "Second close cycle on child B after reopening for cleanup.",
 		"--commit", "ff00aa1")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
 	type row struct {
 		Issue   string   `json:"issue"`
 		Message string   `json:"message"`
@@ -293,16 +294,16 @@ func TestAuditCloses_ThrottledFlagDoesNotBleedAcrossReopenCycles(t *testing.T) {
 // caller using the parent's UID (or pasting a `kata show --json`
 // ULID) should reach the same rows as the short_id form.
 func TestAuditCloses_FilterByParentUID(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "parent issue")
-	child := createIssue(t, env, pid, "child of parent")
-	runCLI(t, env, dir, "edit", child, "--parent", parent)
-	runCLI(t, env, dir, "close", child, "--done",
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	child := clitest.CreateIssue(t, env, pid, "child of parent")
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "close", child, "--done",
 		"--message", "Fixed the child of the parent issue and ran the unit tests.",
 		"--commit", "abc1234")
 
 	// Resolve the parent's full UID via show --json so we can drive
 	// --parent <UID>.
-	showOut := runCLI(t, env, dir, "show", parent, "--json")
+	showOut := clitest.RunCLI(t, env, dir, "show", parent, "--json")
 	var shown struct {
 		Issue struct {
 			UID string `json:"uid"`
@@ -311,7 +312,7 @@ func TestAuditCloses_FilterByParentUID(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(showOut), &shown))
 	require.NotEmpty(t, shown.Issue.UID, "show --json must surface the parent's UID")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", shown.Issue.UID, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", shown.Issue.UID, "--json")
 	assert.Contains(t, out, `"issue":"`+child+`"`,
 		"--parent should accept the parent's UID and surface the close")
 }
@@ -322,18 +323,18 @@ func TestAuditCloses_FilterByParentUID(t *testing.T) {
 // IncludeDeletedNo on the parent resolver silently dropped these
 // rows from the response.
 func TestAuditCloses_FilterByParent_SoftDeletedParent(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "parent issue")
-	child := createIssue(t, env, pid, "child of parent")
-	runCLI(t, env, dir, "edit", child, "--parent", parent)
-	runCLI(t, env, dir, "close", child, "--done",
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	child := clitest.CreateIssue(t, env, pid, "child of parent")
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "close", child, "--done",
 		"--message", "Fixed the child of the parent issue and ran the unit tests.",
 		"--commit", "abc1234")
 	// Soft-delete the parent. The historical close of the child must
 	// still surface under --parent <parent_ref> because the close
 	// event was recorded when the parent was alive.
-	runCLI(t, env, dir, "delete", parent, "--force", "--confirm", "DELETE kata#"+parent)
+	clitest.RunCLI(t, env, dir, "delete", parent, "--force", "--confirm", "DELETE kata#"+parent)
 
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", parent, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", parent, "--json")
 	assert.Contains(t, out, `"issue":"`+child+`"`,
 		"audit --parent must still match after the parent is soft-deleted")
 }
@@ -346,33 +347,33 @@ func TestAuditCloses_FilterByParent_SoftDeletedParent(t *testing.T) {
 // reopen) must NOT inherit a stale flag from before the intervening
 // close.
 func TestAuditCloses_ThrottledFlag_DifferentActorEndsCycle(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssueOptions(
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssueOptions(
 		t, "parent issue", testenv.WithCloseThrottleEnabled())
-	childA := createIssue(t, env, pid, "child a")
-	childB := createIssue(t, env, pid, "child b")
-	runCLI(t, env, dir, "edit", childA, "--parent", parent)
-	runCLI(t, env, dir, "edit", childB, "--parent", parent)
+	childA := clitest.CreateIssue(t, env, pid, "child a")
+	childB := clitest.CreateIssue(t, env, pid, "child b")
+	clitest.RunCLI(t, env, dir, "edit", childA, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "edit", childB, "--parent", parent)
 	msg := "Verified end-to-end and confirmed no regressions in tests."
 	// Throttle agent-a on childB by reusing childA's close message.
-	runCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
 		"--message", msg, "--commit", "abc1234")
-	_, _, _ = runCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
+	_, _, _ = clitest.RunCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
 		"--done", "--message", msg, "--commit", "abc1234")
 	// agent-b (a different actor) closes childB. The pending throttle
 	// for (childB, agent-a) ends, but agent-b's close must NOT be
 	// flagged throttled.
-	runCLIAs(t, env, dir, "agent-b", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-b", "close", childB, "--done",
 		"--message", "Different actor closing child B with fresh prose.",
 		"--commit", "def5678")
 	// Reopen and let agent-a close it later. agent-a's later close
 	// must NOT inherit the stale throttle marker (agent-b already
 	// ended that cycle).
-	runCLIAs(t, env, dir, "agent-b", "reopen", childB)
-	runCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-b", "reopen", childB)
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
 		"--message", "Second cycle on child B; agent-a closing after reopen.",
 		"--commit", "ff00aa1")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--json")
 	type row struct {
 		Issue   string   `json:"issue"`
 		Actor   string   `json:"actor"`
@@ -418,29 +419,29 @@ func TestAuditCloses_ThrottledFlag_DifferentActorEndsCycle(t *testing.T) {
 // Lifting --actor to the row-emit pass keeps the marker walk
 // consistent regardless of which actor the caller filters on.
 func TestAuditCloses_ActorFilterDoesNotHideThrottleEndingClose(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssueOptions(
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssueOptions(
 		t, "parent issue", testenv.WithCloseThrottleEnabled())
-	childA := createIssue(t, env, pid, "child a")
-	childB := createIssue(t, env, pid, "child b")
-	runCLI(t, env, dir, "edit", childA, "--parent", parent)
-	runCLI(t, env, dir, "edit", childB, "--parent", parent)
+	childA := clitest.CreateIssue(t, env, pid, "child a")
+	childB := clitest.CreateIssue(t, env, pid, "child b")
+	clitest.RunCLI(t, env, dir, "edit", childA, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "edit", childB, "--parent", parent)
 	msg := "Verified end-to-end and confirmed no regressions in tests."
-	runCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childA, "--done",
 		"--message", msg, "--commit", "abc1234")
-	_, _, _ = runCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
+	_, _, _ = clitest.RunCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
 		"--done", "--message", msg, "--commit", "abc1234")
-	runCLIAs(t, env, dir, "agent-b", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-b", "close", childB, "--done",
 		"--message", "Different actor closing child B with fresh prose.",
 		"--commit", "def5678")
-	runCLIAs(t, env, dir, "agent-b", "reopen", childB)
-	runCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-b", "reopen", childB)
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childB, "--done",
 		"--message", "Second cycle on child B; agent-a closing after reopen.",
 		"--commit", "ff00aa1")
 
 	// With --actor=agent-a, the agent-b close is filtered out of the
 	// output but MUST still be visible to the throttle-marker pass.
 	// agent-a's second close (post-reopen) must NOT inherit the flag.
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
 	type row struct {
 		Issue   string   `json:"issue"`
 		Actor   string   `json:"actor"`
@@ -473,15 +474,15 @@ func TestAuditCloses_ActorFilterDoesNotHideThrottleEndingClose(t *testing.T) {
 // to the parser fallback, qualified refs to soft-deleted-then-purged
 // parents silently returned no rows.
 func TestAuditCloses_FilterByParent_QualifiedAndUIDRefs(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "parent issue")
-	child := createIssue(t, env, pid, "child of parent")
-	runCLI(t, env, dir, "edit", child, "--parent", parent)
-	runCLI(t, env, dir, "close", child, "--done",
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	child := clitest.CreateIssue(t, env, pid, "child of parent")
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "close", child, "--done",
 		"--message", "Fixed the child of the parent issue and ran the unit tests.",
 		"--commit", "abc1234")
 
 	qualified := "kata#" + parent
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", qualified, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", qualified, "--json")
 	assert.Contains(t, out, `"issue":"`+child+`"`,
 		"--parent must accept qualified refs even before the parser fallback path matters")
 }
@@ -493,10 +494,10 @@ func TestAuditCloses_FilterByParent_QualifiedAndUIDRefs(t *testing.T) {
 // parsedShortID from `other#abc4`, so an audit for project=kata
 // with `--parent other#abc4` would surface closes under kata#abc4.
 func TestAuditCloses_FilterByParent_CrossProjectQualifierMatchesNothing(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssue(t, "parent issue")
-	child := createIssue(t, env, pid, "child of parent")
-	runCLI(t, env, dir, "edit", child, "--parent", parent)
-	runCLI(t, env, dir, "close", child, "--done",
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssue(t, "parent issue")
+	child := clitest.CreateIssue(t, env, pid, "child of parent")
+	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "close", child, "--done",
 		"--message", "Fixed the child of the parent issue and ran the unit tests.",
 		"--commit", "abc1234")
 
@@ -505,7 +506,7 @@ func TestAuditCloses_FilterByParent_CrossProjectQualifierMatchesNothing(t *testi
 	// the matching short_id suffix in the scoped project is
 	// coincidental, not what the user asked for.
 	mismatchedRef := "other-project#" + parent
-	out := runCLI(t, env, dir, "audit", "closes", "--parent", mismatchedRef, "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--parent", mismatchedRef, "--json")
 	assert.NotContains(t, out, `"issue":"`+child+`"`,
 		"--parent <other-project>#<short> must not match same-suffix closes in the scoped project")
 	assert.Contains(t, out, `"rows":[]`,
@@ -518,40 +519,40 @@ func TestAuditCloses_FilterByParent_CrossProjectQualifierMatchesNothing(t *testi
 // The throttle there is a later retry against the same key, not a guard
 // the original close tripped — flagging it would mislead a reviewer.
 func TestAuditCloses_ThrottledFlagIgnoresLaterThrottle(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssueOptions(
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssueOptions(
 		t, "parent issue", testenv.WithCloseThrottleEnabled())
-	siblingA := createIssue(t, env, pid, "sibling a")
-	siblingB := createIssue(t, env, pid, "sibling b")
-	runCLI(t, env, dir, "edit", siblingA, "--parent", parent)
-	runCLI(t, env, dir, "edit", siblingB, "--parent", parent)
+	siblingA := clitest.CreateIssue(t, env, pid, "sibling a")
+	siblingB := clitest.CreateIssue(t, env, pid, "sibling b")
+	clitest.RunCLI(t, env, dir, "edit", siblingA, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "edit", siblingB, "--parent", parent)
 	// Establish a successful close on siblingB with message M so a later
 	// attempt to close siblingA with the same message trips the
 	// repeated-message guard. Event 1 ≈ close (siblingB, agent-a).
 	msg := "Verified consistent state and confirmed no regressions in tests."
-	runCLIAs(t, env, dir, "agent-a", "close", siblingB, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", siblingB, "--done",
 		"--message", msg,
 		"--commit", "abc1234")
 	// Close siblingA successfully with a distinct message. Event 2 ≈
 	// close (siblingA, agent-a). This is the row that must NOT be
 	// flagged throttled — the throttle later in the timeline is
 	// unrelated to this close.
-	runCLIAs(t, env, dir, "agent-a", "close", siblingA, "--done",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", siblingA, "--done",
 		"--message", "Different prose for sibling A; independent verification.",
 		"--commit", "def5678")
 	// Reopen siblingA so we can attempt to close it again. Event 3.
-	runCLIAs(t, env, dir, "agent-a", "reopen", siblingA)
+	clitest.RunCLIAs(t, env, dir, "agent-a", "reopen", siblingA)
 	// Attempt to close siblingA with the duplicate message M. The
 	// repeated-message guard fires because siblingB's prior close used
 	// the same msg under the same parent. Event 4 ≈ close.throttled
 	// (siblingA, agent-a).
-	_, retryErr, err := runCLIWithErr(t, env, dir, "close", siblingA, "--as", "agent-a",
+	_, retryErr, err := clitest.RunCLIWithErr(t, env, dir, "close", siblingA, "--as", "agent-a",
 		"--done",
 		"--message", msg,
 		"--commit", "abc1234")
 	require.Error(t, err)
 	assert.Contains(t, retryErr, "identical close message")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
 	// The successful close of siblingA (event 2) must NOT carry a
 	// throttled flag — the only close.throttled for (siblingA, agent-a)
 	// is event 4, which post-dates the close.
@@ -581,29 +582,29 @@ func TestAuditCloses_ThrottledFlagIgnoresLaterThrottle(t *testing.T) {
 // close.throttled event) is flagged "throttled" in the audit row once
 // the same actor retries successfully with a different message.
 func TestAuditCloses_ThrottledFlagSurfaces(t *testing.T) {
-	env, dir, pid, parent := setupWorkspaceWithIssueOptions(
+	env, dir, pid, parent := clitest.SetupWorkspaceWithIssueOptions(
 		t, "parent issue", testenv.WithCloseThrottleEnabled())
-	childA := createIssue(t, env, pid, "child a")
-	childB := createIssue(t, env, pid, "child b")
-	runCLI(t, env, dir, "edit", childA, "--parent", parent)
-	runCLI(t, env, dir, "edit", childB, "--parent", parent)
+	childA := clitest.CreateIssue(t, env, pid, "child a")
+	childB := clitest.CreateIssue(t, env, pid, "child b")
+	clitest.RunCLI(t, env, dir, "edit", childA, "--parent", parent)
+	clitest.RunCLI(t, env, dir, "edit", childB, "--parent", parent)
 	msg := "Schema review complete; table remains metadata-only and unchanged."
-	runCLIAs(t, env, dir, "agent-a", "close", childA, "--audit-no-change",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childA, "--audit-no-change",
 		"--message", msg,
 		"--evidence", "no-change-audit:metadata-only")
 	// Second close with identical message trips the repeated-message
 	// guard and emits a close.throttled event tagged with agent-a/childB.
-	_, _, _ = runCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
+	_, _, _ = clitest.RunCLIWithErr(t, env, dir, "close", childB, "--as", "agent-a",
 		"--audit-no-change",
 		"--message", msg,
 		"--evidence", "no-change-audit:sibling-b metadata-only")
 	// Retry with a distinct message — the close succeeds; the prior
 	// close.throttled event for agent-a/childB stays in the audit window.
-	runCLIAs(t, env, dir, "agent-a", "close", childB, "--audit-no-change",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", childB, "--audit-no-change",
 		"--message", "Reviewed sibling B; same conclusion under a fresh narrative.",
 		"--evidence", "no-change-audit:sibling-b metadata-only")
 
-	out := runCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
+	out := clitest.RunCLI(t, env, dir, "audit", "closes", "--actor", "agent-a", "--json")
 	assert.Contains(t, out, `"throttled"`)
 }
 
@@ -616,27 +617,27 @@ func TestAuditCloses_ThrottledFlagSurfaces(t *testing.T) {
 // onto same-suffix issues in the audited project.
 func TestAuditCloses_FilterByCrossProjectParent(t *testing.T) {
 	env := testenv.New(t)
-	hubDir := initBoundWorkspace(t, env.URL, "https://github.com/example/hub-project.git")
-	hubPID := resolvePIDViaHTTP(t, env.URL, hubDir)
-	spokeDir := initBoundWorkspace(t, env.URL, "https://github.com/example/spoke-project.git")
-	spokePID := resolvePIDViaHTTP(t, env.URL, spokeDir)
+	hubDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/hub-project.git")
+	hubPID := clitest.ResolvePIDViaHTTP(t, env.URL, hubDir)
+	spokeDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/spoke-project.git")
+	spokePID := clitest.ResolvePIDViaHTTP(t, env.URL, spokeDir)
 
-	foreignParent := createIssue(t, env, spokePID, "foreign parent")
-	child := createIssue(t, env, hubPID, "hub child")
-	runCLI(t, env, hubDir, "edit", child, "--parent", "spoke-project#"+foreignParent)
-	runCLI(t, env, hubDir, "close", child, "--done",
+	foreignParent := clitest.CreateIssue(t, env, spokePID, "foreign parent")
+	child := clitest.CreateIssue(t, env, hubPID, "hub child")
+	clitest.RunCLI(t, env, hubDir, "edit", child, "--parent", "spoke-project#"+foreignParent)
+	clitest.RunCLI(t, env, hubDir, "close", child, "--done",
 		"--message", "Fixed the hub child under the foreign parent and ran the tests.",
 		"--commit", "abc1234")
 
 	// Same-suffix guard control: a hub-local close under a hub parent.
-	hubParent := createIssue(t, env, hubPID, "hub parent")
-	hubChild2 := createIssue(t, env, hubPID, "hub child two")
-	runCLI(t, env, hubDir, "edit", hubChild2, "--parent", hubParent)
-	runCLI(t, env, hubDir, "close", hubChild2, "--done",
+	hubParent := clitest.CreateIssue(t, env, hubPID, "hub parent")
+	hubChild2 := clitest.CreateIssue(t, env, hubPID, "hub child two")
+	clitest.RunCLI(t, env, hubDir, "edit", hubChild2, "--parent", hubParent)
+	clitest.RunCLI(t, env, hubDir, "close", hubChild2, "--done",
 		"--message", "Fixed the second hub child under the hub parent and ran the tests.",
 		"--commit", "def5678")
 
-	out := runCLI(t, env, hubDir, "audit", "closes",
+	out := clitest.RunCLI(t, env, hubDir, "audit", "closes",
 		"--parent", "spoke-project#"+foreignParent, "--json")
 	assert.Contains(t, out, `"issue":"`+child+`"`,
 		"qualified foreign --parent must match closes frozen under that parent")
@@ -647,7 +648,7 @@ func TestAuditCloses_FilterByCrossProjectParent(t *testing.T) {
 	// in the named project must match nothing. Guard the (vanishingly
 	// unlikely) random sid collision that would make the ref resolve.
 	if hubParent != foreignParent {
-		outGhost := runCLI(t, env, hubDir, "audit", "closes",
+		outGhost := clitest.RunCLI(t, env, hubDir, "audit", "closes",
 			"--parent", "spoke-project#"+hubParent, "--json")
 		assert.NotContains(t, outGhost, `"issue":"`+child+`"`)
 		assert.NotContains(t, outGhost, `"issue":"`+hubChild2+`"`,

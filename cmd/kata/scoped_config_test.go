@@ -12,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 const untrustedWebConfig = "[web]\npublic_origin = \"http://daemon.example\"\n"
 
 func TestDaemonStartRejectsInvalidServerConfig(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(untrustedWebConfig), 0600))
 	_, err := preflightDaemonStartup(t.Context(), "", false, false)
@@ -27,8 +28,8 @@ func TestDaemonStartRejectsInvalidServerConfig(t *testing.T) {
 func TestFederationSpokeAuthIgnoresInvalidServerConfig(t *testing.T) {
 	for _, named := range []bool{false, true} {
 		t.Run(fmt.Sprintf("named=%v", named), func(t *testing.T) {
-			home := setupKataEnv(t)
-			resetFlags(t)
+			home := clitest.SetupKataEnv(t)
+			clitest.ResetFlags(t)
 			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 			t.Setenv("KATA_SERVER", "")
 			t.Setenv("KATA_AUTH_TOKEN", "unrelated-local-token")

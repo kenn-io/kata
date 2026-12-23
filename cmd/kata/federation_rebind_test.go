@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestFederationRebindUsesNamedSpokeDaemonAndPostsOnlyCatalogName(t *testing.T) {
@@ -42,7 +43,7 @@ url = %q
 token = "spoke-daemon-secret"
 `, server.URL)), 0o600))
 
-	out, err := runCmdOutput(t, nil,
+	out, err := clitest.RunCmdOutput(t, nil,
 		"--daemon", "spoke-daemon", "federation", "rebind", "spoke-project",
 		"--hub", "primary-hub")
 
@@ -65,7 +66,7 @@ func TestFederationRebindValidatesSelectors(t *testing.T) {
 		{name: "all and project", args: []string{"--project", "spoke-project", "federation", "rebind", "--all", "--hub", "primary-hub"}, want: "mutually exclusive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := runCmdOutput(t, nil, tc.args...)
+			_, err := clitest.RunCmdOutput(t, nil, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -92,7 +93,7 @@ func TestFederationRebindSinglePreservesDaemonError(t *testing.T) {
 	_, err := runFederationRebindAgainstServer(t, server.URL,
 		"federation", "rebind", "spoke-project", "--hub", "primary-hub")
 
-	cli := requireCLIError(t, err, cli.ExitInternal)
+	cli := clitest.RequireCLIError(t, err, cli.ExitInternal)
 	assert.Equal(t, "federation_hub_unavailable", cli.Code)
 	assert.Equal(t, "target hub unavailable", cli.Message)
 }
@@ -184,7 +185,7 @@ func TestFederationRebindAgentPartialFailureDoesNotPrintOK(t *testing.T) {
 	})
 	t.Setenv("KATA_SERVER", server.URL)
 
-	out, err := runCmdOutput(t, nil,
+	out, err := clitest.RunCmdOutput(t, nil,
 		"--agent", "federation", "rebind", "--all", "--hub", "primary-hub")
 
 	require.Error(t, err)
@@ -322,7 +323,7 @@ func runFederationRebindAgainstServer(t *testing.T, serverURL string, args ...st
 	t.Helper()
 	t.Setenv("KATA_SERVER", serverURL)
 	t.Setenv("KATA_AUTH_TOKEN", "spoke-daemon-secret")
-	return runCmdOutput(t, nil, args...)
+	return clitest.RunCmdOutput(t, nil, args...)
 }
 
 func writeFederationRebindJSON(t *testing.T, w http.ResponseWriter, body any) {

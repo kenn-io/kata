@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/diagnostics"
 )
 
 func doctorTestEnv(t *testing.T) (string, string) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	home, workspace := t.TempDir(), t.TempDir()
 	for _, key := range []string{"KATA_DSN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_TRUST_PRIVATE_NETWORK", "KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES", "PORT"} {
 		t.Setenv(key, "")
@@ -79,7 +80,7 @@ func TestDoctorFailedChecksHaveTheirOwnErrorKind(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
 			t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-			_, stderr, err := executeRootCapture(t, t.Context(), "doctor", "--workspace", workspace, mode)
+			_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--workspace", workspace, mode)
 			require.Error(t, err)
 			require.Equal(t, 1, cli.ExitCodeForErr(err, true))
 			if mode == "--agent" {
@@ -111,16 +112,16 @@ func TestDoctorPropagatesOutputErrors(t *testing.T) {
 func TestDoctorWarningsExitSuccessfullyAndInvalidModesKeepCLIError(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	ctx := doctorServerContext(t, nil, nil)
-	_, _, err := executeRootCapture(t, ctx, "doctor", "--workspace", workspace, "--json")
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "doctor", "--workspace", workspace, "--json")
 	require.NoError(t, err, "unbound workspace and unavailable hook endpoint only warn")
-	_, _, err = executeRootCapture(t, ctx, "doctor", "--json", "--agent")
+	_, _, err = clitest.ExecuteRootCapture(t, ctx, "doctor", "--json", "--agent")
 	require.Error(t, err)
 	require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, false))
 }
 
 func TestDoctorStoppedDaemonReportsWithoutCreatingFiles(t *testing.T) {
 	home, workspace := doctorTestEnv(t)
-	out, _, err := executeRootCapture(t, t.Context(), "doctor", "--workspace", workspace, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--workspace", workspace, "--json")
 	require.NoError(t, err, "ordinary commands start a stopped local daemon, so doctor must not exit 1")
 	var report struct {
 		Version int `json:"version"`
@@ -150,7 +151,7 @@ func TestDoctorDoesNotRepairRuntimeDirectoryPermissions(t *testing.T) {
 	require.NoError(t, err)
 	assertUnchanged := makeDoctorRuntimeDirectoryInsecureForTest(t, ns.DataDir)
 
-	out, _, err := executeRootCapture(t, t.Context(), "doctor", "--workspace", workspace, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--workspace", workspace, "--json")
 	require.NoError(t, err, "ordinary commands repair runtime permissions, so doctor must not exit 1")
 	var report struct {
 		Checks []struct {

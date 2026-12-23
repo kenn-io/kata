@@ -23,6 +23,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -551,8 +552,8 @@ func (l *observingListener) Accept() (net.Conn, error) {
 }
 
 func TestDaemonLivenessWatchdog_DoesNotTripDuringSlowStartup(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
 
@@ -645,7 +646,7 @@ func TestDaemonLivenessWatchdog_DoesNotTripDuringSlowStartup(t *testing.T) {
 }
 
 func TestDaemonLivenessWatchdog_SubprocessDumpsToDaemonLogAndExitsNonzero(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
 	ns, err := daemonruntime.NewNamespace()

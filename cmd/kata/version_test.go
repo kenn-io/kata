@@ -34,11 +34,11 @@ func stubDistribution(t *testing.T, distribution string) {
 }
 
 func TestVersion_HumanFormatIncludesBuildMetadata(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 	stubDistribution(t, "homebrew")
 
-	out := string(executeRoot(t, cli.NewVersionCmd()))
+	out := string(clitest.ExecuteRoot(t, cli.NewVersionCmd()))
 
 	expected := fmt.Sprintf(
 		"kata v0.0.1-test\n"+
@@ -52,13 +52,13 @@ func TestVersion_HumanFormatIncludesBuildMetadata(t *testing.T) {
 }
 
 func TestVersion_JSONEnvelope(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 	stubDistribution(t, "homebrew")
 	t.Chdir(t.TempDir())
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
 
-	out := executeRoot(t, clitest.NewRootCmd(), "version", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "version", "--json")
 
 	var got struct {
 		APIVersion   int    `json:"kata_api_version"`
@@ -84,22 +84,22 @@ func TestVersion_JSONEnvelope(t *testing.T) {
 }
 
 func TestVersion_AgentIncludesFormatVersion(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	stubDistribution(t, "homebrew")
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "version"))
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "version"))
 	assert.Equal(t, "OK version version="+cli.AgentValue(version.Version)+" agent_format=1\n", out)
 }
 
 func TestVersion_JSONIncludesAgentFormat(t *testing.T) {
-	resetFlags(t)
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "version")
+	clitest.ResetFlags(t)
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "version")
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(out, &got))
 	assert.Equal(t, float64(cli.AgentFormatVersion), got["agent_format"])
 }
 
 func TestVersion_IsWiredOnRoot(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	for _, c := range root.Commands() {
 		if c.Use == "version" {
@@ -115,9 +115,9 @@ func TestVersion_IsWiredOnRoot(t *testing.T) {
 func TestVersion_RootFlagMatchesSubcommand(t *testing.T) {
 	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 
-	want := string(executeRoot(t, clitest.NewRootCmd(), "version"))
+	want := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "version"))
 	require.Contains(t, want, "kata v0.0.1-test")
-	assert.Equal(t, want, string(executeRoot(t, clitest.NewRootCmd(), "--version")))
+	assert.Equal(t, want, string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--version")))
 }
 
 // --version deliberately has no shorthand: -v conventionally means verbose,
@@ -125,7 +125,7 @@ func TestVersion_RootFlagMatchesSubcommand(t *testing.T) {
 func TestVersion_RootFlagHasNoShorthand(t *testing.T) {
 	assert.Empty(t, clitest.NewRootCmd().Flags().Lookup("version").Shorthand)
 
-	_, _, err := executeRootCapture(t, t.Context(), "-v")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "-v")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown shorthand flag: 'v'")
 }
@@ -133,7 +133,7 @@ func TestVersion_RootFlagHasNoShorthand(t *testing.T) {
 func TestVersion_RootFlagHonorsOutputMode(t *testing.T) {
 	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--version", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--version", "--json")
 	var got struct {
 		APIVersion int    `json:"kata_api_version"`
 		Name       string `json:"name"`
@@ -144,7 +144,7 @@ func TestVersion_RootFlagHonorsOutputMode(t *testing.T) {
 	assert.Equal(t, "kata", got.Name)
 	assert.Equal(t, "v0.0.1-test", got.Version)
 
-	agentOut := string(executeRoot(t, clitest.NewRootCmd(), "--version", "--agent"))
+	agentOut := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--version", "--agent"))
 	assert.Contains(t, agentOut, "OK version version=v0.0.1-test")
 	assert.Contains(t, agentOut, "agent_format=1")
 }
@@ -153,7 +153,7 @@ func TestVersion_RootFlagHonorsOutputMode(t *testing.T) {
 // default no-args behavior: bare `kata` still prints help and exits zero.
 func TestRoot_NoArgsPrintsHelp(t *testing.T) {
 	for _, args := range [][]string{nil, {"--json"}} {
-		out := string(executeRoot(t, clitest.NewRootCmd(), args...))
+		out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...))
 		assert.Contains(t, out, "issue tracker for coding agents")
 		assert.Contains(t, out, "Find and read work:")
 		assert.Contains(t, out, "Administer (rarely needed by agents):")
@@ -181,7 +181,7 @@ func TestRoot_NoArgsValidatesGlobalOutputFlags(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stderr, err := executeRootCapture(t, t.Context(), tc.args...)
+			_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), tc.args...)
 			require.Error(t, err)
 			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
@@ -195,10 +195,10 @@ func TestRoot_NoArgsValidatesGlobalOutputFlags(t *testing.T) {
 // is a documented release step whose own --version takes a value, so a
 // persistent root flag would silently break it.
 func TestVersion_RootFlagDoesNotShadowSubcommandFlag(t *testing.T) {
-	out := string(executeRoot(t, clitest.NewRootCmd(), "openapi", "--version", "3.0", "--format", "yaml"))
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "openapi", "--version", "3.0", "--format", "yaml"))
 	assert.Contains(t, out, "openapi: 3.0.3")
 
-	_, _, err := executeRootCapture(t, t.Context(), "list", "--version")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "list", "--version")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown flag: --version")
 }
@@ -206,7 +206,7 @@ func TestVersion_RootFlagDoesNotShadowSubcommandFlag(t *testing.T) {
 // An unknown command must stay a usage error rather than falling through to
 // the root's --version handler.
 func TestRoot_UnknownCommandStillFails(t *testing.T) {
-	_, _, err := executeRootCapture(t, t.Context(), "definitely-not-a-command")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "definitely-not-a-command")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown command")
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/tui"
 )
 
@@ -23,7 +24,7 @@ import (
 // capability the wire cannot deliver. Both gates land at the daemon
 // boundary; re-add when handlers_issues.go grows the routes.
 func TestTUI_CommandRegistered(t *testing.T) {
-	out, err := runCmdOutput(t, nil, "tui", "--help")
+	out, err := clitest.RunCmdOutput(t, nil, "tui", "--help")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestTUI_CommandRegistered(t *testing.T) {
 }
 
 func TestTUI_RejectsInvalidUIDFormatBeforeTTYCheck(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "tui", "--uid-format", "wide")
+	_, err := clitest.RunCmdOutput(t, nil, "tui", "--uid-format", "wide")
 	if err == nil {
 		t.Fatal("expected invalid uid format error")
 	}
@@ -64,9 +65,9 @@ func TestTUI_RejectsAgentOutputBeforeLaunch(t *testing.T) {
 		{"--format", "agent", "tui"},
 		{"tui", "--format", "agent"},
 	} {
-		stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
+		stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.Error(t, err, "args %v", args)
-		ce := requireCLIError(t, err, cli.ExitUsage)
+		ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "kata tui does not support --agent")
 		assert.Empty(t, stdout)
@@ -84,7 +85,7 @@ func TestTUI_AcceptsOptionalIssueRef(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := runCmdOutput(t, nil, "tui", "abc4")
+	_, err := clitest.RunCmdOutput(t, nil, "tui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, "abc4", got.InitialIssueRef)
 }
@@ -99,7 +100,7 @@ func TestTUI_ThreadsProjectAndWorkspaceSelectors(t *testing.T) {
 	t.Cleanup(func() { runTUI = old })
 	workspace := t.TempDir()
 
-	_, err := runCmdOutput(
+	_, err := clitest.RunCmdOutput(
 		t, nil,
 		"--project", "project-b",
 		"--workspace", workspace,
@@ -115,7 +116,7 @@ func TestTUI_ThreadsProjectAndWorkspaceSelectors(t *testing.T) {
 // TestTUI_RejectsMoreThanOneIssueRef guards the one-ref CLI contract:
 // accepting two refs would make the direct-open target ambiguous.
 func TestTUI_RejectsMoreThanOneIssueRef(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "tui", "abc4", "def5")
+	_, err := clitest.RunCmdOutput(t, nil, "tui", "abc4", "def5")
 	if err == nil {
 		t.Fatal("expected error for more than one issue ref")
 	}
@@ -141,7 +142,7 @@ func TestTUI_ConfirmQuitConfigAccepted(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := runCmdOutput(t, nil, "tui")
+	_, err := clitest.RunCmdOutput(t, nil, "tui")
 	require.NoError(t, err)
 	assert.True(t, run, "runTUI hook did not run")
 }
@@ -177,7 +178,7 @@ func TestTUI_ConfirmQuitConfigModes(t *testing.T) {
 			}
 			t.Cleanup(func() { runTUI = old })
 
-			_, err := runCmdOutput(t, nil, "tui")
+			_, err := clitest.RunCmdOutput(t, nil, "tui")
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantSkip, got.SkipQuitConfirm)
 			assert.Equal(t, tt.wantMouse, got.Mouse)
@@ -250,7 +251,7 @@ func TestTUI_LimitConfigAndFlag(t *testing.T) {
 			}
 			t.Cleanup(func() { runTUI = old })
 
-			_, err := runCmdOutput(t, nil, tt.args...)
+			_, err := clitest.RunCmdOutput(t, nil, tt.args...)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantLimit, got.Limit)
 		})
@@ -267,14 +268,14 @@ func TestTUI_RejectsInvalidLimitBeforeLaunch(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := runCmdOutput(t, nil, "tui", "--limit", "-1")
+	_, err := clitest.RunCmdOutput(t, nil, "tui", "--limit", "-1")
 	require.Error(t, err)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, ce.Message, "--limit")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nlimit = -1\n"), 0o600))
-	_, err = runCmdOutput(t, nil, "tui")
+	_, err = clitest.RunCmdOutput(t, nil, "tui")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tui.limit")
 }

@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -88,7 +90,7 @@ func TestRemoteMutationsWithoutPreflight(t *testing.T) {
 				mu.Lock()
 				paths = nil
 				mu.Unlock()
-				stdout, stderr, err := executeRootCapture(t, t.Context(), append(command, args...)...)
+				stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), append(command, args...)...)
 				require.NoError(t, err, "%s: %s", operation, stderr)
 				mu.Lock()
 				assert.Equal(t, []string{wantMutation}, paths, operation)
@@ -107,7 +109,7 @@ func TestRemoteMutationsWithoutPreflight(t *testing.T) {
 			assert.Equal(t, "Updated description", issue.Body)
 			// Read through the CLI as well so the daemon's actual comment and
 			// label projections, not just successful status codes, are checked.
-			stdout, stderr, err := executeRootCapture(t, t.Context(), append([]string{"show", ref}, args...)...)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), append([]string{"show", ref}, args...)...)
 			require.NoError(t, err, stderr)
 			assert.Contains(t, stdout, "Example comment")
 			assert.Contains(t, stdout, "example-label")

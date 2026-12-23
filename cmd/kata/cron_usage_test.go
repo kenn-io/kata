@@ -139,12 +139,12 @@ func TestCronUsageCommandOutput(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			usageBody.Store(tc.body)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			command := clitest.NewRootCmd()
 			var out bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(io.Discard)
-			command.SetContext(contextWithBaseURL(t.Context(), server.URL))
+			command.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 			args := append([]string{"--project", "spoke-project"}, tc.flags...)
 			command.SetArgs(append(args, "cron", "run", "usage", runUID))
 			require.NoError(t, command.Execute())
@@ -162,7 +162,7 @@ func TestCronUsageCommandOutput(t *testing.T) {
 	}
 	require.Equal(t, slices.Repeat([]string{wantRequest}, len(cases)), requests)
 	t.Run("refresh flag rejected", func(t *testing.T) {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		command := clitest.NewRootCmd()
 		command.SetArgs([]string{"cron", "run", "usage", runUID, "--refresh"})
 		command.SetErr(io.Discard)

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -20,12 +22,12 @@ func TestInboxBroadcastRetainsPointer(t *testing.T) {
 }
 
 func TestInboxRefreshesLaterHandleCollision(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Finding", Author: "coordinator"})
 	require.NoError(t, err)
 	target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reader", Body: "Original finding"})
 	require.NoError(t, err)
-	_, err = runCLICapture(t, env, dir, "--as", "worker", "comment", issue.ShortID, "--refute", target.UID, "--body", "The finding does not reproduce under independent verification.")
+	_, err = clitest.RunCLICapture(t, env, dir, "--as", "worker", "comment", issue.ShortID, "--refute", target.UID, "--body", "The finding does not reproduce under independent verification.")
 	require.NoError(t, err)
 	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -47,7 +49,7 @@ func TestInboxRefreshesLaterHandleCollision(t *testing.T) {
 	}
 	_, err = env.DB.ExecContext(t.Context(), "UPDATE comments SET uid=? WHERE id=?", string(collision), later.ID)
 	require.NoError(t, err)
-	out, err := runCLICapture(t, env, dir, "inbox", "--for", "reader")
+	out, err := clitest.RunCLICapture(t, env, dir, "inbox", "--for", "reader")
 	require.NoError(t, err)
 	t.Log(out)
 	require.Contains(t, out, "c:"+strings.ToLower(reply.UID[len(reply.UID)-7:]), "inbox handles must remain unambiguous when later comments collide")
@@ -70,8 +72,8 @@ func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			resetFlags(t)
-			stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--workspace", t.TempDir(), "--project", "example-project", "inbox", "--for", "reader")
+			clitest.ResetFlags(t)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--workspace", t.TempDir(), "--project", "example-project", "inbox", "--for", "reader")
 			require.NoError(t, err)
 			require.Contains(t, stdout, uid)
 			require.Contains(t, stdout, "Inspect another finding")

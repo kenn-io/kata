@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func writeCodexFixture(t *testing.T, path, data string) {
@@ -82,10 +84,10 @@ func TestApplyCodexHooks_KeepsTrackedWorkspace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			runGit(t, dir, "init", "--quiet")
+			clitest.RunGit(t, dir, "init", "--quiet")
 			path := filepath.Join(dir, ".codex", "hooks.json")
 			writeCodexFixture(t, path, tc.data)
-			runGit(t, dir, "add", "--", ".codex/hooks.json")
+			clitest.RunGit(t, dir, "add", "--", ".codex/hooks.json")
 			userPath := userCodexContractFixture(t)
 			changed, notes, err := applyCodexHooks(t.Context(), dir)
 			require.NoError(t, err)
@@ -105,10 +107,10 @@ func TestApplyCodexHooks_KeepsTrackedWorkspace(t *testing.T) {
 
 func TestApplyCodexHooks_TrackedWorkspaceWarnsOnTomlHooks(t *testing.T) {
 	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "init", "--quiet")
 	path := filepath.Join(dir, ".codex", "hooks.json")
 	writeCodexFixture(t, path, `{"hooks":{}}`)
-	runGit(t, dir, "add", "--", ".codex/hooks.json")
+	clitest.RunGit(t, dir, "add", "--", ".codex/hooks.json")
 	tomlPath := filepath.Join(dir, ".codex", "config.toml")
 	writeCodexFixture(t, tomlPath, "[hooks]\n")
 	userPath := userCodexContractFixture(t)
@@ -245,18 +247,18 @@ func TestApplyCodexHooks_KeepsTrackedNestedAndLinkedWorkspace(t *testing.T) {
 	for _, kind := range []string{"nested", "linked"} {
 		t.Run(kind, func(t *testing.T) {
 			repo := t.TempDir()
-			runGit(t, repo, "init", "--quiet")
+			clitest.RunGit(t, repo, "init", "--quiet")
 			dir := repo
 			if kind == "nested" {
 				dir = filepath.Join(repo, "example-workspace")
 			}
 			data := ` { "hooks": {"SessionStart": [{"hooks": [{"command":"kata agent-contract-hook --source kata-agent-contract-hook","commandWindows":"kata agent-contract-hook --source kata-agent-contract-hook"}]}]} } `
 			writeCodexFixture(t, filepath.Join(dir, ".codex", "hooks.json"), data)
-			runGit(t, repo, "add", "--all")
+			clitest.RunGit(t, repo, "add", "--all")
 			if kind == "linked" {
-				runGit(t, repo, "-c", "user.name=Example Actor", "-c", "user.email=actor@example.invalid", "commit", "--quiet", "-m", "fixture")
+				clitest.RunGit(t, repo, "-c", "user.name=Example Actor", "-c", "user.email=actor@example.invalid", "commit", "--quiet", "-m", "fixture")
 				dir = filepath.Join(t.TempDir(), "linked-workspace")
-				runGit(t, repo, "worktree", "add", "--quiet", "-b", "example-branch", dir)
+				clitest.RunGit(t, repo, "worktree", "add", "--quiet", "-b", "example-branch", dir)
 			}
 			userPath := userCodexContractFixture(t)
 			changed, notes, err := applyCodexHooks(t.Context(), dir)

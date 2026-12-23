@@ -445,7 +445,7 @@ func TestCronBundleImportCopyUnboundRemoteDoesNotSendPath(t *testing.T) {
 			b := cron.Bundle{Format: "kata.cron.bundle", Version: 1, Source: cron.BundleSource{ProjectUID: id, ProjectName: "spoke-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []cron.BundleDefinition{}, Workflows: []cron.BundleDefinition{}}
 			raw, err := json.Marshal(b)
 			require.NoError(t, err)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
 			var out, diagnostics bytes.Buffer
 			cmd.SetOut(&out)
@@ -489,9 +489,9 @@ func TestCronBundleNamedDaemonPipeline(t *testing.T) {
 	catalog := fmt.Sprintf("[[daemon]]\nname = \"source-hub\"\nurl = %q\ntoken_env = \"BUNDLE_SOURCE_TOKEN\"\n\n[[daemon]]\nname = \"target-hub\"\nurl = %q\ntoken_env = \"BUNDLE_TARGET_TOKEN\"\n", source.URL, target.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(catalog), 0o600))
 
-	exported, err := runCmdOutput(t, nil, "--daemon", "source-hub", "--project", "source-project", "cron", "export", "--all")
+	exported, err := clitest.RunCmdOutput(t, nil, "--daemon", "source-hub", "--project", "source-project", "cron", "export", "--all")
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cmd.SetContext(t.Context())
 	cmd.SetIn(strings.NewReader(exported))

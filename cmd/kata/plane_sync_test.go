@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/planesync"
@@ -43,13 +44,13 @@ func TestPlaneSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliPlaneResponse()))
 	})
-	require.Contains(t, runCLI(t, env, dir, "sync", "plane", "enable", "--plane-workspace", "example-workspace", "--plane-project", cliPlaneProject, "--interval", "10m", "--title-prefix=false"), "Plane sync enabled")
-	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "plane", "once"), "OK plane-sync action=once")
-	out := runCLI(t, env, dir, "--json", "sync", "plane", "status")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "plane", "enable", "--plane-workspace", "example-workspace", "--plane-project", cliPlaneProject, "--interval", "10m", "--title-prefix=false"), "Plane sync enabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "plane", "once"), "OK plane-sync action=once")
+	out := clitest.RunCLI(t, env, dir, "--json", "sync", "plane", "status")
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
 	require.Equal(t, "plane", body["binding"].(map[string]any)["provider"])
-	require.Contains(t, runCLI(t, env, dir, "sync", "plane", "disable"), "Plane sync disabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "plane", "disable"), "Plane sync disabled")
 	for i, a := range []string{"enable", "once", "status", "disable"} {
 		m := "POST"
 		if a == "status" {
@@ -75,13 +76,13 @@ func TestPlaneOptionsPresence(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(cliPlaneResponse()))
 		})
-		runCLI(t, env, dir, append([]string{"sync", "plane", "enable"}, tc.args...)...)
+		clitest.RunCLI(t, env, dir, append([]string{"sync", "plane", "enable"}, tc.args...)...)
 	}
 }
 func TestPlaneInvalidInputsRejectBeforeDaemon(t *testing.T) {
 	for _, args := range [][]string{{"--plane-workspace", ""}, {"--plane-workspace", "bad/slug"}, {"--plane-project", "bad"}, {"--plane-project", "https://plane.example/project"}, {"--since", "0000-01-01"}, {"--since", "bad"}, {"--interval", "0"}, {"--interval", "bad"}, {"--interval", "1ms"}, {"--token", "secret"}, {"--api-origin", "https://plane.example"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
-		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "plane", "enable"}, args...)...)
+		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "plane", "enable"}, args...)...)
 		require.Error(t, err)
 	}
 }
@@ -97,7 +98,7 @@ func TestPlaneStatusModes(t *testing.T) {
 		if mode != "human" {
 			args = append([]string{"--" + mode}, args...)
 		}
-		out := runCLI(t, env, dir, args...)
+		out := clitest.RunCLI(t, env, dir, args...)
 		require.NotContains(t, out, "token_env")
 		if mode == "json" {
 			var decoded map[string]any
@@ -151,7 +152,7 @@ func TestPlaneReadOnlyAcceptance(t *testing.T) {
 	pacing := newCLISyncPacing()
 	client := planesync.NewClient(planesync.ClientConfig{Transport: transport, LookupEnv: func(string) (string, bool) { return token, true }, Now: pacing.Now, Wait: pacing.Wait})
 	env := testenv.New(t, func(c *httpd.Config) { c.PlaneSyncFetcher = client })
-	dir, id := initLocalBoundWorkspace(t, env, "spoke-project")
+	dir, id := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
 	// Enable and once both wait for paced Plane reads beyond the ordinary CLI timeout.
 	require.Contains(t, pacing.runHeldCLI(t, env, dir, "sync", "plane", "enable", "--plane-workspace", "example-workspace", "--plane-project", cliPlaneProject), "Plane sync enabled")
 	require.Contains(t, pacing.runHeldCLI(t, env, dir, "sync", "plane", "once"), "created=1")
@@ -163,7 +164,7 @@ func TestPlaneReadOnlyAcceptance(t *testing.T) {
 	require.Equal(t, new(int64(1)), i.Priority)
 	require.Contains(t, i.Body, "Task **body**")
 	group.Store("completed")
-	out := runCLI(t, env, dir, "sync", "plane", "once")
+	out := clitest.RunCLI(t, env, dir, "sync", "plane", "once")
 	require.Contains(t, out, " updated=1 ")
 	require.Contains(t, out, "status_updated=0", "one-way status arrives with content")
 	closed, err := env.DB.IssueByID(t.Context(), i.ID)
@@ -171,8 +172,8 @@ func TestPlaneReadOnlyAcceptance(t *testing.T) {
 	require.Equal(t, "closed", closed.Status)
 	require.True(t, i.UpdatedAt.Equal(closed.UpdatedAt))
 	before := reads.Load()
-	runCLI(t, env, dir, "reopen", i.ShortID)
-	runCLI(t, env, dir, "close", i.ShortID, "--done", "--message", "Completed the imported task and checked its disposable acceptance flow.", "--commit", "deadbeef")
+	clitest.RunCLI(t, env, dir, "reopen", i.ShortID)
+	clitest.RunCLI(t, env, dir, "close", i.ShortID, "--done", "--message", "Completed the imported task and checked its disposable acceptance flow.", "--commit", "deadbeef")
 	require.Equal(t, before, reads.Load())
-	require.NotContains(t, runCLI(t, env, dir, "sync", "plane", "status"), token)
+	require.NotContains(t, clitest.RunCLI(t, env, dir, "sync", "plane", "status"), token)
 }

@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestList_SortOldest(t *testing.T) {
-	env, dir, projectID := setupCLIWorkspace(t)
+	env, dir, projectID := clitest.SetupCLIWorkspace(t)
 	ctx := t.Context()
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	items := []db.ImportItem{
@@ -44,7 +45,7 @@ func TestList_SortOldest(t *testing.T) {
 	require.NoError(t, err)
 
 	run := func(args ...string) (string, string, error) {
-		return executeRootCapture(t, contextWithBaseURL(ctx, env.URL), append([]string{"--workspace", dir}, args...)...)
+		return clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(ctx, env.URL), append([]string{"--workspace", dir}, args...)...)
 	}
 	want := []string{
 		"oldest issue", "older child", "first tied issue", "second tied issue", "newer parent", "newest issue",
@@ -59,7 +60,7 @@ func TestList_SortOldest(t *testing.T) {
 	})
 
 	t.Run("all projects", func(t *testing.T) {
-		stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, env.URL), "list", "--all", "--sort", "oldest")
+		stdout, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(ctx, env.URL), "list", "--all", "--sort", "oldest")
 		require.NoError(t, err, "%s", stderr)
 		assertListTitlesInOrder(t, stdout, want)
 		assert.NotContains(t, stdout, "├─")
@@ -88,7 +89,7 @@ func TestList_SortOldest(t *testing.T) {
 }
 
 func TestList_RejectsInvalidSort(t *testing.T) {
-	_, _, err := executeRootCapture(t, t.Context(), "list", "--sort", "newest")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "list", "--sort", "newest")
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)

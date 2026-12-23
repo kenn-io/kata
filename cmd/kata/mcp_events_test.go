@@ -33,7 +33,7 @@ func kataHomeFiles(t *testing.T, home string) []string {
 }
 
 func TestMCPServeForwardsEventsWithoutWritingState(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var forwarded []string
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

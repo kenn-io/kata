@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -32,7 +34,7 @@ func TestMoveCLI_PreviewRejectsFederationWithoutRefreshingClaims(t *testing.T) {
 				}
 				cursor, err := env.DB.MaxEventID(t.Context())
 				require.NoError(t, err)
-				out, stderr, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
+				out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
 				require.Error(t, err)
 				assert.Empty(t, out)
 				assert.Contains(t, stderr, "cross-project moves involving a federated project are unsupported")
@@ -49,7 +51,7 @@ func TestMoveCLI_PreviewRejectsFederationWithoutRefreshingClaims(t *testing.T) {
 
 func TestMoveCLI_PreviewRejectsSameProject(t *testing.T) {
 	env, dir, source, _, issue := setupMoveCLIProjects(t)
-	_, _, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, source.Name, "--dry")
+	_, _, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, source.Name, "--dry")
 	require.Error(t, err)
 }
 
@@ -63,7 +65,7 @@ func TestMoveCLI_PreviewOutputAndNoComment(t *testing.T) {
 			if mode != "human" {
 				args = append([]string{"--" + mode}, args...)
 			}
-			out := runCLI(t, env, dir, args...)
+			out := clitest.RunCLI(t, env, dir, args...)
 			switch mode {
 			case "human":
 				assert.Contains(t, out, "dry-run: would move "+source.Name+"#"+issue.ShortID)
@@ -97,14 +99,14 @@ func TestMoveCLI_PreviewRejectsRecurrence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET recurrence_id=?, occurrence_key='2026-09-28' WHERE id=?`, recurrence.ID, issue.ID)
 	require.NoError(t, err)
-	_, stderr, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "recurrence")
 }
 
 func TestMoveCLI_DryRunAliasPreview(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	out := runCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run", "--dry-run=true")
+	out := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run", "--dry-run=true")
 	assert.Contains(t, out, "dry-run: would move")
 
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
@@ -114,7 +116,7 @@ func TestMoveCLI_DryRunAliasPreview(t *testing.T) {
 
 func TestMoveCLI_DryRunFlagsConflictBeforeResolution(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	_, stderr, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run=false", "--dry=true")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run=false", "--dry=true")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "flag conflict")
 	assert.Contains(t, stderr, "--dry-run")
@@ -126,10 +128,10 @@ func TestMoveCLI_DryRunFlagsConflictBeforeResolution(t *testing.T) {
 
 func TestMoveCLI_DryRunSingleAndBatchValidation(t *testing.T) {
 	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	preview := runCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--single", "--dry-run")
+	preview := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--single", "--dry-run")
 	assert.Contains(t, preview, "dry-run: would move")
 
-	_, stderr, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, issue.ShortID, target.Name, "--dry-run")
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, issue.ShortID, target.Name, "--dry-run")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "--dry-run accepts one issue ref and a target project")
 }

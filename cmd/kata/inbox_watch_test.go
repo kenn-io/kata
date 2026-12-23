@@ -59,14 +59,14 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := clitest.NewRootCmd()
 	var output bytes.Buffer
 	cmd.SetOut(inboxCancelWriter{Writer: &output, cancel: cancel})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetContext(contextWithBaseURL(ctx, server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(ctx, server.URL))
 	cmd.SetArgs([]string{"--project", "example-project", "inbox", "--watch", "--for", recipient, "--json"})
 	require.NoError(t, cmd.Execute())
 	require.Equal(t, http.MethodGet, gotMethod)
@@ -114,7 +114,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 		{name: "all projects without compact rows", version: "0.42.0", allProjects: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Project = "example-project"
 			var healthCalls, resolveCalls, listCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,13 +135,13 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			ctx := contextWithBaseURL(t.Context(), server.URL)
+			ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
 			api := cli.DaemonAPI{Ctx: ctx, Client: server.Client(), BaseURL: server.URL}
 			_, closeIdle, err := inboxWatchReaderForAPI(ctx, api, newInboxCmd(), "reader", tc.allProjects)
 			if closeIdle != nil {
 				defer closeIdle()
 			}
-			cli := requireCLIError(t, err, cli.ExitValidation)
+			cli := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			require.Equal(t, "daemon_api_too_old", cli.Code)
 			require.Contains(t, cli.Message, "inbox --watch requires daemon API 0.43.0 or newer")
 			require.EqualValues(t, 1, healthCalls.Load())
@@ -179,11 +179,11 @@ func TestInboxWatchDrainsEmptyPagesAndSurfacesOversized(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
 	cmd := newInboxCmd()
 	cmd.SetErr(&bytes.Buffer{})
-	ctx := contextWithBaseURL(t.Context(), server.URL)
+	ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
 	requests, err := loadInboxWatchSnapshot(ctx, cmd, "reader/worker", false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"", "empty", "last"}, cursors)
@@ -270,9 +270,9 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 				_, _ = fmt.Fprint(w, tc.ending)
 			}))
 			t.Cleanup(server.Close)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Project = "example-project"
-			requests, err := loadInboxWatchSnapshot(contextWithBaseURL(t.Context(), server.URL), newInboxCmd(), "reader", false)
+			requests, err := loadInboxWatchSnapshot(clitest.ContextWithBaseURL(t.Context(), server.URL), newInboxCmd(), "reader", false)
 			require.Error(t, err)
 			require.Nil(t, requests)
 			if tc.wantError != "" {
@@ -283,13 +283,13 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 }
 
 func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "Attention finding")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Attention finding")
 	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
-		runCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
+		clitest.RunCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Workspace = dir
-	requests, err := loadInboxWatchSnapshot(contextWithBaseURL(t.Context(), env.URL), newInboxCmd(), "coordinator/worker", false)
+	requests, err := loadInboxWatchSnapshot(clitest.ContextWithBaseURL(t.Context(), env.URL), newInboxCmd(), "coordinator/worker", false)
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
 	require.Equal(t, "coordinator/worker", requests[0].Message)
@@ -298,7 +298,7 @@ func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
 	// Reading does not acknowledge the exact request or its sibling slots.
 	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
 		var snapshot inboxOutput
-		require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &snapshot))
+		require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &snapshot))
 		require.Equal(t, recipient, snapshot.Recipient)
 		require.Len(t, snapshot.Requests, 1)
 		require.Equal(t, recipient, snapshot.Requests[0].Message)
@@ -315,14 +315,14 @@ func TestInboxWatchRejectsInvalidFlagCombinations(t *testing.T) {
 		{"--watch", "--all", "--project", "example-project"},
 	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs(append([]string{"inbox", "--for", "reader"}, args...))
 			cmd.SetContext(t.Context())
 			err := cmd.Execute()
-			_ = requireCLIError(t, err, cli.ExitUsage)
+			_ = clitest.RequireCLIError(t, err, cli.ExitUsage)
 		})
 	}
 }
@@ -330,7 +330,7 @@ func TestInboxWatchRejectsInvalidFlagCombinations(t *testing.T) {
 func TestInboxWatchRendersOversizedHints(t *testing.T) {
 	for _, mode := range []cli.OutputMode{cli.OutputJSON, cli.OutputAgent, cli.OutputHuman} {
 		t.Run(fmt.Sprint(mode), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Mode = mode
 			var out bytes.Buffer
 			cmd := newInboxCmd()
@@ -383,7 +383,7 @@ func TestInboxWatchRendersOversizedHints(t *testing.T) {
 // on every scan would both change its destination and allocate new Unix
 // transports whose idle connections have no expiry.
 func TestInboxWatchPinsSelectedDaemonForItsLifetime(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
@@ -431,7 +431,7 @@ func TestInboxWatchReusesUnixConnectionAcrossScans(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not use the Unix-socket daemon transport")
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
 	socketDir, err := os.MkdirTemp("", "inbox-uds-")
 	require.NoError(t, err)
@@ -478,7 +478,7 @@ func TestInboxWatchReusesUnixConnectionAcrossScans(t *testing.T) {
 }
 
 func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	key := notificationMetadataKey("reader/worker")
 	var gotMeta string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -498,7 +498,7 @@ func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) 
 	cmd := newInboxCmd()
 	var warnings bytes.Buffer
 	cmd.SetErr(&warnings)
-	requests, err := loadInboxWatchSnapshot(contextWithBaseURL(t.Context(), server.URL), cmd, "reader/worker", true)
+	requests, err := loadInboxWatchSnapshot(clitest.ContextWithBaseURL(t.Context(), server.URL), cmd, "reader/worker", true)
 	require.NoError(t, err)
 	require.Equal(t, key, gotMeta)
 	require.Len(t, requests, 1)
@@ -511,7 +511,7 @@ func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) 
 }
 
 func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -542,7 +542,7 @@ func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
 	cmd := newInboxCmd()
 	var warnings bytes.Buffer
 	cmd.SetErr(&warnings)
-	read, closeIdle, err := newInboxWatchReader(contextWithBaseURL(t.Context(), server.URL), cmd, "reader", false)
+	read, closeIdle, err := newInboxWatchReader(clitest.ContextWithBaseURL(t.Context(), server.URL), cmd, "reader", false)
 	require.NoError(t, err)
 	defer closeIdle()
 	for _, count := range []int{1, 1, 2, 2, 3, 3, 4} {
@@ -555,7 +555,7 @@ func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
 func TestInboxWatchCancellationDuringSetupIsClean(t *testing.T) {
 	for _, before := range []bool{false, true} {
 		t.Run(fmt.Sprint(before), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			cli.Flags.Project = "example-project"
@@ -570,7 +570,7 @@ func TestInboxWatchCancellationDuringSetupIsClean(t *testing.T) {
 			if before {
 				cancel()
 			}
-			err := runInboxWatch(contextWithBaseURL(ctx, server.URL), newInboxCmd(), "reader", false, time.Second)
+			err := runInboxWatch(clitest.ContextWithBaseURL(ctx, server.URL), newInboxCmd(), "reader", false, time.Second)
 			require.NoError(t, err)
 			if before {
 				require.Zero(t, calls.Load())

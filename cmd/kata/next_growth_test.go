@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // BenchmarkNextReady measures allocations and throughput of `kata next` across
@@ -18,7 +20,7 @@ func BenchmarkNextReady(b *testing.B) {
 		}
 		for _, size := range []int{1000, 10000} {
 			b.Run(fmt.Sprintf("%s/%d", scope, size), func(b *testing.B) {
-				env, dir, projectID := setupCLIWorkspace(b)
+				env, dir, projectID := clitest.SetupCLIWorkspace(b)
 				_, err := env.DB.ExecContext(b.Context(), `WITH RECURSIVE n(x) AS (
     VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?
 )
@@ -34,9 +36,9 @@ FROM n`, size, projectID)
 				for b.Loop() {
 					var out string
 					if all {
-						out = requireCmdOutput(b, env, args...)
+						out = clitest.RequireCmdOutput(b, env, args...)
 					} else {
-						out = runCLI(b, env, dir, args...)
+						out = clitest.RunCLI(b, env, dir, args...)
 					}
 					require.Contains(b, out, `"issue":{`)
 				}

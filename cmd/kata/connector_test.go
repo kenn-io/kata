@@ -145,25 +145,25 @@ func (f *externalCLIFixture) failRaw(method, path string, status int, body strin
 
 func runExternalCLI(ctx context.Context, t *testing.T, f *externalCLIFixture, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var out strings.Builder
 	cmd.SetOut(&out)
 	cmd.SetArgs(args)
-	cmd.SetContext(contextWithBaseURL(ctx, f.server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(ctx, f.server.URL))
 	err := cmd.Execute()
 	return out.String(), err
 }
 
 func runExternalCLIWithErrorOutput(ctx context.Context, t *testing.T, f *externalCLIFixture, args ...string) (string, string, error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var stdout, stderr strings.Builder
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 	cmd.SetArgs(args)
-	cmd.SetContext(contextWithBaseURL(ctx, f.server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(ctx, f.server.URL))
 	err := cmd.Execute()
 	if err != nil {
 		cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
@@ -205,7 +205,7 @@ func connectorMappingFixture(active bool) map[string]any {
 
 func TestConnectorRootHelpRegistersEveryCommand(t *testing.T) {
 	root := clitest.NewRootCmd()
-	rootHelp := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
+	rootHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, rootHelp, "connector")
 	assert.Contains(t, rootHelp, "bridge")
 
@@ -218,11 +218,11 @@ func TestConnectorRootHelpRegistersEveryCommand(t *testing.T) {
 		require.NoErrorf(t, findErr, "connector %s", name)
 		assert.Equal(t, name, child.Name())
 	}
-	help := string(executeRoot(t, clitest.NewRootCmd(), "connector", "--help"))
+	help := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "connector", "--help"))
 	for _, name := range []string{"list", "status", "field"} {
 		assert.Contains(t, help, name)
 	}
-	fieldHelp := string(executeRoot(t, clitest.NewRootCmd(), "connector", "field", "--help"))
+	fieldHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "connector", "field", "--help"))
 	for _, name := range []string{"list", "map", "unmap"} {
 		assert.Contains(t, fieldHelp, name)
 	}
@@ -388,7 +388,7 @@ func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.
 				}
 				stdout, stderr, err := runExternalCLIWithErrorOutput(t.Context(), t, f, args...)
 				assert.Empty(t, stdout)
-				cliErr := requireCLIError(t, err, test.exit)
+				cliErr := clitest.RequireCLIError(t, err, test.exit)
 				assert.Equal(t, test.kind, cliErr.Kind)
 				assert.Empty(t, cliErr.Code)
 				assert.Equal(t, test.message, cliErr.Message)
@@ -398,7 +398,7 @@ func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.
 					assert.NotContains(t, cliErr.Error(), forbidden)
 				}
 				if mode == "--json" {
-					envelope := parseErrorEnvelope(t, []byte(stderr))
+					envelope := clitest.ParseErrorEnvelope(t, []byte(stderr))
 					assert.Equal(t, string(test.kind), envelope.Error.Kind)
 					assert.Equal(t, test.message, envelope.Error.Message)
 					assert.Equal(t, test.exit, envelope.Error.ExitCode)
@@ -418,7 +418,7 @@ func TestExternalCLITransportGuardAndConcreteEnvelopeHandling(t *testing.T) {
 	assert.Same(t, transportErr, cli.ExternalCLITransportError((*generated.GetConnectorStatusResp)(nil), transportErr))
 
 	err := cli.ExternalCLITransportError((*generated.GetExternalRootBridgeResp)(nil), nil)
-	cliErr := requireCLIError(t, err, cli.ExitInternal)
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitInternal)
 	assert.Equal(t, cli.KindInternal, cliErr.Kind)
 	assert.Equal(t, "external root request returned no response", cliErr.Message)
 
@@ -429,7 +429,7 @@ func TestExternalCLITransportGuardAndConcreteEnvelopeHandling(t *testing.T) {
 	}
 	require.NoError(t, cli.ExternalCLITransportError(connectorResp, generatedStatusErr))
 	connectorErr := cli.ExternalCLIResponseError(connectorResp.StatusCode, connectorResp.Body, generatedStatusErr)
-	connectorCLI := requireCLIError(t, connectorErr, cli.ExitNotFound)
+	connectorCLI := clitest.RequireCLIError(t, connectorErr, cli.ExitNotFound)
 	assert.Equal(t, cli.KindNotFound, connectorCLI.Kind)
 	assert.Equal(t, "connector_not_found", connectorCLI.Code)
 	assert.Equal(t, "connector instance was not found", connectorCLI.Message)
@@ -440,7 +440,7 @@ func TestExternalCLITransportGuardAndConcreteEnvelopeHandling(t *testing.T) {
 	}
 	require.NoError(t, cli.ExternalCLITransportError(bridgeResp, generatedStatusErr))
 	bridgeErr := cli.ExternalCLIResponseError(bridgeResp.StatusCode, bridgeResp.Body, generatedStatusErr)
-	bridgeCLI := requireCLIError(t, bridgeErr, cli.ExitConflict)
+	bridgeCLI := clitest.RequireCLIError(t, bridgeErr, cli.ExitConflict)
 	assert.Equal(t, cli.KindConflict, bridgeCLI.Kind)
 	assert.Equal(t, "external_root_claim_lost", bridgeCLI.Code)
 	assert.Equal(t, "external root bridge is busy or unavailable", bridgeCLI.Message)

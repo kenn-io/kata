@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,7 +21,7 @@ import (
 func publishCLIHTTP(t *testing.T, supported bool, handler http.HandlerFunc) (*testenv.Env, string) {
 	t.Helper()
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -52,8 +53,8 @@ func TestIssuePublishCLI(t *testing.T) {
 		require.NotContains(t, body, "adopt")
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": provider, "issue_uid": "example-uid", "issue_ref": "abc4", "source_key": provider + ":source", "external_id": "page:11111111-1111-4111-8111-111111111111", "result": "created", "url": "https://tracker.example/task/42"}))
 	})
-	runCLI(t, env, dir, "sync", provider, "publish", "abc4")
-	runCLI(t, env, dir, "sync", provider, "publish", "spoke-project#abc4")
+	clitest.RunCLI(t, env, dir, "sync", provider, "publish", "abc4")
+	clitest.RunCLI(t, env, dir, "sync", provider, "publish", "spoke-project#abc4")
 	require.Equal(t, 2, calls)
 }
 
@@ -83,7 +84,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 				if mode != "human" {
 					args = append(args, "--"+mode)
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				switch mode {
 				case "human":
 					require.Contains(t, out, "abc4: "+tc.human)
@@ -120,7 +121,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 
 func TestIssuePublishCLIAbsentCapability(t *testing.T) {
 	env, dir := publishCLIHTTP(t, false, func(http.ResponseWriter, *http.Request) { t.Error("unsupported publish reached daemon") })
-	_, _, err := runCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4")
+	_, _, err := clitest.RunCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "upgrade")
 }
@@ -129,9 +130,9 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	upstream := testenv.InstallPublicationUpstream(t)
 	_, record := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 	env := &testenv.Env{URL: "http://" + record.Address}
-	store := openKataTestDB(t, os.Getenv("KATA_DB"))
+	store := clitest.OpenKataTestDB(t, os.Getenv("KATA_DB"))
 	defer func() { _ = store.Close() }()
-	dir := initBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
 	p, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	for _, provider := range []string{"github", "notion", "linear", "plane", "ticktick", "todoist", "twenty"} {
@@ -147,7 +148,7 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 			require.NoError(t, err)
 			_, err = store.UpsertIssueSyncBinding(t.Context(), upstream.Binding(t, project.ID, provider))
 			require.NoError(t, err)
-			out := runCLI(t, env, dir, "sync", provider, "publish", project.Name+"#"+i.ShortID, "--json")
+			out := clitest.RunCLI(t, env, dir, "sync", provider, "publish", project.Name+"#"+i.ShortID, "--json")
 			require.Contains(t, out, "created")
 			require.Equal(t, 1, upstream.Creates(provider))
 			var result struct {
@@ -175,7 +176,7 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 				if mode == "agent" {
 					args = append(args, "--agent")
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				require.Contains(t, out, "attempt-example")
 				require.Contains(t, out, "issue-example")
 				require.Contains(t, out, "dispatching")
@@ -188,7 +189,7 @@ func TestIssuePublishCLIRecoveryValidation(t *testing.T) {
 	env, dir := publishCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid recovery reached daemon") })
 	for _, extra := range [][]string{{"--adopt", "7", "--resolve-not-created"}, {"--adopt", ""}, {"--adopt", "  "}, {"--resolve-not-created"}, {"--attempt", "attempt-example"}, {"--message", "inspection"}} {
 		args := append([]string{"sync", "github", "publish", "abc4"}, extra...)
-		_, _, err := runCLIWithErr(t, env, dir, args...)
+		_, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 		require.Error(t, err)
 	}
 }

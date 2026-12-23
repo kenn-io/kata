@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -46,7 +48,7 @@ func TestMoveCLI_LegacyDaemonContract(t *testing.T) {
 				if dry {
 					args = append(args, "--dry")
 				}
-				_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+				_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
 				if single {
 					require.NoError(t, err)
 					assert.Equal(t, 1, moves)
@@ -86,7 +88,7 @@ func TestMoveCLI_HistoricalReferenceUsesCurrentProject(t *testing.T) {
 				if mode == "json" {
 					args = append(args, "--json")
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				if mode != "json" || dry {
 					assert.Contains(t, out, current.Name+"#"+moved.ShortID)
 					assert.NotContains(t, out, source.Name+"#"+moved.ShortID)

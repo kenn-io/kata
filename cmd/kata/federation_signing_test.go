@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/testenv"
@@ -83,7 +84,7 @@ func TestFederationSigningCLIHelperProcess(t *testing.T) {
 	require.Empty(t, os.Getenv("TEST_DAEMON_SIGNING_KEY"))
 	separator := slices.Index(os.Args, "--")
 	require.Positive(t, separator)
-	_, err := runCmdOutput(t, nil, os.Args[separator+1:]...)
+	_, err := clitest.RunCmdOutput(t, nil, os.Args[separator+1:]...)
 	require.NoError(t, err)
 	all, err := config.ReadFederationCredentials()
 	require.NoError(t, err)
@@ -164,7 +165,7 @@ func TestJoinSigningRejectsPlainHTTPHubURL(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	daemon := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(daemon.Close)
-	_, _, err := runCmdCapture(t, &testenv.Env{URL: daemon.URL},
+	_, _, err := clitest.RunCmdCapture(t, &testenv.Env{URL: daemon.URL},
 		"federation", "join", "--project", "spoke-project",
 		"--hub-url", "http://hub.example", "--hub-project-id", "42",
 		"--token", "enroll-token", "--actor", "worker",

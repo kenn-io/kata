@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func nativeHookDocument(t *testing.T, agent agenthook.Agent, path string) map[string]any {
@@ -400,10 +401,10 @@ func TestAgentHooksInstallTrackedDuplicateHint(t *testing.T) {
 	isolateAgentHookHomes(t)
 	workspace := t.TempDir()
 	t.Chdir(workspace)
-	runGit(t, workspace, "init", "-q")
+	clitest.RunGit(t, workspace, "init", "-q")
 	path := filepath.Join(workspace, ".codex", "hooks.json")
 	installHookFixture(t, agenthook.AgentCodex, path, "kata", legacyAgentContractHookSource, agenthook.Hook{Event: agenthook.EventSessionStart})
-	runGit(t, workspace, "add", ".codex/hooks.json")
+	clitest.RunGit(t, workspace, "add", ".codex/hooks.json")
 	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "codex", "--executable", os.Args[0])
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "tracked")

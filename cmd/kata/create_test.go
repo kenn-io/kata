@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -149,16 +150,16 @@ func TestCreateCanceledClassificationAtCommandBoundary(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx, cancel := context.WithCancel(contextWithBaseURL(t.Context(), server.URL))
+	ctx, cancel := context.WithCancel(clitest.ContextWithBaseURL(t.Context(), server.URL))
 	t.Cleanup(cancel)
 	go func() {
 		<-createHit
 		cancel()
 	}()
 
-	_, _, err := executeRootCapture(t, ctx, "--workspace", t.TempDir(),
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", t.TempDir(),
 		"create", "example issue")
-	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "canceled")
@@ -190,21 +191,21 @@ func TestCreateTimeoutClassificationAtCommandBoundary(t *testing.T) {
 
 	run := func(t *testing.T, extra ...string) error {
 		t.Helper()
-		ctx := contextWithBaseURL(t.Context(), server.URL)
+		ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
 		args := []string{"--workspace", t.TempDir(), "--project", "example-project", "create", "example issue"}
 		args = append(args, extra...)
-		_, _, err := executeRootCapture(t, ctx, args...)
+		_, _, err := clitest.ExecuteRootCapture(t, ctx, args...)
 		return err
 	}
 
 	t.Run("normal create reports unknown outcome", func(t *testing.T) {
-		cliErr := requireCLIError(t, run(t), cli.ExitDaemonUnavail)
+		cliErr := clitest.RequireCLIError(t, run(t), cli.ExitDaemonUnavail)
 		assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 		assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	})
 
 	t.Run("force new reports unknown outcome without retry advice", func(t *testing.T) {
-		cliErr := requireCLIError(t, run(t, "--force-new"), cli.ExitDaemonUnavail)
+		cliErr := clitest.RequireCLIError(t, run(t, "--force-new"), cli.ExitDaemonUnavail)
 		assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 		assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 		assert.NotContains(t, cliErr.Message, "--force-new")
@@ -240,10 +241,10 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := contextWithBaseURL(t.Context(), server.URL)
-	_, _, err := executeRootCapture(t, ctx, "--workspace", t.TempDir(),
+	ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", t.TempDir(),
 		"create", "example issue")
-	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "cut off")
@@ -252,17 +253,17 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 }
 
 func TestCreate_PrintsIssueShortIDInQuietMode(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	out := runCLI(t, env, dir, "--quiet", "create", "first issue", "--body", "details")
+	env, dir := clitest.SetupCLIEnv(t)
+	out := clitest.RunCLI(t, env, dir, "--quiet", "create", "first issue", "--body", "details")
 	// Quiet mode emits the new issue's short_id as the only output.
 	assert.NotEmpty(t, out)
 	assert.NotContains(t, out, "\n", "quiet mode must emit a single line")
 }
 
 func TestCreate_AgentOutput(t *testing.T) {
-	env, dir := setupCLIEnv(t)
+	env, dir := clitest.SetupCLIEnv(t)
 
-	out := runCLI(t, env, dir, "--agent", "create", "first issue")
+	out := clitest.RunCLI(t, env, dir, "--agent", "create", "first issue")
 
 	assert.Regexp(t, `(?m)^OK create \S+`, out)
 	assert.Contains(t, out, `Issue: `)
@@ -270,12 +271,12 @@ func TestCreate_AgentOutput(t *testing.T) {
 }
 
 func TestCreate_WithInitialLabelsAndParent(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
-	parent := createIssue(t, env, pid, "parent-issue")
-	blocker := createIssue(t, env, pid, "blocker")
+	env, dir := clitest.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
+	parent := clitest.CreateIssue(t, env, pid, "parent-issue")
+	blocker := clitest.CreateIssue(t, env, pid, "blocker")
 
-	out := runCLI(t, env, dir, "create", "child",
+	out := clitest.RunCLI(t, env, dir, "create", "child",
 		"--label", "bug", "--label", "needs-review",
 		"--parent", parent,
 		"--blocks", blocker,
@@ -290,7 +291,7 @@ func TestCreate_WithInitialLabelsAndParent(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	jsonOut := runCLI(t, env, dir, "--json", "create", "child2",
+	jsonOut := clitest.RunCLI(t, env, dir, "--json", "create", "child2",
 		"--label", "bug",
 		"--parent", parent,
 		"--blocks", blocker,
@@ -299,7 +300,7 @@ func TestCreate_WithInitialLabelsAndParent(t *testing.T) {
 	var resp createResp
 	require.NoError(t, json.Unmarshal([]byte(jsonOut), &resp))
 
-	b := fetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
+	b := clitest.FetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
 	require.NotNil(t, b.Issue.Owner)
 	assert.Equal(t, "alice", *b.Issue.Owner)
 
@@ -331,24 +332,24 @@ func TestCreate_WithInitialLabelsAndParent(t *testing.T) {
 // "this new issue is blocked by R" — i.e. the link runs FROM R TO the new
 // issue. `--related R` records the symmetric tie.
 func TestCreate_WithBlockedByAndRelated(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
-	blocker := createIssue(t, env, pid, "blocker")
-	peer := createIssue(t, env, pid, "peer")
+	env, dir := clitest.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
+	blocker := clitest.CreateIssue(t, env, pid, "blocker")
+	peer := clitest.CreateIssue(t, env, pid, "peer")
 
 	type createResp struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	out := runCLI(t, env, dir, "--json", "create", "child",
+	out := clitest.RunCLI(t, env, dir, "--json", "create", "child",
 		"--blocked-by", blocker,
 		"--related", peer,
 	)
 	var resp createResp
 	require.NoError(t, json.Unmarshal([]byte(out), &resp))
 
-	b := fetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
+	b := clitest.FetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
 
 	var sawBlockedBy, sawRelated bool
 	for _, l := range b.Links {
@@ -369,26 +370,26 @@ func TestCreate_WithBlockedByAndRelated(t *testing.T) {
 }
 
 func TestCreate_WithIdempotencyKeyReusesOnRepeat(t *testing.T) {
-	env, dir := setupCLIEnv(t)
+	env, dir := clitest.SetupCLIEnv(t)
 
 	// First call.
-	first := runCLI(t, env, dir, "--quiet", "create",
+	first := clitest.RunCLI(t, env, dir, "--quiet", "create",
 		"first issue", "--idempotency-key", "K1")
 	assert.NotEmpty(t, first)
 
 	// Repeat with the same key + same fingerprint → reuse, same short_id.
-	resetFlags(t)
-	second := runCLI(t, env, dir, "--quiet", "create",
+	clitest.ResetFlags(t)
+	second := clitest.RunCLI(t, env, dir, "--quiet", "create",
 		"first issue", "--idempotency-key", "K1")
 	assert.Equal(t, first, second, "same key + fingerprint must return existing issue short_id")
 }
 
 func TestCreate_AgentOutputIdempotencyReuse(t *testing.T) {
-	env, dir := setupCLIEnv(t)
+	env, dir := clitest.SetupCLIEnv(t)
 
-	runCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
-	resetFlags(t)
-	second := runCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
+	clitest.RunCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
+	clitest.ResetFlags(t)
+	second := clitest.RunCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
 
 	assert.Contains(t, second, "reused=true changed=false")
 }
@@ -397,9 +398,9 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 	for _, conflict := range []string{"idempotency_mismatch", "duplicate_candidates", "multiple_candidates", "closed_candidate"} {
 		t.Run(conflict, func(t *testing.T) {
 			env := testenv.New(t)
-			dir, _ := initLocalBoundWorkspace(t, env, "example-project")
-			ctx := contextWithBaseURL(t.Context(), env.URL)
-			first := runCLI(t, env, dir, "--json", "--as", "test-agent", "create",
+			dir, _ := clitest.InitLocalBoundWorkspace(t, env, "example-project")
+			ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+			first := clitest.RunCLI(t, env, dir, "--json", "--as", "test-agent", "create",
 				"fix login crash", "--body", "login crashes on startup", "--idempotency-key", "request-1")
 			var created struct {
 				Issue struct {
@@ -418,18 +419,18 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 				args = append(args, "--idempotency-key", "request-1", "--owner", "another-agent")
 			}
 			if conflict == "closed_candidate" {
-				runCLI(t, env, dir, "--as", "test-agent", "close", created.Issue.ShortID, "--done",
+				clitest.RunCLI(t, env, dir, "--as", "test-agent", "close", created.Issue.ShortID, "--done",
 					"--message", "Fixed the startup crash by guarding the nil session.", "--test", "go test ./...")
 			}
 			if conflict == "multiple_candidates" {
-				second := runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+				second := clitest.RunCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
 					"fix login crash", "--body", "login crashes on startup", "--force-new")
 				refs = append(refs, "example-project#"+strings.TrimSpace(second))
 			}
 			for _, mode := range []string{"agent", "json", "human"} {
 				t.Run(mode, func(t *testing.T) {
-					stdout, stderr, err := executeRootCapture(t, ctx, append(args, "--format", mode)...)
-					cli := requireCLIError(t, err, cli.ExitConflict)
+					stdout, stderr, err := clitest.ExecuteRootCapture(t, ctx, append(args, "--format", mode)...)
+					cli := clitest.RequireCLIError(t, err, cli.ExitConflict)
 					assert.Equal(t, code, cli.Code)
 					assert.Empty(t, stdout)
 					if mode == "human" {
@@ -498,32 +499,32 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 // mode — nothing was mutated on this call, so reporting "links
 // applied" would mislead the operator.
 func TestCreate_IdempotentReuseHumanModeOmitsLinksSummary(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
-	parent := createIssue(t, env, pid, "parent")
+	env, dir := clitest.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
+	parent := clitest.CreateIssue(t, env, pid, "parent")
 
 	// First create with a parent link.
-	first := runCLI(t, env, dir, "create",
+	first := clitest.RunCLI(t, env, dir, "create",
 		"child", "--parent", parent, "--idempotency-key", "K2")
 	assert.Contains(t, first, "links: +parent "+parent,
 		"sanity: the original create echoes the link summary")
 
 	// Second call with the same key → daemon returns the existing issue
 	// with changed=false. The synthesized links summary must NOT print.
-	resetFlags(t)
-	second := runCLI(t, env, dir, "create",
+	clitest.ResetFlags(t)
+	second := clitest.RunCLI(t, env, dir, "create",
 		"child", "--parent", parent, "--idempotency-key", "K2")
 	assert.NotContains(t, second, "links:",
 		"idempotent reuse must not synthesize a links summary: %q", second)
 }
 
 func TestCreate_ForceNewBypassesLookalike(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	first := createIssueViaHTTP(t, env, dir, "fix login crash on Safari")
+	env, dir := clitest.SetupCLIEnv(t)
+	first := clitest.CreateIssueViaHTTP(t, env, dir, "fix login crash on Safari")
 
 	// Without --force-new the daemon would 409 on look-alike. With it, a new
 	// issue lands with a fresh short_id.
-	second := runCLI(t, env, dir, "--quiet", "create",
+	second := clitest.RunCLI(t, env, dir, "--quiet", "create",
 		"fix login crash Safari", "--force-new")
 	assert.NotEmpty(t, second)
 	assert.NotEqual(t, first, second)
@@ -536,7 +537,7 @@ func TestCreate_ForceNewBypassesLookalike(t *testing.T) {
 // the actual "broken .kata.toml" the user can fix. The fix-it error
 // must surface client-side without ever calling the daemon.
 func TestResolveProjectID_PropagatesParseError(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), //nolint:gosec // test fixture mode matches production
 		[]byte("not = valid = toml ==="), 0o644))
@@ -557,7 +558,7 @@ func TestResolveProjectID_PropagatesParseError(t *testing.T) {
 // through with start_path so the daemon can resolve via its own
 // filesystem walk (local-mode behavior).
 func TestResolveProjectID_FallsBackOnMissingConfig(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := t.TempDir() // no .kata.toml
 
 	var got map[string]any
@@ -585,7 +586,7 @@ func TestResolveProjectID_FallsBackOnMissingConfig(t *testing.T) {
 // remote clients (the bug 12ced3a introduced by collapsing the
 // project_identity branch into the always-start_path fallthrough).
 func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := testfix.InitGitRepo(t)
 	require.NoError(t, config.WriteProjectConfig(dir, "project-name"))
 
@@ -616,7 +617,7 @@ func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
 // not derive a project name from the git remote and create-by-
 // convention (resolve is strict; init owns that path).
 func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := testfix.InitGitRepo(t)
 
 	var got map[string]any
@@ -644,7 +645,7 @@ func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testin
 // alias-first repair must not run (it could redirect away from the
 // caller's chosen project). Name-only is the strict-target contract.
 func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := testfix.InitGitRepo(t)
 	require.NoError(t, config.WriteProjectConfig(dir, "in-toml"))
 
@@ -681,30 +682,30 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 //     from wire data (daemon populates Project/QualifiedID on the response).
 func TestCreate_CrossProjectLinkViaQualifiedRef(t *testing.T) {
 	env := testenv.New(t)
-	hubDir := initBoundWorkspace(t, env.URL, "https://github.com/example/hub-project.git")
-	spokeDir := initBoundWorkspace(t, env.URL, "https://github.com/example/spoke-project.git")
-	spokePID := resolvePIDViaHTTP(t, env.URL, spokeDir)
+	hubDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/hub-project.git")
+	spokeDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/spoke-project.git")
+	spokePID := clitest.ResolvePIDViaHTTP(t, env.URL, spokeDir)
 
-	foreignPeer := createIssue(t, env, spokePID, "foreign-peer")
+	foreignPeer := clitest.CreateIssue(t, env, spokePID, "foreign-peer")
 	qualifiedRef := "spoke-project#" + foreignPeer
 
 	// Step 1+2: create in hub-project with --blocks spoke-project#<sid>.
 	// The create echo one-liner must contain the qualified ref.
-	createOut := runCLI(t, env, hubDir, "create", "hub-subject", "--blocks", qualifiedRef)
+	createOut := clitest.RunCLI(t, env, hubDir, "create", "hub-subject", "--blocks", qualifiedRef)
 	assert.Contains(t, createOut, qualifiedRef,
 		"create one-liner must render foreign peer qualified (echo path):\n%s", createOut)
 
 	// Decode the new issue's short_id from the quiet create response.
-	subjectShortID := runCLI(t, env, hubDir, "--quiet", "create", "hub-subject2", "--blocks", qualifiedRef)
+	subjectShortID := clitest.RunCLI(t, env, hubDir, "--quiet", "create", "hub-subject2", "--blocks", qualifiedRef)
 	require.NotEmpty(t, subjectShortID)
 
 	// Step 3: kata show must render the foreign peer qualified from wire data.
-	showOut := runCLI(t, env, hubDir, "show", subjectShortID)
+	showOut := clitest.RunCLI(t, env, hubDir, "show", subjectShortID)
 	assert.Contains(t, showOut, qualifiedRef,
 		"show output must render foreign peer qualified (wire path):\n%s", showOut)
 
 	// Confirm the link was actually persisted: spoke issue must show blocks entry.
-	spokeFetched := fetchIssueViaHTTP(t, env, spokePID, foreignPeer)
+	spokeFetched := clitest.FetchIssueViaHTTP(t, env, spokePID, foreignPeer)
 	var sawBlockedBy bool
 	for _, l := range spokeFetched.Links {
 		if l.Type == "blocks" && l.To.ShortID == foreignPeer {
@@ -727,7 +728,7 @@ func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
 			name = "symlink"
 		}
 		t.Run(name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			dir := testfix.InitGitRepo(t)
 			require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
 			if symlink {
@@ -769,7 +770,7 @@ func TestCreateDefaultPriorityRequest(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
 			}
@@ -789,9 +790,9 @@ func TestCreateDefaultPriorityRequest(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			ctx := contextWithBaseURL(t.Context(), server.URL)
+			ctx := clitest.ContextWithBaseURL(t.Context(), server.URL)
 			args := append([]string{"--workspace", t.TempDir(), "--json", "create", "example issue"}, tc.args...)
-			_, _, err := executeRootCapture(t, ctx, args...)
+			_, _, err := clitest.ExecuteRootCapture(t, ctx, args...)
 			require.NoError(t, err)
 			require.NotNil(t, body, "create must send a request")
 			raw, present := body["priority"]
@@ -817,7 +818,7 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 		{name: "config is directory", directory: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			path := filepath.Join(home, "config.toml")
 			if tc.directory {
 				require.NoError(t, os.Mkdir(path, 0o700))
@@ -831,14 +832,14 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			args := []string{"--workspace", t.TempDir(), "create", "example issue"}
-			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
 			if tc.directory {
 				assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 				var pathErr *os.PathError
 				require.ErrorAs(t, err, &pathErr)
 				assert.Equal(t, path, pathErr.Path)
 			} else {
-				cliErr := requireCLIError(t, err, cli.ExitValidation)
+				cliErr := clitest.RequireCLIError(t, err, cli.ExitValidation)
 				assert.Contains(t, cliErr.Message, tc.wantErr)
 			}
 			assert.Zero(t, requests.Load())
@@ -847,7 +848,7 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 }
 
 func TestCreate_LookalikeFlags(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
+	env, dir, _ := clitest.SetupCLIWorkspace(t)
 	var creates [][]byte
 	daemon := func(version string) *testenv.Env {
 		fronted := *env
@@ -868,9 +869,9 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 	}
 	old := daemon("0.151.0")
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
-		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
+		_, err := clitest.RunCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
-		cli := requireCLIError(t, err, cli.ExitValidation)
+		cli := clitest.RequireCLIError(t, err, cli.ExitValidation)
 		assert.Equal(t, "daemon_api_too_old", cli.Code)
 		assert.Contains(t, cli.Message, "requires daemon API 0.152.0")
 	}
@@ -882,14 +883,14 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 		{"--lookalikes must be report", []string{"--lookalikes", "list"}},
 		{"--force-new and --lookalikes report are mutually exclusive", []string{"--lookalikes", "report", "--force-new"}},
 	} {
-		_, err := runCLICapture(t, current, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
+		_, err := clitest.RunCLICapture(t, current, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
 
-		cli := requireCLIError(t, err, cli.ExitUsage)
+		cli := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, tc.message, cli.Message)
 	}
 	assert.Empty(t, creates, "invalid flags and old daemons must block the create request")
 
-	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
+	_, err := clitest.RunCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
 		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
 
 	require.NoError(t, err)
@@ -902,21 +903,21 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 
 func TestCreate_LookalikesReportListsMatches(t *testing.T) {
 	env := testenv.New(t)
-	dir, _ := initLocalBoundWorkspace(t, env, "example-project")
-	first := strings.TrimSpace(runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "example-project")
+	first := strings.TrimSpace(clitest.RunCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
 		"Fix login race", "--body", "Safari double-submits the callback"))
-	ctx := contextWithBaseURL(t.Context(), env.URL)
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
 	args := []string{"--workspace", dir, "--as", "test-agent", "create", "fix login race",
 		"--body", "token refresh loses the cookie", "--lookalikes", "report"}
 
-	stdout, _, err := executeRootCapture(t, ctx, append(args, "--agent")...)
+	stdout, _, err := clitest.ExecuteRootCapture(t, ctx, append(args, "--agent")...)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
 	second, created := strings.CutPrefix(lines[0], "OK create ")
 	require.True(t, created, stdout)
 	assert.Contains(t, lines, "Lookalike: example-project#"+first+" (open)")
 
-	stdout, _, err = executeRootCapture(t, ctx, append(args, "--format", "human")...)
+	stdout, _, err = clitest.ExecuteRootCapture(t, ctx, append(args, "--format", "human")...)
 	require.NoError(t, err)
 	lines = strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
 	require.Len(t, lines, 2, stdout)

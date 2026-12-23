@@ -11,19 +11,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestDigest_AllIncludesMultipleProjects(t *testing.T) {
 	env := testenv.New(t)
-	spokeDir, _ := initLocalBoundWorkspace(t, env, "spoke-project")
-	hubDir, _ := initLocalBoundWorkspace(t, env, "hub-project")
-	spokeRef := createIssueViaHTTP(t, env, spokeDir, "spoke issue")
-	hubRef := createIssueViaHTTP(t, env, hubDir, "hub issue")
+	spokeDir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
+	hubDir, _ := clitest.InitLocalBoundWorkspace(t, env, "hub-project")
+	spokeRef := clitest.CreateIssueViaHTTP(t, env, spokeDir, "spoke issue")
+	hubRef := clitest.CreateIssueViaHTTP(t, env, hubDir, "hub issue")
 
 	// Global reads work without a workspace binding.
 	t.Chdir(t.TempDir())
-	out, err := runCmdOutput(t, env, "digest", "--all", "--since", "1h", "--json")
+	out, err := clitest.RunCmdOutput(t, env, "digest", "--all", "--since", "1h", "--json")
 	require.NoError(t, err)
 	var got struct {
 		Actors []struct {
@@ -46,19 +47,19 @@ func TestDigest_AllIncludesMultipleProjects(t *testing.T) {
 		{"digest", "--all", "--project-id", "1", "--since", "1h"},
 		{"--project", "spoke-project", "digest", "--all", "--since", "1h"},
 	} {
-		_, err := runCmdOutput(t, env, args...)
-		cli := requireCLIError(t, err, cli.ExitUsage)
+		_, err := clitest.RunCmdOutput(t, env, args...)
+		cli := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Contains(t, cli.Message, "--all")
 	}
 }
 
 func TestDigest_HumanRender(t *testing.T) {
-	f := newCLIFixture(t)
-	first := createIssueViaHTTP(t, f.env, f.dir, "first")
-	second := createIssueViaHTTP(t, f.env, f.dir, "second")
+	f := clitest.NewFixture(t)
+	first := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
+	second := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
 
-	require.NoError(t, f.execute("digest", "--since", "1h"))
-	out := f.buf.String()
+	require.NoError(t, f.Execute("digest", "--since", "1h"))
+	out := f.Buf.String()
 	assert.Contains(t, out, "digest ")
 	assert.Contains(t, out, "created=2")
 	// Each issue should appear by its short_id (not a numeric ref).
@@ -68,10 +69,10 @@ func TestDigest_HumanRender(t *testing.T) {
 }
 
 func TestDigest_AgentOutputShape(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "first")
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "first")
 
-	out := runCLI(t, env, dir, "--agent", "digest", "--since", "1h")
+	out := clitest.RunCLI(t, env, dir, "--agent", "digest", "--since", "1h")
 
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.GreaterOrEqual(t, len(lines), 2, "agent digest should include header and rows: %q", out)
@@ -85,16 +86,16 @@ func TestDigest_AgentOutputShape(t *testing.T) {
 // TestDigest_OutputShape pins the JSON wire shape: per-issue rows carry
 // issue_short_id and issue_uid; the legacy issue_number field is gone.
 func TestDigest_OutputShape(t *testing.T) {
-	f := newCLIFixture(t)
-	createIssueViaHTTP(t, f.env, f.dir, "alpha")
+	f := clitest.NewFixture(t)
+	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "alpha")
 
-	require.NoError(t, f.execute("--json", "digest", "--since", "1h"))
+	require.NoError(t, f.Execute("--json", "digest", "--since", "1h"))
 	var got struct {
 		Actors []struct {
 			Issues []map[string]any `json:"issues"`
 		} `json:"actors"`
 	}
-	require.NoError(t, json.Unmarshal(f.buf.Bytes(), &got))
+	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &got))
 	require.NotEmpty(t, got.Actors)
 	require.NotEmpty(t, got.Actors[0].Issues)
 	row := got.Actors[0].Issues[0]
@@ -107,9 +108,9 @@ func TestDigest_OutputShape(t *testing.T) {
 }
 
 func TestDigest_RejectsBadSince(t *testing.T) {
-	f := newCLIFixture(t)
+	f := clitest.NewFixture(t)
 
-	err := f.execute("digest", "--since", "blarg")
+	err := f.Execute("digest", "--since", "blarg")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid time spec")
 }

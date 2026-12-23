@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -108,18 +109,18 @@ func TestClosedRowLabelWithoutReasonIsEmpty(t *testing.T) {
 }
 
 func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	old := createIssue(t, env, pid, "zebrafish ledger")
-	replacement := createIssue(t, env, pid, "replacement plan")
-	runCLI(t, env, dir, "close", old, "--superseded-by", replacement,
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	old := clitest.CreateIssue(t, env, pid, "zebrafish ledger")
+	replacement := clitest.CreateIssue(t, env, pid, "replacement plan")
+	clitest.RunCLI(t, env, dir, "close", old, "--superseded-by", replacement,
 		"--message", "Replaced by the newer plan, nothing left here.")
 
-	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
-	assert.Contains(t, runCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
-	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
-	list := runCLI(t, env, dir, "list", "--status", "closed")
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
+	list := clitest.RunCLI(t, env, dir, "list", "--status", "closed")
 	assert.Contains(t, list, "· superseded by "+replacement)
-	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
 }
 
 func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
@@ -132,19 +133,19 @@ func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
 }
 
 func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 
-	dup := createIssue(t, env, pid, "quokka duplicate")
-	canonical := createIssue(t, env, pid, "quokka canonical")
-	runCLI(t, env, dir, "close", dup, "--duplicate-of", canonical,
+	dup := clitest.CreateIssue(t, env, pid, "quokka duplicate")
+	canonical := clitest.CreateIssue(t, env, pid, "quokka canonical")
+	clitest.RunCLI(t, env, dir, "close", dup, "--duplicate-of", canonical,
 		"--message", "Same report as the canonical issue.")
-	assert.Contains(t, runCLI(t, env, dir, "show", dup), "[closed · duplicate of "+canonical+"]")
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", dup), "[closed · duplicate of "+canonical+"]")
 
-	old := createIssue(t, env, pid, "wombat plan")
-	foreign := createIssue(t, env, pid, "wombat replacement")
-	runCLI(t, env, dir, "close", old, "--superseded-by", foreign,
+	old := clitest.CreateIssue(t, env, pid, "wombat plan")
+	foreign := clitest.CreateIssue(t, env, pid, "wombat replacement")
+	clitest.RunCLI(t, env, dir, "close", old, "--superseded-by", foreign,
 		"--message", "Replaced by the plan tracked elsewhere.")
 	moved, err := env.DB.IssueByShortID(t.Context(), pid, foreign, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -153,23 +154,23 @@ func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
 		IfMatchRev: moved.Revision, Actor: "tester",
 	})
 	require.NoError(t, err)
-	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by other-project#"+foreign+"]")
-	assert.Contains(t, runCLI(t, env, dir, "search", "wombat", "--agent"),
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", old), "[closed · superseded by other-project#"+foreign+"]")
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "search", "wombat", "--agent"),
 		"reason=superseded successor=other-project#"+foreign)
-	assert.Contains(t, runCLI(t, env, dir, "search", "quokka", "--agent"),
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "search", "quokka", "--agent"),
 		"reason=duplicate successor="+canonical)
 
-	all, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed")
+	all, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed")
 	require.NoError(t, err)
 	assert.Contains(t, all, "· duplicate of kata#"+canonical)
 	assert.Contains(t, all, "· superseded by other-project#"+foreign)
-	allAgent, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed", "--agent")
+	allAgent, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed", "--agent")
 	require.NoError(t, err)
 	assert.Contains(t, allAgent, "successor=other-project#"+foreign)
 }
 
 func TestCloseWithCrossProjectSuccessor(t *testing.T) {
-	env, dir, projectID := setupCLIWorkspace(t)
+	env, dir, projectID := clitest.SetupCLIWorkspace(t)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 	replacement, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -185,10 +186,10 @@ func TestCloseWithCrossProjectSuccessor(t *testing.T) {
 		{"--duplicate-of", replacement.UID, "duplicate of"},
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
-			issue := createIssue(t, env, projectID, "Old plan "+tc.flag)
-			runCLI(t, env, dir, "close", issue, tc.flag, tc.ref,
+			issue := clitest.CreateIssue(t, env, projectID, "Old plan "+tc.flag)
+			clitest.RunCLI(t, env, dir, "close", issue, tc.flag, tc.ref,
 				"--message", "Continued in the canonical plan in the other project.")
-			assert.Contains(t, runCLI(t, env, dir, "show", issue),
+			assert.Contains(t, clitest.RunCLI(t, env, dir, "show", issue),
 				"[closed · "+tc.status+" "+qualified+"]")
 		})
 	}

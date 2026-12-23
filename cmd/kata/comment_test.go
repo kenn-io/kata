@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
@@ -28,50 +29,50 @@ func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
 }
 
 func TestComment_AppendsToIssue(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "x")
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "x")
 
-	out := runCLI(t, env, dir, "comment", short, "--body", "looks good")
+	out := clitest.RunCLI(t, env, dir, "comment", short, "--body", "looks good")
 	assert.True(t, strings.Contains(out, "looks good") || strings.Contains(out, "comment"))
 }
 
 func TestComment_MessageShorthandAppendsToIssue(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	short := createIssue(t, env, pid, "x")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssue(t, env, pid, "x")
 
-	runCLI(t, env, dir, "comment", short, "-m", "looks good")
+	clitest.RunCLI(t, env, dir, "comment", short, "-m", "looks good")
 
-	issue := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 1)
 	assert.Equal(t, "looks good", issue.Comments[0].Body)
 }
 
 func TestComment_EditUpdatesExistingCommentByUID(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	short := createIssue(t, env, pid, "x")
-	runCLI(t, env, dir, "comment", short, "--body", "token=leaked")
-	issue := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssue(t, env, pid, "x")
+	clitest.RunCLI(t, env, dir, "comment", short, "--body", "token=leaked")
+	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 1)
 	commentUID := issue.Comments[0].UID
 	require.NotEmpty(t, commentUID)
 
-	out := runCLI(t, env, dir, "comment", "edit", short, commentUID, "--body", "[redacted]")
+	out := clitest.RunCLI(t, env, dir, "comment", "edit", short, commentUID, "--body", "[redacted]")
 	assert.True(t, strings.Contains(out, "comment edited") || strings.Contains(out, "comment"))
 
-	updated := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	updated := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, updated.Comments, 1)
 	assert.Equal(t, commentUID, updated.Comments[0].UID)
 	assert.Equal(t, "[redacted]", updated.Comments[0].Body)
-	assert.NotContains(t, runCLI(t, env, dir, "show", short), "token=leaked")
-	assert.Contains(t, runCLI(t, env, dir, "show", short), commentUID)
-	assert.Contains(t, runCLI(t, env, dir, "--agent", "show", short), "uid="+commentUID)
+	assert.NotContains(t, clitest.RunCLI(t, env, dir, "show", short), "token=leaked")
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", short), commentUID)
+	assert.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "show", short), "uid="+commentUID)
 }
 
 func TestComment_RelationshipFlagSuggestsEditCommentComposition(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 
-	_, stderr, err := executeRootCapture(t, t.Context(),
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"comment", "abc4", "--blocks", "d4ex")
 
 	require.Error(t, err)
@@ -80,80 +81,80 @@ func TestComment_RelationshipFlagSuggestsEditCommentComposition(t *testing.T) {
 }
 
 func TestComment_AgentOutput(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	short := createIssueViaHTTP(t, env, dir, "x")
+	env, dir := clitest.SetupCLIEnv(t)
+	short := clitest.CreateIssueViaHTTP(t, env, dir, "x")
 
-	out := runCLI(t, env, dir, "--agent", "comment", short, "--body", "looks good")
+	out := clitest.RunCLI(t, env, dir, "--agent", "comment", short, "--body", "looks good")
 
 	assert.Regexp(t, `(?m)^OK comment \S+`, out)
 	assert.Contains(t, out, "Comment: appended")
 }
 
 func TestComment_MessageAliasAppendsToIssue(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	short := createIssue(t, env, pid, "x")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssue(t, env, pid, "x")
 
-	runCLI(t, env, dir, "comment", short, "--message", "looks good")
+	clitest.RunCLI(t, env, dir, "comment", short, "--message", "looks good")
 
-	issue := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 1)
 	assert.Equal(t, "looks good", issue.Comments[0].Body)
 }
 
 func TestComment_MessageAliasIsTheBodyFlag(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	short := createIssue(t, env, pid, "x")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssue(t, env, pid, "x")
 	bodyFile := filepath.Join(t.TempDir(), "body.md")
 	require.NoError(t, os.WriteFile(bodyFile, []byte("from file"), 0o600))
 
-	runCLI(t, env, dir, "comment", short, "--body", "first", "--message", "second")
-	runCLI(t, env, dir, "comment", short, "--message", "third", "--body", "fourth")
-	issue := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	clitest.RunCLI(t, env, dir, "comment", short, "--body", "first", "--message", "second")
+	clitest.RunCLI(t, env, dir, "comment", short, "--message", "third", "--body", "fourth")
+	issue := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, issue.Comments, 2)
 	assert.Equal(t, "second", issue.Comments[0].Body)
 	assert.Equal(t, "fourth", issue.Comments[1].Body)
 
-	_, out, err := runCLIWithErr(t, env, dir, "comment", short, "--message", "")
+	_, out, err := clitest.RunCLIWithErr(t, env, dir, "comment", short, "--message", "")
 	require.Error(t, err)
 	assert.Contains(t, out, "comment body is required")
 
 	for _, value := range []string{"x", ""} {
-		_, out, err = runCLIWithErr(t, env, dir, "comment", short, "--message", value, "--body-file", bodyFile)
+		_, out, err = clitest.RunCLIWithErr(t, env, dir, "comment", short, "--message", value, "--body-file", bodyFile)
 		require.Error(t, err)
 		assert.Contains(t, out, "must pass exactly one of")
-		_, out, err = runCLIWithErr(t, env, dir, "comment", short, "--message", value, "--body-stdin")
+		_, out, err = clitest.RunCLIWithErr(t, env, dir, "comment", short, "--message", value, "--body-stdin")
 		require.Error(t, err)
 		assert.Contains(t, out, "must pass exactly one of")
 	}
 }
 
 func TestComment_EditAcceptsMessageAlias(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	short := createIssue(t, env, pid, "x")
-	runCLI(t, env, dir, "comment", short, "--body", "draft")
-	commentUID := fetchIssueViaHTTPWithComments(t, env, pid, short).Comments[0].UID
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	short := clitest.CreateIssue(t, env, pid, "x")
+	clitest.RunCLI(t, env, dir, "comment", short, "--body", "draft")
+	commentUID := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short).Comments[0].UID
 
-	runCLI(t, env, dir, "comment", "edit", short, commentUID, "--message", "final")
+	clitest.RunCLI(t, env, dir, "comment", "edit", short, commentUID, "--message", "final")
 
-	updated := fetchIssueViaHTTPWithComments(t, env, pid, short)
+	updated := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
 	require.Len(t, updated.Comments, 1)
 	assert.Equal(t, "final", updated.Comments[0].Body)
 
-	_, out, err := runCLIWithErr(t, env, dir, "comment", "edit", short, commentUID, "--message", "")
+	_, out, err := clitest.RunCLIWithErr(t, env, dir, "comment", "edit", short, commentUID, "--message", "")
 	require.Error(t, err)
 	assert.Contains(t, out, "comment body is required")
-	_, out, err = runCLIWithErr(t, env, dir, "comment", "edit", short, commentUID, "--body", "a", "--message", "b", "--body-stdin")
+	_, out, err = clitest.RunCLIWithErr(t, env, dir, "comment", "edit", short, commentUID, "--body", "a", "--message", "b", "--body-stdin")
 	require.Error(t, err)
 	assert.Contains(t, out, "must pass exactly one of")
 }
 
 func TestComment_IdempotencyKeyRetainsOneComment(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	issue := createIssue(t, env, pid, "Review task")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	issue := clitest.CreateIssue(t, env, pid, "Review task")
 	for range 2 {
-		runCLI(t, env, dir, "comment", issue, "--body", "Confirmed result", "--idempotency-key", "cron-result:example-run:complete")
+		clitest.RunCLI(t, env, dir, "comment", issue, "--body", "Confirmed result", "--idempotency-key", "cron-result:example-run:complete")
 	}
-	loaded := fetchIssueViaHTTPWithComments(t, env, pid, issue)
+	loaded := clitest.FetchIssueViaHTTPWithComments(t, env, pid, issue)
 	require.Len(t, loaded.Comments, 1)
 	require.Equal(t, "Confirmed result", loaded.Comments[0].Body)
 }
@@ -161,27 +162,27 @@ func TestComment_IdempotencyKeyRetainsOneComment(t *testing.T) {
 func TestComment_ReplayOutput(t *testing.T) {
 	for _, mode := range []string{"human", "agent"} {
 		t.Run(mode, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspace(t)
-			issue := createIssue(t, env, pid, "Review task")
+			env, dir, pid := clitest.SetupCLIWorkspace(t)
+			issue := clitest.CreateIssue(t, env, pid, "Review task")
 			args := []string{"comment", issue, "-m", "Original note", "--idempotency-key", "note-1"}
 			if mode == "agent" {
 				args = append([]string{"--agent"}, args...)
 			}
-			first := runCLI(t, env, dir, args...)
+			first := clitest.RunCLI(t, env, dir, args...)
 			if mode == "agent" {
 				assert.Regexp(t, `(?m)^OK comment \S+\n`, first)
 				assert.Contains(t, first, "Comment: appended")
 			} else {
 				assert.Equal(t, "comment appended", first)
 			}
-			loaded := fetchIssueViaHTTPWithComments(t, env, pid, issue)
+			loaded := clitest.FetchIssueViaHTTPWithComments(t, env, pid, issue)
 			require.Len(t, loaded.Comments, 1)
 			uid := loaded.Comments[0].UID
 			for _, edited := range []bool{false, true} {
 				if edited {
-					runCLI(t, env, dir, "comment", "edit", issue, uid, "-m", "Corrected note")
+					clitest.RunCLI(t, env, dir, "comment", "edit", issue, uid, "-m", "Corrected note")
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				if mode == "agent" {
 					assert.Regexp(t, `(?m)^OK comment \S+ changed=false\n`, out)
 					assert.Contains(t, out, "Comment: existing comment reused")
@@ -195,13 +196,13 @@ func TestComment_ReplayOutput(t *testing.T) {
 					} `json:"comment"`
 					Event any `json:"event"`
 				}
-				jsonOut := runCLI(t, env, dir, "--json", "comment", issue, "-m", "Original note", "--idempotency-key", "note-1")
+				jsonOut := clitest.RunCLI(t, env, dir, "--json", "comment", issue, "-m", "Original note", "--idempotency-key", "note-1")
 				require.NoError(t, json.Unmarshal([]byte(jsonOut), &result))
 				assert.False(t, result.Changed)
 				assert.Equal(t, uid, result.Comment.UID)
 				assert.Nil(t, result.Event)
 			}
-			loaded = fetchIssueViaHTTPWithComments(t, env, pid, issue)
+			loaded = clitest.FetchIssueViaHTTPWithComments(t, env, pid, issue)
 			require.Len(t, loaded.Comments, 1)
 			assert.Equal(t, "Corrected note", loaded.Comments[0].Body)
 		})

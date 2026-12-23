@@ -48,12 +48,12 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 	}
 
 	runCLI := func(args ...string) (string, error) {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		root := clitest.NewRootCmd()
 		var out bytes.Buffer
 		root.SetOut(&out)
 		root.SetErr(&out)
-		root.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		root.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 		root.SetArgs(append([]string{"--project", "example-project"}, args...))
 		err := root.Execute()
 		return out.String(), err

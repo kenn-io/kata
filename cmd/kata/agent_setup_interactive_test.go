@@ -51,7 +51,7 @@ func TestAgentSetupCodexInteractiveSlowSnapshot(t *testing.T) {
 	oldIn, oldErr := os.Stdin, os.Stderr
 	os.Stdin, os.Stderr = tty, tty
 	defer func() { os.Stdin, os.Stderr = oldIn, oldErr }()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)

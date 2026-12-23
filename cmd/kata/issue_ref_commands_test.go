@@ -6,24 +6,26 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestIssueRefCommandsAcceptUIDsAndShortIDs(t *testing.T) {
-	env, dir := setupCLIEnv(t)
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
+	env, dir := clitest.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
 	issue := func(title string) db.Issue {
 		t.Helper()
-		created := createIssueViaHTTPFull(t, env, dir, title)
+		created := clitest.CreateIssueViaHTTPFull(t, env, dir, title)
 		iss, err := env.DB.IssueByShortID(t.Context(), pid, created.ShortID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		return iss
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		resetFlags(t)
-		return runCLI(t, env, dir, args...)
+		clitest.ResetFlags(t)
+		return clitest.RunCLI(t, env, dir, args...)
 	}
 
 	assign := issue("assign by uid")
@@ -76,21 +78,21 @@ func TestNumericProjectNameCollision(t *testing.T) {
 		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "target issue", Author: "tester"})
 		require.NoError(t, err)
 		selector := fmt.Sprint(target.ID)
-		out, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "show", issue.UID)
+		out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "show", issue.UID)
 		require.NoError(t, err)
 		require.Contains(t, out, issue.Title)
-		_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", issue.UID, "--body", "recovered comment")
+		_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", issue.UID, "--body", "recovered comment")
 		require.NoError(t, err)
-		stored := fetchIssueViaHTTPWithComments(t, env, target.ID, issue.ShortID)
+		stored := clitest.FetchIssueViaHTTPWithComments(t, env, target.ID, issue.ShortID)
 		require.Len(t, stored.Comments, 1)
 		require.Equal(t, "recovered comment", stored.Comments[0].Body)
-		out, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "show", numeric.Name+"#"+namedIssue.ShortID)
+		out, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "show", numeric.Name+"#"+namedIssue.ShortID)
 		require.NoError(t, err)
 		require.Contains(t, out, namedIssue.Title)
-		out, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", numeric.Name+"#"+namedIssue.ShortID, "--body", "named project comment")
+		out, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "--project", selector, "comment", numeric.Name+"#"+namedIssue.ShortID, "--body", "named project comment")
 		require.NoError(t, err)
 		require.Contains(t, out, "comment appended")
-		stored = fetchIssueViaHTTPWithComments(t, env, numeric.ID, namedIssue.ShortID)
+		stored = clitest.FetchIssueViaHTTPWithComments(t, env, numeric.ID, namedIssue.ShortID)
 		require.Len(t, stored.Comments, 1)
 		require.Equal(t, "named project comment", stored.Comments[0].Body)
 	})

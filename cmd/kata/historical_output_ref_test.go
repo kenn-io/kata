@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -23,7 +25,7 @@ func historicalOutputFixture(t *testing.T, options ...testenv.Option) (*testenv.
 func historicalOutputFixtureWithTarget(t *testing.T, targetName string, options ...testenv.Option) (*testenv.Env, string, db.Project, db.Issue, string) {
 	t.Helper()
 	env := testenv.New(t, options...)
-	dir, sourceID := initLocalBoundWorkspace(t, env, "source-project")
+	dir, sourceID := clitest.InitLocalBoundWorkspace(t, env, "source-project")
 	target, err := env.DB.CreateProject(t.Context(), targetName)
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: sourceID, UID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Title: "Moved task", Author: "worker"})
@@ -59,7 +61,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 				case "assign":
 					args = []string{"assign", oldRef, "worker"}
 				case "unassign":
-					runCLI(t, env, dir, "assign", oldRef, "worker")
+					clitest.RunCLI(t, env, dir, "assign", oldRef, "worker")
 					args = []string{"unassign", oldRef}
 				case "claim":
 					args = []string{"claim", oldRef}
@@ -75,7 +77,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 					args = []string{"restore", oldRef}
 				}
 				args = append(args, "--format", mode)
-				output := runCLI(t, env, dir, args...)
+				output := clitest.RunCLI(t, env, dir, args...)
 				qualified := target.Name + "#" + moved.ShortID
 				if mode == "json" {
 					var response struct {
@@ -103,7 +105,7 @@ func TestHistoricalIssueOutputRefRoundTripsToMovedIssue(t *testing.T) {
 						UID string `json:"uid"`
 					} `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", ref, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", ref, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "copying the displayed ref must retain issue identity")
 			})
 		}
@@ -119,7 +121,7 @@ func TestHistoricalOutputUsesResolvedProjectContext(t *testing.T) {
 				if historical {
 					ref, expected = "source-project#"+oldRef, target.Name+"#"+moved.ShortID
 				}
-				output := runCLI(t, env, dir, "--project", target.Name, "show", ref, "--format", mode)
+				output := clitest.RunCLI(t, env, dir, "--project", target.Name, "show", ref, "--format", mode)
 				first := strings.Fields(strings.SplitN(output, "\n", 2)[0])
 				if mode == "agent" {
 					require.Equal(t, expected, first[2])
@@ -155,13 +157,13 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 					args = []string{"label", "add", "source-project#" + oldRef, "example-label"}
 				}
 				if operation == "assign no-op" || operation == "claim no-op" {
-					runCLIAs(t, env, dir, "worker", "assign", oldRef, "worker")
+					clitest.RunCLIAs(t, env, dir, "worker", "assign", oldRef, "worker")
 					args = []string{"assign", oldRef, "worker"}
 					if operation == "claim no-op" {
 						args = []string{"claim", oldRef}
 					}
 				}
-				output := runCLIAs(t, env, dir, "worker", append(args, "--format", mode)...)
+				output := clitest.RunCLIAs(t, env, dir, "worker", append(args, "--format", mode)...)
 				if mode == "json" {
 					var response struct {
 						Issue db.Issue `json:"issue"`
@@ -180,7 +182,7 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 				var response struct {
 					Issue db.Issue `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", ref, "--json")), &response))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", ref, "--json")), &response))
 				require.Equal(t, moved.UID, response.Issue.UID)
 			})
 		}

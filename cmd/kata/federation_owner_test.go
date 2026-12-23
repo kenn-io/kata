@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -50,7 +51,7 @@ func TestFederationEnrollBootstrapScoped(t *testing.T) {
 			if selector == "flag" {
 				args = append(args, "--project", project.Name)
 			}
-			out := runCLI(t, env, dir, args...)
+			out := clitest.RunCLI(t, env, dir, args...)
 			assert.Contains(t, out, project.UID)
 			assert.Contains(t, out, "federation join")
 			var result struct {
@@ -83,7 +84,7 @@ func TestFederationEnrollBootstrapRequiresEnabledHub(t *testing.T) {
 	t.Setenv("TEST_ENROLL_OWNER", "owner-fixture")
 	project, err := env.DB.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
-	_, err = runCLICapture(t, env, t.TempDir(), "federation", "enroll", project.Name, "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--hub-token-env", "TEST_ENROLL_OWNER", "--actor", "member", "--capabilities", "pull")
+	_, err = clitest.RunCLICapture(t, env, t.TempDir(), "federation", "enroll", project.Name, "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--hub-token-env", "TEST_ENROLL_OWNER", "--actor", "member", "--capabilities", "pull")
 	require.Error(t, err)
 	var failure *cli.Error
 	require.ErrorAs(t, err, &failure)
@@ -101,7 +102,7 @@ func TestFederationEnrollProjectFallbackRequiresNotFoundStatus(t *testing.T) {
 		{"other not found", http.StatusNotFound, "project_not_found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Project = "example-project"
 			initialized := false
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

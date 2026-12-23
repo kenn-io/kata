@@ -30,7 +30,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "operator_store")
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "storage", "postgres", "migrate")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "storage", "postgres", "migrate")
 	var migrated struct {
 		Action        string `json:"action"`
 		Backend       string `json:"backend"`
@@ -71,7 +71,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 
 	runtimeDSN := postgresDSNForCLIUser(t, dsn, runtimeRole, "runtime-password")
 	t.Setenv("KATA_DSN", runtimeDSN)
-	out = executeRoot(t, clitest.NewRootCmd(), "--agent", "storage", "postgres", "status")
+	out = clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "storage", "postgres", "status")
 	assert.Equal(t, fmt.Sprintf(
 		"OK postgres_schema action=status backend=postgres schema=operator_store schema_version=%d status=ready\n",
 		db.CurrentSchemaVersion(),
@@ -86,7 +86,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 func TestStoragePostgresRejectsSQLiteTarget(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_DSN", t.TempDir()+"/kata.db")
-	_, err := runCmdOutput(t, nil, "storage", "postgres", "status")
+	_, err := clitest.RunCmdOutput(t, nil, "storage", "postgres", "status")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires a postgres DSN")
 }
@@ -102,7 +102,7 @@ func TestStoragePostgresStatusRejectsIncompleteRuntimePrivileges(t *testing.T) {
 	t.Setenv("KATA_DSN", dsn)
 	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "privilege_store")
-	_ = executeRoot(t, clitest.NewRootCmd(), "storage", "postgres", "migrate")
+	_ = clitest.ExecuteRoot(t, clitest.NewRootCmd(), "storage", "postgres", "migrate")
 
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestStoragePostgresStatusRejectsIncompleteRuntimePrivileges(t *testing.T) {
 			require.NoError(t, err)
 			t.Setenv("KATA_DSN", postgresDSNForCLIUser(t, dsn, runtimeRole, "runtime-password"))
 
-			_, err = runCmdOutput(t, nil, "storage", "postgres", "status")
+			_, err = clitest.RunCmdOutput(t, nil, "storage", "postgres", "status")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), test.want)
 		})

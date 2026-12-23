@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestApplyCodexHooks_DedupeTrustAndPreservation(t *testing.T) {
@@ -114,8 +116,8 @@ func TestApplyCodexHooks_PreservesWorkspaceAttentionPositions(t *testing.T) {
 			require.NoError(t, err)
 			writeCodexFixture(t, filepath.Join(dir, ".codex", "hooks.json"), string(data))
 			if tc.tracked {
-				runGit(t, dir, "init", "--quiet")
-				runGit(t, dir, "add", "--", ".codex/hooks.json")
+				clitest.RunGit(t, dir, "init", "--quiet")
+				clitest.RunGit(t, dir, "add", "--", ".codex/hooks.json")
 				userCodexContractFixture(t)
 			}
 

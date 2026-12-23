@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -190,7 +191,7 @@ func TestWaitJoinZeroValueIsAll(t *testing.T) {
 func TestWaitParseModeRejectsUnknown(t *testing.T) {
 	_, err := parseWaitMode("banana")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 
 	for _, ok := range []string{"closed", "attention", "needs-human", "stuck"} {
 		m, err := parseWaitMode(ok)
@@ -208,11 +209,11 @@ const (
 )
 
 func TestWaitAlreadyClosedReturnsImmediately(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "finished work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "finished work")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--poll-interval", "10m", "--timeout", "1s")
 	require.NoError(t, err, "already-closed should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
@@ -220,8 +221,8 @@ func TestWaitAlreadyClosedReturnsImmediately(t *testing.T) {
 }
 
 func TestWaitClosesAfterDelay(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "will close soon")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "will close soon")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -229,7 +230,7 @@ func TestWaitClosesAfterDelay(t *testing.T) {
 		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -238,8 +239,8 @@ func TestWaitClosesAfterDelay(t *testing.T) {
 }
 
 func TestWaitUntilNeedsHumanSurfacesMessage(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "needs a human")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "needs a human")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -247,7 +248,7 @@ func TestWaitUntilNeedsHumanSurfacesMessage(t *testing.T) {
 		errc <- setAttentionHTTP(t.Context(), env, pid, ref, "needs-human", "blocked on database migration")
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -256,8 +257,8 @@ func TestWaitUntilNeedsHumanSurfacesMessage(t *testing.T) {
 }
 
 func TestWaitUntilAttentionFiresOnStuck(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "stuck work")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "stuck work")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -265,7 +266,7 @@ func TestWaitUntilAttentionFiresOnStuck(t *testing.T) {
 		errc <- setAttentionHTTP(t.Context(), env, pid, ref, "stuck", "")
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--until", "attention", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -273,8 +274,8 @@ func TestWaitUntilAttentionFiresOnStuck(t *testing.T) {
 }
 
 func TestWaitUntilAttentionFiresOnNovelLevel(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "novel level")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "novel level")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -283,7 +284,7 @@ func TestWaitUntilAttentionFiresOnNovelLevel(t *testing.T) {
 		errc <- err
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--until", "attention", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -291,8 +292,8 @@ func TestWaitUntilAttentionFiresOnNovelLevel(t *testing.T) {
 }
 
 func TestWaitAttentionModeCompletesOnClose(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "closes instead of flagging")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "closes instead of flagging")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -300,7 +301,7 @@ func TestWaitAttentionModeCompletesOnClose(t *testing.T) {
 		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -308,9 +309,9 @@ func TestWaitAttentionModeCompletesOnClose(t *testing.T) {
 }
 
 func TestWaitAnyReturnsOnFirst(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "first ref")
-	ref2 := createIssue(t, env, pid, "second ref never closes")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "first ref")
+	ref2 := clitest.CreateIssue(t, env, pid, "second ref never closes")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -320,7 +321,7 @@ func TestWaitAnyReturnsOnFirst(t *testing.T) {
 
 	// --timeout is a safety net; if --any did not short-circuit, ref2 never
 	// closes and the command would time out (nonzero exit) instead.
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -328,9 +329,9 @@ func TestWaitAnyReturnsOnFirst(t *testing.T) {
 }
 
 func TestWaitAllWaitsForEvery(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "first of two")
-	ref2 := createIssue(t, env, pid, "second of two")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "first of two")
+	ref2 := clitest.CreateIssue(t, env, pid, "second of two")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -342,7 +343,7 @@ func TestWaitAllWaitsForEvery(t *testing.T) {
 		errc <- errors.Join(e1, e2)
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref1, ref2, "--all", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -377,28 +378,28 @@ func TestWaitCanceledBeforeDeadlineResumesAfterDeadline(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		err := waitPollLoop(ctx, http.DefaultClient, "http://daemon.example", run, waitStateTargets(targetPending), &waitReporter{})
 		require.ErrorIs(t, err, context.Canceled)
-		_ = requireCLIError(t, err, 130)
+		_ = clitest.RequireCLIError(t, err, 130)
 	})
 }
 
 func TestWaitTimeoutReportsPendingAndExitCode(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "never changes")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "never changes")
 
-	_, stderr, err := runCLIWithErr(t, env, dir,
+	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", "200ms")
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 	assert.Contains(t, stderr, "pending")
 	assert.Contains(t, stderr, ref)
 }
 
 func TestWaitTimeoutJSONEmitsObject(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "never changes json")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "never changes json")
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"--json", "wait", ref, "--poll-interval", waitFastPoll, "--timeout", "200ms")
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 
 	obj := parseWaitJSON(t, stdout)
 	assert.True(t, obj.TimedOut)
@@ -407,30 +408,30 @@ func TestWaitTimeoutJSONEmitsObject(t *testing.T) {
 }
 
 func TestWaitUsageAnyAllConflict(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "conflict")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "conflict")
 
-	_, err := runCLICapture(t, env, dir, "wait", ref, "--any", "--all")
-	_ = requireCLIError(t, err, cli.ExitUsage)
+	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--any", "--all")
+	_ = clitest.RequireCLIError(t, err, cli.ExitUsage)
 }
 
 func TestWaitUsageZeroPollInterval(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "bad poll")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "bad poll")
 
-	_, err := runCLICapture(t, env, dir, "wait", ref, "--poll-interval", "0s")
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--poll-interval", "0s")
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestWaitUsageNegativeTimeout: a negative --timeout must be rejected, not
 // silently treated like 0 (wait forever) because the poll loop only arms a
 // deadline when timeout > 0. A typo like --timeout=-1s must fail fast.
 func TestWaitUsageNegativeTimeout(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "bad timeout")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "bad timeout")
 
-	_, err := runCLICapture(t, env, dir, "wait", ref, "--timeout", "-1s")
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--timeout", "-1s")
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestWaitUsageBareTimeoutSuggestsUnit: "--timeout 1800" (no unit) is the
@@ -438,10 +439,10 @@ func TestWaitUsageNegativeTimeout(t *testing.T) {
 // parsing with an error suggesting the "1800s" spelling, not Go's stock
 // parse failure.
 func TestWaitUsageBareTimeoutSuggestsUnit(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "bare timeout")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "bare timeout")
 
-	_, err := runCLICapture(t, env, dir, "wait", ref, "--timeout", "1800")
+	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--timeout", "1800")
 	if err == nil {
 		t.Fatal("bare --timeout 1800: want error, got nil")
 	}
@@ -474,13 +475,13 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
+	clitest.ResetFlags(t)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
 	defer cancel()
-	_, _, err := executeRootCapture(t, ctx,
+	_, _, err := clitest.ExecuteRootCapture(t, ctx,
 		"wait", "kata#abcd", "--timeout", "300ms", "--poll-interval", "50ms")
 
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 	require.NoError(t, ctx.Err(),
 		"a hung daemon fetch must be bounded by --timeout, not block on the stuck request")
 	srv.Close()
@@ -510,13 +511,13 @@ func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
+	clitest.ResetFlags(t)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
 	defer cancel()
-	_, _, err := executeRootCapture(t, ctx,
+	_, _, err := clitest.ExecuteRootCapture(t, ctx,
 		"wait", "kata#abcd", "--timeout", "300ms", "--poll-interval", "50ms")
 
-	_ = requireCLIError(t, err, ExitWaitTimeout)
+	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 	require.NoError(t, ctx.Err(),
 		"a stalled ref resolution must be bounded by --timeout, not the default HTTP timeout")
 	srv.Close()
@@ -565,16 +566,16 @@ func TestWaitInterruptedRequest(t *testing.T) {
 				}
 			}))
 			t.Cleanup(srv.Close)
-			stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, srv.URL),
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(ctx, srv.URL),
 				"wait", "kata#abcd", "--timeout", "500ms", "--poll-interval", "20ms", "--agent")
 			if tc.timeout {
-				_ = requireCLIError(t, err, ExitWaitTimeout)
+				_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 				return
 			}
 			assert.Empty(t, stdout)
 			assert.Equal(t, "ERR wait canceled: interrupted by caller\n", stderr)
 			require.ErrorIs(t, err, context.Canceled)
-			_ = requireCLIError(t, err, 130)
+			_ = clitest.RequireCLIError(t, err, 130)
 		})
 	}
 }
@@ -602,11 +603,11 @@ func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	parentCtx, cancel := context.WithTimeout( //nolint:kennlint // deadlinetest: the parent deadline is the expected result; the fake holds resolution until the client disconnects
-		contextWithBaseURL(t.Context(), srv.URL), 200*time.Millisecond)
+		clitest.ContextWithBaseURL(t.Context(), srv.URL), 200*time.Millisecond)
 	defer cancel()
-	_, _, err := executeRootCapture(t, parentCtx,
+	_, _, err := clitest.ExecuteRootCapture(t, parentCtx,
 		"wait", "kata#abcd", "--timeout", "5s", "--poll-interval", "50ms")
 
 	require.Error(t, err)
@@ -637,8 +638,8 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+	clitest.ResetFlags(t)
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), srv.URL),
 		"wait", "kata#aaaa", "kata#bbbb", "--any", "--poll-interval", "50ms")
 
 	require.NoError(t, err)
@@ -648,23 +649,23 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 }
 
 func TestWaitBadRefFailsFast(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
+	env, dir, _ := clitest.SetupCLIWorkspace(t)
 
-	_, err := runCLICapture(t, env, dir,
+	_, err := clitest.RunCLICapture(t, env, dir,
 		"wait", "zzzz", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	first := createIssue(t, env, pid, "Pack crates")
-	last := createIssue(t, env, pid, "Print labels")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	first := clitest.CreateIssue(t, env, pid, "Pack crates")
+	last := clitest.CreateIssue(t, env, pid, "Print labels")
 	run := func(missing string, extra ...string) string {
 		t.Helper()
 		args := []string{"--workspace", dir, "wait", first, missing, last, "--all", "--timeout", "1s"}
-		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
-		_ = requireCLIError(t, err, cli.ExitNotFound)
+		_, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
+		_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 		return stderr
 	}
 
@@ -680,11 +681,11 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 }
 
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "already closed, bad ref last")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "already closed, bad ref last")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
 	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
@@ -692,11 +693,11 @@ func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
 }
 
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefFirst(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "already closed, bad ref first")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "already closed, bad ref first")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"wait", "zzzz", ref, "--any", "--poll-interval", "10m", "--timeout", "1s")
 	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
@@ -704,24 +705,24 @@ func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefFirst(t *testing.T) {
 }
 
 func TestWaitAnyStillFailsFastOnBadRefWhenJoinUnsatisfied(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "still open, never closes")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "still open, never closes")
 
-	_, err := runCLICapture(t, env, dir,
+	_, err := clitest.RunCLICapture(t, env, dir,
 		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "already closed, but --all with bad ref")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "already closed, but --all with bad ref")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	_, err := runCLICapture(t, env, dir,
+	_, err := clitest.RunCLICapture(t, env, dir,
 		"wait", ref, "zzzz", "--all", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.Error(t, err)
-	_ = requireCLIError(t, err, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 }
 
 // deleteAfterWaitRead forwards to the real daemon, deleting ref only after
@@ -762,16 +763,16 @@ func deleteAfterWaitRead(t *testing.T, env *testenv.Env, pid int64, ref, closeRe
 // exit code (4) rather than treating it as a transient blip and eventually
 // failing with a generic internal error.
 func TestWaitAllAbortsOnDeletedRefMidWait(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "deleted mid-wait")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "deleted mid-wait")
 
 	waitURL := deleteAfterWaitRead(t, env, pid, ref, "")
 
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), waitURL), 3*time.Second)
+	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), waitURL), 3*time.Second)
 	defer cancel()
-	_, _, err := executeRootCapture(t, ctx, "--workspace", dir,
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	_ = requireCLIError(t, err, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 	require.NoError(t, ctx.Err(),
 		"a permanent 404 should abort promptly, not burn the whole timeout")
 }
@@ -780,13 +781,13 @@ func TestWaitAllAbortsOnDeletedRefMidWait(t *testing.T) {
 // deleted mid-wait is abandoned (reported, no longer polled) while the wait
 // keeps running and completes on the second ref that closes later.
 func TestWaitAnyAbandonsDeletedRefCompletesOnOther(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "abandoned ref")
-	ref2 := createIssue(t, env, pid, "closes later")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "abandoned ref")
+	ref2 := clitest.CreateIssue(t, env, pid, "closes later")
 
 	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
 
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
 		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, ref2)
@@ -801,13 +802,13 @@ func TestWaitAnyAbandonsDeletedRefCompletesOnOther(t *testing.T) {
 // ERR for command failure) when the overall command later succeeds on another
 // ref. The abandoned ref is surfaced as a non-error row instead.
 func TestWaitAnyAbandonedAgentUsesNonErrorRow(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "abandoned agent ref")
-	ref2 := createIssue(t, env, pid, "closes later agent")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "abandoned agent ref")
+	ref2 := clitest.CreateIssue(t, env, pid, "closes later agent")
 
 	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
 
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
 		"--agent", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, err)
 
@@ -824,13 +825,13 @@ func TestWaitAnyAbandonedAgentUsesNonErrorRow(t *testing.T) {
 // TestWaitAnyAbandonedRefAppearsInJSON: the --json payload carries an
 // abandoned ref in its own per-ref list (not in results or pending).
 func TestWaitAnyAbandonedRefAppearsInJSON(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "abandoned json ref")
-	ref2 := createIssue(t, env, pid, "closes later json")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "abandoned json ref")
+	ref2 := clitest.CreateIssue(t, env, pid, "closes later json")
 
 	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
 
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
+	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
 		"--json", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, err)
 
@@ -849,9 +850,9 @@ func TestWaitAnyAbandonedRefAppearsInJSON(t *testing.T) {
 // documented as timeout-only (refs still unmet when the wait times out); on a
 // successful join it must be empty so the result does not look incomplete.
 func TestWaitAnyJSONSuccessLeavesPendingEmpty(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "closes first json any")
-	ref2 := createIssue(t, env, pid, "never satisfied json any")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "closes first json any")
+	ref2 := clitest.CreateIssue(t, env, pid, "never satisfied json any")
 
 	errc := make(chan error, 1)
 	go func() {
@@ -859,7 +860,7 @@ func TestWaitAnyJSONSuccessLeavesPendingEmpty(t *testing.T) {
 		errc <- closeIssueHTTP(t.Context(), env, pid, ref1)
 	}()
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"--json", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, err)
@@ -876,9 +877,9 @@ func TestWaitAnyJSONSuccessLeavesPendingEmpty(t *testing.T) {
 // mid-wait in --any mode, the wait returns the first permanent error rather
 // than spinning forever.
 func TestWaitAnyAllRefsDeletedReturnsFirstError(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref1 := createIssue(t, env, pid, "both deleted 1")
-	ref2 := createIssue(t, env, pid, "both deleted 2")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref1 := clitest.CreateIssue(t, env, pid, "both deleted 1")
+	ref2 := clitest.CreateIssue(t, env, pid, "both deleted 2")
 
 	errc := make(chan error, 2)
 	go func() {
@@ -887,19 +888,19 @@ func TestWaitAnyAllRefsDeletedReturnsFirstError(t *testing.T) {
 		errc <- deleteIssueHTTP(t.Context(), env, pid, ref2)
 	}()
 
-	_, err := runCLICapture(t, env, dir,
+	_, err := clitest.RunCLICapture(t, env, dir,
 		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, <-errc)
-	_ = requireCLIError(t, err, cli.ExitNotFound)
+	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitAgentOutput(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "agent output")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "agent output")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"--agent", "wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "OK wait")
@@ -908,11 +909,11 @@ func TestWaitAgentOutput(t *testing.T) {
 }
 
 func TestWaitJSONOutput(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "json output")
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, "json output")
 	require.NoError(t, setAttentionHTTP(t.Context(), env, pid, ref, "needs-human", "please look"))
 
-	stdout, _, err := runCLIWithErr(t, env, dir,
+	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
 		"--json", "wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, err)
 

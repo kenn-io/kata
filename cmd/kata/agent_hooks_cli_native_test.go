@@ -10,12 +10,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 )
 
 func TestAgentHooksManagedAttentionHelpDisclosesGlobalScope(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "--help")
 	require.NoError(t, err)
 	require.Contains(t, out, "all Muse managed hooks")
@@ -25,7 +27,7 @@ func TestAgentHooksManagedAttentionHelpDisclosesGlobalScope(t *testing.T) {
 func TestAgentHooksCLIProjectBundle(t *testing.T) {
 	isolateAgentHookHomes(t)
 	dir := t.TempDir()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--scope", "project", "--attention", "--workspace", dir, "--executable", os.Args[0])
 	require.NoError(t, err)
 	path := filepath.Join(dir, ".codex", "hooks.json")
@@ -37,13 +39,13 @@ func TestAgentHooksCLIProjectBundle(t *testing.T) {
 	require.True(t, end)
 	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--scope", "project", "--workspace", dir, "--executable", os.Args[0])
 	require.NoError(t, err)
 	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "codex", "--scope", "project", "--workspace", dir, "--contract-only")
 	require.NoError(t, err)
 	entries, err = inspectAgentHookEntries(agenthook.AgentCodex, path)
@@ -52,7 +54,7 @@ func TestAgentHooksCLIProjectBundle(t *testing.T) {
 	require.False(t, contract)
 	require.True(t, start)
 	require.True(t, end)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "codex", "--scope", "project", "--attention", "--workspace", dir)
 	require.NoError(t, err)
 	entries, err = inspectAgentHookEntries(agenthook.AgentCodex, path)
@@ -65,7 +67,7 @@ func TestAgentHooksCLIProjectBundle(t *testing.T) {
 
 func TestAgentHooksCLIPrevalidateAllTargets(t *testing.T) {
 	home := isolateAgentHookHomes(t)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "hermes", "--scope", "project", "--workspace", home, "--executable", os.Args[0])
 	require.ErrorContains(t, err, "no verified project")
 	_, err = os.Stat(filepath.Join(home, ".claude", "settings.json"))
@@ -75,7 +77,7 @@ func TestAgentHooksCLIPrevalidateAllTargets(t *testing.T) {
 func TestAgentHooksCLISourceDataAndAttentionOnlyArtifact(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "pi", "--attention", "--source", "prompt with spaces.md", "--executable", os.Args[0])
 	require.NoError(t, err)
 	path := filepath.Join(home, "pi-runtime", "extensions", "kata.js")
@@ -86,7 +88,7 @@ func TestAgentHooksCLISourceDataAndAttentionOnlyArtifact(t *testing.T) {
 	wantSource, err := filepath.Abs("prompt with spaces.md")
 	require.NoError(t, err)
 	require.Equal(t, wantSource, meta.Source)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "pi", "--contract-only")
 	require.NoError(t, err)
 	data, err = os.ReadFile(path) //nolint:gosec // G304: generated configuration fixture stays inside the isolated test home.
@@ -95,7 +97,7 @@ func TestAgentHooksCLISourceDataAndAttentionOnlyArtifact(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, meta.Contract)
 	require.True(t, meta.Attention)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "--source", "custom.md", "--executable", os.Args[0])
 	require.ErrorContains(t, err, "--source")
 }
@@ -108,7 +110,7 @@ func TestAgentHooksCLIUserSourceIsAnchoredToInstallWorkingDirectory(t *testing.T
 	require.NoError(t, os.WriteFile(filepath.Join(installDir, source), []byte("custom contract"), 0600))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
 	t.Chdir(installDir)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "pi", "--attention", "--source", source, "--executable", os.Args[0])
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(home, "pi-runtime", "extensions", "kata.js")) //nolint:gosec // G304: generated configuration fixture stays inside the isolated test home.
@@ -125,7 +127,7 @@ func TestAgentHooksCLIProjectSourceStaysWorkspaceRelative(t *testing.T) {
 	workspace := t.TempDir()
 	t.Chdir(t.TempDir())
 	source := filepath.Join("prompts", "contract.md")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "pi", "--scope", "project", "--workspace", workspace, "--attention", "--source", source, "--executable", os.Args[0])
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(workspace, ".pi", "extensions", "kata.js")) //nolint:gosec // G304: generated configuration fixture stays in TempDir.
@@ -138,13 +140,13 @@ func TestAgentHooksCLIProjectSourceStaysWorkspaceRelative(t *testing.T) {
 func TestAgentHooksCLIStatusConfiguredCapabilities(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "pi", "--attention", "--executable", os.Args[0])
 	require.NoError(t, err)
 	path := filepath.Join(home, "pi-runtime", "extensions", "kata.js")
 	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "pi", "--json")
 	require.NoError(t, err)
 	var report struct {
@@ -171,7 +173,7 @@ func TestAgentHooksCLIStatusConfiguredCapabilities(t *testing.T) {
 }
 
 func TestAgentHooksCLIExtraNativeContract(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	payload := fmt.Sprintf(`{"session_id":"one","hook_event_name":"SessionStart","cwd":%q}`, writeKataWorkspace(t, t.TempDir()))
 	out, _, err := executeAgentHook(t, strings.NewReader(payload), "agent-hook", "contract", "droid")
 	require.NoError(t, err)
@@ -184,7 +186,7 @@ func TestAgentHooksCLIExtraNativeContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	require.Equal(t, "SessionStart", result.Hook.Event)
 	require.NotEmpty(t, result.Hook.Text)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "contract", "pi")
 	require.ErrorContains(t, err, "native extension")
 }
@@ -194,7 +196,7 @@ func TestAgentHooksCLIAllCapabilityGaps(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".grok"), 0700))
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "muse"), 0700))
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "claude"), 0700))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "--all", "--contract-only", "--executable", os.Args[0], "--json")
 	require.NoError(t, err)
 	var report struct {
@@ -207,7 +209,7 @@ func TestAgentHooksCLIAllCapabilityGaps(t *testing.T) {
 			require.Contains(t, result.Reason, "attention only")
 		}
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "--all", "--attention", "--executable", os.Args[0], "--json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -228,10 +230,10 @@ func TestAgentHooksCLIPluginProviders(t *testing.T) {
 				t.Setenv("PATH", t.TempDir())
 				args = append(args, "--api", "v2")
 			}
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			_, _, err := executeAgentHook(t, strings.NewReader(""), args...)
 			require.NoError(t, err)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", target, "--json")
 			require.NoError(t, err)
 			var report struct {
@@ -248,7 +250,7 @@ func TestAgentHooksCLIPluginProviders(t *testing.T) {
 			require.True(t, report.Harnesses[0].Configured.Contract)
 			require.True(t, report.Harnesses[0].Configured.Start)
 			require.False(t, report.Harnesses[0].Configured.End)
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", target, "--attention", "--json")
 			require.NoError(t, err)
 			plan, err := planPluginAgentHooks(nativeAgentHookOptions{Agent: target, Scope: "user", Home: home}, target, true)
@@ -267,7 +269,7 @@ func TestAgentHooksCLIStatusRestrictiveMatcher(t *testing.T) {
 	require.NoError(t, os.WriteFile(user, content, 0600))
 	require.NoError(t, os.MkdirAll(filepath.Join(workspace, ".claude"), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".claude", "settings.json"), content, 0600))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "claude", "--config", user, "--workspace", workspace, "--json")
 	require.NoError(t, err)
 	var report struct {
@@ -301,7 +303,7 @@ func TestAgentHooksCLIStatusUnmanageableNativeConfig(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 			require.NoError(t, os.WriteFile(path, content, 0600))
 			for _, names := range [][]string{nil, {target}} {
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				out, diagnostic, err := executeAgentHook(t, strings.NewReader(""), append(append([]string{"agent-hook", "status", "--scope", "user"}, names...), "--json")...)
 				require.Error(t, err)
 				require.Empty(t, out)
@@ -345,7 +347,7 @@ func TestAgentHooksCLIStatusUnmanageableNativeConfig(t *testing.T) {
 func TestAgentHooksCLIStatusRejectsUnsupportedConfigFlag(t *testing.T) {
 	isolateAgentHookHomes(t)
 	for _, args := range [][]string{{"pi"}, {"amp"}, {"opencode", "--scope", "project"}} {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		_, _, err := executeAgentHook(t, strings.NewReader(""), append(append([]string{"agent-hook", "status"}, args...), "--config", filepath.Join(t.TempDir(), "settings.json"), "--json")...)
 		require.Error(t, err)
 	}
@@ -354,7 +356,7 @@ func TestAgentHooksCLIStatusRejectsUnsupportedConfigFlag(t *testing.T) {
 func TestAgentHookDryRunDoesNotPublish(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	workspace := t.TempDir()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", workspace, "--attention", "--dry", "--json")
 	require.NoError(t, err)
 	require.Contains(t, out, `"dry_run":true`)
@@ -376,7 +378,7 @@ func TestAgentHookDryRunMatchesApply(t *testing.T) {
 				if verb == "install" {
 					args = append(args, "--executable", os.Args[0])
 				}
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				preview, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry-run")...)
 				require.NoError(t, err)
 				var dry struct {
@@ -388,7 +390,7 @@ func TestAgentHookDryRunMatchesApply(t *testing.T) {
 				require.Len(t, dry.Results, 1)
 				require.True(t, dry.Results[0].Changed)
 				require.NotEmpty(t, dry.Results[0].Changes)
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				applied, _, err := executeAgentHook(t, strings.NewReader(""), args...)
 				require.NoError(t, err)
 				var applyResult struct {
@@ -399,7 +401,7 @@ func TestAgentHookDryRunMatchesApply(t *testing.T) {
 				require.Equal(t, dry.Results[0].State, applyResult.Results[0].State)
 				require.Nil(t, applyResult.Results[0].Changes)
 				predicted := dry.Results[0].After
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				again, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry")...)
 				require.NoError(t, err)
 				require.NoError(t, json.Unmarshal([]byte(again), &dry))
@@ -415,7 +417,7 @@ func TestAgentHookDryRunValidatesAndDoesNotPrompt(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()
 	require.NoError(t, os.Symlink(outside, filepath.Join(workspace, ".codex")))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", workspace, "--dry")
 	require.ErrorContains(t, err, "outside project root")
 	entries, err := os.ReadDir(outside)
@@ -456,7 +458,7 @@ func TestAgentHookDryRunDuplicateDestinations(t *testing.T) {
 func TestAgentHookDryRunOpenCodeProbe(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	_, marker := installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--dry", "--executable", os.Args[0], "--json")
 	require.NoError(t, err)
 	require.Contains(t, out, `"api":"v2"`)
@@ -464,12 +466,12 @@ func TestAgentHookDryRunOpenCodeProbe(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(before), "probe")
 	require.NoDirExists(t, filepath.Join(home, ".config", "opencode"))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--dry", "--api", "v1", "--executable", os.Args[0])
 	require.Error(t, err)
 	before, err = os.ReadFile(marker) //nolint:gosec // G304: synthetic probe marker.
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--dry")
 	require.NoError(t, err)
 	after, err := os.ReadFile(marker) //nolint:gosec // G304: synthetic probe marker.
@@ -481,7 +483,7 @@ func TestAgentHookDryRunOutputModes(t *testing.T) {
 	isolateAgentHookHomes(t)
 	dir := t.TempDir()
 	for _, mode := range []string{"human", "agent"} {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		args := []string{"agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry"}
 		if mode == "agent" {
 			args = append(args, "--agent")
@@ -500,7 +502,7 @@ func TestAgentHookDryRunOutputModes(t *testing.T) {
 func TestAgentHookDryRunJSONReportsEmptyChanges(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "pi", "--dry", "--json")
 	require.NoError(t, err)
 	require.Contains(t, out, `"changes":[]`)
@@ -509,7 +511,7 @@ func TestAgentHookDryRunJSONReportsEmptyChanges(t *testing.T) {
 func TestAgentHookDryRunHumanListsFileActions(t *testing.T) {
 	isolateAgentHookHomes(t)
 	dir := t.TempDir()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry")
 	require.NoError(t, err)
 	require.Contains(t, out, "create "+filepath.Join(dir, ".codex", "hooks.json"))
@@ -538,7 +540,7 @@ func TestAgentHookDryRunTextProfile(t *testing.T) {
 	for _, mode := range []string{"human", "agent"} {
 		for _, attention := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/attention=%t", mode, attention), func(t *testing.T) {
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				args := []string{"agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry"}
 				if mode == "agent" {
 					args = append(args, "--agent")
@@ -560,7 +562,7 @@ func TestAgentHookDryRunTextProfileOpenCodeAPI(t *testing.T) {
 	isolateAgentHookHomes(t)
 	installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
 	for _, mode := range []string{"human", "agent"} {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		args := []string{"agent-hook", "install", "opencode", "--dry", "--executable", os.Args[0]}
 		if mode == "agent" {
 			args = append(args, "--agent")
@@ -574,12 +576,12 @@ func TestAgentHookDryRunTextProfileOpenCodeAPI(t *testing.T) {
 func TestAgentHookDryRunOpenCodePartialRemovalWithoutRegistration(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--attention", "--executable", os.Args[0])
 	require.NoError(t, err)
 	cfg := filepath.Join(home, ".config", "opencode", "opencode.json")
 	require.NoError(t, os.WriteFile(cfg, []byte("{}\n"), 0600))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--contract-only", "--dry", "--json")
 	require.NoError(t, err)
 	var report struct {
@@ -589,10 +591,10 @@ func TestAgentHookDryRunOpenCodePartialRemovalWithoutRegistration(t *testing.T) 
 	require.Len(t, report.Results, 1)
 	require.False(t, report.Results[0].Before.AttentionStart)
 	require.False(t, report.Results[0].After.AttentionStart)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--contract-only")
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "opencode", "--json")
 	require.NoError(t, err)
 	var status struct {
@@ -611,14 +613,14 @@ func TestAgentHookForeignInstallPreservesConfig(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 	original := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager:attention"}]}]}}`)
 	require.NoError(t, os.WriteFile(path, original, 0600))
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "--attention", "--executable", os.Args[0])
 	require.NoError(t, err)
 	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
 	require.NoError(t, err)
 	require.Equal(t, original, after)
 	require.Contains(t, out, "fixture-manager")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "--contract=false", "--executable", os.Args[0])
 	require.NoError(t, err)
 	after, err = os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
@@ -636,18 +638,18 @@ func TestAgentHookForeignMixedAndReplace(t *testing.T) {
 	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{foreign, owned, contract}}}}})
 	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
 	require.NoError(t, err)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "claude", "--json")
 	require.NoError(t, err)
 	require.Contains(t, out, `"managed_by":"fixture-manager"`)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "--executable", os.Args[0])
 	require.NoError(t, err)
 	require.Contains(t, out, "fixture-manager")
 	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "claude")
 	require.NoError(t, err)
 	require.Contains(t, out, "fixture-manager")
@@ -656,7 +658,7 @@ func TestAgentHookForeignMixedAndReplace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.Equal(t, "fixture-manager", entries[0].ManagedBy)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "claude", "--replace", "--executable", os.Args[0])
 	require.NoError(t, err)
 	entries, err = inspectAgentHookEntries(agenthook.AgentClaude, path)
@@ -666,7 +668,7 @@ func TestAgentHookForeignMixedAndReplace(t *testing.T) {
 	_, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
 	require.True(t, start)
 	require.True(t, end)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "claude", "--replace")
 	require.NoError(t, err)
 	entries, err = inspectAgentHookEntries(agenthook.AgentClaude, path)
@@ -725,7 +727,7 @@ func TestAgentHookForeignContractExcludedFromTakeover(t *testing.T) {
 			path := filepath.Join(home, "claude", "settings.json")
 			foreign := map[string]any{"type": "command", "command": "kata agent-hook contract claude", "_managedBy": "fixture-manager:contract"}
 			writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{foreign}}}}})
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			args := []string{"agent-hook", "install", "claude", "--contract=false", "--executable", os.Args[0]}
 			if replace {
 				args = append(args, "--replace")
@@ -766,7 +768,7 @@ func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
 	exe := filepath.Join(dir, executableName("kata"))
 	require.NoError(t, os.WriteFile(exe, []byte("fixture"), 0700)) //nolint:gosec // executable fixture
 	for range 2 {
-		resetFlags(t)
+		clitest.ResetFlags(t)
 		_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "copilot", "--executable", exe)
 		require.NoError(t, err)
 	}
@@ -781,11 +783,11 @@ func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
 	entry := hooks["SessionStart"].([]any)[0].(map[string]any)
 	entry["_managedBy"] = "fixture-manager:contract"
 	writeAgentHookConfig(t, path, config)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "copilot", "--json")
 	require.NoError(t, err)
 	require.Contains(t, out, "fixture-manager")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "copilot", "--replace", "--executable", exe)
 	require.NoError(t, err)
 	entries, err := inspectAgentHookEntries(agenthook.AgentCopilot, path)
@@ -793,14 +795,14 @@ func TestCopilotHookOwnershipAndHashPath(t *testing.T) {
 	for _, entry := range entries {
 		require.Empty(t, entry.ManagedBy)
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "copilot")
 	require.NoError(t, err)
 }
 
 func TestAgentHookReplaceWarnsForNonKitAgent(t *testing.T) {
 	isolateAgentHookHomes(t)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "droid", "--replace", "--executable", os.Args[0])
 	require.NoError(t, err)
 	require.Contains(t, out, "--replace has no effect")

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -39,7 +40,7 @@ func TestHistoricalMutationFollowupCommentUsesStableIssueUID(t *testing.T) {
 	for _, operation := range []string{"edit", "label add"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Setenv("KATA_AUTHOR", "worker")
-			env, dir := setupCLIEnv(t)
+			env, dir := clitest.SetupCLIEnv(t)
 			source, err := env.DB.CreateProject(t.Context(), "source-project")
 			require.NoError(t, err)
 			target, err := env.DB.CreateProject(t.Context(), "target-project")
@@ -62,12 +63,12 @@ func TestHistoricalMutationFollowupCommentUsesStableIssueUID(t *testing.T) {
 			require.NotEqual(t, issue.ShortID, moved.ShortID)
 			oldRef := source.Name + "#" + issue.ShortID
 			if operation == "edit" {
-				runCLI(t, env, dir, "edit", oldRef, "--title", "continued work", "--comment", "continuing after relocation")
+				clitest.RunCLI(t, env, dir, "edit", oldRef, "--title", "continued work", "--comment", "continuing after relocation")
 				updated, err := env.DB.IssueByID(t.Context(), issue.ID)
 				require.NoError(t, err)
 				assert.Equal(t, "continued work", updated.Title)
 			} else {
-				runCLI(t, env, dir, "label", "add", oldRef, "example-label", "--comment", "continuing after relocation")
+				clitest.RunCLI(t, env, dir, "label", "add", oldRef, "example-label", "--comment", "continuing after relocation")
 				labels, err := env.DB.LabelsByIssue(t.Context(), issue.ID)
 				require.NoError(t, err)
 				require.Len(t, labels, 1)
@@ -86,17 +87,17 @@ func TestHistoricalMutationFollowupCommentUsesStableIssueUID(t *testing.T) {
 
 func TestCreateRepairsRenamedWorkspaceAfterInlineResolution(t *testing.T) {
 	env := testenv.New(t)
-	dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+	dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
 	_, err := env.DB.RenameProject(t.Context(), pid, "renamed-project")
 	require.NoError(t, err)
-	runCLI(t, env, dir, "create", "Example task", "--body", "Example description")
+	clitest.RunCLI(t, env, dir, "create", "Example task", "--body", "Example description")
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "renamed-project", cfg.Project.Name)
 }
 
 func TestMergeRepairsSymlinkedWorkspaceBinding(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := testfix.InitGitRepo(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "binding.toml"), []byte("version = 1\n[project]\nname = \"old\"\n"), 0o600))
 	if err := os.Symlink("binding.toml", filepath.Join(dir, config.ProjectConfigFilename)); err != nil {
@@ -114,7 +115,7 @@ func TestBareIssueMutationsFollowWorkspaceAlias(t *testing.T) {
 		for _, operation := range []string{"edit", "comment", "label"} {
 			t.Run(change+"/"+operation, func(t *testing.T) {
 				env := testenv.New(t)
-				dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+				dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
 				issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 					ProjectID: pid, Title: "Example task", Author: "user-a",
 				})
@@ -136,18 +137,18 @@ func TestBareIssueMutationsFollowWorkspaceAlias(t *testing.T) {
 				}
 				switch operation {
 				case "edit":
-					runCLI(t, env, dir, "edit", issue.ShortID, "--body", "Updated description")
+					clitest.RunCLI(t, env, dir, "edit", issue.ShortID, "--body", "Updated description")
 					updated, err := env.DB.IssueByID(t.Context(), issue.ID)
 					require.NoError(t, err)
 					assert.Equal(t, "Updated description", updated.Body)
 				case "comment":
-					runCLI(t, env, dir, "comment", issue.ShortID, "--body", "Example comment")
+					clitest.RunCLI(t, env, dir, "comment", issue.ShortID, "--body", "Example comment")
 					comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 					require.NoError(t, err)
 					require.Len(t, comments, 1)
 					assert.Equal(t, "Example comment", comments[0].Body)
 				case "label":
-					runCLI(t, env, dir, "label", "add", issue.ShortID, "example-label")
+					clitest.RunCLI(t, env, dir, "label", "add", issue.ShortID, "example-label")
 					labels, err := env.DB.LabelsByIssue(t.Context(), issue.ID)
 					require.NoError(t, err)
 					require.Len(t, labels, 1)
@@ -165,7 +166,7 @@ func TestIssueMutationExplicitProjectDoesNotFollowWorkspaceAlias(t *testing.T) {
 	for _, selector := range []string{"flag", "qualified"} {
 		t.Run(selector, func(t *testing.T) {
 			env := testenv.New(t)
-			dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+			dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
 			_, err := env.DB.RenameProject(t.Context(), pid, "current-project")
 			require.NoError(t, err)
 			reused, err := env.DB.CreateProject(t.Context(), "old-project")
@@ -181,7 +182,7 @@ func TestIssueMutationExplicitProjectDoesNotFollowWorkspaceAlias(t *testing.T) {
 				args[1] = "old-project#" + issue.ShortID
 				args = append(args, "--project", "current-project")
 			}
-			runCLI(t, env, dir, args...)
+			clitest.RunCLI(t, env, dir, args...)
 			updated, err := env.DB.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
 			assert.Equal(t, "Updated description", updated.Body)
@@ -194,16 +195,16 @@ func TestIssueMutationExplicitProjectDoesNotFollowWorkspaceAlias(t *testing.T) {
 
 func TestRelationshipEditFollowsRenamedWorkspaceAlias(t *testing.T) {
 	env := testenv.New(t)
-	dir, pid := initLocalBoundWorkspace(t, env, "old-project")
+	dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: pid, Title: "Child task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	parent := createIssue(t, env, pid, "Parent task")
+	parent := clitest.CreateIssue(t, env, pid, "Parent task")
 	_, err = env.DB.RenameProject(t.Context(), pid, "current-project")
 	require.NoError(t, err)
-	runCLI(t, env, dir, "edit", issue.UID, "--parent", parent)
-	updated := fetchIssueViaHTTP(t, env, pid, issue.ShortID)
+	clitest.RunCLI(t, env, dir, "edit", issue.UID, "--parent", parent)
+	updated := clitest.FetchIssueViaHTTP(t, env, pid, issue.ShortID)
 	require.Len(t, updated.Links, 1)
 	assert.Equal(t, "parent", updated.Links[0].Type)
 	assert.Equal(t, parent, updated.Links[0].To.ShortID)
@@ -216,14 +217,14 @@ func TestRelationshipEditFollowsRenamedWorkspaceAlias(t *testing.T) {
 // creation failed and encourage the caller to create a duplicate issue.
 func TestInlineMutationRepairFailureReportsCommittedWrite(t *testing.T) {
 	env := testenv.New(t)
-	dir, pid := initLocalBoundWorkspace(t, env, "example-project")
+	dir, pid := clitest.InitLocalBoundWorkspace(t, env, "example-project")
 	t.Setenv("KATA_SERVER", env.URL)
 	t.Chdir(dir)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	a, err := cli.DialDaemon(t.Context())
 	require.NoError(t, err)
 	p := &cli.ProjectMutation{
-		API: a, Selector: itoa(pid), Name: "example-project",
+		API: a, Selector: clitest.Itoa(pid), Name: "example-project",
 		Repair: func(string) error { return os.ErrPermission },
 	}
 	apiClient, err := p.GeneratedClient()
@@ -241,6 +242,6 @@ func TestInlineMutationRepairFailureReportsCommittedWrite(t *testing.T) {
 	assert.Contains(t, cli.Message, "mutation succeeded")
 	assert.Contains(t, cli.Message, "do not repeat")
 	// Creation did actually commit; this is not only an error-message test.
-	output := runCLI(t, env, dir, "list", "--json")
+	output := clitest.RunCLI(t, env, dir, "list", "--json")
 	assert.Contains(t, output, "Example task")
 }

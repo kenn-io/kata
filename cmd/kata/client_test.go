@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -49,7 +50,7 @@ func TestEnvHTTPTimeout(t *testing.T) {
 }
 
 func TestLongRunningClientForLeavesResponseHeadersUnbounded(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 
 	c, err := cli.LongRunningClientFor(t.Context(), "http://127.0.0.1:7373")
@@ -70,7 +71,7 @@ func TestRemoteCommand_UnavailableMapsToCLIError(t *testing.T) {
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1") // closed port
 	t.Chdir(t.TempDir())
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "projects", "list", "--json")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "projects", "list", "--json")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -91,7 +92,7 @@ func TestFederationEnroll_UnavailableHubKeepsOperationalError(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Chdir(t.TempDir())
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "federation", "enroll", "hub-project",
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "federation", "enroll", "hub-project",
 		"--hub-url", "http://127.0.0.1:1", "--spoke-instance", "example-spoke",
 		"--capabilities", "pull", "--actor", "user-a", "--json")
 	require.Error(t, err)
@@ -101,7 +102,7 @@ func TestFederationEnroll_UnavailableHubKeepsOperationalError(t *testing.T) {
 }
 
 func TestDaemonClients_ClassifyOnlyTheirOwnDialFailures(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
@@ -309,7 +310,7 @@ func TestDaemonTransportErrorOutputModes(t *testing.T) {
 
 	var jsonOut bytes.Buffer
 	cli.EmitErrorForMode(&jsonOut, err, cli.OutputJSON, true)
-	envelope := parseErrorEnvelope(t, jsonOut.Bytes())
+	envelope := clitest.ParseErrorEnvelope(t, jsonOut.Bytes())
 	assert.Equal(t, string(cli.KindDaemonUnavail), envelope.Error.Kind)
 	assert.Equal(t, cli.ExitDaemonUnavail, envelope.Error.ExitCode)
 }
@@ -525,7 +526,7 @@ func newUnixGeneratedTestClient(t *testing.T, handler http.Handler, timeout time
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix-socket transport is not selected on Windows")
 	}
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", timeout.String())
@@ -573,7 +574,7 @@ func TestDaemonDialTimeoutDoesNotClaimCreateOutcomeUnknown(t *testing.T) {
 }
 
 func TestEnsureDaemonResolvedPreservesInjectedResolution(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "injected-token")
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, "https://daemon.example")
@@ -586,7 +587,7 @@ func TestEnsureDaemonResolvedPreservesInjectedResolution(t *testing.T) {
 }
 
 func TestDiscoverDaemonResolvedPreservesInjectedResolution(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "discover-injected-token")
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
@@ -601,7 +602,7 @@ func TestDiscoverDaemonResolvedPreservesInjectedResolution(t *testing.T) {
 }
 
 func TestHTTPClientForResolvedUsesResolvedPolicy(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_ALLOW_INSECURE", "")
@@ -631,7 +632,7 @@ func TestHTTPClientForResolvedUsesResolvedPolicy(t *testing.T) {
 }
 
 func TestHTTPClientForResolvedRefusesUnsafeTargetWithoutPolicy(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_ALLOW_INSECURE", "")
@@ -660,7 +661,7 @@ func TestHTTPClientForCompatibilityCarriesMatchedAllowInsecure(t *testing.T) {
 		{name: "accepts matched opt-in", allowInsecure: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			workspace := t.TempDir()
 			cli.Flags.Workspace = workspace
 			t.Setenv("KATA_HOME", t.TempDir())
@@ -705,7 +706,7 @@ func TestEnsureDaemonHTTPClientForUsesNamedCatalogCredential(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Daemon = "shared"
 			t.Setenv("KATA_AUTH_TOKEN", tt.authOverride)
 			t.Setenv("KATA_SHARED_TOKEN", tt.tokenEnv)
@@ -749,7 +750,7 @@ url = "`+srv.URL+`"
 }
 
 func TestEnsureDaemonHTTPClientForUsesActiveCatalogToken(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_SERVER", "")
 
@@ -801,7 +802,7 @@ func assertEnvDurationOverride(t *testing.T, envKey, envVal string, fallback, wa
 }
 
 func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
 	t.Setenv("KATA_SERVER", "")

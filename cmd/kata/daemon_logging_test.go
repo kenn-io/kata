@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -67,7 +69,7 @@ func TestForegroundDaemonLoggingSinks(t *testing.T) {
 			if mode == "stderr-failed" && runtime.GOOS != "linux" {
 				t.Skip("fixture requires /dev/full")
 			}
-			setupKataEnv(t)
+			clitest.SetupKataEnv(t)
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("PORT", "")
 			ns, err := daemonruntime.NewNamespace()

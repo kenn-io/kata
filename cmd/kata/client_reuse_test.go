@@ -15,10 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestHTTPClientFor_ReusesConnectionPoolAndIsolatesMutations(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 
 	// Use a Unix socket endpoint because each uncached HTTPClientForResolved

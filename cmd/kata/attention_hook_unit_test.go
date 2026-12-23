@@ -224,13 +224,13 @@ func TestAttentionHookCommand_InvalidInvocationsSilentlySkipDaemonActivity(t *te
 		{"end", "--source", "kata-agent-hook-start"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
 			var output bytes.Buffer
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
 			cmd.SetArgs(append([]string{"attention-hook"}, args...))
-			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+			cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 
 			assert.NoError(t, cmd.Execute())
 			assert.Empty(t, output.String())
@@ -264,7 +264,7 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 		{name: "array", raw: jsontext.Value(`["ok"]`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
@@ -290,7 +290,7 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			cmd := clitest.NewRootCmd()
-			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+			cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 			cli.Flags.Project = "example-project"
 
 			lookup := (&liveAttnDaemon{cmd: cmd}).lookup("abc4")
@@ -303,7 +303,7 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 }
 
 func TestLiveAttnDaemon_ConditionalSetSendsOnlyActorPatchAndIfMatch(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	requestSeen := false
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -335,7 +335,7 @@ func TestLiveAttnDaemon_ConditionalSetSendsOnlyActorPatchAndIfMatch(t *testing.T
 	t.Cleanup(server.Close)
 
 	cmd := clitest.NewRootCmd()
-	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 	cli.Flags.Project = "example-project"
 	cli.Flags.As = "agent-a"
 	d := &liveAttnDaemon{cmd: cmd}

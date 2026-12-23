@@ -11,12 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestSearchStatusValidation(t *testing.T) {
 	for _, status := range []string{"", " ", "OPEN", "pending"} {
 		t.Run(fmt.Sprintf("status=%q", status), func(t *testing.T) {
-			_, _, err := executeRootCapture(t, t.Context(), "search", "work", "--status", status)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "search", "work", "--status", status)
 			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
 			assert.Equal(t, cli.ExitValidation, cliErr.ExitCode)
@@ -44,7 +45,7 @@ func TestSearchStatusDaemonCompatibility(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "spoke-project", "search", "work", "--status", "open")
+			_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--project", "spoke-project", "search", "work", "--status", "open")
 			if version == "0.20.0" {
 				require.NoError(t, err)
 				assert.EqualValues(t, 1, calls.Load())

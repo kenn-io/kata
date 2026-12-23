@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -39,7 +41,7 @@ func TestForegroundRefusesStartupBeforeCutover(t *testing.T) {
 		{name: "store owned through a database file symlink", ownedStore: true, ownerDBLink: true, wantError: "another kata daemon owns this store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("PORT", "")
 			path := filepath.Join(home, "kata.db")
@@ -130,8 +132,8 @@ func TestStoreOwnerLockHelperProcess(t *testing.T) {
 // A daemon that upgraded its store through a symlink keeps owning it, so a
 // competing daemon configured with the same link is refused.
 func TestStoreStaysOwnedAfterCutoverThroughSymlink(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_ALLOW_DEV_MIGRATION", "1")
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
@@ -188,7 +190,7 @@ func TestStoreStaysOwnedAfterCutoverThroughSymlink(t *testing.T) {
 // SQLite creates a missing database through a dangling symlink, so an owner
 // configured through that link must also own the target's name.
 func TestForegroundRefusesStoreOwnedThroughDanglingSymlink(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
 	target := filepath.Join(home, "fresh.db")

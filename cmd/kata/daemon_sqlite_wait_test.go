@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestPreflightDaemonSQLiteBusyTimeout(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SQLITE_BUSY_TIMEOUT", "2s")
 	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
 	require.NoError(t, err)

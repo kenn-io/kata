@@ -27,7 +27,7 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 		{"mcp", "status", "--format=json"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			output := executeRoot(t, clitest.NewRootCmd(), args...)
+			output := clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...)
 			var rows []mcpdiscovery.Endpoint
 			require.NoError(t, json.Unmarshal(output, &rows))
 			require.Len(t, rows, 1)
@@ -39,7 +39,7 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 
 func TestMCPStatusRejectsConflictingOutputModes(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	_, _, err := executeRootCapture(t, t.Context(), "mcp", "status", "--json", "--format=human")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "mcp", "status", "--json", "--format=human")
 	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, cli.ExitUsage, cliErr.ExitCode)

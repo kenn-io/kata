@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/testenv"
@@ -16,7 +18,7 @@ func TestExportReadsPostgresThroughConfiguredDSN(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -35,7 +37,7 @@ func TestExportReadsPostgresThroughConfiguredDSN(t *testing.T) {
 	require.NoError(t, store.Close())
 
 	output := filepath.Join(home, "postgres-export.jsonl")
-	_, err = runCmdOutput(t, nil, "export", "--output", output)
+	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", output)
 	require.NoError(t, err)
 	body, err := os.ReadFile(output) //nolint:gosec // test-owned output path
 	require.NoError(t, err)

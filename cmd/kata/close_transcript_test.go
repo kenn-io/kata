@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -25,7 +26,7 @@ const transcriptSessionTwo = "00000000-0000-4000-8000-000000000002"
 func TestCloseTranscript_OptIn(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
-			env, dir, _, ref := setupWorkspaceWithIssue(t, "Completed example work")
+			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Completed example work")
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
 			t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
@@ -41,7 +42,7 @@ func TestCloseTranscript_OptIn(t *testing.T) {
 			if enabled {
 				assert.Equal(t, map[string]any{"agent": "codex", "session_id": transcriptSessionOne, "url": "https://agentsview.example/archive/sessions/codex/" + transcriptSessionOne}, payload["transcript"])
 				// Readers retrieve the same provenance without keeping the close receipt.
-				history := runCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
+				history := clitest.RunCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
 				var stream struct {
 					Events []struct {
 						Type    string         `json:"type"`
@@ -66,7 +67,7 @@ func TestCloseTranscript_OptIn(t *testing.T) {
 // Precedence between the variable and the file is covered in internal/config;
 // this case proves a real close attaches with no config file at all.
 func TestCloseTranscript_EnabledEnvironmentWithoutConfigFile(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "Completed example work")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Completed example work")
 	t.Setenv("KATA_HOME", t.TempDir())
 	for name, value := range map[string]string{
 		"KATA_CLOSE_TRANSCRIPT_ENABLED": "true",
@@ -87,7 +88,7 @@ func TestCloseTranscript_EnabledEnvironmentWithoutConfigFile(t *testing.T) {
 // event's payload and the command's stderr.
 func closeIssueWithEvidence(t *testing.T, env *testenv.Env, dir, ref string) (map[string]any, string) {
 	t.Helper()
-	out, stderr, err := runCLIWithErr(t, env, dir, "--json", "close", ref,
+	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "close", ref,
 		"--done", "--message", "Implemented the example behavior and ran the focused tests.", "--test", "go test ./internal/example")
 	require.NoError(t, err)
 	var response struct {
@@ -204,8 +205,8 @@ func TestCloseTranscript_DaemonCompatibility(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			_, stderr, err := executeRootCapture(t,
-				contextWithBaseURL(t.Context(), server.URL),
+			_, stderr, err := clitest.ExecuteRootCapture(t,
+				clitest.ContextWithBaseURL(t.Context(), server.URL),
 				"--project", "example-project", "close", "abc1", "--done",
 				"--message", "Implemented the example behavior and ran the focused tests.",
 				"--test", "go test ./internal/example")
@@ -284,7 +285,7 @@ enabled = %t
 			if tc.keyed {
 				args = append(args, "--idempotency-key", "example-key")
 			}
-			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
 			require.NoError(t, err)
 			if tc.attach {
 				expected := map[string]any{"agent": "codex", "session_id": transcriptSessionOne}

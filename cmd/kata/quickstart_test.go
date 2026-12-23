@@ -18,9 +18,9 @@ import (
 func TestQuickstart_ExternalAgentOnboardingFormats(t *testing.T) {
 	for _, format := range []string{"human", "agent", "json"} {
 		t.Run(format, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			t.Setenv("KATA_HOME", t.TempDir())
-			out := executeRoot(t, clitest.NewRootCmd(), "quickstart", "--format", format)
+			out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart", "--format", format)
 			instructions := string(out)
 			if format == "json" {
 				var payload struct {
@@ -51,7 +51,7 @@ func TestQuickstart_HelpExplainsFormatsAndSessionSetup(t *testing.T) {
 		{"quickstart", "--format", "contract", "--help"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			out := string(executeRoot(t, clitest.NewRootCmd(), args...))
+			out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...))
 			for _, text := range []string{
 				"Default: full instructions for agents using kata",
 				"--agent: concise instructions for agent logs",
@@ -69,8 +69,8 @@ func TestQuickstart_HelpExplainsFormatsAndSessionSetup(t *testing.T) {
 }
 
 func TestQuickstart_PrintsAgentInstructions(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, newQuickstartCmd()))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, newQuickstartCmd()))
 	assert.Contains(t, out, "kata agent quickstart")
 	assert.Contains(t, out, "Search before creating")
 	assert.Contains(t, out, "Do not create practice, tutorial, example, or scratchpad issues")
@@ -88,9 +88,9 @@ func TestQuickstart_PrintsAgentInstructions(t *testing.T) {
 }
 
 func TestQuickstart_GuardsOwnershipRelease(t *testing.T) {
-	resetFlags(t)
-	plain := string(executeRoot(t, newQuickstartCmd()))
-	jsonOutput := executeRoot(t, clitest.NewRootCmd(), "--json", "quickstart")
+	clitest.ResetFlags(t)
+	plain := string(clitest.ExecuteRoot(t, newQuickstartCmd()))
+	jsonOutput := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "quickstart")
 	var decoded struct {
 		Quickstart string `json:"quickstart"`
 	}
@@ -112,8 +112,8 @@ func TestQuickstart_GuardsOwnershipRelease(t *testing.T) {
 }
 
 func TestQuickstartExplainsTeammateFlow(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "quickstart"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart"))
 	for _, text := range []string{
 		"KATA_TEAMMATE=teammate-1",
 		"KATA_INBOX_USER=coordinator/teammate-1",
@@ -133,8 +133,8 @@ func TestQuickstartExplainsTeammateFlow(t *testing.T) {
 }
 
 func TestQuickstart_IncludesScheduleDeadlineAndSomedayCommands(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, newQuickstartCmd()))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, newQuickstartCmd()))
 
 	assert.Contains(t, out, "kata schedule <ref> <date-or-time>")
 	assert.Contains(t, out, "kata deadline <ref> <date-or-time>")
@@ -144,8 +144,8 @@ func TestQuickstart_IncludesScheduleDeadlineAndSomedayCommands(t *testing.T) {
 }
 
 func TestQuickstart_PromotesCloseStep(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, newQuickstartCmd()))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, newQuickstartCmd()))
 	idx := strings.Index(out, "kata close")
 	require.GreaterOrEqual(t, idx, 0, "quickstart must mention kata close")
 	require.LessOrEqual(t, idx, 800,
@@ -158,8 +158,8 @@ func TestQuickstart_PromotesCloseStep(t *testing.T) {
 }
 
 func TestQuickstart_JSON(t *testing.T) {
-	resetFlags(t)
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "quickstart")
+	clitest.ResetFlags(t)
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "quickstart")
 	var got struct {
 		APIVersion int    `json:"kata_api_version"`
 		Quickstart string `json:"quickstart"`
@@ -181,8 +181,8 @@ func TestQuickstart_JSON(t *testing.T) {
 }
 
 func TestQuickstart_AgentOutput(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "quickstart"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "quickstart"))
 	assert.Truef(t, strings.HasPrefix(out, "OK quickstart\n"), "got %q", out)
 	assert.NotContains(t, out, "# kata agent quickstart")
 	assert.NotContains(t, out, "Remote daemon")
@@ -202,8 +202,8 @@ func TestQuickstart_AgentOutput(t *testing.T) {
 }
 
 func TestQuickstart_ContractPrintsManagedWorkflowWithoutMarkers(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "quickstart", "--format", "contract"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart", "--format", "contract"))
 
 	assert.Equal(t, agentContractText, out, "contract format prints the injected contract without markers or framing")
 	// Hooks inject this text into every session in a kata workspace. Keep it
@@ -214,8 +214,8 @@ func TestQuickstart_ContractPrintsManagedWorkflowWithoutMarkers(t *testing.T) {
 // The contract is rendered into other projects' AGENTS.md files, so it must
 // describe kata itself rather than any single workspace's local conventions.
 func TestQuickstart_ContractOmitsNonKataConcepts(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "quickstart", "--format", "contract"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart", "--format", "contract"))
 
 	for _, absent := range []string{
 		"projects/<slug>", // labeling convention kata does not define
@@ -229,8 +229,8 @@ func TestQuickstart_ContractOmitsNonKataConcepts(t *testing.T) {
 }
 
 func TestQuickstart_ContractMatchesManagedBlockBody(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--format", "contract", "quickstart"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--format", "contract", "quickstart"))
 	managed := agentsManagedBlock()
 
 	require.True(t, strings.HasPrefix(managed, agentsBlockBegin+"\n"))
@@ -241,8 +241,8 @@ func TestQuickstart_ContractMatchesManagedBlockBody(t *testing.T) {
 }
 
 func TestQuickstart_ContractAliasAndSelectorsPreserveOutput(t *testing.T) {
-	resetFlags(t)
-	want := string(executeRoot(t, clitest.NewRootCmd(), "--format", "contract", "quickstart"))
+	clitest.ResetFlags(t)
+	want := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--format", "contract", "quickstart"))
 
 	for name, args := range map[string][]string{
 		"alias":              {"agent-instructions", "--format", "contract"},
@@ -250,15 +250,15 @@ func TestQuickstart_ContractAliasAndSelectorsPreserveOutput(t *testing.T) {
 		"project selector":   {"quickstart", "--project", "spoke-project", "--format", "contract"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resetFlags(t)
-			assert.Equal(t, want, string(executeRoot(t, clitest.NewRootCmd(), args...)))
+			clitest.ResetFlags(t)
+			assert.Equal(t, want, string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...)))
 		})
 	}
 }
 
 func TestQuickstart_AgentInstructionsAliasMentionsAgentOutput(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "agent-instructions"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "agent-instructions"))
 	assert.Contains(t, out, "Default to --agent for ordinary kata reads and mutations in agent logs.")
 	assert.Contains(t, out, "Use --json only when your script needs complete structured data")
 }
@@ -267,8 +267,8 @@ func TestQuickstartLocalProfileRecoveryGuidance(t *testing.T) {
 	// Product contract: agents retain selected routing and diagnose stopped
 	// spokes before attempting any initialization or target change.
 	for _, args := range [][]string{{"quickstart"}, {"--agent", "quickstart"}, {"--json", "quickstart"}} {
-		resetFlags(t)
-		out := string(executeRoot(t, clitest.NewRootCmd(), args...))
+		clitest.ResetFlags(t)
+		out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...))
 		assert.Contains(t, out, "kata daemon diagnose")
 		assert.Contains(t, out, "kata daemon recover")
 		assert.Contains(t, out, "Never remove a workspace override to repair a stopped daemon")
@@ -282,8 +282,8 @@ func TestQuickstartLocalProfileRecoveryGuidance(t *testing.T) {
 func TestGuidesSayCommentsCarryFindings(t *testing.T) {
 	guides := map[string]string{}
 	for _, format := range []string{"human", "agent", "contract"} {
-		resetFlags(t)
-		out := executeRoot(t, clitest.NewRootCmd(), "quickstart", "--format", format)
+		clitest.ResetFlags(t)
+		out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart", "--format", format)
 		guides["quickstart "+format] = string(out)
 	}
 	for name, text := range guides {
@@ -322,8 +322,8 @@ func TestGuidesSayCommentsCarryFindings(t *testing.T) {
 	// comment text, so they use the quoted heredoc too.
 	assert.Contains(t, guides["quickstart human"], "retry with a quoted heredoc:\n\n   kata comment <ref> --body-stdin <<-'EOF'\n")
 	assert.NotContains(t, guides["quickstart human"], "--body ...")
-	resetFlags(t)
-	commentHelp := string(executeRoot(t, clitest.NewRootCmd(), "comment", "--help"))
+	clitest.ResetFlags(t)
+	commentHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "comment", "--help"))
 	assert.Contains(t, commentHelp, "findings a later reader needs")
 	assert.Contains(t, commentHelp, "work.attention_msg")
 	assert.Contains(t, commentHelp, "kata comment edit")
@@ -331,14 +331,14 @@ func TestGuidesSayCommentsCarryFindings(t *testing.T) {
 	assert.Contains(t, commentHelp, "needs-review")
 	assertClosedBodyStdinHeredoc(t, "comment help", commentHelp)
 	guides["comment help"] = commentHelp
-	resetFlags(t)
-	editHelp := string(executeRoot(t, clitest.NewRootCmd(), "comment", "edit", "--help"))
+	clitest.ResetFlags(t)
+	editHelp := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "comment", "edit", "--help"))
 	assert.Contains(t, editHelp, "kata comment edit abc4 <comment-uid> --body-stdin --agent <<-'EOF'")
 	assert.NotContains(t, editHelp, "-m \"")
 	assertClosedBodyStdinHeredoc(t, "comment edit help", editHelp)
 	for _, args := range [][]string{{"--help"}, {"meta", "--help"}, {"close", "--help"}, {"label", "add", "--help"}, {"claim", "--help"}, {"assign", "--help"}} {
-		resetFlags(t)
-		guides[strings.Join(args, " ")] = string(executeRoot(t, clitest.NewRootCmd(), args...))
+		clitest.ResetFlags(t)
+		guides[strings.Join(args, " ")] = string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...))
 	}
 	assert.Contains(t, guides["meta --help"], "work.pr_url")
 	assert.Contains(t, guides["meta --help"], "refresh work.pr_state")

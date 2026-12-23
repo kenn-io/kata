@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -20,17 +21,17 @@ import (
 // so client.NewHTTPClient — wired into HTTPClientFor via Opts — sees
 // the same token the daemon enforces.
 func TestCLIInjectsAuthTokenAgainstProtectedDaemon(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t, testenv.WithAuthToken("cli-test-tok"))
 
 	// Seed a project directly via the DB so this test does not depend on the
-	// auth-aware test helpers (postJSON et al. issue raw http.Post calls
+	// auth-aware test helpers (PostJSON et al. issue raw http.Post calls
 	// without auth headers; auth_token plumbing is what this test exercises,
 	// not those helpers).
 	_, err := env.DB.CreateProject(t.Context(), "alpha")
 	require.NoError(t, err)
 
-	out, err := runCmdOutput(t, env, "projects", "list")
+	out, err := clitest.RunCmdOutput(t, env, "projects", "list")
 	require.NoError(t, err,
 		"projects list should succeed against a token-protected daemon when the CLI injects the bearer token")
 	assert.Contains(t, out, "alpha")
@@ -42,11 +43,11 @@ func TestCLIInjectsAuthTokenAgainstProtectedDaemon(t *testing.T) {
 // case above so a regression that bypassed bearer auth on the daemon side
 // would also fail loudly here.
 func TestCLIRejectedWithoutAuthTokenEnv(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t, testenv.WithAuthToken("cli-test-tok"))
 	t.Setenv("KATA_AUTH_TOKEN", "") // strip the testenv-supplied value
 
-	_, err := runCmdOutput(t, env, "projects", "list")
+	_, err := clitest.RunCmdOutput(t, env, "projects", "list")
 	require.Error(t, err,
 		"projects list without an auth token must surface a daemon error")
 	assert.Contains(t, strings.ToLower(err.Error()), "authorization bearer required",

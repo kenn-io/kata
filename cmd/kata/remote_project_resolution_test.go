@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -45,7 +46,7 @@ func missingWorkspaceError(path string) *cli.Error {
 
 func assertCLIErrorMatches(t *testing.T, err error, want *cli.Error) {
 	t.Helper()
-	ce := requireCLIError(t, err, want.ExitCode)
+	ce := clitest.RequireCLIError(t, err, want.ExitCode)
 	assert.Equal(t, want.Kind, ce.Kind)
 	assert.Equal(t, want.Code, ce.Code)
 	assert.Equal(t, want.Message, ce.Message)
@@ -176,7 +177,7 @@ func TestRemoteProjectResolutionWithoutBinding(t *testing.T) {
 									if missing {
 										args = append(args, "--workspace", filepath.Join(workspace, "missing-client-directory"))
 									}
-									_, stderr, err := executeRootCapture(t, t.Context(), args...)
+									_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 									requests := recorder.take()
 									assert.Empty(t, requests, "client paths must never reach the remote project API")
 									want := unboundRemoteProjectError()
@@ -185,7 +186,7 @@ func TestRemoteProjectResolutionWithoutBinding(t *testing.T) {
 									}
 									assertCLIErrorMatches(t, err, want)
 									if mode == "--json" {
-										envelope := parseErrorEnvelope(t, []byte(stderr))
+										envelope := clitest.ParseErrorEnvelope(t, []byte(stderr))
 										assert.Equal(t, want.Code, envelope.Error.Code)
 										assert.Equal(t, want.ExitCode, envelope.Error.ExitCode)
 										assert.Equal(t, want.Message, envelope.Error.Message)
@@ -231,14 +232,14 @@ func TestRemoteProjectResolutionSelectorsStayPathFree(t *testing.T) {
 				case "binding":
 					testfix.WriteKataToml(t, workspace, project.Name)
 				case "git":
-					runGit(t, workspace, "init", "--quiet")
-					runGit(t, workspace, "remote", "add", "origin", "https://github.com/example-org/example-project.git")
+					clitest.RunGit(t, workspace, "init", "--quiet")
+					clitest.RunGit(t, workspace, "remote", "add", "origin", "https://github.com/example-org/example-project.git")
 					_, err = env.DB.AttachAlias(t.Context(), project.ID, "github.com/example-org/example-project", "git")
 					require.NoError(t, err)
 				}
 				server, recorder := projectResolutionProxy(t, env, "")
 				args = append(args, selectProjectResolutionRemote(t, env, workspace, server.URL, source)...)
-				stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
+				stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				require.NoError(t, err, stderr)
 				var response struct {
 					Issues []db.Issue `json:"issues"`
@@ -272,7 +273,7 @@ func TestRemoteProjectResolutionWorkspaceURLMissingPath(t *testing.T) {
 	for _, command := range [][]string{{"list"}, {"search", "example"}, {"create", "Example task"}} {
 		missing := filepath.Join(workspace, "missing")
 		args := append(append([]string{}, command...), "--json", "--workspace", missing)
-		_, _, err := executeRootCapture(t, t.Context(), args...)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		assertCLIErrorMatches(t, err, missingWorkspaceError(missing))
 		assert.Empty(t, recorder.take())
 	}
@@ -285,8 +286,8 @@ func TestRemoteProjectResolutionMalformedBinding(t *testing.T) {
 	t.Chdir(workspace)
 	server, recorder := projectResolutionProxy(t, env, "")
 	selectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
-	_, _, err := executeRootCapture(t, t.Context(), "list", "--json")
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "list", "--json")
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, ce.Message, "read .kata.toml:")
 	assert.Empty(t, recorder.take())
@@ -316,7 +317,7 @@ func TestRemoteMCPProjectResolutionWithoutBinding(t *testing.T) {
 					args = append(args, "--workspace", path)
 					want = missingWorkspaceError(path)
 				}
-				_, _, err := executeRootCapture(t, t.Context(), args...)
+				_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				assert.Empty(t, recorder.take(), "MCP scope resolution must not send client paths")
 				assertCLIErrorMatches(t, err, want)
 			}
@@ -340,7 +341,7 @@ func TestRemoteFederationProjectResolutionWithoutBinding(t *testing.T) {
 			args = append(args, "--workspace", path)
 			want = missingWorkspaceError(path)
 		}
-		_, _, err := executeRootCapture(t, t.Context(), args...)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		assert.Empty(t, recorder.take(), "hub scope resolution must not send client paths")
 		assertCLIErrorMatches(t, err, want)
 	}
@@ -348,7 +349,7 @@ func TestRemoteFederationProjectResolutionWithoutBinding(t *testing.T) {
 
 func TestLocalProjectResolutionKeepsPathFallback(t *testing.T) {
 	env := testenv.New(t)
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	for _, tc := range []struct {
 		name     string
 		resolved client.ResolvedDaemon
@@ -372,11 +373,11 @@ func TestLocalProjectResolutionKeepsPathFallback(t *testing.T) {
 				assert.Equal(t, map[string]any{"start_path": path}, body)
 				_, _, err = cli.ResolveProjectIDAndNameWithClient(a, path)
 				if missing {
-					ce := requireCLIError(t, err, cli.ExitValidation)
+					ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 					assert.Equal(t, "validation", ce.Code)
 					assert.Contains(t, ce.Message, path)
 				} else {
-					ce := requireCLIError(t, err, cli.ExitNotFound)
+					ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 					assert.Equal(t, "project_not_initialized", ce.Code)
 					assert.Equal(t, "no .kata.toml ancestor and no git ancestor", ce.Message)
 				}

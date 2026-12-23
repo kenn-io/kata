@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
@@ -45,7 +46,7 @@ func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 				t.Cleanup(server.Close)
 
 				args := append([]string{"--project", "example-project"}, tc.args...)
-				_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+				_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
 				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
 				assert.Equal(t, "daemon_api_too_old", cliErr.Code)

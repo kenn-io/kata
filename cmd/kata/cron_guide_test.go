@@ -10,6 +10,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 )
 
@@ -28,12 +29,12 @@ func TestCronGuideMatchesMCPWithoutDaemon(t *testing.T) {
 		if flag != "" {
 			args = append(args, flag)
 		}
-		out, diagnostics, err := executeRootCapture(t, t.Context(), args...)
+		out, diagnostics, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.NoError(t, err, diagnostics)
 		require.Equal(t, page, out, flag)
 	}
 
-	out, diagnostics, err := executeRootCapture(t, t.Context(), "cron", "guide", "--json")
+	out, diagnostics, err := clitest.ExecuteRootCapture(t, t.Context(), "cron", "guide", "--json")
 	require.NoError(t, err, diagnostics)
 	var decoded struct {
 		Guide string `json:"guide"`
@@ -41,14 +42,14 @@ func TestCronGuideMatchesMCPWithoutDaemon(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &decoded), out)
 	require.Equal(t, page, decoded.Guide)
 
-	out, _, err = executeRootCapture(t, t.Context(), "cron", "guide", "unexpected")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "cron", "guide", "unexpected")
 	require.Error(t, err)
 	require.NotContains(t, out, page)
 }
 
 func TestCronGuideIsDiscoverableInHelp(t *testing.T) {
 	for _, args := range [][]string{{"cron", "--help"}, {"cron", "job", "create", "--help"}, {"cron", "job", "update", "--help"}} {
-		out, diagnostics, err := executeRootCapture(t, t.Context(), args...)
+		out, diagnostics, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.NoError(t, err, diagnostics)
 		require.Contains(t, out, "kata cron guide")
 	}

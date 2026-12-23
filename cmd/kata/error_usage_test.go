@@ -8,10 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestErrorUsageCloseReasons(t *testing.T) {
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	for _, tc := range []struct {
 		name    string
@@ -32,7 +33,7 @@ func TestErrorUsageCloseReasons(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"close", "abc4", "--json"}, tc.flags...)
-			stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 			require.Error(t, err)
 			assert.Equal(t, tc.exit, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
@@ -64,7 +65,7 @@ func TestErrorUsageUnknownFlags(t *testing.T) {
 		{"json", []string{"edit", "abc4", "--label", "x", "--json"}, "kata edit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stdout, stderr, err := executeRootCapture(t, t.Context(), tc.args...)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), tc.args...)
 			require.Error(t, err)
 			assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
@@ -86,7 +87,7 @@ func TestErrorUsageUnknownFlags(t *testing.T) {
 }
 
 func TestErrorUsageNegativePositionKeepsAdvice(t *testing.T) {
-	_, stderr, err := executeRootCapture(t, t.Context(), "show", "-1", "--agent")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "show", "-1", "--agent")
 	require.Error(t, err)
 	assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 	assert.Contains(t, err.Error(), "negative numbers in positional args")

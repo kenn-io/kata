@@ -46,7 +46,7 @@ var cliSearchTasks = []struct{ query, command string }{
 func TestCLISearchTasks(t *testing.T) {
 	for _, task := range cliSearchTasks {
 		t.Run(task.query, func(t *testing.T) {
-			out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", task.query, "--json")
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", task.query, "--json")
 			require.NoError(t, err, stderr)
 			var response struct {
 				Results []struct{ Command string } `json:"results"`
@@ -86,7 +86,7 @@ func TestCLISearchOffline(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("not valid TOML ["), 0o600))
 	t.Chdir(workspace)
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", "add a comment to an issue", "--json",
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "add a comment to an issue", "--json",
 		"--daemon", "missing-daemon", "--workspace", filepath.Join(workspace, "missing"))
 	require.NoError(t, err, stderr)
 	require.Empty(t, stderr)
@@ -119,7 +119,7 @@ func TestCLISearchOffline(t *testing.T) {
 
 func TestCLISearchOutputModes(t *testing.T) {
 	query := "add a comment to an issue"
-	text, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", query)
+	text, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", query)
 	require.NoError(t, err, stderr)
 	require.Empty(t, stderr)
 	require.True(t, strings.HasPrefix(text, "kata comment  append a comment to an issue\n"), text)
@@ -127,25 +127,25 @@ func TestCLISearchOutputModes(t *testing.T) {
 	require.Less(t, len(text), 1024)
 	for _, selector := range [][]string{{"--agent"}, {"--format", "agent"}} {
 		args := append([]string{"cli", "search", query}, selector...)
-		out, stderr, err := executeRootCapture(t, t.Context(), args...)
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.NoError(t, err, stderr)
 		require.Empty(t, stderr)
 		require.Regexp(t, `^OK search results=\d+\n`, out)
 		require.True(t, strings.HasSuffix(out, text))
 	}
-	quoted, _, err := executeRootCapture(t, t.Context(), "cli", "search", query, "--json")
+	quoted, _, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", query, "--json")
 	require.NoError(t, err)
-	words, _, err := executeRootCapture(t, t.Context(), "cli", "search", "add", "a", "comment", "to", "an", "issue", "--format", "json")
+	words, _, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "add", "a", "comment", "to", "an", "issue", "--format", "json")
 	require.NoError(t, err)
 	require.JSONEq(t, quoted, words)
 }
 
 func TestCLISearchEmptyResults(t *testing.T) {
-	out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", "zxqvnonexistent", "--json")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "zxqvnonexistent", "--json")
 	require.NoError(t, err, stderr)
 	require.Empty(t, stderr)
 	require.JSONEq(t, `{"kata_api_version":1,"query":"zxqvnonexistent","results":[]}`, out)
-	out, stderr, err = executeRootCapture(t, t.Context(), "cli", "search", "zxqvnonexistent")
+	out, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "zxqvnonexistent")
 	require.NoError(t, err, stderr)
 	require.Equal(t, "Run 'kata --help' for flags and examples.\n", out)
 }
@@ -162,7 +162,7 @@ func TestCLISearchUsageErrors(t *testing.T) {
 		{"cli", "search", "issue", "--format", "contract"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			out, stderr, err := executeRootCapture(t, t.Context(), args...)
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 			require.Error(t, err)
 			require.Empty(t, out)
 			require.NotEmpty(t, stderr)
@@ -176,13 +176,13 @@ func TestCLISearchPreservesNativeFlagErrors(t *testing.T) {
 		{"cli", "search", "issue", "--unknown-discovery-flag"},
 		{"cli", "--unknown-discovery-flag"},
 	} {
-		_, _, err := executeRootCapture(t, t.Context(), args...)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
 		cliErr := cli.ErrorFor(err, cli.RunEEntered)
 		require.Equal(t, cli.KindUsage, cliErr.Kind)
 		require.Contains(t, cliErr.Hint, "--help", "new commands retain native unknown-flag guidance")
 	}
-	_, _, err := executeRootCapture(t, t.Context(), "cli", "search", "-1")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "-1")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "separator")
 }
@@ -205,7 +205,7 @@ type cliSearchErrorWriter struct{}
 func (cliSearchErrorWriter) Write([]byte) (int, error) { return 0, errCLISearchWrite }
 
 func TestCLISearchHelpDiscovery(t *testing.T) {
-	out, stderr, err := executeRootCapture(t, t.Context(), "--help")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--help")
 	require.NoError(t, err, stderr)
 	require.True(t, strings.HasPrefix(out, "Agents: find the right command with: kata cli search \"<what you want to do>\"\n"))
 	require.NoError(t, validateHelpCommand(`kata cli search "<what you want to do>"`))
@@ -213,10 +213,10 @@ func TestCLISearchHelpDiscovery(t *testing.T) {
 	cliErr := cli.ChildCommandByName(root, "cli")
 	require.NotNil(t, cliErr)
 	require.Equal(t, "find", cliErr.GroupID)
-	out, stderr, err = executeRootCapture(t, t.Context(), "cli")
+	out, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), "cli")
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "search")
-	out, stderr, err = executeRootCapture(t, t.Context(), "quickstart")
+	out, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), "quickstart")
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "1. Find the right command")
 	require.Contains(t, out, `kata cli search "<task>"`)
@@ -312,7 +312,7 @@ func TestCLISearchJSONSelectorsAgree(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		query := rapid.String().Draw(rt, "query")
 		limit := strconv.Itoa(rapid.IntRange(1, 20).Draw(rt, "limit"))
-		out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", limit, "--", query)
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", limit, "--", query)
 		selector := rapid.SampledFrom([][]string{
 			{"--format", "json"}, {"--format=json"}, {"--json=true"},
 			{"--json=false", "--format", "json"}, {"--agent=false", "--json"},
@@ -322,7 +322,7 @@ func TestCLISearchJSONSelectorsAgree(t *testing.T) {
 		parts := [][]string{{"cli"}, {"search"}, {"--limit", limit, "--", query}}
 		parts[position] = append(selector, parts[position]...)
 		args := append(append(parts[0], parts[1]...), parts[2]...)
-		other, otherStderr, otherErr := executeRootCapture(t, t.Context(), args...)
+		other, otherStderr, otherErr := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.Equal(rt, out, other)
 		require.Equal(rt, stderr, otherStderr)
 		if err != nil {
@@ -336,13 +336,13 @@ func TestCLISearchJSONSelectorsAgree(t *testing.T) {
 func TestCLISearchAgentHeader(t *testing.T) {
 	for _, query := range []string{"issue", "zxqvnonexistent"} {
 		t.Run(query, func(t *testing.T) {
-			out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3", "--json")
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3", "--json")
 			require.NoError(t, err, stderr)
 			var response clisearch.Response
 			require.NoError(t, json.Unmarshal([]byte(out), &response))
-			text, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3")
+			text, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3")
 			require.NoError(t, err, stderr)
-			agent, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3", "--agent")
+			agent, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", query, "--limit", "3", "--agent")
 			require.NoError(t, err, stderr)
 			require.Equal(t, fmt.Sprintf("OK search results=%d\n", len(response.Results))+text, agent)
 		})
@@ -363,7 +363,7 @@ func TestCLISearchResultsEligible(t *testing.T) {
 		if strings.TrimSpace(query) == "" {
 			return // blank-task rejection is a separate usage contract
 		}
-		out, stderr, err := executeRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", "20", "--", query)
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", "20", "--", query)
 		require.NoError(rt, err, stderr)
 		var response struct {
 			Results []struct{ Command string } `json:"results"`

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
@@ -24,9 +25,9 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := openKataTestDB(t, filepath.Join(home, "source-merge.db"))
+	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source-merge.db"))
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	importedIssue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{
@@ -84,7 +85,7 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	require.NoError(t, err)
 	require.NoError(t, target.Close())
 
-	_, err = runCmdOutput(t, nil,
+	_, err = clitest.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 
@@ -139,7 +140,7 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	input := writeExportFixture(t, home)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
@@ -171,7 +172,7 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	wantTarget, err := config.CanonicalDSNIdentity(dsn)
 	require.NoError(t, err)
 
-	out, err := runCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	out, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 	assert.Contains(t, out, wantTarget)
 	assert.NotContains(t, out, "kata:kata@",
@@ -197,11 +198,11 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	_, err = runCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 
-	_, err = runCmdOutput(t, nil, "import", "--force", "--input", input, "--target", dsn)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 	restored, err := storeopen.OpenReadOnly(ctx, runtimeDSN)
 	require.NoError(t, err)
@@ -214,7 +215,7 @@ func TestImportPostgresFailureRemovesFreshTargetSchema(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	input := filepath.Join(home, "invalid.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	ctx := t.Context()
@@ -222,7 +223,7 @@ func TestImportPostgresFailureRemovesFreshTargetSchema(t *testing.T) {
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_POSTGRES_SCHEMA", "restore_store")
 
-	_, err := runCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.Error(t, err)
 	version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn)
 	require.NoError(t, peekErr)
@@ -240,7 +241,7 @@ func TestImportPostgresFailurePreservesPreexistingEmptySchema(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	input := filepath.Join(home, "invalid.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	ctx := t.Context()
@@ -253,7 +254,7 @@ func TestImportPostgresFailurePreservesPreexistingEmptySchema(t *testing.T) {
 	_, err = admin.ExecContext(ctx, `CREATE SCHEMA preexisting_store`)
 	require.NoError(t, err)
 
-	_, err = runCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.Error(t, err)
 
 	var exists bool
@@ -266,7 +267,7 @@ func TestFreshPostgresCleanupSurvivesCanceledImportContext(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

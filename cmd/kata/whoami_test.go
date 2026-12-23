@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -14,7 +16,7 @@ import (
 // exports a token whose actor is "operator".
 func identityModeWhoamiEnv(t *testing.T) (*testenv.Env, string) {
 	t.Helper()
-	env, dir, _ := setupCLIWorkspaceOptions(t,
+	env, dir, _ := clitest.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -33,7 +35,7 @@ func TestWhoamiAgentReportsDaemonActorInIdentityMode(t *testing.T) {
 	env, dir := identityModeWhoamiEnv(t)
 	t.Setenv("KATA_AUTHOR", "agent-a")
 
-	out := runCLI(t, env, dir, "--agent", "whoami")
+	out := clitest.RunCLI(t, env, dir, "--agent", "whoami")
 
 	assert.Equal(t, "OK whoami actor=operator source=daemon auth=db_token client_actor=agent-a client_source=env", out)
 	assert.NotContains(t, out, "operator-bearer")
@@ -42,7 +44,7 @@ func TestWhoamiAgentReportsDaemonActorInIdentityMode(t *testing.T) {
 func TestWhoamiJSONReportsDaemonActorInIdentityMode(t *testing.T) {
 	env, dir := identityModeWhoamiEnv(t)
 
-	out := runCLI(t, env, dir, "--json", "whoami", "--as", "agent-a")
+	out := clitest.RunCLI(t, env, dir, "--json", "whoami", "--as", "agent-a")
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -56,15 +58,15 @@ func TestWhoamiJSONReportsDaemonActorInIdentityMode(t *testing.T) {
 func TestWhoamiOmitsClientActorWhenItMatchesDaemon(t *testing.T) {
 	env, dir := identityModeWhoamiEnv(t)
 
-	out := runCLI(t, env, dir, "--agent", "whoami", "--as", "operator")
+	out := clitest.RunCLI(t, env, dir, "--agent", "whoami", "--as", "operator")
 
 	assert.Equal(t, "OK whoami actor=operator source=daemon auth=db_token", out)
 }
 
 func TestWhoamiKeepsClientActorWithoutTokenIdentity(t *testing.T) {
-	env, dir, _ := setupCLIWorkspaceOptions(t)
+	env, dir, _ := clitest.SetupCLIWorkspaceOptions(t)
 
-	out := runCLI(t, env, dir, "--agent", "whoami", "--as", "agent-a")
+	out := clitest.RunCLI(t, env, dir, "--agent", "whoami", "--as", "agent-a")
 
 	assert.Equal(t, "OK whoami actor=agent-a source=flag", out)
 }

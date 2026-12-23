@@ -9,13 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestDaemonReload_NoRunningDaemon_ExitUsage(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	_, _, err := executeRootCapture(t, t.Context(), "daemon", "reload")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "reload")
 	require.Error(t, err)
 	var ce *cli.Error
 	require.True(t, errors.As(err, &ce))

@@ -66,14 +66,14 @@ func assertNativePrompt(t *testing.T, agent agenthook.Agent, output, expected st
 
 func executeAgentHook(t *testing.T, input io.Reader, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	return executeAgentHookRoot(t, clitest.NewRootCmd(), input, args...)
 }
 
 func TestAgentHookStatusOwnerFollowsEntry(t *testing.T) {
 	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent} {
 		t.Run(string(mode), func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Mode = mode
 			var out bytes.Buffer
 			cmd := &cobra.Command{}
@@ -109,7 +109,7 @@ func executeAgentHookRoot(t *testing.T, cmd *cobra.Command, input io.Reader, arg
 }
 
 func TestAgentHooksContractTerminal(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	group, _, err := root.Find([]string{"agent-hook"})
 	require.NoError(t, err)

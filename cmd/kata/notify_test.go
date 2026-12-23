@@ -35,14 +35,14 @@ func notificationMetadata(t *testing.T, raw jsontext.Value) map[string]string {
 }
 
 func TestNotifyAgentOutputUsesCommandHeader(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "agent output")
-	out := runCLIAs(t, env, dir, "agent-a", "--agent", "notify", ref,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "agent output")
+	out := clitest.RunCLIAs(t, env, dir, "agent-a", "--agent", "notify", ref,
 		"--to", "reviewer", "--message", "review it")
 	assert.Contains(t, out, "OK notify "+ref+" to=reviewer changed=true")
 }
 
 func TestNotifyUsesAuthenticatedActor(t *testing.T) {
-	env, dir, pid := setupCLIWorkspaceOptions(t,
+	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
 		testenv.WithAuthToken("bootstrap-token"),
 		testenv.WithRequireTokenIdentity(),
 	)
@@ -59,7 +59,7 @@ func TestNotifyUsesAuthenticatedActor(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", operatorToken)
 
-	out := runCLIAs(t, env, dir, "agent-a", "--json", "notify", issue.ShortID,
+	out := clitest.RunCLIAs(t, env, dir, "agent-a", "--json", "notify", issue.ShortID,
 		"--to", "reviewer", "--message", "review it")
 	var response struct {
 		Event db.Event `json:"event"`
@@ -68,7 +68,7 @@ func TestNotifyUsesAuthenticatedActor(t *testing.T) {
 	assert.Equal(t, "operator", response.Event.Actor)
 
 	var inbox inboxOutput
-	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "--json", "inbox", "--for", "reviewer")), &inbox))
+	require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "--json", "inbox", "--for", "reviewer")), &inbox))
 	require.Len(t, inbox.Requests, 1)
 	assert.Equal(t, "operator", inbox.Requests[0].From)
 }
@@ -76,7 +76,7 @@ func TestNotifyUsesAuthenticatedActor(t *testing.T) {
 func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 	for _, kind := range []string{"close", "other recipient"} {
 		t.Run(kind, func(t *testing.T) {
-			env, dir, pid := setupCLIWorkspaceOptions(t, testenv.WithAuthToken("notify-proxy-owner-test-token"))
+			env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("notify-proxy-owner-test-token"))
 			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "concurrent recipients", Author: "tester"})
 			require.NoError(t, err)
 			ref := issue.ShortID
@@ -86,7 +86,7 @@ func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 			var interleave sync.Once
 			proxy.ModifyResponse = func(response *http.Response) error {
 				if response.Request.Method != http.MethodGet ||
-					response.Request.URL.Path != "/api/v1/projects/"+itoa(pid)+"/issues/"+ref {
+					response.Request.URL.Path != "/api/v1/projects/"+clitest.Itoa(pid)+"/issues/"+ref {
 					return nil
 				}
 				var interleaveErr error
@@ -137,9 +137,9 @@ func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cmd := clitest.NewRootCmd()
-			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+			cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 			cmd.SetOut(io.Discard)
 			cmd.SetArgs([]string{"--workspace", dir, "--as", "agent-a",
 				"notify", ref, "--to", "reviewer", "--message", "review it"})
@@ -152,12 +152,12 @@ func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 				assert.Equal(t, int32(1), patchRequests.Load())
 				assert.Equal(t, "closed", stored.Status)
 				assert.JSONEq(t, `{"from":"agent-a","message":"review it"}`, metadata["notify.cmV2aWV3ZXI"])
-				assert.Empty(t, runCLI(t, env, dir, "inbox", "--for", "reviewer", "--context"))
-				_, notifyErr := runCLICapture(t, env, dir, "notify", ref,
+				assert.Empty(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "reviewer", "--context"))
+				_, notifyErr := clitest.RunCLICapture(t, env, dir, "notify", ref,
 					"--to", "reviewer", "--message", "closed update")
-				_ = requireCLIError(t, notifyErr, cli.ExitValidation)
-				runCLI(t, env, dir, "reopen", ref)
-				assert.Contains(t, runCLI(t, env, dir, "inbox", "--for", "reviewer"), "review it")
+				_ = clitest.RequireCLIError(t, notifyErr, cli.ExitValidation)
+				clitest.RunCLI(t, env, dir, "reopen", ref)
+				assert.Contains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "reviewer"), "review it")
 				return
 			}
 
@@ -181,49 +181,49 @@ func issueMetadataJSON(t *testing.T, out string) jsontext.Value {
 }
 
 func TestNotifyStoresReplacesAndClearsOneRecipient(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "review the callback")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "review the callback")
 
-	runCLIAs(t, env, dir, "agent-a", "notify", ref,
+	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref,
 		"--to", " reviewer ", "--message", "first pass")
-	runCLIAs(t, env, dir, "agent-b", "notify", ref,
+	clitest.RunCLIAs(t, env, dir, "agent-b", "notify", ref,
 		"--to", "ops", "--message", "check rollout")
-	runCLIAs(t, env, dir, "agent-c", "notify", ref,
+	clitest.RunCLIAs(t, env, dir, "agent-c", "notify", ref,
 		"--to", "reviewer", "--message", "second pass")
 
-	metadata := notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	metadata := notificationMetadata(t, issueMetadataJSON(t, clitest.RunCLI(t, env, dir, "--json", "show", ref)))
 	assert.JSONEq(t, `{"from":"agent-c","message":"second pass"}`, metadata["notify.cmV2aWV3ZXI"])
 	assert.JSONEq(t, `{"from":"agent-b","message":"check rollout"}`, metadata["notify.b3Bz"])
 
-	runCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
-	metadata = notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	clitest.RunCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
+	metadata = notificationMetadata(t, issueMetadataJSON(t, clitest.RunCLI(t, env, dir, "--json", "show", ref)))
 	assert.NotContains(t, metadata, "notify.cmV2aWV3ZXI")
 	assert.Contains(t, metadata, "notify.b3Bz")
 }
 
 func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "closed request")
-	runCLIAs(t, env, dir, "agent-a", "notify", ref,
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "closed request")
+	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref,
 		"--to", "reviewer", "--message", "look before close")
-	runCLIAs(t, env, dir, "agent-a", "notify", ref,
+	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref,
 		"--to", "guarded", "--message", "look before close")
-	runCLIAs(t, env, dir, "agent-a", "close", ref, "--done", "--message",
+	clitest.RunCLIAs(t, env, dir, "agent-a", "close", ref, "--done", "--message",
 		"completed the requested work and checked its focused behavior", "--commit", "deadbeef")
 
-	_, err := runCLICapture(t, env, dir, "notify", ref,
+	_, err := clitest.RunCLICapture(t, env, dir, "notify", ref,
 		"--to", "reviewer", "--message", "too late")
-	cli := requireCLIError(t, err, cli.ExitValidation)
+	cli := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, cli.Message, "closed")
 
-	runCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
-	metadata := notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	clitest.RunCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
+	metadata := notificationMetadata(t, issueMetadataJSON(t, clitest.RunCLI(t, env, dir, "--json", "show", ref)))
 	assert.NotContains(t, metadata, "notify.cmV2aWV3ZXI")
-	runCLI(t, env, dir, "notify", ref, "--to", "guarded", "--clear", "--if-from", "agent-a")
-	metadata = notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	clitest.RunCLI(t, env, dir, "notify", ref, "--to", "guarded", "--clear", "--if-from", "agent-a")
+	metadata = notificationMetadata(t, issueMetadataJSON(t, clitest.RunCLI(t, env, dir, "--json", "show", ref)))
 	assert.NotContains(t, metadata, notificationMetadataKey("guarded"))
 }
 
 func TestNotifyValidatesRecipientAndMessage(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "validation")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "validation")
 	for _, args := range [][]string{
 		{"notify", ref, "--to", " ", "--message", "hello"},
 		{"notify", ref, "--to", "review\ner", "--message", "hello"},
@@ -231,23 +231,23 @@ func TestNotifyValidatesRecipientAndMessage(t *testing.T) {
 		{"notify", ref, "--to", "reviewer", "--message", ""},
 		{"notify", ref, "--to", "reviewer", "--message", "hello", "--clear"},
 	} {
-		_, err := runCLICapture(t, env, dir, args...)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, err := clitest.RunCLICapture(t, env, dir, args...)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
 func TestNotifyMessageLimit(t *testing.T) {
-	env, dir, _, ref := setupWorkspaceWithIssue(t, "message limit")
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "message limit")
 	message := strings.Repeat("é", 512)
-	runCLIAs(t, env, dir, "sender", "notify", ref,
+	clitest.RunCLIAs(t, env, dir, "sender", "notify", ref,
 		"--to", "reviewer", "--message", message)
 	for _, oversized := range []string{strings.Repeat("x", 1025), message + "é"} {
-		_, err := runCLICapture(t, env, dir, "notify", ref,
+		_, err := clitest.RunCLICapture(t, env, dir, "notify", ref,
 			"--to", "reviewer", "--message", oversized)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 	var inbox inboxOutput
-	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "inbox", "--for", "reviewer", "--json")), &inbox))
+	require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "inbox", "--for", "reviewer", "--json")), &inbox))
 	require.Len(t, inbox.Requests, 1)
 	assert.Equal(t, message, inbox.Requests[0].Message)
 }

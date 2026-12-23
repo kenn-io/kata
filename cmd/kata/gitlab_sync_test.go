@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -39,20 +41,20 @@ func TestGitLabSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
 	})
-	require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable", "--host", "GitLab.Example", "--repo", "/example-group/sub-group/example-project.git", "--since", "2026-09-01", "--interval", "10m", "--title-prefix=false"), "GitLab sync enabled")
-	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "gitlab", "once"), "OK gitlab-sync action=once")
-	status := runCLI(t, env, dir, "sync", "gitlab", "status")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "gitlab", "enable", "--host", "GitLab.Example", "--repo", "/example-group/sub-group/example-project.git", "--since", "2026-09-01", "--interval", "10m", "--title-prefix=false"), "GitLab sync enabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "gitlab", "once"), "OK gitlab-sync action=once")
+	status := clitest.RunCLI(t, env, dir, "sync", "gitlab", "status")
 	for _, want := range []string{"GitLab", "GitLab project: example-group/sub-group/example-project", "Project ID: 4242", "Host: gitlab.example", "Since: 2026-09-01T00:00:00Z", "Title prefix: false"} {
 		require.Contains(t, status, want)
 	}
-	require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "disable"), "GitLab sync disabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "gitlab", "disable"), "GitLab sync disabled")
 	require.Len(t, paths, 4)
 }
 
 func TestGitLabInvalidOptionsStayLocal(t *testing.T) {
 	for _, args := range [][]string{{"--repo", "example-project"}, {"--repo", "group/../project"}, {"--since", "yesterday"}, {"--interval", "0"}, {"--status-sync", "everything"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Fatal("invalid option reached daemon") })
-		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "gitlab", "enable"}, args...)...)
+		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "gitlab", "enable"}, args...)...)
 		require.Error(t, err, args)
 	}
 }
@@ -65,7 +67,7 @@ func TestGitLabInvalidOptionsStayLocal(t *testing.T) {
 func gitlabCLIHTTP(t *testing.T, handler http.HandlerFunc) (*testenv.Env, string) {
 	t.Helper()
 	env := testenv.New(t)
-	dir, _ := initLocalBoundWorkspace(t, env, "spoke-project")
+	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -102,7 +104,7 @@ func TestGitLabReEnableKeepsSavedBindingDespiteStaleAliases(t *testing.T) {
 					require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issue_status_sync": true}))
 				}
 			})
-			require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable", "--status-sync=one-way"), "GitLab sync enabled")
+			require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "gitlab", "enable", "--status-sync=one-way"), "GitLab sync enabled")
 			require.NotNil(t, enabled)
 			require.Equal(t, "one-way", enabled["status_sync"])
 			require.Empty(t, enabled["config"], "the daemon keeps the saved project and numeric identity")
@@ -126,6 +128,6 @@ func TestGitLabFirstEnableInfersAlias(t *testing.T) {
 			require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
 		}
 	})
-	require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable"), "GitLab sync enabled")
+	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "gitlab", "enable"), "GitLab sync enabled")
 	require.Equal(t, map[string]any{"host": "gitlab.com", "project_path": "example-group/example-project"}, enabled["config"])
 }

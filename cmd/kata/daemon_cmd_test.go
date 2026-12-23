@@ -58,10 +58,10 @@ import (
 )
 
 func TestDaemonStatus_NoDaemonReportsAbsent(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	out, _, _ := executeRootCapture(t, t.Context(), "daemon", "status")
+	out, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 	assert.Equal(t, "Selected daemon: local_stopped (source: local runtime)\nNo kata daemon is running in the current KATA_HOME.\n", string(out))
 }
 
@@ -75,7 +75,7 @@ func TestDaemonStatus_HumanUnreachableDoesNotRepeatError(t *testing.T) {
 		{"canceled", true, "hint: inspect the selected process and its credentials; do not switch databases"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Chdir(t.TempDir())
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_SERVER", "")
@@ -105,9 +105,9 @@ func TestDaemonStatus_HumanUnreachableDoesNotRepeatError(t *testing.T) {
 				address = listener.Addr().String()
 				require.NoError(t, listener.Close())
 			}
-			require.NoError(t, writeRuntimeFor(home, address))
+			require.NoError(t, clitest.WriteRuntimeFor(home, address))
 
-			stdout, stderr, err := executeRootCapture(t, ctx, "daemon", "status")
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "status")
 			if tc.canceled {
 				assert.Equal(t, int32(2), probes.Load())
 			}
@@ -124,13 +124,13 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 	for _, mode := range []string{"human", "json", "agent"} {
 		for _, ready := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/ready=%t", mode, ready), func(t *testing.T) {
-				resetFlags(t)
-				setupKataEnv(t)
+				clitest.ResetFlags(t)
+				clitest.SetupKataEnv(t)
 				t.Chdir(t.TempDir())
 				t.Setenv("KATA_DSN", "")
 				t.Setenv("KATA_SERVER", "")
 				if ready {
-					addr, cleanup := pipeServer(t)
+					addr, cleanup := clitest.PipeServer(t)
 					t.Cleanup(cleanup)
 					t.Setenv("KATA_SERVER", "http://"+addr)
 				}
@@ -138,14 +138,14 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 				if mode != "human" {
 					args = append(args, "--"+mode)
 				}
-				stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
+				stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				state := "local_stopped"
 				if ready {
 					state = "ready"
 					require.NoError(t, err, "a ready selected remote does not require current-home processes")
 					assert.Empty(t, stderr)
 				} else {
-					assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
+					assert.Equal(t, cli.KindDaemonUnavail, clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 					assert.NotEmpty(t, stderr)
 				}
 				switch mode {
@@ -170,12 +170,12 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 }
 
 func TestDaemonStatusMalformedServerURLExitsInternal(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Chdir(t.TempDir())
 	t.Setenv("KATA_SERVER", "ht!tp://daemon.example")
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 
 	require.Error(t, err)
 	assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
@@ -184,14 +184,14 @@ func TestDaemonStatusMalformedServerURLExitsInternal(t *testing.T) {
 }
 
 func TestDaemonLocate_JSONReportsConfiguredRemoteWithoutSecrets(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
-	addr, cleanup := pipeServer(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_SERVER", "http://"+addr)
 	t.Setenv("KATA_AUTH_TOKEN", "secret-that-must-not-be-emitted")
 
-	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -214,9 +214,9 @@ func TestDaemonLocate_JSONReportsConfiguredRemoteWithoutSecrets(t *testing.T) {
 }
 
 func TestDaemonLocate_JSONReportsNamedRemoteWithoutCatalogToken(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	addr, cleanup := pipeServer(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_EXAMPLE_REMOTE_TOKEN", "catalog-secret-that-must-not-be-emitted")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`
@@ -227,7 +227,7 @@ allow_insecure = true
 token_env = "KATA_EXAMPLE_REMOTE_TOKEN"
 `, addr)), 0o600))
 
-	out := executeRoot(t, clitest.NewRootCmd(),
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(),
 		"--daemon", "example-remote", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -241,19 +241,19 @@ token_env = "KATA_EXAMPLE_REMOTE_TOKEN"
 }
 
 func TestDaemonLocate_JSONReportsNamedLocalEntryAsDaemonFlag(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := pipeServer(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, writeRuntimeFor(home, addr))
+	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
 [[daemon]]
 name = "example-local"
 local = true
 `), 0o600))
 
-	out := executeRoot(t, clitest.NewRootCmd(),
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(),
 		"--daemon", "example-local", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -264,14 +264,14 @@ local = true
 }
 
 func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := pipeServer(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, writeRuntimeFor(home, addr))
+	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
-	out := executeRoot(t, clitest.NewRootCmd(),
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(),
 		"--daemon", "  ", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -281,9 +281,9 @@ func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
 }
 
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	addr, cleanup := pipeServer(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_MISSING_REMOTE_TOKEN", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`
@@ -296,7 +296,7 @@ allow_insecure = true
 token_env = "KATA_MISSING_REMOTE_TOKEN"
 `, addr)), 0o600))
 
-	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -306,11 +306,11 @@ token_env = "KATA_MISSING_REMOTE_TOKEN"
 }
 
 func TestDaemonLocate_ErrorRedactsConfiguredURLUserInfo(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "http://fixture-user:fixture-secret@127.0.0.1:7777")
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "daemon", "locate")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate")
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "fixture-user")
@@ -320,11 +320,11 @@ func TestDaemonLocate_ErrorRedactsConfiguredURLUserInfo(t *testing.T) {
 }
 
 func TestDaemonLocate_ErrorRedactsMalformedConfiguredURLUserInfo(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "http://fixture-user:fixture-secret@127.0.0.1:bad")
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "daemon", "locate")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate")
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "fixture-user")
@@ -334,11 +334,11 @@ func TestDaemonLocate_ErrorRedactsMalformedConfiguredURLUserInfo(t *testing.T) {
 }
 
 func TestDaemonLocate_ErrorRedactsConfiguredURLPathQueryAndFragment(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "http://public.example/secret-path?token=secret-query#secret-fragment")
 
-	_, stderr, err := executeRootCapture(t, t.Context(), "daemon", "locate")
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate")
 
 	require.Error(t, err)
 	for _, secret := range []string{"secret-path", "secret-query", "secret-fragment"} {
@@ -348,14 +348,14 @@ func TestDaemonLocate_ErrorRedactsConfiguredURLPathQueryAndFragment(t *testing.T
 }
 
 func TestDaemonLocate_JSONReportsLocalTCPConfigAddress(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := pipeServer(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, writeRuntimeFor(home, addr))
+	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
-	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -371,8 +371,8 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix sockets are unavailable on Windows")
 	}
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "1")
 	// Keep the socket path below the platform limit while retaining a space.
@@ -397,7 +397,7 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -408,7 +408,7 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	assert.Equal(t, "unix://"+socketPath, got.Address)
 	assert.Empty(t, got.RequestBaseURL)
 
-	agent := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
+	agent := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
 	assert.Equal(t,
 		"OK daemon source=local_default kind=local network=unix scheme=http address="+
 			cli.AgentValue("unix://"+socketPath)+"\n",
@@ -416,16 +416,16 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 }
 
 func TestDaemonLocate_HumanAndAgentOutput(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
-	addr, cleanup := pipeServer(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_SERVER", "http://"+addr)
 
-	human := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate")
+	human := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "locate")
 	assert.Equal(t, "http://"+addr+"\n", string(human))
 
-	agent := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
+	agent := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
 	assert.Equal(t,
 		"OK daemon source=configured kind=remote network=tcp scheme=http address=http://"+addr+
 			" request_base_url=http://"+addr+"\n",
@@ -452,8 +452,8 @@ func TestDaemonLocate_HelpDocumentsResolutionOrder(t *testing.T) {
 }
 
 func TestDaemonStatus_HumanReportsLifecycleDetails(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -472,7 +472,7 @@ func TestDaemonStatus_HumanReportsLifecycleDetails(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out, _, _ := executeRootCapture(t, t.Context(), "daemon", "status")
+	out, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 
 	assert.Contains(t, out, "kata running at http://127.0.0.1:7777\n")
 	assert.Contains(t, out, "  web UI:  http://127.0.0.1:28888\n")
@@ -482,18 +482,18 @@ func TestDaemonStatus_HumanReportsLifecycleDetails(t *testing.T) {
 }
 
 func TestDaemonStatus_HumanReportsUnreachableReason(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(server.Close)
 	address := strings.TrimPrefix(server.URL, "http://")
 
-	require.NoError(t, writeRuntimeFor(home, address))
+	require.NoError(t, clitest.WriteRuntimeFor(home, address))
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status")
-	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	assert.Equal(t, cli.KindDaemonUnavail, clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 
 	_, reason, ok := strings.Cut(out, "  reason: ")
 	require.True(t, ok)
@@ -504,8 +504,8 @@ func TestDaemonStatus_HumanReportsUnreachableReason(t *testing.T) {
 }
 
 func TestDaemonStatusAutoStarted(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
@@ -519,7 +519,7 @@ func TestDaemonStatusAutoStarted(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	agent, _, _ := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	agent, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	assert.Contains(t, agent, " auto_started=true")
 
 	child := startSleepProcess(t)
@@ -527,7 +527,7 @@ func TestDaemonStatusAutoStarted(t *testing.T) {
 		PID: child.Process.Pid, Network: "tcp", Address: "127.0.0.1:7778",
 	})
 	require.NoError(t, err)
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	var got struct {
 		Daemons []struct {
 			PID         int   `json:"pid"`
@@ -545,17 +545,17 @@ func TestDaemonStatusAutoStarted(t *testing.T) {
 			assert.Nil(t, d.AutoStarted)
 		}
 	}
-	human, _, _ := executeRootCapture(t, t.Context(), "daemon", "status")
+	human, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 	assert.Contains(t, human, "  pid:     "+strconv.Itoa(os.Getpid())+"\n  started: automatically by a kata command\n")
 	assert.Equal(t, 1, strings.Count(human, "  started: automatically by a kata command\n"))
-	agent, _, _ = executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	agent, _, _ = clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	assert.True(t, strings.HasPrefix(agent, "OK daemon status=running "), agent)
 	assert.NotContains(t, agent, "auto_started=")
 }
 
 func TestDaemonStatusSocketActivation(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
@@ -568,9 +568,9 @@ func TestDaemonStatusSocketActivation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	agent, _, _ := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	agent, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	assert.Contains(t, agent, " socket_activation=systemd")
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	var got struct {
 		Daemons []struct {
 			SocketActivation string `json:"socket_activation"`
@@ -579,13 +579,13 @@ func TestDaemonStatusSocketActivation(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
 	require.Len(t, got.Daemons, 1)
 	assert.Equal(t, "systemd", got.Daemons[0].SocketActivation)
-	human, _, _ := executeRootCapture(t, t.Context(), "daemon", "status")
+	human, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 	assert.Contains(t, human, "  pid:     "+strconv.Itoa(os.Getpid())+"\n  managed: systemd socket activation\n")
 }
 
 func TestDaemonStatus_JSONReportsDaemonsWithVersion(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -607,7 +607,7 @@ func TestDaemonStatus_JSONReportsDaemonsWithVersion(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	out := []byte(stdout)
 
 	var got struct {
@@ -633,8 +633,8 @@ func TestDaemonStatus_JSONReportsDaemonsWithVersion(t *testing.T) {
 }
 
 func TestDaemonStatus_JSONReportsDBPathFromKitRuntimeMetadata(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -656,7 +656,7 @@ func TestDaemonStatus_JSONReportsDBPathFromKitRuntimeMetadata(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	out := []byte(stdout)
 
 	var got struct {
@@ -670,10 +670,10 @@ func TestDaemonStatus_JSONReportsDBPathFromKitRuntimeMetadata(t *testing.T) {
 }
 
 func TestDaemonStatus_JSONReportsEmptyDaemonList(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	out := []byte(stdout)
 
 	var got struct {
@@ -689,7 +689,7 @@ func TestDaemonStatus_JSONDegradesOnNonPrivateRuntimeDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permissions")
 	}
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Chdir(t.TempDir())
@@ -698,8 +698,8 @@ func TestDaemonStatus_JSONDegradesOnNonPrivateRuntimeDirectory(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	require.NoError(t, os.Chmod(ns.DataDir, 0o755)) //nolint:gosec // Deliberately non-private regression fixture.
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
+	assert.Equal(t, cli.KindDaemonUnavail, clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 	var got struct {
 		Daemons  []json.RawMessage `json:"daemons"`
 		Selected struct {
@@ -712,21 +712,21 @@ func TestDaemonStatus_JSONDegradesOnNonPrivateRuntimeDirectory(t *testing.T) {
 }
 
 func TestDaemonStatus_AgentReportsStopped(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	out := []byte(stdout)
 	assert.Equal(t, "OK daemon status=stopped selected_state=local_stopped selected_profile=\"\"\n", string(out))
 }
 
 func TestDaemonStatus_IgnoresRuntimeRecordWhosePIDWasReused(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeReusedRuntimePID(t, tmp, child.Process.Pid)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	out := []byte(stdout)
 
 	assert.Equal(t, "OK daemon status=stopped selected_state=local_stopped selected_profile=\"\"\n", string(out))
@@ -735,12 +735,12 @@ func TestDaemonStatus_IgnoresRuntimeRecordWhosePIDWasReused(t *testing.T) {
 // Discovery can select a daemon whose identity this process cannot check, so
 // status must list it too; daemon controls still skip it.
 func TestDaemonStatus_ListsUnverifiableRecord(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeUnknownRuntimePID(t, child.Process.Pid)
 
-	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 	out := []byte(stdout)
 
 	var got struct {
@@ -754,8 +754,8 @@ func TestDaemonStatus_ListsUnverifiableRecord(t *testing.T) {
 }
 
 func TestDaemonStatus_AgentReportsWebURL(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -766,10 +766,10 @@ func TestDaemonStatus_AgentReportsWebURL(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	stdout, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	out := []byte(stdout)
 	assert.True(t, strings.HasPrefix(string(out), "OK daemon status=running web_url=http://127.0.0.1:28888 selected_state=local_unreachable selected_profile=\"\" message="))
-	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Contains(t, cliErr.Message, "unreachable")
 	if runtime.GOOS != "windows" {
 		assert.Contains(t, cliErr.Hint, fmt.Sprint(os.Getpid()))
@@ -779,8 +779,8 @@ func TestDaemonStatus_AgentReportsWebURL(t *testing.T) {
 func TestDaemonStatusReportsMCPState(t *testing.T) {
 	for _, state := range []string{"serving", "unavailable"} {
 		t.Run(state, func(t *testing.T) {
-			resetFlags(t)
-			setupKataEnv(t)
+			clitest.ResetFlags(t)
+			clitest.SetupKataEnv(t)
 			ns, err := daemonruntime.NewNamespace()
 			require.NoError(t, err)
 			require.NoError(t, ns.EnsureDirs())
@@ -795,15 +795,15 @@ func TestDaemonStatusReportsMCPState(t *testing.T) {
 					MCP string `json:"mcp"`
 				} `json:"daemons"`
 			}
-			stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+			stdout, _, _ := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status", "--json")
 			require.NoError(t, json.Unmarshal([]byte(stdout), &got))
 			require.Len(t, got.Daemons, 1)
 			assert.Equal(t, state, got.Daemons[0].MCP)
-			resetFlags(t)
-			stdout, _, _ = executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+			clitest.ResetFlags(t)
+			stdout, _, _ = clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 			assert.Contains(t, stdout, " mcp="+state+" ")
-			resetFlags(t)
-			stdout, _, _ = executeRootCapture(t, t.Context(), "daemon", "status")
+			clitest.ResetFlags(t)
+			stdout, _, _ = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
 			assert.Contains(t, stdout, "  MCP:     "+state+"\n")
 		})
 	}
@@ -825,8 +825,8 @@ func TestDaemonServesHealthFromPostgres(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	ctx := t.Context()
@@ -941,8 +941,8 @@ func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 }
 
 func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	t.Setenv("KATA_AUTOSTART_IDLE_TIMEOUT", "10s")
@@ -1034,8 +1034,8 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 }
 
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
 [search.embeddings]
@@ -1108,8 +1108,8 @@ type daemonRuntimeRecordJSON struct {
 
 func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
 	t.Helper()
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 
@@ -1163,13 +1163,13 @@ func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 		{"--agent", "daemon", "start", "--listen", "8.8.8.8:7777"},
 		{"--format", "agent", "daemon", "start", "--listen", "8.8.8.8:7777"},
 	} {
-		resetFlags(t)
-		setupKataEnv(t)
+		clitest.ResetFlags(t)
+		clitest.SetupKataEnv(t)
 
-		stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
+		stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 
 		require.Error(t, err, "args %v", args)
-		ce := requireCLIError(t, err, cli.ExitUsage)
+		ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "kata daemon start does not support --agent")
 		assert.Empty(t, stdout)
@@ -1179,8 +1179,8 @@ func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 }
 
 func TestDaemonStart_DetachesByDefaultAfterStartup(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	oldStart := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = oldStart })
 	var gotListen string
@@ -1197,7 +1197,7 @@ func TestDaemonStart_DetachesByDefaultAfterStartup(t *testing.T) {
 		}, nil
 	}
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(),
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"daemon", "start", "--listen", "127.0.0.1:7777", "--insecure-readonly", "--no-auto-token")
 
 	require.NoError(t, err)
@@ -1265,8 +1265,8 @@ func writeRuntimeRecordFor(t *testing.T, home, addr string, pid int) {
 }
 
 func TestDaemonStart_ReplacesIdleAutostartDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	server := writeIdleDaemonHealthServer(t, true)
 	writeRuntimeRecordFor(t, home, strings.TrimPrefix(server.URL, "http://"), child.Process.Pid)
@@ -1289,8 +1289,8 @@ func TestDaemonStart_ReplacesIdleAutostartDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_ReplacesIdleDaemonDiscoveredAfterCutover(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	server := writeIdleDaemonHealthServer(t, true)
 	address := strings.TrimPrefix(server.URL, "http://")
@@ -1319,8 +1319,8 @@ func TestDaemonStart_ReplacesIdleDaemonDiscoveredAfterCutover(t *testing.T) {
 }
 
 func TestDaemonStart_KeepsResidentDaemonWithoutIdleShutdown(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	server := writeIdleDaemonHealthServer(t, false)
 	address := strings.TrimPrefix(server.URL, "http://")
 	writeRuntimeRecordFor(t, home, address, os.Getpid())
@@ -1340,8 +1340,8 @@ func TestDaemonStart_KeepsResidentDaemonWithoutIdleShutdown(t *testing.T) {
 }
 
 func TestDaemonStart_ReportsReplacedDaemon(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	oldStart := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = oldStart })
 	startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
@@ -1350,7 +1350,7 @@ func TestDaemonStart_ReportsReplacedDaemon(t *testing.T) {
 		}, nil
 	}
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "daemon", "start")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "start")
 
 	require.NoError(t, err)
 	assert.Equal(t, "replaced auto-started daemon pid=1111; started pid=1234 address=127.0.0.1:7777\n", stdout)
@@ -1358,9 +1358,9 @@ func TestDaemonStart_ReportsReplacedDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_ListenConflictWithExistingDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	require.NoError(t, writeRuntimeFor(home, "127.0.0.1:7777"))
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, clitest.WriteRuntimeFor(home, "127.0.0.1:7777"))
 
 	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
 
@@ -1372,9 +1372,9 @@ func TestDaemonStart_ListenConflictWithExistingDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_ListenMatchesExistingDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	require.NoError(t, writeRuntimeFor(home, "100.64.0.5:7777"))
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, clitest.WriteRuntimeFor(home, "100.64.0.5:7777"))
 
 	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
 
@@ -1385,9 +1385,9 @@ func TestDaemonStart_ListenMatchesExistingDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_ExplicitListenMatchIgnoresMalformedConfig(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	require.NoError(t, writeRuntimeFor(home, "100.64.0.5:7777"))
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, clitest.WriteRuntimeFor(home, "100.64.0.5:7777"))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("listen =\n"), 0o600))
 
 	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
@@ -1399,9 +1399,9 @@ func TestDaemonStart_ExplicitListenMatchIgnoresMalformedConfig(t *testing.T) {
 }
 
 func TestDaemonStart_ConfigListenConflictWithExistingDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
-	require.NoError(t, writeRuntimeFor(home, "127.0.0.1:7777"))
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, clitest.WriteRuntimeFor(home, "127.0.0.1:7777"))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
 		[]byte(`listen = "100.64.0.5:7777"`+"\n"), 0o600))
 
@@ -1415,10 +1415,10 @@ func TestDaemonStart_ConfigListenConflictWithExistingDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_PortListenConflictWithExistingDaemon(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "8080")
-	require.NoError(t, writeRuntimeFor(home, "127.0.0.1:7777"))
+	require.NoError(t, clitest.WriteRuntimeFor(home, "127.0.0.1:7777"))
 
 	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
 
@@ -1430,8 +1430,8 @@ func TestDaemonStart_PortListenConflictWithExistingDaemon(t *testing.T) {
 }
 
 func TestDaemonStart_ForegroundKeepsCurrentProcess(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	oldStart := startDetachedDaemon
 	oldRun := runDaemonForeground
 	t.Cleanup(func() {
@@ -1451,7 +1451,7 @@ func TestDaemonStart_ForegroundKeepsCurrentProcess(t *testing.T) {
 		return nil
 	}
 
-	stdout, stderr, err := executeRootCapture(t, t.Context(),
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"daemon", "start", "--foreground", "--listen", "127.0.0.1:7777", "--insecure-readonly")
 
 	require.NoError(t, err)
@@ -1463,44 +1463,44 @@ func TestDaemonStart_ForegroundKeepsCurrentProcess(t *testing.T) {
 }
 
 func TestDaemonStop_AgentReportsStoppedPID(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop pid="+strconv.Itoa(child.Process.Pid)+"\n", string(out))
 }
 
 func TestDaemonStop_AgentNoDaemonReportsNoop(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(out))
 }
 
 func TestDaemonStop_DoesNotSignalRuntimeRecordWhosePIDWasReused(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeReusedRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(out))
 	assert.True(t, kitdaemon.ProcessAlive(child.Process.Pid))
 }
 
 func TestDaemonStop_JSONReportsStoppedPIDs(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1516,10 +1516,10 @@ func TestDaemonStop_JSONReportsStoppedPIDs(t *testing.T) {
 }
 
 func TestDaemonStop_JSONReportsNoop(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1535,14 +1535,14 @@ func TestDaemonStop_JSONReportsNoop(t *testing.T) {
 }
 
 func TestDaemonStop_AgentReportsMultiplePIDs(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	first := startSleepProcess(t)
 	second := startSleepProcess(t)
 	writeRuntimePID(t, tmp, first.Process.Pid)
 	writeRuntimePID(t, tmp, second.Process.Pid)
 
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop"))
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop"))
 
 	assert.Contains(t, out, "OK daemon action=stop stopped=2 pids=")
 	assert.Contains(t, out, strconv.Itoa(first.Process.Pid))
@@ -1550,14 +1550,14 @@ func TestDaemonStop_AgentReportsMultiplePIDs(t *testing.T) {
 }
 
 func TestDaemonStop_JSONReportsMultiplePIDs(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	first := startSleepProcess(t)
 	second := startSleepProcess(t)
 	writeRuntimePID(t, tmp, first.Process.Pid)
 	writeRuntimePID(t, tmp, second.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1573,8 +1573,8 @@ func TestDaemonStop_JSONReportsMultiplePIDs(t *testing.T) {
 }
 
 func TestDaemonRestart_StartsWhenNoDaemonIsRunning(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
@@ -1590,15 +1590,15 @@ func TestDaemonRestart_StartsWhenNoDaemonIsRunning(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "restart", "--listen", "100.64.0.5:7777", "--insecure-readonly", "--no-auto-token")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "restart", "--listen", "100.64.0.5:7777", "--insecure-readonly", "--no-auto-token")
 
 	assert.Equal(t, "started pid=4242 address=127.0.0.1:7777 (was not running)\n"+
 		"  web UI:  http://127.0.0.1:28888\n", string(out))
 }
 
 func TestDaemonRestart_JSONReportsStartedDaemon(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
@@ -1609,7 +1609,7 @@ func TestDaemonRestart_JSONReportsStartedDaemon(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "restart")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "daemon", "restart")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1631,8 +1631,8 @@ func TestDaemonRestart_JSONReportsStartedDaemon(t *testing.T) {
 }
 
 func TestDaemonRestart_AgentReportsStartedDaemon(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
@@ -1643,15 +1643,15 @@ func TestDaemonRestart_AgentReportsStartedDaemon(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "restart")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "restart")
 
 	assert.Equal(t, "OK daemon action=restart pid=4242 stopped=0 "+
 		"web_url=http://127.0.0.1:28888\n", string(out))
 }
 
 func TestDaemonRestart_ExplainsDaemonWithoutInstalledExecutable(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
@@ -1665,7 +1665,7 @@ func TestDaemonRestart_ExplainsDaemonWithoutInstalledExecutable(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = executeRootCapture(t, t.Context(), "daemon", "restart")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "could not identify its installed executable at startup")
@@ -1717,8 +1717,8 @@ model = "example-model"
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetFlags(t)
-			tmp := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			tmp := clitest.SetupKataEnv(t)
 
 			tt.setup(t, tmp)
 
@@ -1730,7 +1730,7 @@ model = "example-model"
 				return daemonStartOutput{}, errors.New("replacement startup attempted")
 			}
 
-			_, _, err := executeRootCapture(t, t.Context(), "daemon", "restart")
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
@@ -1980,8 +1980,8 @@ type daemonFederationHealth struct {
 
 func startDaemonWithFederationConfig(t *testing.T, configBody string) string {
 	t.Helper()
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	require.NoError(t, os.WriteFile(
@@ -2066,23 +2066,23 @@ actor = "user-a"
 }
 
 func TestDaemonReload_AgentReportsReloadedPID(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "reload")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "reload")
 
 	assert.Equal(t, "OK daemon action=reload pid="+strconv.Itoa(child.Process.Pid)+"\n", string(out))
 }
 
 func TestDaemonReload_JSONReportsReloadedPID(t *testing.T) {
-	resetFlags(t)
-	tmp := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	tmp := clitest.SetupKataEnv(t)
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "reload")
+	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--json", "daemon", "reload")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -2096,12 +2096,12 @@ func TestDaemonReload_JSONReportsReloadedPID(t *testing.T) {
 }
 
 func TestHealth_AgentReportsOK(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t)
 	cmd := clitest.NewRootCmd()
-	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
 
-	out := executeRoot(t, cmd, "--agent", "health")
+	out := clitest.ExecuteRoot(t, cmd, "--agent", "health")
 	assert.Equal(t, "OK health ok=true daemon=running\n", string(out))
 }
 
@@ -2297,7 +2297,7 @@ func TestDaemonStart_FlagWinsOverConfigFile(t *testing.T) {
 
 func TestNewDaemonTelemetryReporterUsesInstanceUID(t *testing.T) {
 	tmp := t.TempDir()
-	store := openKataTestDB(t, filepath.Join(tmp, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(tmp, "kata.db"))
 	defer func() { _ = store.Close() }()
 
 	var got telemetry.Options
@@ -2322,11 +2322,11 @@ func TestNewDaemonTelemetryReporterUsesInstanceUID(t *testing.T) {
 
 func TestNewDaemonTelemetryReporterSendsUnstampedInstanceWithoutAge(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kata.db")
-	store := openKataTestDB(t, path)
+	store := clitest.OpenKataTestDB(t, path)
 	_, err := store.ExecContext(t.Context(), `DELETE FROM meta WHERE key=?`, db.MetaKeyInstanceCreatedAt)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	store = openKataTestDB(t, path)
+	store = clitest.OpenKataTestDB(t, path)
 	defer func() { _ = store.Close() }()
 
 	var got telemetry.Options
@@ -2344,7 +2344,7 @@ func TestNewDaemonTelemetryReporterSendsUnstampedInstanceWithoutAge(t *testing.T
 }
 
 func TestNewDaemonTelemetryReporterSendsWithoutAgeWhenCreationTimeUnreadable(t *testing.T) {
-	store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 	defer func() { _ = store.Close() }()
 	_, err := store.ExecContext(t.Context(), `UPDATE meta SET value='not-a-time' WHERE key=?`, db.MetaKeyInstanceCreatedAt)
 	require.NoError(t, err)
@@ -2368,7 +2368,7 @@ func TestNewDaemonTelemetryReporterSendsWithoutAgeWhenCreationTimeUnreadable(t *
 
 func TestDaemonTelemetryProducersIncludeProjectCount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		for i := range 37 {
 			_, err := store.CreateProject(t.Context(), fmt.Sprintf("example-project-%d", i))
@@ -2543,7 +2543,7 @@ func TestDaemonGitHubSyncHTTPFetcherUsesCredentialConfig(t *testing.T) {
 }
 
 func TestDaemonStartGitHubSyncHTTPFetcherUsesConfigFileCredentials(t *testing.T) {
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -2621,7 +2621,7 @@ private_key_path = "/secure/example.pem"
 func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		fetcher := &daemonGitHubSyncFetcher{}
 		bcast := httpd.NewEventBroadcaster()
@@ -2659,7 +2659,7 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 func TestDaemonStartGitHubSyncRunnerNilFetcherUsesHTTPFetcher(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		runner := &recordingGitHubSyncDaemonRunner{runCalled: make(chan struct{})}
 		var configs []githubsync.RunnerConfig
@@ -2838,8 +2838,8 @@ func TestDaemonRuntimeWebMetadata(t *testing.T) {
 		{name: "other value", marker: "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetFlags(t)
-			setupKataEnv(t)
+			clitest.ResetFlags(t)
+			clitest.SetupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, tc.marker)
 
@@ -2924,8 +2924,8 @@ func TestDaemonRuntimeWebMetadata(t *testing.T) {
 }
 
 func TestDaemonRuntimeWebMetadata_TokenProtectedReadonlyAllowsLoopbackSession(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "example-token")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
@@ -3077,11 +3077,11 @@ func TestEnsureDaemon_ReturnsExistingURL(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
-	tmp := setupKataEnv(t)
+	tmp := clitest.SetupKataEnv(t)
 
-	addr, cleanup := pipeServer(t)
+	addr, cleanup := clitest.PipeServer(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, writeRuntimeFor(tmp, addr))
+	require.NoError(t, clitest.WriteRuntimeFor(tmp, addr))
 
 	url, err := cli.EnsureDaemon(t.Context())
 	require.NoError(t, err)
@@ -3113,7 +3113,7 @@ func (r *recordingGitHubSyncDaemonRunner) wasRun() bool {
 
 func newDaemonGitHubSyncStore(t *testing.T) (*sqlitestore.Store, db.Project, db.IssueSyncBinding) {
 	t.Helper()
-	store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
@@ -3531,8 +3531,8 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 }
 
 func TestDaemonStartupFailureStopsExternalRootRunnerBeforeReturning(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -3550,8 +3550,8 @@ func TestDaemonStartupFailureStopsExternalRootRunnerBeforeReturning(t *testing.T
 }
 
 func TestDaemonAutoStartWiresExternalRootRunnerDrainAdmission(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	t.Setenv("KATA_AUTOSTART_IDLE_TIMEOUT", "10s")
@@ -3592,8 +3592,8 @@ func TestDaemonAutoStartWiresExternalRootRunnerDrainAdmission(t *testing.T) {
 }
 
 func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_REQUIRE_TOKEN_IDENTITY", "")
@@ -3602,7 +3602,7 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
 
 	dbPath := filepath.Join(home, "kata.db")
-	seed := openKataTestDB(t, dbPath)
+	seed := clitest.OpenKataTestDB(t, dbPath)
 	project, err := seed.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue, _, err := seed.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -3641,7 +3641,7 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond)
 
-	inspect := openKataTestDB(t, dbPath)
+	inspect := clitest.OpenKataTestDB(t, dbPath)
 	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
@@ -3652,8 +3652,8 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 }
 
 func TestDaemonStartsWithUnavailableConnectorAndServesRedactedStatus(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_REQUIRE_TOKEN_IDENTITY", "")
@@ -3713,7 +3713,7 @@ command = %q
 func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		fetcher := &daemonGitHubSyncFetcher{}
 		runner := &recordingGitHubSyncDaemonRunner{runCalled: make(chan struct{})}
@@ -3749,7 +3749,7 @@ func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 func TestDaemonNotionScheduledProgress(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store := newRuntimeNotionRecordingStore(openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
+	store := newRuntimeNotionRecordingStore(clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
 	defer func() { require.NoError(t, store.Close()) }()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -3828,7 +3828,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	}
 }
 func TestDaemonNotionScheduledFactorySharesDependencies(t *testing.T) {
-	store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 	defer func() { require.NoError(t, store.Close()) }()
 	fetcher := newRuntimeNotionFetcher()
 	tracker := issuesync.NewProgressTracker()
@@ -3943,7 +3943,7 @@ func waitRuntimeNotion(t *testing.T, started <-chan struct{}) {
 func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 	t.Run("admitted events fork during drain", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+			store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 			defer func() { require.NoError(t, store.Close()) }()
 			ctx, cancel := context.WithCancel(t.Context())
 			workers := newDaemonWorkerGroup()
@@ -3992,7 +3992,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		})
 	})
 	t.Run("Retry-After canceled by shutdown", func(t *testing.T) {
-		store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 		defer func() { require.NoError(t, store.Close()) }()
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
@@ -4211,11 +4211,11 @@ func waitRuntimeNotionRecord(t *testing.T, recorded <-chan db.IssueSyncStatus) d
 }
 
 func TestDaemonWiresSetupFinished(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "First issue", Author: "tester"})
@@ -4274,8 +4274,8 @@ func writeUnknownRuntimePID(t *testing.T, pid int) string {
 func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 	for _, action := range []string{"stop", "reload", "restart", "update"} {
 		t.Run(action, func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			unknown := startSleepProcess(t)
 			unknownPID := unknown.Process.Pid
 			path := writeUnknownRuntimePID(t, unknownPID)
@@ -4300,7 +4300,7 @@ func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 				err = restartDaemonAfterUpdate(t.Context(), &buf, "", "v0.2.0")
 				stderr = buf.String()
 			} else {
-				stdout, stderr, err = executeRootCapture(t, t.Context(), "--agent", "daemon", action)
+				stdout, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", action)
 			}
 
 			require.NoError(t, err)
@@ -4315,8 +4315,8 @@ func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 
 // Daemon startup must not copy the launch contribution into background sync.
 func TestDaemonLaunchContributionDoesNotReachBackgroundSync(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	t.Setenv("KATA_TEAMMATE", "launch-worker")
@@ -4378,8 +4378,8 @@ func (r *contributionSyncRunner) Run(ctx context.Context) error {
 }
 
 func TestDaemonStartsBackgroundWorkersAfterPublishingReadiness(t *testing.T) {
-	resetFlags(t)
-	setupKataEnv(t)
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	originalTelemetry := newTelemetryReporter
@@ -4424,12 +4424,12 @@ func TestDaemonStartsBackgroundWorkersAfterPublishingReadiness(t *testing.T) {
 }
 
 func TestDaemonDefersEmbeddingReconcilerAndTelemetryUntilReady(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -4519,8 +4519,8 @@ func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell hook fixture requires POSIX /bin/sh")
 	}
-	home := setupKataEnv(t)
-	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	home := clitest.SetupKataEnv(t)
+	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	const dbHash = "deferhook01"

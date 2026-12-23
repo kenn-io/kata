@@ -32,7 +32,7 @@ func TestHelpExamplesParse(t *testing.T) {
 	})
 	// Only full quickstart output lists commands on their own lines; the
 	// contract and compact guidance embed them in prose and DOT labels.
-	out, _, err := executeRootCapture(t, t.Context(), "quickstart")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "quickstart")
 	if err != nil {
 		t.Fatal(err)
 	}

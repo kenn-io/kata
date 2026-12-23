@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 )
@@ -134,7 +136,7 @@ func TestAgentsViewDaemonStartupAndReloadLogs(t *testing.T) {
 
 func TestAgentsViewInvalidConfigStopsDaemonStartup(t *testing.T) {
 	_ = daemonLifecycleEnvironment(t)
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_WORKSPACE", t.TempDir())
 	// Resolve owns the credential cases; startup only proves each selector kind
 	// reaches it and stops the daemon without echoing the selector.

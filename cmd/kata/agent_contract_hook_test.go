@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"pgregory.net/rapid"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func assertCodexPrompt(t *testing.T, output, prompt string) {
@@ -54,8 +56,8 @@ func assertNoNativeContext(t *testing.T, out string) {
 
 func TestAgentContractHookBare(t *testing.T) {
 	resetRunEEntered(t)
-	resetFlags(t)
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook")
+	clitest.ResetFlags(t)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assertCodexPrompt(t, stdout, agentContractText)
@@ -83,8 +85,8 @@ func TestAgentContractHookOnlyInKataWorkspaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(tc.cwd)
 			resetRunEEntered(t)
-			resetFlags(t)
-			stdout, stderr, err := executeRootCapture(t, t.Context(), append(tc.args, "agent-contract-hook")...)
+			clitest.ResetFlags(t)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), append(tc.args, "agent-contract-hook")...)
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
 			assertCodexPrompt(t, stdout, tc.want)
@@ -109,8 +111,8 @@ func TestAgentContractHookCustomSource(t *testing.T) {
 				require.NoError(t, os.WriteFile(tc.path, []byte(tc.text), 0o600))
 			}
 			resetRunEEntered(t)
-			resetFlags(t)
-			out, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", tc.path)
+			clitest.ResetFlags(t)
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", tc.path)
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
 			assertCodexPrompt(t, out, tc.text)
@@ -118,7 +120,7 @@ func TestAgentContractHookCustomSource(t *testing.T) {
 	}
 	absolute := filepath.Join(t.TempDir(), "absolute prompt.txt")
 	require.NoError(t, os.WriteFile(absolute, []byte("absolute"), 0o600))
-	out, _, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", absolute)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", absolute)
 	require.NoError(t, err)
 	assertCodexPrompt(t, out, "absolute")
 }
@@ -127,7 +129,7 @@ func TestAgentContractHooksLegacyMarkerKeepsBuiltInContract(t *testing.T) {
 	t.Chdir(writeKataWorkspace(t, t.TempDir()))
 	for _, content := range []string{"authored replacement", ""} {
 		require.NoError(t, os.WriteFile("kata-agent-contract-hook", []byte(content), 0o600))
-		out, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", "kata-agent-contract-hook")
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", "kata-agent-contract-hook")
 		require.NoError(t, err, stderr)
 		assertCodexPrompt(t, out, agentContractText)
 		for _, agent := range []agenthook.Agent{agenthook.AgentClaude, agenthook.AgentCodex} {
@@ -151,8 +153,8 @@ func TestAgentContractHookFileErrors(t *testing.T) {
 				t.Skip("mode-only unreadability requires an unprivileged POSIX process")
 			}
 			resetRunEEntered(t)
-			resetFlags(t)
-			out, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", path)
+			clitest.ResetFlags(t)
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", path)
 			require.Error(t, err)
 			assert.Empty(t, out)
 			assert.Contains(t, stderr, "source")
@@ -172,8 +174,8 @@ func TestAgentContractHookRejectsRelativeSourceEscapingCurrentDirectory(t *testi
 	t.Chdir(workspace)
 
 	resetRunEEntered(t)
-	resetFlags(t)
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", "prompt.txt")
+	clitest.ResetFlags(t)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", "prompt.txt")
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "source")
@@ -189,8 +191,8 @@ func TestAgentContractHookRejectsRelativeParentSource(t *testing.T) {
 	t.Chdir(workspace)
 
 	resetRunEEntered(t)
-	resetFlags(t)
-	stdout, stderr, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--source", relative)
+	clitest.ResetFlags(t)
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", relative)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "source")
@@ -201,13 +203,13 @@ func TestAgentContractHookUsage(t *testing.T) {
 	for _, args := range [][]string{{"--source"}, {"--source="}, {"--unknown"}, {"extra"}} {
 		t.Run(args[0], func(t *testing.T) {
 			resetRunEEntered(t)
-			resetFlags(t)
-			out, _, err := executeRootCapture(t, t.Context(), append([]string{"agent-contract-hook"}, args...)...)
+			clitest.ResetFlags(t)
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), append([]string{"agent-contract-hook"}, args...)...)
 			require.Error(t, err)
 			assert.Empty(t, out)
 		})
 	}
-	out, _, err := executeRootCapture(t, t.Context(), "agent-contract-hook", "--help")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, out, "--source")
 	assert.Contains(t, out, "local")

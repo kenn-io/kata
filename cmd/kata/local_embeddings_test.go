@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestApplySharedEmbeddingChoice(t *testing.T) {
@@ -113,7 +115,7 @@ func TestSharedModelChoice(t *testing.T) {
 
 func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	path := filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"future_access_rule":true}`), 0o600))
@@ -136,7 +138,7 @@ func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 func TestLocalEmbeddingsSetup(t *testing.T) {
 	t.Run("recorded", func(t *testing.T) {
 		clearLocalEmbeddingsEnv(t)
-		home := setupKataEnv(t)
+		home := clitest.SetupKataEnv(t)
 		t.Setenv("KATA_HOME", home)
 		t.Setenv("KATA_DB", filepath.Join(home, "kata.db"))
 		t.Setenv("KATA_SERVER", "")
@@ -156,7 +158,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 			installed = true
 			return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 		}
-		out, stderr, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 		require.NoError(t, err, stderr)
 		require.Contains(t, stderr, "290")
 		require.Contains(t, out, "kata health --json")
@@ -168,7 +170,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 		require.True(t, chosen)
 	})
 	t.Run("marker write failure", func(t *testing.T) {
-		setupKataEnv(t)
+		clitest.SetupKataEnv(t)
 		home := clearLocalEmbeddingsEnv(t)
 		t.Setenv("KATA_SERVER", "")
 		stubLocalEmbeddingsInstall(t)
@@ -186,7 +188,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 		original := slog.Default()
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 		t.Cleanup(func() { slog.SetDefault(original) })
-		_, _, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 		require.NoError(t, err)
 		require.Contains(t, logs.String(), "could not confirm that the shared search by meaning choice was saved")
 		require.Contains(t, logs.String(), "record search by meaning choice")
@@ -200,7 +202,7 @@ func TestLocalEmbeddingsSetupRefusesBeforeInstall(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	for _, scenario := range []string{"environment override", "dangling symlink"} {
 		t.Run(scenario, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_SERVER", "")
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "")
 			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
@@ -224,7 +226,7 @@ func TestLocalEmbeddingsSetupRefusesBeforeInstall(t *testing.T) {
 				t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "nomic-embed-text")
 				require.NoError(t, os.WriteFile(path, original, 0600))
 			}
-			_, _, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 			if scenario == "dangling symlink" {
 				require.ErrorContains(t, err, "symlink")
 				link, err := os.Readlink(path)
@@ -244,7 +246,7 @@ func TestLocalEmbeddingsSetupRefusesBeforeInstall(t *testing.T) {
 
 func TestLocalEmbeddingsFreshOllama(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
-	setupKataEnv(t)
+	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
 	t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
@@ -262,7 +264,7 @@ func TestLocalEmbeddingsFreshOllama(t *testing.T) {
 		}
 		return "http://127.0.0.1:12345/v1", nil
 	}
-	_, _, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 	require.NoError(t, err)
 	require.Zero(t, installs, "a fresh home must use the ready Ollama without installation")
 	cfg, err := config.ReadSearchConfig()
@@ -287,7 +289,7 @@ func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
 		{name: "created empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_SERVER", "")
 			path := filepath.Join(home, "config.toml")
 			if tc.exists {
@@ -310,7 +312,7 @@ func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
 				installed = true
 				return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 			}
-			out, _, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 			require.Empty(t, out)
 			got, readErr := os.ReadFile(path) // #nosec G304 -- path is derived from a test fixture
 			require.NoError(t, readErr)
@@ -332,7 +334,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			if tc.chosen {
 				require.NoError(t, embedlocal.RecordChoice())
 			}
@@ -386,7 +388,7 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "rebuilt", symlink: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			stubLocalEmbeddingsInstall(t)
 			t.Setenv("KATA_SERVER", "")
 			path := filepath.Join(home, "config.toml")
@@ -407,7 +409,7 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 				return "http://127.0.0.1:12345/v1", nil
 			}
 			t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
-			out, stderr, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 			require.NoError(t, err, out+stderr)
 			require.Contains(t, stderr, "index will be "+tt.index)
 			info, err := os.Stat(target)
@@ -424,10 +426,10 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 
 func TestLocalEmbeddingsRebuildRefusal(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
-	stubIsTTY(t, false)
+	clitest.StubIsTTY(t, false)
 	for _, installed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("installed=%t", installed), func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_SERVER", "")
 			path := filepath.Join(home, "config.toml")
 			original := []byte("[search.embeddings]\nbase_url = 'http://127.0.0.1:11434/v1'\nmodel = 'mxbai-embed-large'\n")
@@ -450,7 +452,7 @@ func TestLocalEmbeddingsRebuildRefusal(t *testing.T) {
 				}
 				return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 			}
-			_, stderr, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings")
+			_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
 			require.ErrorContains(t, err, "no TTY")
 			require.Zero(t, starts, "server must not start before the switch is approved")
 			require.Contains(t, stderr, "index will be rebuilt")
@@ -466,7 +468,7 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	for _, scenario := range []string{"existing symlink", "new", "concurrent edit", "unsupported daemon"} {
 		t.Run(scenario, func(t *testing.T) {
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			stubLocalEmbeddingsInstall(t)
 			t.Setenv("KATA_SERVER", "")
 			path := filepath.Join(home, "config.toml")
@@ -505,7 +507,7 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 				}
 				return "", errors.New("replacement unavailable")
 			})
-			out, _, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 			if scenario == "unsupported daemon" {
 				require.ErrorContains(t, err, "is from an older kata release")
 				_, err = os.Stat(path)
@@ -540,7 +542,7 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 func TestLocalEmbeddingsNamedServer(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "")
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	var probes atomic.Int32
 	paths := make(chan string, 1)
@@ -558,7 +560,7 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 	path := filepath.Join(home, "config.toml")
 	original := "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='old'\ndims=768\napi_key='secret'\n"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0600))
-	out, stderr, err := executeRootCapture(t, t.Context(), "daemon", "local-embeddings", "--server", srv.URL+"/", "--model", "example", "--dimension", "2", "--yes")
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--server", srv.URL+"/", "--model", "example", "--dimension", "2", "--yes")
 	require.NoError(t, err, out+stderr)
 	require.Contains(t, out, "example")
 	require.Contains(t, stderr, "index will be rebuilt")
@@ -586,7 +588,7 @@ func TestLocalEmbeddingsNamedServerRefusals(t *testing.T) {
 		scenario := tc.scenario
 		t.Run(scenario, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
-			home := setupKataEnv(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("KATA_SERVER", "")
 			body := `{"data":[{"index":0,"embedding":[3,4]}]}`
 			if scenario == "wrong width" {

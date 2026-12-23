@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
-	"go.kenn.io/kit/atomicfile"
 )
 
 // Contract: normal daemon startup opts into a separate restricted listener,
@@ -29,8 +31,8 @@ func TestDaemonStartsConfiguredFederationIngress(t *testing.T) {
 	t.Cleanup(func() { newTelemetryReporter = original })
 	for _, secret := range []string{strings.Repeat("k", 64), ""} {
 		t.Run(fmt.Sprintf("key available %t", secret != ""), func(t *testing.T) {
-			resetFlags(t)
-			home := setupKataEnv(t)
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv("TEST_DAEMON_SIGNING_KEY", secret)
 			require.NoError(t, federationsigning.InitializeReplayState(filepath.Join(home, "federation-signing-replay.state")))
@@ -100,8 +102,8 @@ enabled = true
 }
 
 func TestDaemonStartRejectsKeysSharingOneSecretFile(t *testing.T) {
-	resetFlags(t)
-	home := setupKataEnv(t)
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	secret := strings.Repeat("k", 64)
 	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders

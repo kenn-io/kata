@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/hooks"
 )
 
@@ -44,7 +46,7 @@ func (nopLogger) Printf(string, ...any) {}
 
 func TestRunReloadLoop_DispatchesOnSignal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dir := setupKataEnv(t)
+		dir := clitest.SetupKataEnv(t)
 		path := filepath.Join(dir, "hooks.toml")
 		require.NoError(t, os.WriteFile(path, []byte(`[[hook]]
 event = "issue.created"

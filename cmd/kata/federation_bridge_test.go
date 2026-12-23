@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // R9: named hub selection goes to the local daemon as a catalog name. The
@@ -53,7 +55,7 @@ func TestFederationBridgeConnectRequiresSelection(t *testing.T) {
 		{name: "hub project", args: []string{"--project", "shared-replica", "federation", "bridge", "connect", "--hub-daemon", "example-hub"}, want: `required flag(s) "hub-project"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := runCmdOutput(t, nil, tc.args...)
+			_, err := clitest.RunCmdOutput(t, nil, tc.args...)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
 		})

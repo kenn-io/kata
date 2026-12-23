@@ -58,7 +58,7 @@ func TestClaimMutationBodyPrefersLeaseOverDeprecatedClaim(t *testing.T) {
 func TestClaim_DefaultsToHardClaimPostsActor(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "claim target")
 
-	out := runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 	assert.Equal(t, "acquired lease on "+ref+" as alice", out)
 
 	status := fetchClaimStatus(t, env, pid, ref)
@@ -73,7 +73,7 @@ func TestClaim_DefaultsToHardClaimPostsActor(t *testing.T) {
 func TestClaim_TTLPostsTimedClaim(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "timed target")
 
-	out := runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
+	out := clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
 	assert.Equal(t, "acquired lease on "+ref+" as alice", out)
 
 	status := fetchClaimStatus(t, env, pid, ref)
@@ -87,12 +87,12 @@ func TestClaim_TTLPostsTimedClaim(t *testing.T) {
 
 func TestLeaseRenew_ExtendsTimedLease(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "renew target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "5m")
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "5m")
 	before := fetchClaimStatus(t, env, pid, ref)
 	require.NotNil(t, before.Claim)
 	require.NotNil(t, before.Claim.ExpiresAt)
 
-	out := runCLIAs(t, env, dir, "alice", "federation", "lease", "renew", ref, "--ttl", "30m")
+	out := clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "renew", ref, "--ttl", "30m")
 	assert.Equal(t, "renewed lease on "+ref+" as alice", out)
 
 	after := fetchClaimStatus(t, env, pid, ref)
@@ -105,9 +105,9 @@ func TestLeaseRenew_ExtendsTimedLease(t *testing.T) {
 
 func TestLeaseRenew_RejectsHardLease(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "renew hard lease")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	_, err := runCLICapture(t, env, dir, "--as", "alice", "federation", "lease", "renew", ref, "--ttl", "30m")
+	_, err := clitest.RunCLICapture(t, env, dir, "--as", "alice", "federation", "lease", "renew", ref, "--ttl", "30m")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "hard claims cannot be renewed")
 }
@@ -115,7 +115,7 @@ func TestLeaseRenew_RejectsHardLease(t *testing.T) {
 func TestLeaseRenew_RequiresTTL(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "renew without ttl")
 
-	_, err := runCLICapture(t, env, dir, "federation", "lease", "renew", ref)
+	_, err := clitest.RunCLICapture(t, env, dir, "federation", "lease", "renew", ref)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--ttl is required")
 }
@@ -123,7 +123,7 @@ func TestLeaseRenew_RequiresTTL(t *testing.T) {
 func TestClaim_RejectsBareNumericTTL(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "bad ttl")
 
-	_, err := runCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", "30")
+	_, err := clitest.RunCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", "30")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duration unit")
 }
@@ -133,7 +133,7 @@ func TestClaim_RejectsTTLBounds(t *testing.T) {
 		t.Run(ttl, func(t *testing.T) {
 			env, dir, _, ref := setupFederatedHubIssue(t, "bad ttl "+ttl)
 
-			_, err := runCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", ttl)
+			_, err := clitest.RunCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", ttl)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "timed lease TTL must be between 60s and 24h")
 		})
@@ -145,7 +145,7 @@ func TestClaim_RejectsUnsupportedTTLUnitsAndFractions(t *testing.T) {
 		t.Run(ttl, func(t *testing.T) {
 			env, dir, _, ref := setupFederatedHubIssue(t, "bad ttl "+ttl)
 
-			_, err := runCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", ttl)
+			_, err := clitest.RunCLICapture(t, env, dir, "federation", "lease", "acquire", ref, "--ttl", ttl)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "ttl must be a whole number followed by s, m, or h")
 		})
@@ -154,9 +154,9 @@ func TestClaim_RejectsUnsupportedTTLUnitsAndFractions(t *testing.T) {
 
 func TestRelease_PostsRelease(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "release target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	out := runCLIAs(t, env, dir, "alice", "federation", "lease", "release", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "release", ref)
 	assert.Equal(t, "released lease on "+ref, out)
 
 	status := fetchClaimStatus(t, env, pid, ref)
@@ -166,9 +166,9 @@ func TestRelease_PostsRelease(t *testing.T) {
 
 func TestClaimForceRelease_PostsAdminForceRelease(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "force release target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	out := runCLIAs(t, env, dir, "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
+	out := clitest.RunCLIAs(t, env, dir, "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
 	assert.Equal(t, "force-released lease on "+ref+" from alice", out)
 
 	status := fetchClaimStatus(t, env, pid, ref)
@@ -179,17 +179,17 @@ func TestClaimForceRelease_PostsAdminForceRelease(t *testing.T) {
 func TestClaimForceRelease_RequiresExplicitActorAndReason(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "force release validation")
 
-	_, err := runCLICapture(t, env, dir, "federation", "lease", "force-release", ref, "--reason", "stale holder")
+	_, err := clitest.RunCLICapture(t, env, dir, "federation", "lease", "force-release", ref, "--reason", "stale holder")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--as is required")
 
-	_, err = runCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref)
+	_, err = clitest.RunCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--reason is required")
 }
 
 func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	dir := t.TempDir()
 	project, err := env.DB.CreateProject(t.Context(), "kata")
@@ -203,7 +203,7 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ref := issue.ShortID
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
 	created, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{ //nolint:gosec // test-only bearer token
 		Token:            "enrollment-token",
@@ -215,7 +215,7 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", created.Token)
 
-	_, err = runCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
+	_, err = clitest.RunCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
@@ -225,9 +225,9 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 
 func TestClaimSteal_ReleasesExistingClaimThenClaimsAsActor(t *testing.T) {
 	env, dir, pid, ref := setupFederatedHubIssue(t, "steal target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	out := runCLIAs(t, env, dir, "bob", "federation", "lease", "steal", ref, "--reason", "handoff")
+	out := clitest.RunCLIAs(t, env, dir, "bob", "federation", "lease", "steal", ref, "--reason", "handoff")
 	assert.Equal(t, "stole lease on "+ref+" from alice as bob", out)
 
 	status := fetchClaimStatus(t, env, pid, ref)
@@ -239,9 +239,9 @@ func TestClaimSteal_ReleasesExistingClaimThenClaimsAsActor(t *testing.T) {
 
 func TestClaimSteal_JSONIncludesReleasedAndNewHolders(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "json steal target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	out := runCLIAs(t, env, dir, "bob", "--json", "federation", "lease", "steal", ref, "--reason", "handoff")
+	out := clitest.RunCLIAs(t, env, dir, "bob", "--json", "federation", "lease", "steal", ref, "--reason", "handoff")
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
@@ -261,7 +261,7 @@ func TestClaimSteal_JSONIncludesReleasedAndNewHolders(t *testing.T) {
 }
 
 func TestClaimSteal_JSONPartialSuccessIncludesReleasedClaim(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := t.TempDir()
 	var forceReleaseCalled bool
 	var claimCalled bool
@@ -300,7 +300,7 @@ func TestClaimSteal_JSONPartialSuccessIncludesReleasedClaim(t *testing.T) {
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 	cmd.SetArgs([]string{"--workspace", dir, "--project", "hub", "--as", "bob", "--json", "federation", "lease", "steal", "abcd", "--reason", "handoff"})
-	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.True(t, forceReleaseCalled)
@@ -322,7 +322,7 @@ func TestClaimSteal_JSONPartialSuccessIncludesReleasedClaim(t *testing.T) {
 }
 
 func TestClaimSteal_JSONPartialSuccessWhenSecondClaimDeniedWithOK(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	dir := t.TempDir()
 	var forceReleaseCalled bool
 	var claimCalled bool
@@ -358,7 +358,7 @@ func TestClaimSteal_JSONPartialSuccessWhenSecondClaimDeniedWithOK(t *testing.T) 
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 	cmd.SetArgs([]string{"--workspace", dir, "--project", "hub", "--as", "bob", "--json", "federation", "lease", "steal", "abcd", "--reason", "handoff"})
-	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
+	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), server.URL))
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.True(t, forceReleaseCalled)
@@ -384,7 +384,7 @@ func TestClaimSteal_JSONPartialSuccessWhenSecondClaimDeniedWithOK(t *testing.T) 
 func TestClaim_JSONPreservesDaemonResponse(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "json target")
 
-	out := runCLIAs(t, env, dir, "alice", "--json", "federation", "lease", "acquire", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "--json", "federation", "lease", "acquire", ref)
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
@@ -402,15 +402,15 @@ func TestClaim_JSONPreservesDaemonResponse(t *testing.T) {
 func TestClaim_HumanPendingLineConcise(t *testing.T) {
 	env, dir, _, ref := setupFederatedSpokeIssue(t, "pending target")
 
-	out := runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	out := clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 	assert.Equal(t, "lease pending for "+ref+" as alice", out)
 }
 
 func TestClaim_DenialExitsNonZeroWithClaimDenied(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "denied target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	_, err := runCLICapture(t, env, dir, "--as", "bob", "federation", "lease", "acquire", ref)
+	_, err := clitest.RunCLICapture(t, env, dir, "--as", "bob", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
@@ -422,9 +422,9 @@ func TestClaim_DenialExitsNonZeroWithClaimDenied(t *testing.T) {
 
 func TestClaim_JSONDenialPreservesDaemonResponse(t *testing.T) {
 	env, dir, _, ref := setupFederatedHubIssue(t, "json denied target")
-	runCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
 
-	out, err := runCLICapture(t, env, dir, "--as", "bob", "--json", "federation", "lease", "acquire", ref)
+	out, err := clitest.RunCLICapture(t, env, dir, "--as", "bob", "--json", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
@@ -446,16 +446,16 @@ func TestClaim_JSONDenialPreservesDaemonResponse(t *testing.T) {
 
 func setupFederatedHubIssue(t *testing.T, title string) (*testenv.Env, string, int64, string) {
 	t.Helper()
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	enableHubClaims(t, env, pid)
-	ref := createIssue(t, env, pid, title)
+	ref := clitest.CreateIssue(t, env, pid, title)
 	return env, dir, pid, ref
 }
 
 func setupFederatedSpokeIssue(t *testing.T, title string) (*testenv.Env, string, int64, string) {
 	t.Helper()
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, title)
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	ref := clitest.CreateIssue(t, env, pid, title)
 	enableSpokeClaims(t, env, pid)
 	return env, dir, pid, ref
 }
@@ -521,5 +521,5 @@ func fastFailCLIHubURL(t *testing.T) string {
 
 func fetchClaimStatus(t *testing.T, env *testenv.Env, pid int64, ref string) api.ClaimStatusBody {
 	t.Helper()
-	return getJSON[api.ClaimStatusBody](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues/"+ref+"/lease")
+	return clitest.GetJSON[api.ClaimStatusBody](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues/"+ref+"/lease")
 }

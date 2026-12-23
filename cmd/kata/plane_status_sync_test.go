@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestPlaneStatusSyncRequestsAndCapability(t *testing.T) {
@@ -35,11 +36,11 @@ func TestPlaneStatusSyncRequestsAndCapability(t *testing.T) {
 				require.NoError(t, json.NewEncoder(w).Encode(cliPlaneResponse()))
 			})
 			args := append([]string{"sync", "plane", "enable"}, tc.args...)
-			runCLI(t, env, dir, args...)
+			clitest.RunCLI(t, env, dir, args...)
 			env, dir = statusSyncCLIHTTP(t, false, func(http.ResponseWriter, *http.Request) {
 				t.Error("unsupported status controls reached mutation endpoint")
 			})
-			_, _, err := runCLIWithErr(t, env, dir, args...)
+			_, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
 			require.ErrorContains(t, err, "upgrade")
 		})
 	}
@@ -53,15 +54,15 @@ func TestPlaneStatusSyncOmittedControlsDoNotRequireCapability(t *testing.T) {
 		require.Empty(t, body["config"])
 		require.NoError(t, json.NewEncoder(w).Encode(cliPlaneResponse()))
 	})
-	out := runCLI(t, env, dir, "sync", "plane", "enable")
+	out := clitest.RunCLI(t, env, dir, "sync", "plane", "enable")
 	require.Contains(t, out, "Status sync: one-way")
 }
 
 func TestPlaneStatusSyncInvalidFlags(t *testing.T) {
 	for _, args := range [][]string{{"--status-sync="}, {"--status-sync=invalid"}, {"--closed-state=bad"}, {"--open-state=https://plane.example/state"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid options reached mutation endpoint") })
-		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "plane", "enable"}, args...)...)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "plane", "enable"}, args...)...)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -81,7 +82,7 @@ func TestPlaneStatusSyncOutput(t *testing.T) {
 				if mode != "human" {
 					args = append([]string{"--" + mode}, args...)
 				}
-				out := runCLI(t, env, dir, args...)
+				out := clitest.RunCLI(t, env, dir, args...)
 				if mode == "json" {
 					var body map[string]any
 					require.NoError(t, json.Unmarshal([]byte(out), &body))

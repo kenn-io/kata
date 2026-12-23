@@ -61,7 +61,7 @@ func TestBridgeRootHelpRegistersEveryCommand(t *testing.T) {
 		require.NoErrorf(t, findErr, "bridge %s", name)
 		assert.Equal(t, name, child.Name())
 	}
-	help := string(executeRoot(t, clitest.NewRootCmd(), "bridge", "--help"))
+	help := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "bridge", "--help"))
 	for _, name := range []string{"bind", "show", "reconcile", "pause", "resume", "resolve-field", "resolve-comment", "unbind"} {
 		assert.Contains(t, help, name)
 	}
@@ -147,7 +147,7 @@ func TestBridgeEveryCommandRendersHumanJSONAndAgent(t *testing.T) {
 }
 
 func TestBridgeOutputSortsConflictsAndRendersMissingValuesNeutrally(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	bridge := generated.ExternalRootBridgeOut{
 		Active: true, Enabled: true, ConnectorInstance: "example-connector",
 		FieldConflicts: []generated.ExternalFieldConflictOut{
@@ -183,7 +183,7 @@ func TestBridgeResolveCommentRequiresExactlyOneModeBeforeHTTP(t *testing.T) {
 		{"bridge", "resolve-comment", "example-project#abc4", "--retry", "--skip"},
 		{"bridge", "resolve-comment", "example-project#abc4", "--adopt", "external-1", "--retry"},
 	} {
-		_, _, err := executeRootCapture(t, t.Context(), args...)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
 		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
@@ -203,7 +203,7 @@ func TestBridgeResolveCommentPreservesOpaqueAdoptID(t *testing.T) {
 }
 
 func TestBridgeResolveFieldRejectsInvalidChoiceBeforeHTTP(t *testing.T) {
-	_, _, err := executeRootCapture(t, t.Context(), "bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "newest")
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "newest")
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
@@ -213,10 +213,10 @@ func TestBridgeResolveFieldRejectsInvalidChoiceBeforeHTTP(t *testing.T) {
 
 func TestBridgeQualifiedRefUsesConfiguredRemoteDaemon(t *testing.T) {
 	f := newExternalCLIFixture(t)
-	home := setupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", f.server.URL)
 	t.Setenv("KATA_HOME", home)
-	out, _, err := executeRootCapture(t, t.Context(), "--agent", "bridge", "show", "example-project#abc4")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "bridge", "show", "example-project#abc4")
 	require.NoError(t, err)
 	assert.Contains(t, out, "instance=example-connector")
 	requests := f.snapshotRequests()

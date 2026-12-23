@@ -17,14 +17,14 @@ import (
 )
 
 func TestWhoami_FlagOverride(t *testing.T) {
-	out := requireCmdOutput(t, nil, "whoami", "--as", "claude-4.7")
+	out := clitest.RequireCmdOutput(t, nil, "whoami", "--as", "claude-4.7")
 	assert.Contains(t, out, "claude-4.7")
 	assert.Contains(t, out, "flag")
 }
 
 func TestWhoami_FormatJSONAliasAffectsSuccessfulOutput(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--format", "json", "whoami", "--as", "tester"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--format", "json", "whoami", "--as", "tester"))
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -38,57 +38,57 @@ func TestWhoami_FormatJSONAliasAffectsSuccessfulOutput(t *testing.T) {
 }
 
 func TestWhoami_AgentIncludesActorAndSource(t *testing.T) {
-	resetFlags(t)
-	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "whoami", "--as", "tester"))
+	clitest.ResetFlags(t)
+	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "whoami", "--as", "tester"))
 	assert.Equal(t, "OK whoami actor=tester source=flag\n", out)
 }
 
 func TestHealth_PrintsSchemaVersion(t *testing.T) {
 	env := testenv.New(t)
-	out := requireCmdOutput(t, env, "health")
+	out := clitest.RequireCmdOutput(t, env, "health")
 	assert.Contains(t, out, "schema_version="+strconv.Itoa(db.CurrentSchemaVersion()))
 }
 
 func TestProjectsList_PrintsKnown(t *testing.T) {
 	env := testenv.New(t)
-	_ = initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
+	_ = clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
 
-	out := requireCmdOutput(t, env, "projects", "list")
+	out := clitest.RequireCmdOutput(t, env, "projects", "list")
 	assert.True(t, strings.Contains(out, "kata"))
 }
 
 func TestProjectsRename_RenamesProject(t *testing.T) {
 	env := testenv.New(t)
-	dir := initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-	projectID := resolvePIDViaHTTP(t, env.URL, dir)
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
+	projectID := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
-	out := requireCmdOutput(t, env, "projects", "rename", itoa(projectID), "Kata Tracker")
-	assert.Contains(t, out, "renamed project #"+itoa(projectID)+" to Kata Tracker")
+	out := clitest.RequireCmdOutput(t, env, "projects", "rename", clitest.Itoa(projectID), "Kata Tracker")
+	assert.Contains(t, out, "renamed project #"+clitest.Itoa(projectID)+" to Kata Tracker")
 
-	show := requireCmdOutput(t, env, "projects", "show", itoa(projectID))
+	show := clitest.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(projectID))
 	assert.Contains(t, show, "Kata Tracker")
 	assert.NotContains(t, show, "next #")
 }
 
 func TestProjectsRename_AcceptsProjectSelector(t *testing.T) {
 	env := testenv.New(t)
-	_ = initBoundWorkspace(t, env.URL, "https://github.com/wesm/alpha.git")
+	_ = clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/alpha.git")
 
-	out := requireCmdOutput(t, env, "projects", "rename", "alpha", "beta")
+	out := clitest.RequireCmdOutput(t, env, "projects", "rename", "alpha", "beta")
 	assert.Contains(t, out, "renamed project #")
 	assert.Contains(t, out, "to beta")
 }
 
 func TestProjectsMerge_MergesSourceSelectorIntoSurvivingTarget(t *testing.T) {
 	env := testenv.New(t)
-	alpha, beta := setupMergeProjects(t, env)
+	alpha, beta := clitest.SetupMergeProjects(t, env)
 	created, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: alpha.ID, Title: "carry history forward", Author: "tester",
 	})
 	require.NoError(t, err)
 
-	out := requireCmdOutput(t, env, "projects", "merge", "alpha", "beta")
-	assert.Contains(t, out, "merged project #"+itoa(alpha.ID)+" into #"+itoa(beta.ID))
+	out := clitest.RequireCmdOutput(t, env, "projects", "merge", "alpha", "beta")
+	assert.Contains(t, out, "merged project #"+clitest.Itoa(alpha.ID)+" into #"+clitest.Itoa(beta.ID))
 	assert.Contains(t, out, "moved 1 issue")
 
 	// After merge the issue is in beta; look it up by short_id (stable
@@ -102,12 +102,12 @@ func TestProjectsMerge_MergesSourceSelectorIntoSurvivingTarget(t *testing.T) {
 
 func TestProjectsMerge_RewritesWorkspaceBindingFromSourceToTarget(t *testing.T) {
 	env := testenv.New(t)
-	setupMergeProjects(t, env)
+	clitest.SetupMergeProjects(t, env)
 
 	dir := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(dir, "alpha"))
 
-	_ = requireCmdOutput(t, env, "--workspace", dir, "projects", "merge", "alpha", "beta")
+	_ = clitest.RequireCmdOutput(t, env, "--workspace", dir, "projects", "merge", "alpha", "beta")
 
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
@@ -115,8 +115,8 @@ func TestProjectsMerge_RewritesWorkspaceBindingFromSourceToTarget(t *testing.T) 
 }
 
 func TestProjectsRename_RejectsBlankName(t *testing.T) {
-	_, err := runCmdOutput(t, nil, "projects", "rename", "1", "   ")
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	_, err := clitest.RunCmdOutput(t, nil, "projects", "rename", "1", "   ")
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "project name must be non-empty")
 }
 
@@ -128,7 +128,7 @@ func TestProjectSelector_AmbiguousAcrossNameAndAliasSuffix(t *testing.T) {
 	_, ok, err := cli.UniqueProjectMatch("foo", projects, cli.ProjectMatchesSelector)
 	require.Error(t, err)
 	assert.False(t, ok)
-	ce := requireCLIError(t, err, cli.ExitValidation)
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "ambiguous")
 	assert.Contains(t, ce.Message, "#1 foo")
 	assert.Contains(t, ce.Message, "#2 bar")

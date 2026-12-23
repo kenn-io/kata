@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -22,7 +24,7 @@ func TestHistoricalMetadataJSONReferenceRoundTrip(t *testing.T) {
 				if qualified {
 					requestedRef = "source-project#" + oldRef
 				}
-				runCLI(t, env, dir, "meta", "set", requestedRef, "example.key", "value")
+				clitest.RunCLI(t, env, dir, "meta", "set", requestedRef, "example.key", "value")
 				args := []string{"meta", "get", requestedRef, "--json"}
 				if key != "" {
 					args = append(args, key)
@@ -30,13 +32,13 @@ func TestHistoricalMetadataJSONReferenceRoundTrip(t *testing.T) {
 				var result struct {
 					Ref string `json:"ref"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, args...)), &result))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, args...)), &result))
 				var shown struct {
 					Issue struct {
 						UID string `json:"uid"`
 					} `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", result.Ref, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", result.Ref, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "metadata JSON must retain a usable reference from the source workspace")
 				require.Equal(t, requestedRef, result.Ref)
 			})
@@ -78,7 +80,7 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 					Project string      `json:"project"`
 					Token   tokenCLIOut `json:"token"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, args...)), &result))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, args...)), &result))
 				expectedRef := target.Name + "#" + moved.ShortID
 				if operation == "status" {
 					expectedRef = moved.ShortID
@@ -105,7 +107,7 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 				if operation == "status" && result.Project != "" {
 					roundtripRef = result.Project + "#" + result.Issue
 				}
-				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", roundtripRef, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", roundtripRef, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "JSON reference must identify the moved issue from the source workspace")
 			})
 		}

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -15,7 +17,7 @@ func TestShowPlanningDatesJSON(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "worker"})
 	require.NoError(t, err)
-	raw, err := runCmdOutput(t, env, "--project", "spoke-project", "show", issue.ShortID, "--planning-dates", "--json")
+	raw, err := clitest.RunCmdOutput(t, env, "--project", "spoke-project", "show", issue.ShortID, "--planning-dates", "--json")
 	require.NoError(t, err)
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &body))

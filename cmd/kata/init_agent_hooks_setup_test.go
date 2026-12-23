@@ -39,7 +39,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				if mode != cli.OutputHuman {
 					args = append(args, "--"+string(mode))
 				}
-				out, err := runCLICapture(t, env, dir, args...)
+				out, err := clitest.RunCLICapture(t, env, dir, args...)
 				require.Error(t, err)
 				require.Empty(t, out)
 				project, dbErr := env.DB.ProjectByName(t.Context(), "example-project")
@@ -97,12 +97,12 @@ func TestInitAgentHooksCodexRespectsUserContractAndTrackedWorkspace(t *testing.T
 				t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 				t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, "gitconfig"))
 				dir := t.TempDir()
-				runGit(t, dir, "init", "--quiet")
+				clitest.RunGit(t, dir, "init", "--quiet")
 				path := filepath.Join(dir, ".codex", "hooks.json")
 				// A pre-existing workspace contract must be removed only when local.
 				writeCodexFixture(t, path, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-contract-hook","commandWindows":"kata agent-contract-hook"}]}]}}`)
 				if tracked {
-					runGit(t, dir, "add", ".codex/hooks.json")
+					clitest.RunGit(t, dir, "add", ".codex/hooks.json")
 				}
 				_, err := runHookSetup(t, "install", "codex", "--contract-only", "--executable", os.Args[0])
 				require.NoError(t, err)
@@ -126,7 +126,7 @@ func TestInitAgentHooksCodexRespectsUserContractAndTrackedWorkspace(t *testing.T
 }
 
 func TestFormatInitOutputJSONHasStableHookFieldOrder(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", State: "installed", Warnings: []string{}}}
 	response := []byte(`{"project":{"name":"example-project"},"created":true,"extra":42}`)
@@ -143,7 +143,7 @@ func TestFormatInitOutputJSONRejectsNonObjects(t *testing.T) {
 	for _, response := range []string{"null", " \n\tnull\r\n ", "[]", `"unexpected"`, "42", "true"} {
 		for _, withHooks := range []bool{false, true} {
 			t.Run(response+"/"+map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
-				resetFlags(t)
+				clitest.ResetFlags(t)
 				cli.Flags.Mode = cli.OutputJSON
 				var hooks []agentHookMutation
 				if withHooks {
@@ -164,7 +164,7 @@ func TestFormatInitOutputJSONRejectsNonObjects(t *testing.T) {
 func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 	for _, withHooks := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			cli.Flags.Mode = cli.OutputJSON
 			var hooks []agentHookMutation
 			if withHooks {
@@ -194,13 +194,13 @@ func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 
 func executeInitSetup(t *testing.T, baseURL string, args ...string) error {
 	t.Helper()
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	root := clitest.NewRootCmd()
 	root.SetOut(&bytes.Buffer{})
 	root.SetErr(&bytes.Buffer{})
 	root.SetIn(unreadableHookInput{})
 	root.SetArgs(append([]string{"init"}, args...))
-	return root.ExecuteContext(contextWithBaseURL(t.Context(), baseURL))
+	return root.ExecuteContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
 }
 
 func TestInitAgentHooksCSVDefaultsAndWorkspaceRoot(t *testing.T) {
@@ -208,7 +208,7 @@ func TestInitAgentHooksCSVDefaultsAndWorkspaceRoot(t *testing.T) {
 		t.Run(map[bool]string{false: "bundle", true: "contract"}[contractOnly], func(t *testing.T) {
 			isolateAgentHookHomes(t)
 			dir := t.TempDir()
-			runGit(t, dir, "init", "--quiet")
+			clitest.RunGit(t, dir, "init", "--quiet")
 			sub := filepath.Join(dir, "nested")
 			require.NoError(t, os.Mkdir(sub, 0700))
 			daemon := newFakeDaemon(t)
@@ -321,7 +321,7 @@ func TestInitAgentHooksMuseNeverExpandsUserPolicy(t *testing.T) {
 }
 
 func TestFormatInitOutputJSONHookShape(t *testing.T) {
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", ConfigPath: "/example/hooks.json", State: "installed", Changed: true, Warnings: []string{}}}
 	output, err := formatInitOutput([]byte(`{"project":{"name":"example-project"},"created":true}`), "example-project", "", true, true, hooks, "")

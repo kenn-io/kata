@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -14,14 +15,14 @@ import (
 func TestTokensCreateCommand_ExpiringOrdinaryRelayParent(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	before := time.Now().UTC()
-	out := requireCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", "1h")
+	out := clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", "1h")
 	parent, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
 	require.NoError(t, err)
 	require.Nil(t, parent.Scope)
 	require.NotNil(t, parent.ExpiresAt)
 	require.WithinDuration(t, before.Add(time.Hour), *parent.ExpiresAt, 2*time.Second)
 	for _, lifetime := range []string{"0s", "-1s", "1ns", "invalid"} {
-		_, err := runCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", lifetime)
-		_ = requireCLIError(t, err, cli.ExitValidation)
+		_, err := clitest.RunCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", lifetime)
+		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }

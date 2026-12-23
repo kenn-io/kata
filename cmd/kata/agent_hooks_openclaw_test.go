@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func openClawTestOptions(t *testing.T) nativeAgentHookOptions {
@@ -29,7 +31,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	if err != nil {
 		t.Skip("node unavailable")
 	}
-	env, workspace, _ := setupCLIWorkspace(t)
+	env, workspace, _ := clitest.SetupCLIWorkspace(t)
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -128,7 +130,7 @@ func TestOpenClawInboxIsOffByDefault(t *testing.T) {
 func TestOpenClawShareInboxCLIIsExplicitAndSingleTarget(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	t.Setenv("KATA_INBOX_USER", "actor/worker")
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	out, diagnostic, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "OpenClaw", "--share-inbox", "--executable", os.Args[0], "--json")
 	require.NoError(t, err, diagnostic)
 	require.Contains(t, out, "every prompt handled by the OpenClaw plugin")
@@ -145,7 +147,7 @@ func TestOpenClawShareInboxCLIIsExplicitAndSingleTarget(t *testing.T) {
 	require.True(t, managed.ShareInbox)
 	require.NotContains(t, string(data), "actor/worker")
 
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, diagnostic, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "openclaw", "--executable", os.Args[0])
 	require.NoError(t, err, diagnostic)
 	data, err = os.ReadFile(plugin) //nolint:gosec // G304: generated artifact is inside the isolated test home.
@@ -155,7 +157,7 @@ func TestOpenClawShareInboxCLIIsExplicitAndSingleTarget(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(line, openClawManagedPrefix)), &managed))
 	require.True(t, managed.ShareInbox, "an install without the option preserves the existing choice")
 
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, diagnostic, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "openclaw", "--share-inbox=false", "--executable", os.Args[0])
 	require.NoError(t, err, diagnostic)
 	data, err = os.ReadFile(plugin) //nolint:gosec // G304: generated artifact is inside the isolated test home.
@@ -172,14 +174,14 @@ func TestOpenClawShareInboxCLIIsExplicitAndSingleTarget(t *testing.T) {
 		"multiple targets":   {"agent-hook", "install", "openclaw", "pi", "--share-inbox", "--executable", os.Args[0]},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resetFlags(t)
+			clitest.ResetFlags(t)
 			_, diagnostic, err := executeAgentHook(t, strings.NewReader(""), args...)
 			require.ErrorContains(t, err, "--share-inbox requires exactly one explicit OpenClaw target")
 			require.NotContains(t, diagnostic, "publish hook bundle")
 		})
 	}
 
-	resetFlags(t)
+	clitest.ResetFlags(t)
 	_, diagnostic, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "nosuchtool", "--share-inbox", "--executable", os.Args[0])
 	require.ErrorContains(t, err, `unknown harness "nosuchtool"`)
 	require.NotContains(t, diagnostic, "--share-inbox requires exactly one explicit OpenClaw target")

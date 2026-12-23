@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -110,7 +111,7 @@ func TestClaim_StalledHubPushReturnsFederationOfflineNotDaemonUnavailable(t *tes
 	})
 	require.NoError(t, err)
 
-	_, err = runCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
+	_, err = clitest.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
 	require.Error(t, err)
 	cliErr := cli.ErrorFor(err, true)
 	assert.Equal(t, "federation_offline", cliErr.Code, "expected federation_offline, got %+v", cliErr)
@@ -188,7 +189,7 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(spoke.DB, nil)(t.Context(), binding, cred))
 
-	_, err = runCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
+	_, err = clitest.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
 	<-firstEntered
 	require.Error(t, err)
 	cliErr := cli.ErrorFor(err, true)
@@ -201,7 +202,7 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	close(firstProceed)
 	require.NoError(t, <-firstDone)
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	out, err := runCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h", "--json")
+	out, err := clitest.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h", "--json")
 	require.NoError(t, err, out)
 	var decoded struct {
 		Issue struct {
@@ -219,8 +220,8 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 // full remote dial plus time to finish, after the daemon's 1 s headroom.
 func TestClaimSendsBudgetThatOutlivesHubForward(t *testing.T) {
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	env, dir := setupCLIEnv(t)
-	issue := createIssueViaHTTPFull(t, env, dir, "claim budget")
+	env, dir := clitest.SetupCLIEnv(t)
+	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "claim budget")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
@@ -235,7 +236,7 @@ func TestClaimSendsBudgetThatOutlivesHubForward(t *testing.T) {
 	proxied := *env
 	proxied.URL = front.URL
 
-	runCLIAs(t, &proxied, dir, "agent1", "claim", issue.ShortID, "--ttl", "1h")
+	clitest.RunCLIAs(t, &proxied, dir, "agent1", "claim", issue.ShortID, "--ttl", "1h")
 
 	raw, _ := claimBudget.Load().(string)
 	ms, err := strconv.ParseInt(raw, 10, 64)
@@ -249,7 +250,7 @@ func TestClaimSendsBudgetThatOutlivesHubForward(t *testing.T) {
 // answers the CLI.
 func TestHubForwardingCommandsSendBudgetThatOutlivesHubRequest(t *testing.T) {
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	env, dir := setupCLIEnv(t)
+	env, dir := clitest.SetupCLIEnv(t)
 	project, err := env.DB.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
@@ -280,7 +281,7 @@ func TestHubForwardingCommandsSendBudgetThatOutlivesHubRequest(t *testing.T) {
 			proxied := *env
 			proxied.URL = front.URL
 
-			out, cliErr := runCLICapture(t, &proxied, dir, tc.args...)
+			out, cliErr := clitest.RunCLICapture(t, &proxied, dir, tc.args...)
 
 			raw, _ := budget.Load().(string)
 			ms, err := strconv.ParseInt(raw, 10, 64)

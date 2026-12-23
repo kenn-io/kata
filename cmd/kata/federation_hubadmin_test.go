@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -91,7 +92,7 @@ func TestResolveHubAdminAuthNamedEntryURLMismatchErrors(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error when the named entry's URL does not match the binding hub URL")
 	}
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestResolveHubAdminAuthNamedEntryMatchingURLUsesToken: a --hub <name> entry
@@ -132,7 +133,7 @@ func TestResolveHubAdminAuthNamedEntryNotFoundErrors(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error when --hub names a missing catalog entry")
 	}
-	_ = requireCLIError(t, err, cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestResolveHubAdminAuthURLMatchToleratesTrailingSlash asserts the catalog
@@ -187,7 +188,7 @@ func TestResolveHubAdminAuthRejectsAmbiguousSharedOrigin(t *testing.T) {
 		},
 	), hubAuthInputs{hubURL: "https://bound.example/other"})
 
-	cliErr := requireCLIError(t, err, cli.ExitValidation)
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "hub_catalog_origin_ambiguous", cliErr.Code)
 }
 
