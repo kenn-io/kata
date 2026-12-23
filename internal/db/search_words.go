@@ -6,17 +6,13 @@ import (
 	"go.kenn.io/kit/search/lexical"
 )
 
-// SearchWords separates words that can also match inside unspaced text.
+// SearchWords splits query terms and optionally separates words that match inside unspaced text.
 // Keep punctuation within identifiers such as C#中, .NET版, and 1,000元.
-func SearchWords(fields []string) (ordinary, cjk []string) {
+func SearchWords(query string, matchUnspaced bool) (ordinary, cjk []string) {
 	scripts := lexical.EnableCharacterPhrase()
-	for _, field := range fields {
-		if scripts.IndexFor(field) != lexical.IndexCJK {
-			ordinary = append(ordinary, field)
-			continue
-		}
+	for _, field := range strings.Fields(query) {
 		for _, word := range splitSearchField(field) {
-			if scripts.IndexFor(word) == lexical.IndexCJK {
+			if matchUnspaced && scripts.IndexFor(word) == lexical.IndexCJK {
 				word = strings.TrimLeft(word, searchBrackets)
 				cjk = append(cjk, strings.TrimRight(word, searchBrackets+".:!?"))
 			} else {

@@ -36,11 +36,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	} else if limit > 200 && !request.params.StableOrder {
 		limit = 200
 	}
-	fields := strings.Fields(queryText)
-	var runs []string
-	if !request.any {
-		fields, runs = db.SearchWords(fields)
-	}
+	fields, runs := db.SearchWords(queryText, !request.any)
 	words, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
