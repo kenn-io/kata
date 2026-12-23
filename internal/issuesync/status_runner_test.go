@@ -286,7 +286,7 @@ func TestStatusRunnerErrorsDoNotMaskContentOrOverwriteLocalIntent(t *testing.T) 
 
 func TestStatusRunnerBlockedErrorsRemainVisibleWhileContentAdvances(t *testing.T) {
 	s, b, ms, at := statusFixture(t, 2)
-	_, pendingEvent, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
+	issue, pendingEvent, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	reads, writes := 0, 0
 	run := &statusTestRun{
@@ -305,9 +305,8 @@ func TestStatusRunnerBlockedErrorsRemainVisibleWhileContentAdvances(t *testing.T
 		},
 	}
 	result, err := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
-	require.ErrorContains(t, err, "status write blocked")
-	require.NotEmpty(t, result.Status.LastError)
-	require.Contains(t, result.Status.LastError, "status write blocked")
+	require.ErrorContains(t, err, "status change for "+issue.ShortID+" not sent: status write blocked")
+	require.Contains(t, result.Status.LastError, issue.ShortID)
 	require.Nil(t, result.Status.LastSuccessAt, "blocked delivery must not report overall success")
 	require.Equal(t, 1, reads)
 	require.Equal(t, 1, writes)

@@ -182,6 +182,16 @@ shared hub origin. Both grants must permit push for the same spoke and actor.
 Joining both projects supplies these credentials automatically, with no extra
 setup.
 
+Kata refuses to move an issue that the hub syncs with an external service such
+as GitHub or TickTick, even while that sync is disabled. A spoke doesn't have the
+hub's sync settings, so a move made there, or its `--dry-run`, can succeed
+locally. The hub then rejects the push, and the spoke
+[quarantines](#quarantine) it, which stops the destination project's later
+changes from reaching the hub. The issue stays in its original project on the
+hub, and retrying the same move fails again. To let later changes through, use
+`kata federation quarantine skip`; the spoke then still shows the issue in the
+destination project. Move only issues the hub doesn't sync.
+
 Moves between different hubs, mixed local and federated projects, and paused
 bindings return `federated_move_unsupported`. Create an issue in the target
 project and link it to the original issue instead. Disabling sync keeps the

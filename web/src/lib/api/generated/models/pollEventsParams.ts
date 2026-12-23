@@ -3,6 +3,14 @@
  */
 
 export type PollEventsParams = {
+  /**
+   * Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+   */
+  type?: string[]
+  /**
+   * Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+   */
+  exclude_type?: string[]
   after_id?: number
   limit?: number
 }
