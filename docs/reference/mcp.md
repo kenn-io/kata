@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Model Context Protocol server
@@ -187,6 +187,11 @@ To limit the sidecar's project scope, replace `--all` with `--projects <names>`.
 
 ## Client configuration
 
+For Claude Code and Codex, run `kata agent setup --mcp` from a Kata workspace
+to register the user-level `kata` entry for `kata mcp serve` alongside hooks
+(and `kata agent setup --mcp --check` to verify it). See
+[Agent setup](cli.md#agent-setup) for workspace and scope details.
+
 A typical stdio client configuration looks like this:
 
 ```json
@@ -238,6 +243,12 @@ modes. On a local stdio connection started in a linked repository, issue creatio
 defaults to that repository's project when it's in scope. Otherwise, issue
 creation requires an explicit `project` in multi-project mode. Other
 project-selected writes also require an explicit `project` in multi-project mode.
+In multi-project mode, `tools/list` and `kata_search_tools` mark `project` as
+required in the input schemas of project-scoped tools, while cross-project
+tools keep `project` optional. Local stdio servers with repository resolution
+enabled still advertise `kata_create`'s `project` input as optional; omitting
+it succeeds only when issue creation resolves a linked repository's project
+that is in scope, and callers must supply `project` otherwise.
 Project administration (create, rename,
 metadata, merge, archive, restore, and purge) requires the `--all` daemon-wide
 scope; a scoped server can read its projects, but cannot alter or destroy the
