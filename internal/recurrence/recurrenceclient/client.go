@@ -50,7 +50,8 @@ func ParentsCronJob[V any](metadata map[string]V) bool {
 // View is a daemon recurrence row as clients read it, and the block
 // `kata show --json` adds under "recurrence". NextOccurrenceKey is the date
 // after the latest occurrence; it is null once the rule is exhausted, and in
-// `kata show --json` when the shown task stopped the series.
+// `kata show --json` when the shown task or a deleted latest task stopped the
+// series.
 type View struct {
 	ID                  int64   `json:"id"`
 	UID                 string  `json:"uid"`
@@ -60,6 +61,10 @@ type View struct {
 	LastMaterializedUID *string `json:"-"`
 	NextOccurrenceKey   *string `json:"next_occurrence_key"`
 	Revision            int64   `json:"revision"`
+	// RestoreCommand restores the latest task. A caller sets it when that task
+	// is deleted: a deleted task still counts as the latest, so the series
+	// creates nothing until it is back.
+	RestoreCommand string `json:"-"`
 }
 
 // Stopped reports whether this close left the series without a successor.
@@ -75,6 +80,9 @@ func (r *View) NextText(uid, status string, reason *string) string {
 	}
 	if r.Stopped(uid, status, reason) {
 		return "stopped: closed as " + textsafe.Line(*reason) + "; reopen this task and close it as done to resume"
+	}
+	if r.RestoreCommand != "" {
+		return "stopped: the latest task was deleted; run `" + textsafe.Line(r.RestoreCommand) + "`, reopen that task if it is closed, then close it as done to resume"
 	}
 	return "next " + textsafe.Line(*r.NextOccurrenceKey) + " once the latest task is done"
 }
@@ -225,27 +233,31 @@ func statusErr(status int, body []byte, httpResp *http.Response, callErr error) 
 	return e
 }
 
-// CronParent is the observed parent and its retained cron metadata.
-type CronParent struct {
+// IssueState is an issue's identity, status and metadata, read whether or not
+// the issue is deleted.
+type IssueState struct {
+	ProjectID int64                     `json:"project_id"`
+	UID       string                    `json:"uid"`
+	ShortID   string                    `json:"short_id"`
 	Status    string                    `json:"status"`
 	DeletedAt *time.Time                `json:"deleted_at"`
 	Metadata  map[string]jsontext.Value `json:"metadata"`
 }
 
-// ReadCronParent reads a parent including its deletion and checkpoint state.
-func ReadCronParent(ctx context.Context, api *generated.Client, projectID int64, uid string) (CronParent, error) {
+// ReadIssueState reads an issue, including a soft-deleted one.
+func ReadIssueState(ctx context.Context, api *generated.Client, projectID int64, uid string) (IssueState, error) {
 	response, callErr := api.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: uid}, Query: &generated.ShowIssueQuery{IncludeDeleted: new(true)}})
 	if response == nil {
-		return CronParent{}, callErr
+		return IssueState{}, callErr
 	}
 	if err := statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr); err != nil {
-		return CronParent{}, err
+		return IssueState{}, err
 	}
 	var envelope struct {
-		Issue CronParent `json:"issue"`
+		Issue IssueState `json:"issue"`
 	}
 	if err := json.Unmarshal(response.Body, &envelope); err != nil {
-		return CronParent{}, fmt.Errorf("decode cron parent: %w", err)
+		return IssueState{}, fmt.Errorf("decode issue state: %w", err)
 	}
 	return envelope.Issue, nil
 }
