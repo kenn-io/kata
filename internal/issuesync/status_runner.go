@@ -308,7 +308,7 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 		desired = "closed"
 	}
 	obs, err := p.run.WriteStatus(p.statusCtx, m, desired, p.admission(m))
-	if status, ok := err.(*StatusError); ok && status.Archived && m.PendingEvent.IssueShortID != nil {
+	if status, ok := err.(*StatusError); ok && status.Blocked && m.PendingEvent.IssueShortID != nil {
 		return fmt.Errorf("status change for %s not sent: %w", *m.PendingEvent.IssueShortID, err)
 	}
 	if err != nil {
