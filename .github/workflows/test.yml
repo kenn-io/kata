@@ -677,6 +677,7 @@ jobs:
 
       - name: Run Go checks
         env:
+          GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
           KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
           KATA_PI_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/@earendil-works/pi-coding-agent/dist
           KATA_OPENCLAW_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/openclaw
