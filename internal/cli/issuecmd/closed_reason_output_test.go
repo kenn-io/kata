@@ -105,7 +105,22 @@ func TestClosedRowLabelWithoutReasonIsEmpty(t *testing.T) {
 	assert.Empty(t, cli.ClosedRowLabel(nil, ""))
 	assert.Empty(t, cli.ClosedRowLabel(&empty, "abcd"))
 	done := "done"
-	assert.Equal(t, "· done", cli.ClosedRowLabel(&done, ""))
+	assert.Equal(t, "· done", closedRowLabel(&done, ""))
+}
+
+func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	old := createIssue(t, env, pid, "zebrafish ledger")
+	replacement := createIssue(t, env, pid, "replacement plan")
+	runCLI(t, env, dir, "close", old, "--superseded-by", replacement,
+		"--message", "Replaced by the newer plan, nothing left here.")
+
+	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by kata#"+replacement+"]")
+	assert.Contains(t, runCLI(t, env, dir, "show", old, "--agent"), "Successor: kata#"+replacement)
+	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
+	list := runCLI(t, env, dir, "list", "--status", "closed")
+	assert.Contains(t, list, "· superseded by "+replacement)
+	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
 }
 
 func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
@@ -129,23 +144,47 @@ func TestClosedSuccessorForms(t *testing.T) {
 	local := closed("aaa1", "quokka duplicate", "duplicate", "example-project#ccc3")
 	foreign := closed("bbb2", "wombat plan", "superseded", "other-project#ddd4")
 
-	d := newBoundFakeDaemon(t)
-	respondShow(d, fakeShow(local))
-	respondShow(d, fakeShow(foreign))
-	respondNoCloseEvidence(d)
-	var list api.ListIssuesResponse
-	var all api.ListAllIssuesResponse
-	var search api.SearchResponse
-	search.Body.Query, search.Body.Mode = "plan", "lexical"
-	for _, issue := range []api.IssueOut{local, foreign} {
-		list.Body.Issues = append(list.Body.Issues, issue)
-		all.Body.Issues = append(all.Body.Issues, api.ListGlobalIssueOut{IssueOut: issue, ProjectName: fakeProjectName})
-		search.Body.Results = append(search.Body.Results, api.SearchHit{Issue: issue.Issue, Successor: issue.Successor, Score: 1, MatchedIn: []string{"title"}})
-	}
-	list.Body.Complete, all.Body.Complete, search.Body.Complete = true, true, true
-	d.Respond("GET "+fakeProjectPath+"/issues", list)
-	d.Respond("GET /api/v1/issues", all)
-	d.Respond("GET "+fakeProjectPath+"/search", search)
+	dup := createIssue(t, env, pid, "quokka duplicate")
+	canonical := createIssue(t, env, pid, "quokka canonical")
+	runCLI(t, env, dir, "close", dup, "--duplicate-of", canonical,
+		"--message", "Same report as the canonical issue.")
+	assert.Contains(t, runCLI(t, env, dir, "show", dup), "[closed · duplicate of kata#"+canonical+"]")
+
+	old := createIssue(t, env, pid, "wombat plan")
+	foreign := createIssue(t, env, pid, "wombat replacement")
+	runCLI(t, env, dir, "close", old, "--superseded-by", foreign,
+		"--message", "Replaced by the plan tracked elsewhere.")
+	moved, err := env.DB.IssueByShortID(t.Context(), pid, foreign, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: pid, ToProjectID: other.ID,
+		IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by other-project#"+foreign+"]")
+	assert.Contains(t, runCLI(t, env, dir, "search", "wombat", "--agent"),
+		"reason=superseded successor=other-project#"+foreign)
+	assert.Contains(t, runCLI(t, env, dir, "search", "quokka", "--agent"),
+		"reason=duplicate successor="+canonical)
+
+	all, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed")
+	require.NoError(t, err)
+	assert.Contains(t, all, "· duplicate of kata#"+canonical)
+	assert.Contains(t, all, "· superseded by other-project#"+foreign)
+	allAgent, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed", "--agent")
+	require.NoError(t, err)
+	assert.Contains(t, allAgent, "successor=other-project#"+foreign)
+}
+
+func TestCloseWithCrossProjectSuccessor(t *testing.T) {
+	env, dir, projectID := setupCLIWorkspace(t)
+	other, err := env.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	replacement, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: other.ID, Title: "Canonical plan", Author: "tester",
+	})
+	require.NoError(t, err)
+	qualified := other.Name + "#" + replacement.ShortID
 
 	for _, tc := range []struct {
 		args           []string
