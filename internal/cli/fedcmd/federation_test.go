@@ -2548,10 +2548,10 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-		project := realdaemon.SeedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := realdaemon.SeedLeaveSpoke(t, env, "spoke project", hubSrv.URL, hubProjectID)
 
 		out := realdaemon.RequireCmdOutput(t, env, "federation", "leave",
-			"--project", "spoke-project", "--delete", "--yes")
+			"--project", "spoke project", "--delete", "--yes")
 
 		// Hub revoke happened before archive.
 		require.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs)
@@ -2562,7 +2562,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		archived, err := env.DB.ProjectByNameIncludingArchived(ctx, project.Name)
 		require.NoError(t, err)
 		require.NotNil(t, archived.DeletedAt, "project should be archived")
-		assert.Contains(t, out, "archived")
+		assert.Contains(t, out, fmt.Sprintf("kata projects restore id:%d", project.ID))
 	})
 
 	t.Run("open issue without force returns error", func(t *testing.T) {
@@ -3751,4 +3751,9 @@ func TestFederationEnableCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, enabled.Load(), "enable mutation must reach the daemon")
 	assert.Contains(t, out, "hub-project")
+}
+
+func TestRootKeyRepinUsesProjectID(t *testing.T) {
+	status := api.FederationProjectStatus{ProjectID: 42, ProjectName: "review notes", RootSigningKey: "unavailable"}
+	require.Contains(t, formatRootSigningKeyStatus(status), `kata federation root-key repin --project id:42`)
 }
