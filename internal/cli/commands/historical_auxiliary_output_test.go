@@ -22,7 +22,7 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 				if operation == "scoped token" {
 					options = []testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}
 				}
-				env, dir, target, moved, oldRef := historicalOutputFixture(t, options...)
+				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixture(t, options...)
 				qualified := target.Name + "#" + moved.ShortID
 				var args []string
 				switch operation {
@@ -44,7 +44,7 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 				case "status":
 					args = []string{"status", oldRef}
 				case "scoped token":
-					args = []string{"tokens", "create", "--issue", oldRef, "--actor", "worker", "--expires-in", "1h", "--token-file", privateTokenFilePath(t)}
+					args = []string{"tokens", "create", "--issue", oldRef, "--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t)}
 				}
 				output := clitest.RunCLI(t, env, dir, append(args, "--format", mode)...)
 				fields := strings.Fields(strings.SplitN(output, "\n", 2)[0])
@@ -87,7 +87,7 @@ func TestHistoricalAuxiliaryOutputRefs(t *testing.T) {
 }
 
 func TestHistoricalMetadataRetainsQualifiedRequestedRef(t *testing.T) {
-	env, dir, _, _, oldRef := historicalOutputFixture(t)
+	env, dir, _, _, oldRef := clitest.HistoricalOutputFixture(t)
 	clitest.RunCLI(t, env, dir, "meta", "set", oldRef, "example.key", "value")
 	qualifiedOldRef := "source-project#" + oldRef
 	output := clitest.RunCLI(t, env, dir, "--project", "target-project", "meta", "get", qualifiedOldRef, "--agent")

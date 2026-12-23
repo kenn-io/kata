@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 	gitcmd "go.kenn.io/kit/git/cmd"
+	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
@@ -758,4 +759,202 @@ func ExecuteRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string
 		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
 	}
 	return so.String(), se.String(), err
+}
+
+// FindCommand returns the command a fresh root would run for path, with flags reset.
+func FindCommand(t *testing.T, path ...string) *cobra.Command {
+	t.Helper()
+	ResetFlags(t)
+	cmd, _, err := NewRootCmd().Find(path)
+	require.NoError(t, err)
+	return cmd
+}
+
+// ClosedLoopbackAddr returns a loopback address that nothing listens on.
+func ClosedLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	return addr
+}
+
+// RoundTripFunc adapts a function to http.RoundTripper.
+type RoundTripFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls the function.
+func (fn RoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+// WriteStringFile is a test-only helper for building --body-file fixtures.
+func WriteStringFile(t *testing.T, path, body string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+}
+
+// HTTPDoJSON sends a request body, returns (status, response body bytes).
+func HTTPDoJSON(ctx context.Context, client *http.Client, method, url string, body any) (int, []byte, error) {
+	var rdr io.Reader
+	if body != nil {
+		bs, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rdr = bytes.NewReader(bs)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rdr) //nolint:gosec // daemon targets come from trusted routing; external refs are path-escaped
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	//nolint:gosec // G107: callers in cmd/kata/* always pass daemon-local URLs; this helper is package-internal.
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	bs, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, bs, nil
+}
+
+// HTTPDoJSONHeaders sends a JSON request with extra headers and returns the
+// status and body.
+func HTTPDoJSONHeaders(ctx context.Context, client *http.Client, method, path string, body any, headers map[string]string) (int, []byte, error) {
+	var rdr io.Reader
+	if body != nil {
+		bs, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rdr = bytes.NewReader(bs)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, rdr) //nolint:gosec // daemon targets come from trusted routing; external refs are path-escaped
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req) //nolint:gosec // daemon-local URL, same as httpDoJSON.
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	bs, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, bs, nil
+}
+
+// RunAtTerminal runs kata in dir as a person at a terminal typing input.
+func RunAtTerminal(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	StubIsTTY(t, true)
+	return RunTyped(t, env, dir, input, args...)
+}
+
+// RunTyped runs kata in dir with input on a file stdin; callers set IsTTY.
+func RunTyped(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	stdinPath := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, os.WriteFile(stdinPath, []byte(input), 0o600))
+	stdin, err := os.Open(stdinPath) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = stdin.Close() }()
+	return RunWithStdin(t, env, dir, stdin, args...)
+}
+
+// RunWithStdin runs a command with a file as standard input and output, so the
+// command can check for a terminal.
+func RunWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	ResetFlags(t)
+	stdoutPath := filepath.Join(t.TempDir(), "stdout")
+	out, err := os.Create(stdoutPath) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = out.Close() }()
+	stderrPath := filepath.Join(t.TempDir(), "stderr")
+	errFile, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = errFile.Close() }()
+	cmd := NewRootCmd()
+	cmd.SetIn(stdin)
+	cmd.SetOut(out)
+	cmd.SetErr(errFile)
+	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
+	ctx := t.Context()
+	if env != nil {
+		ctx = ContextWithBaseURL(ctx, env.URL)
+	}
+	cmd.SetContext(ctx)
+	runErr := cmd.Execute()
+	bs, readErr := os.ReadFile(stdoutPath) //nolint:gosec // test-controlled path
+	require.NoError(t, readErr)
+	es, readErr := os.ReadFile(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, readErr)
+	return string(bs), string(es), runErr
+}
+
+// ClearLocalEmbeddingsEnv isolates a test from the embedding settings of the
+// machine and returns the new home folder.
+func ClearLocalEmbeddingsEnv(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, key := range []string{"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS"} {
+		t.Setenv(key, "")
+	}
+	return home
+}
+
+// WritePrivateCredentialFixture writes a credential file with the owner-only
+// access that kata requires.
+func WritePrivateCredentialFixture(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: the key file rules refuse group-writable folders
+		t.Fatal(err)
+	}
+	file, err := safefileio.CreatePrivateFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(contents); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// StubVersionInfo overrides the exported version.* package variables for
+// the duration of the test so the version command produces a deterministic
+// output regardless of how the test binary was built.
+func StubVersionInfo(t *testing.T, ver, commit, built string) {
+	t.Helper()
+	origVer, origCommit, origBuilt := version.Version, version.Commit, version.BuildDate
+	version.Version, version.Commit, version.BuildDate = ver, commit, built
+	t.Cleanup(func() {
+		version.Version, version.Commit, version.BuildDate = origVer, origCommit, origBuilt
+	})
+}
+
+// StubDistribution sets how this build was distributed until the test ends.
+func StubDistribution(t *testing.T, distribution string) {
+	t.Helper()
+	orig := version.Distribution
+	version.Distribution = distribution
+	t.Cleanup(func() { version.Distribution = orig })
 }

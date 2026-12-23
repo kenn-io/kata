@@ -484,9 +484,9 @@ unconfigured-default response shape and score semantics.
 The CLI has three output surfaces, each handled to a precise shape:
 
 - `--json`: the response envelope is passed through unchanged
-  (`printSearchResults` JSON branch, `internal/cli/commands/search.go`), so `mode`,
+  (`printSearchResults` JSON branch, `internal/cli/issuecmd/search.go`), so `mode`,
   `degraded`, and `degraded_reason` appear automatically.
-- Agent mode (`internal/cli/commands/search.go:116`) is a machine surface governed by
+- Agent mode (`internal/cli/issuecmd/search.go:116`) is a machine surface governed by
   `docs/reference/agent-output.md`, where field order is part of the
   contract and new fields may be *appended* without an `agent_format`
   version bump. So `mode` is appended after the existing header fields, in
@@ -499,7 +499,7 @@ The CLI has three output surfaces, each handled to a precise shape:
   takes the `api_schema_version` bump, since its JSON envelope always carries
   `mode`. The compatibility test pins the appended field order, `mode=lexical`
   on an unconfigured daemon, and unchanged lexical score semantics.
-- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/commands/search.go:142`)
+- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/issuecmd/search.go:142`)
   is an ergonomic surface. The header rule is keyed on whether the output is
   the plain baseline, not on the effective mode alone: a leading
   `# mode=<mode>` line (carrying a `degraded: <reason>` note when present)

@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/issuecmd"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -76,7 +77,7 @@ instance_uid = %q
 	t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "1")
 	cli.Flags.Workspace = root
 	var out, stderr bytes.Buffer
-	cmd := newSearchCmd()
+	cmd := issuecmd.NewSearchCmd()
 	cmd.SetOut(&out)
 	cmd.SetErr(&stderr)
 	cmd.SetArgs([]string{"example"})

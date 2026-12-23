@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -23,7 +22,7 @@ func TestHelpExamplesParse(t *testing.T) {
 				continue
 			}
 			for _, line := range lines {
-				if err := validateHelpCommand(line); err != nil {
+				if err := clitest.ValidateHelpCommand(line); err != nil {
 					t.Errorf("%s: %q: %v", cmd.CommandPath(), line, err)
 				}
 			}
@@ -40,7 +39,7 @@ func TestHelpExamplesParse(t *testing.T) {
 		t.Fatalf("quickstart commands: %v, %v", lines, err)
 	}
 	for _, line := range lines {
-		if err := validateHelpCommand(line); err != nil {
+		if err := clitest.ValidateHelpCommand(line); err != nil {
 			t.Errorf("quickstart: %q: %v", line, err)
 		}
 	}
@@ -55,7 +54,7 @@ func TestValidateHelpCommandRejectsStaleExamples(t *testing.T) {
 		`kata unassign abc4 --expect-owner your actor`,
 		`kata comment abc4 -m "unfinished`,
 	} {
-		if err := validateHelpCommand(line); err == nil {
+		if err := clitest.ValidateHelpCommand(line); err == nil {
 			t.Errorf("accepted stale example: %s", line)
 		}
 	}
@@ -63,7 +62,7 @@ func TestValidateHelpCommandRejectsStaleExamples(t *testing.T) {
 		`kata close abc4 --done -m "a message with  # and > inside"  # note`,
 		`kata openapi --format yaml > openapi.yaml`,
 	} {
-		if err := validateHelpCommand(line); err != nil {
+		if err := clitest.ValidateHelpCommand(line); err != nil {
 			t.Errorf("rejected valid example %s: %v", line, err)
 		}
 	}
@@ -103,36 +102,4 @@ func walkVisibleHelp(cmd *cobra.Command, visit func(*cobra.Command)) {
 	for _, child := range cmd.Commands() {
 		walkVisibleHelp(child, visit)
 	}
-}
-
-func validateHelpCommand(line string) error {
-	argv, err := clitest.SplitHelpWords(line)
-	if err != nil {
-		return err
-	}
-	if len(argv) == 0 || argv[0] != "kata" {
-		return fmt.Errorf("expected kata command")
-	}
-	root := clitest.NewRootCmd()
-	root.InitDefaultHelpCmd()
-	root.InitDefaultCompletionCmd()
-	cmd, rest, err := root.Find(argv[1:])
-	if err != nil {
-		return err
-	}
-	cmd.InitDefaultHelpFlag()
-	if err := cmd.ParseFlags(rest); err != nil {
-		return err
-	}
-	args := cmd.Flags().Args()
-	// Find stops at the deepest known command, leaving a mistyped
-	// subcommand as a positional argument of a non-runnable parent.
-	if (!cmd.Runnable() || cmd == root) && len(args) > 0 {
-		return fmt.Errorf("unresolved command path: %v", args)
-	}
-	if err := cmd.ValidateArgs(args); err != nil {
-		return err
-	}
-	// An advertised command must also carry every flag it requires.
-	return cmd.ValidateRequiredFlags()
 }

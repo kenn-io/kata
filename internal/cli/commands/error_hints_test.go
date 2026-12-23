@@ -17,8 +17,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-const projectInitHint = `run "kata init --project <name>" in the workspace root, or pass --project <name>`
-
 func TestErrorHintsArchivedProjectRestoreAndInit(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
@@ -79,9 +77,9 @@ func TestErrorHintsUnboundWorkspace(t *testing.T) {
 			assert.Empty(t, stdout)
 			switch mode {
 			case "human":
-				assert.Contains(t, stderr, "\nhint: "+projectInitHint+"\n")
+				assert.Contains(t, stderr, "\nhint: "+clitest.ProjectInitHint+"\n")
 			case "agent":
-				assert.Contains(t, stderr, "\nHint: "+projectInitHint+"\n")
+				assert.Contains(t, stderr, "\nHint: "+clitest.ProjectInitHint+"\n")
 				assert.True(t, strings.HasPrefix(stderr, "ERR list not_found:"))
 			case "json":
 				var got struct {
@@ -92,7 +90,7 @@ func TestErrorHintsUnboundWorkspace(t *testing.T) {
 					} `json:"error"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(stderr), &got))
-				assert.Equal(t, projectInitHint, got.Error.Hint)
+				assert.Equal(t, clitest.ProjectInitHint, got.Error.Hint)
 				assert.Equal(t, "project_not_initialized", got.Error.Code)
 				assert.Equal(t, cli.ExitNotFound, got.Error.ExitCode)
 			}

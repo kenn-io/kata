@@ -16,7 +16,7 @@ func TestTokensCreateCommand_ExpiringOrdinaryRelayParent(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	before := time.Now().UTC()
 	out := clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", "1h")
-	parent, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
+	parent, err := env.DB.ResolveAPIToken(t.Context(), clitest.ExtractTokenPlaintext(t, out))
 	require.NoError(t, err)
 	require.Nil(t, parent.Scope)
 	require.NotNil(t, parent.ExpiresAt)
