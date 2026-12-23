@@ -109,6 +109,29 @@ func TestClaim_IfUnownedRejectsSameActor(t *testing.T) {
 	assert.NotContains(t, cliErr.Message, "--force")
 }
 
+func TestClaim_AgentGuardedConflict(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	pid := resolvePIDViaHTTP(t, env.URL, dir)
+	issue := createIssueViaHTTPFull(t, env, dir, "guarded timed claim")
+	runCLIAs(t, env, dir, "alice", "claim", issue.ShortID, "--ttl", "5m")
+	stored := mustGetTimedIssueViaHTTP(t, env.URL, pid, issue.ShortID)
+	require.NotNil(t, stored.AssignmentExpiresOn)
+
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	for _, tc := range []struct{ actor, hint string }{
+		{"bob", "choose another issue or check kata status"},
+		{"alice", "omit --if-unowned and pass --ttl to renew your claim"},
+	} {
+		t.Run(tc.actor, func(t *testing.T) {
+			_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "--agent",
+				"--as", tc.actor, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
+			requireCLIError(t, err, ExitConflict)
+			assert.Contains(t, stderr, "already assigned to alice until "+stored.AssignmentExpiresOn.Format(time.RFC3339Nano))
+			assert.Contains(t, stderr, "\nHint: "+tc.hint+"\n")
+		})
+	}
+}
+
 func TestClaim_ForceAndIfUnownedAreMutuallyExclusive(t *testing.T) {
 	_, _, err := executeRootCapture(t, t.Context(),
 		"claim", "abcd", "--force", "--if-unowned")
