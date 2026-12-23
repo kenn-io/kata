@@ -575,7 +575,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 		Project map[string]jsontext.Value `json:"project"`
 	}
 	require.NoError(t, json.Unmarshal(body, &rawOutput))
-	assert.ElementsMatch(t, []string{"id", "uid", "name"}, mapKeys(rawOutput.Project))
+	assert.ElementsMatch(t, []string{"id", "uid", "name"}, daemontest.MapKeys(rawOutput.Project))
 	assert.NotContains(t, string(body), "reverse-proxy")
 	assert.NotContains(t, string(body), "enrollment-secret")
 	assert.NotContains(t, string(body), "catalog-admin-secret")

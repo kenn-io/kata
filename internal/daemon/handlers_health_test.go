@@ -277,15 +277,7 @@ func TestHealthFederationConfigIncludesSanitizedAggregate(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"configured", "reconciled", "pending", "conflicted",
 		"last_attempt_at", "last_success_at", "last_error_category", "last_error_status",
-	}, mapKeys(federationFields))
-}
-
-func mapKeys(values map[string]jsontext.Value) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	return keys
+	}, daemontest.MapKeys(federationFields))
 }
 
 func TestHealthIncludesSafeEmbeddingCredentialWarning(t *testing.T) {

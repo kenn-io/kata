@@ -20,7 +20,9 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/projectapi"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/pagination"
@@ -156,7 +158,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		OperationID: "createIssue",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues",
-	}, withResolvedProject(cfg, func(ctx context.Context, in *api.CreateIssueRequest) (*api.MutationResponse, error) {
+	}, projectapi.WithResolvedProject(cfg, func(ctx context.Context, in *api.CreateIssueRequest) (*api.MutationResponse, error) {
 		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
@@ -589,7 +591,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		OperationID: "editIssue",
 		Method:      "PATCH",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}",
-	}, withResolvedProject(cfg, editIssueHandler(cfg)))
+	}, projectapi.WithResolvedProject(cfg, editIssueHandler(cfg)))
 }
 
 // editIssueHandler dispatches a PATCH /issues/{ref} call. It applies any
@@ -614,7 +616,7 @@ func editIssueHandler(cfg httpd.Config) func(context.Context, *api.EditIssueRequ
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 
@@ -1225,7 +1227,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg httpd.Config, issue db.Is
 	out.Body.WebURL = httpd.IssueWebURL(cfg, issue.UID)
 	addIssueWebURLs(cfg, childOuts)
 	out.Body.Children = childOuts
-	claimRelevant, err := showIssueClaimRelevant(ctx, cfg.DB, issue.ProjectID)
+	claimRelevant, err := claimapi.ShowIssueClaimRelevant(ctx, cfg.DB, issue.ProjectID)
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
 	}
@@ -1238,7 +1240,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg httpd.Config, issue db.Is
 	if cfg.Auth.Token == "" && cfg.InsecureReadonly {
 		return out, nil
 	}
-	refreshedHubNow, timedClaimActor, err := refreshShowClaimStatus(ctx, cfg, issue)
+	refreshedHubNow, timedClaimActor, err := claimapi.RefreshShowClaimStatus(ctx, cfg, issue)
 	if err != nil {
 		return nil, err
 	}
@@ -1246,7 +1248,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg httpd.Config, issue db.Is
 	if err := hydrateClaimViolationsForIssue(ctx, cfg.DB, issue, out); err != nil {
 		return nil, httpd.InternalAPIError(err)
 	}
-	if err := hydrateClaimOutForIssue(ctx, cfg, issue, out); err != nil {
+	if err := claimapi.HydrateClaimOutForIssue(ctx, cfg, issue, out); err != nil {
 		return nil, err
 	}
 	if refreshedHubNow != nil && (out.Body.Lease != nil || len(out.Body.PendingLeases) > 0) {
@@ -1917,7 +1919,7 @@ func lookalikeCandidates(ctx context.Context, cfg httpd.Config, projectID int64,
 	}
 	// Leases exist only in hub and spoke projects, as on show.
 	var claims map[int64]db.IssueClaim
-	leased, err := showIssueClaimRelevant(ctx, cfg.DB, projectID)
+	leased, err := claimapi.ShowIssueClaimRelevant(ctx, cfg.DB, projectID)
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
 	}

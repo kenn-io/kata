@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -137,7 +138,7 @@ func createRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.Create
 				return nil, api.NewError(400, "validation",
 					"initial_issue_ref must refer to an issue in the recurrence project", "", nil)
 			}
-			if claimErr := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); claimErr != nil {
+			if claimErr := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); claimErr != nil {
 				return nil, claimErr
 			}
 			created, createErr := cfg.DB.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{

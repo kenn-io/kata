@@ -31,7 +31,7 @@ type getIssueMetadataBody struct {
 
 func TestGetIssueMetadataReturnsLocalFieldsWithoutClaimRefresh(t *testing.T) {
 	env := testenv.New(t)
-	project, issue := createShowClaimSpokeProject(t, env)
+	project, issue := daemontest.CreateShowClaimSpokeProject(t, env)
 	patched, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 		IssueID: issue.ID,
 		Actor:   "tester",
@@ -47,7 +47,7 @@ func TestGetIssueMetadataReturnsLocalFieldsWithoutClaimRefresh(t *testing.T) {
 		http.Error(w, "claim status must not be called", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(hub.Close)
-	writeShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
+	daemontest.WriteShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
 
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)

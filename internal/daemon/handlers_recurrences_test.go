@@ -717,7 +717,7 @@ func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
 
 func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project, issue := createShowClaimSpokeProject(t, env)
+	project, issue := daemontest.CreateShowClaimSpokeProject(t, env)
 	now := time.Now().UTC()
 	cachedAt := now.Add(-time.Minute)
 	err := env.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
@@ -745,12 +745,12 @@ func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 				Holder:            "hub-holder",
 				ClientKind:        "cli",
 			},
-			Claim:  showIssueClaimOut(issue, "hub-holder", hubNow),
+			Claim:  daemontest.ShowIssueClaimOut(issue, "hub-holder", hubNow),
 			HubNow: hubNow,
 		}))
 	}))
 	t.Cleanup(hub.Close)
-	writeShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
+	daemontest.WriteShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
 	binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = true

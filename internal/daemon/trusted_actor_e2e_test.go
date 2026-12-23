@@ -99,7 +99,7 @@ func TestTrustedProxyHeader_CreditsHeaderActor(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
 
 	// Seed via the HTTP surface so the trusted-proxy principal is the
-	// only writer in scope. initProject (POST /api/v1/projects) does
+	// only writer in scope. InitProject (POST /api/v1/projects) does
 	// not call AttributedActor, but the header is still applied by the
 	// middleware so passing it here is harmless and keeps the test
 	// uniform. createIssue does call AttributedActor, so the header is

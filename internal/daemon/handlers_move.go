@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -75,7 +76,7 @@ func moveIssueHandler(cfg httpd.Config) func(context.Context, *api.MoveIssueRequ
 		res, err := cfg.DB.MoveIssueProject(ctx, move)
 		if err == nil {
 			for _, issue := range res.Issues {
-				if err := requireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, !in.Body.DryRun); err != nil {
+				if err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, !in.Body.DryRun); err != nil {
 					return nil, err
 				}
 			}

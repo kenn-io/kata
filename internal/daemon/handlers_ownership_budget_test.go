@@ -681,7 +681,7 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 		}
 	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
-			// Acknowledge the target event first so pendingPushMayMaterializeIssue
+			// Acknowledge the target event first so PendingPushMayMaterializeIssue
 			// would return false, then exhaust the shared budget and return nil at
 			// the deadline boundary. Only the shared claimCtx check can stop
 			// hub_claim from starting.

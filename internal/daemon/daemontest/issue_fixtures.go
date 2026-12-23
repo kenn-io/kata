@@ -2,6 +2,7 @@ package daemontest
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"maps"
 	"net/http"
 	"slices"
@@ -254,4 +255,13 @@ func NewScopedTokens(t *testing.T, env *testenv.Env, project db.Project, root db
 		PlaintextToken: "coordinator-token", Actor: "coordinator", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
+}
+
+// MapKeys returns the keys of values in no order.
+func MapKeys(values map[string]jsontext.Value) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	return keys
 }

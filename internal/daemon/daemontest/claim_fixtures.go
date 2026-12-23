@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -352,6 +354,106 @@ func ShowIssueCachedClaim(issue db.Issue, holder string, at time.Time) *db.Issue
 		IssueUID:          issue.UID,
 		Holder:            holder,
 		HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD",
+		ClientKind:        "cli",
+		ClaimKind:         "hard",
+		AcquiredAt:        at,
+		Revision:          1,
+		UpdatedAt:         at,
+	}
+}
+
+// EnableClaimGateHelperSpoke binds the project to a hub as a spoke that
+// pushes.
+func EnableClaimGateHelperSpoke(t *testing.T, store *sqlitestore.Store, project db.Project, hubURL string, hubProjectID int64) {
+	t.Helper()
+	EnableClaimGateHelperSpokeWithPush(t, store, project, hubURL, hubProjectID, true)
+}
+
+// EnableClaimGateHelperSpokeWithPush binds the project to a hub as a spoke.
+func EnableClaimGateHelperSpokeWithPush(t *testing.T, store *sqlitestore.Store, project db.Project, hubURL string, hubProjectID int64, pushEnabled bool) {
+	t.Helper()
+	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID:     project.ID,
+		Role:          db.FederationRoleSpoke,
+		HubURL:        hubURL,
+		HubProjectID:  hubProjectID,
+		HubProjectUID: project.UID,
+		PushEnabled:   pushEnabled,
+		Actor:         "agent",
+		Enabled:       true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+		HubURL:       hubURL,
+		HubProjectID: hubProjectID,
+		Token:        "claim-helper-token",
+		Capabilities: "pull,push,claim",
+		Actor:        "agent",
+	}))
+}
+
+// AssertClaimGateHelperAPIError asserts that err is an API error with this
+// status and code.
+func AssertClaimGateHelperAPIError(t *testing.T, err error, status int, code string) {
+	t.Helper()
+	require.Error(t, err)
+	var apiErr *api.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, status, apiErr.Status)
+	assert.Equal(t, code, apiErr.Code)
+}
+
+// CreateShowClaimSpokeProject creates a spoke's project with one issue.
+func CreateShowClaimSpokeProject(t *testing.T, env *testenv.Env) (db.Project, db.Issue) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "spoke")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID,
+		Title:     "spoke issue",
+		Author:    "tester",
+	})
+	require.NoError(t, err)
+	return project, issue
+}
+
+// WriteShowClaimSpokeBinding binds the project to a hub and saves the
+// credential for it.
+func WriteShowClaimSpokeBinding(
+	t *testing.T,
+	env *testenv.Env,
+	project db.Project,
+	hubURL string,
+	token string,
+	capabilities string,
+) {
+	t.Helper()
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID:     project.ID,
+		Role:          db.FederationRoleSpoke,
+		HubURL:        hubURL,
+		HubProjectID:  42,
+		HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA",
+		Enabled:       true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+		HubURL:       hubURL,
+		HubProjectID: 42,
+		Token:        token,
+		Capabilities: capabilities,
+	}))
+}
+
+// ShowIssueClaimOut returns a claim on issue as the hub reports it.
+func ShowIssueClaimOut(issue db.Issue, holder string, at time.Time) *api.IssueClaimOut {
+	return &api.IssueClaimOut{
+		ClaimUID:          "01HZNQ7VFPK1XGD8R5MABCD4CB",
+		ProjectID:         42,
+		IssueUID:          issue.UID,
+		Holder:            holder,
+		HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
 		ClientKind:        "cli",
 		ClaimKind:         "hard",
 		AcquiredAt:        at,

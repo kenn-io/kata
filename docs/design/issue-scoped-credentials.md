@@ -403,7 +403,7 @@ per-token trees or duplicate policy in clients.
 
 The main implementation locations are:
 
-- `internal/daemon/handlers_tokens.go` for token issuance.
+- `internal/daemon/projectapi/handlers_tokens.go` for token issuance.
 - `internal/daemon/httpd/identity.go` and `auth.go` for principal resolution;
   `claims_auth.go` also handles lease auth.
 - `internal/daemon/httpd/host_operation_policy*.go` for route classifications, with

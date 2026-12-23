@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -1038,7 +1039,7 @@ func requireDeletedHistoryAccess(ctx context.Context, cfg httpd.Config, projectI
 	if err != nil {
 		return notFound
 	}
-	err = requireFederatedIssueClaim(ctx, cfg, projectID, issue, actor)
+	err = claimapi.RequireFederatedIssueClaim(ctx, cfg, projectID, issue, actor)
 	return refuseDeletedHistory(err, notFound)
 }
 

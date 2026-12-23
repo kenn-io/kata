@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -132,7 +133,7 @@ func requireFederatedImportClaims(
 	for _, item := range items {
 		state := states[item.ExternalID]
 		if state.mapped && (state.sourceNewer || state.closesPublished) {
-			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
+			if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
 				return err
 			}
 		}
