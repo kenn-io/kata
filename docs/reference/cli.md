@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # CLI reference
@@ -13,9 +13,9 @@ codes.
 
 ## Preview changes
 
-On unreleased main, use `--dry-run` with `close`, `move`, and the install and
-uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
-uses `--dry`, which still works on main. If you repeat a flag or use both
+Use `--dry-run` (or `--dry`) with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata
+0.27.0 and earlier accept only `--dry`. If you repeat a flag or use both
 spellings, all values must agree. For example, `--dry --dry-run=false` exits
 with code 2 before the command runs.
 
