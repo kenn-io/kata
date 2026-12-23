@@ -218,3 +218,21 @@ func indexOf(lines []string, prefix string) int {
 	}
 	return -1
 }
+
+func TestLabelPrompt_PasteWrapsHighlightBeforeTab(t *testing.T) {
+	m := labelPromptFixture()
+	pid := m.scope.projectID
+	m.projectLabels.byProject[pid] = labelCacheEntry{
+		pid: pid, gen: 1,
+		labels: []LabelCount{{Label: "apple"}, {Label: "apricot"}, {Label: "berry"}, {Label: "pear"}},
+	}
+	m = sendKey(m, tea.KeyUp)
+	assertHighlight(t, m, 3)
+
+	m, _ = updateModel(m, tea.PasteMsg{Content: "ap"})
+	assertHighlight(t, m, 1)
+	m = sendKey(m, tea.KeyTab)
+	if got := m.input.activeField().value(); got != "apricot" {
+		t.Fatalf("buffer = %q after tab, want apricot", got)
+	}
+}
