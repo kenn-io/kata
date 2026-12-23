@@ -94,9 +94,13 @@ func (h toolHandlers) recurrenceUpdate(ctx context.Context, _ *sdkmcp.CallToolRe
 		if input.Template == nil {
 			return nil, RecurrenceUpdateOutput{}, errors.New("create requires template")
 		}
+		initialIssueRef := optionalString(input.InitialIssueRef)
+		if initialIssueRef == nil {
+			return nil, RecurrenceUpdateOutput{}, errors.New("a repeating task needs a first issue. Create it and pass its ref as initial_issue_ref")
+		}
 		response, createErr := h.options.Client.CreateRecurrence(ctx, &generated.CreateRecurrenceRequestOptions{
 			PathParams: &generated.CreateRecurrencePath{ProjectID: project.ID},
-			Body:       &generated.CreateRecurrenceBody{Actor: &h.options.Actor, Dtstart: input.DTStart, Rrule: input.RRule, Timezone: input.Timezone, InitialIssueRef: optionalString(input.InitialIssueRef), Template: *input.Template},
+			Body:       &generated.CreateRecurrenceBody{Actor: &h.options.Actor, Dtstart: input.DTStart, Rrule: input.RRule, Timezone: input.Timezone, InitialIssueRef: initialIssueRef, Template: *input.Template},
 		})
 		if createErr != nil {
 			return nil, RecurrenceUpdateOutput{}, createErr
