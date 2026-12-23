@@ -146,6 +146,54 @@ func TestCloseVerification_ConfirmedAndVerifyRequired(t *testing.T) {
 	assert.NotEmpty(t, afterClose.CloseEventUID)
 }
 
+func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
+	env := testenv.New(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
+	claim := postComment(t, env, p.ID, iss.ShortID, "alice", "The first CSV column is named date.", "", "")
+	reply := postComment(t, env, p.ID, iss.ShortID, "bob", "I opened the sample export and verified the first column is named date.", claim.Handle, "confirm")
+
+	closeURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", p.ID, iss.ShortID)
+	payload := map[string]any{
+		"actor": "alice", "reason": "done", "dry_run": true,
+		"message":  "Checked the expected column names on the export fixture with a second reviewer.",
+		"evidence": []any{map[string]any{"type": "confirmed", "comment": claim.Handle}},
+	}
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	for _, edit := range []db.EditCommentParams{
+		{IssueID: iss.ID, CommentUID: claim.UID, Actor: "alice", Body: "The first CSV column is named timestamp."},
+		{IssueID: iss.ID, CommentUID: reply.UID, Actor: "bob", Body: "I opened a new export and verified the first column is named timestamp."},
+	} {
+		_, _, changed, err := env.DB.EditComment(t.Context(), edit)
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+
+	for _, dryRun := range []bool{true, false} {
+		payload["dry_run"] = dryRun
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+		refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+		assert.Contains(t, refusal.Error.Message, claim.Handle)
+		guidance := strings.ToLower(refusal.Error.Message + " " + refusal.Error.Hint)
+		assert.Contains(t, guidance, "no confirmation newer than the claim's last edit")
+		assert.Contains(t, guidance, "recheck")
+		assert.Contains(t, guidance, "new confirmation")
+		assert.Contains(t, guidance, "--force")
+	}
+
+	_, _, changed, err := env.DB.EditComment(t.Context(), db.EditCommentParams{
+		IssueID: iss.ID, CommentUID: reply.UID, Actor: "bob", Body: "ok",
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	assert.Contains(t, refusal.Error.Message, "at least 40 characters after whitespace normalization")
+	assert.NotContains(t, refusal.Error.Message+" "+refusal.Error.Hint, "--force")
+}
+
 func TestCloseVerification_EditedVerdict(t *testing.T) {
 	for _, tc := range []struct{ kind, reason, evidence, replacement, rejection string }{
 		{"confirm", "done", "confirmed", "ok", "no confirmation from another teammate or author"},

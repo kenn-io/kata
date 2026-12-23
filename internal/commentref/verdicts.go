@@ -78,8 +78,12 @@ func Evaluate(comments []Record, issueUID string) db.Verification {
 			if r.ReplyKind == "confirm" || r.ReplyKind == "refute" {
 				v.Activity = true
 			}
-			if r.ReplyKind == "confirm" && !superseded(r.UID) && confirmationFollowsEdit(r.CreatedAt, target.EditedAt) &&
+			if r.ReplyKind == "confirm" && !superseded(r.UID) &&
 				independentPrincipal(r, target) && db.VerdictBodyQualifies(r.Body) {
+				if !confirmationFollowsEdit(r.CreatedAt, target.EditedAt) {
+					claimVerdict.HasStaleConfirmation = true
+					continue
+				}
 				confirmations++
 				claimVerdict.Confirmations = append(claimVerdict.Confirmations, verdictHandle(r, issueUID))
 			}

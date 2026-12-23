@@ -81,6 +81,12 @@ func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issu
 		case e.Type == api.EvidenceConfirmed && len(verdict.OpenRefutations) > 0:
 			detail = fmt.Sprintf("%s has an open refutation %s", handle, verdict.OpenRefutations[0])
 		case e.Type == api.EvidenceConfirmed && len(verdict.Confirmations) == 0:
+			if verdict.HasStaleConfirmation {
+				return nil, api.NewError(400, "validation",
+					fmt.Sprintf("%s has no confirmation newer than the claim's last edit. Editing an older confirmation does not make it count.", handle),
+					fmt.Sprintf("Ask the reviewer to recheck the current claim and post a new confirmation with kata comment %s --confirm %s. A reviewer who already confirmed it must add --force.", issue.ShortID, handle),
+					nil)
+			}
 			detail = missingVerdictEvidence(handle, "confirmation")
 		case e.Type == api.EvidenceRefuted && len(verdict.Confirmations) > 0:
 			detail = fmt.Sprintf("%s has a counting confirmation; refuted evidence requires none", handle)
