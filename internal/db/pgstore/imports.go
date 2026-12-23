@@ -297,7 +297,7 @@ func acknowledgeImportStatusObservationTx(
 // importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
 func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
 	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, issueID))
+		issueSelect+` WHERE i.id=$1 FOR UPDATE OF i`, issueID))
 	if err != nil || !needReopen {
 		return issue, time.Time{}, err
 	}

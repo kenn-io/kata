@@ -122,7 +122,7 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
+	path := cutoverFilePath(filepath.Join(t.TempDir(), "kata.db"))
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
@@ -284,6 +284,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{62, []string{"idx_events_close_idempotency"}, nil},
 		{63, []string{"idx_events_claim_violated"}, nil},
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
+		{70, []string{"idx_events_link_history"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -309,7 +310,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`UPDATE meta SET value='68' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; UPDATE meta SET value='68' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

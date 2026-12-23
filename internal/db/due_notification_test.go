@@ -175,6 +175,43 @@ func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.
 	assert.Empty(t, patch)
 }
 
+func notificationChange(key string, id, clock int64, actor, from, to string) Event {
+	return Event{
+		ID: id, HLCPhysicalMS: clock, Actor: actor, Type: "issue.metadata_updated",
+		Payload: `{"diff":{"` + key + `":{"from":` + from + `,"to":` + to + `}}}`,
+	}
+}
+
+func TestPlanDueNotificationReturnsWithdrawnRequest(t *testing.T) {
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	key := notification.MetadataKey("worker-a")
+	scheduled := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
+	deadline := `{"from":"system","message":"Deadline reached: 2026-09-15"}`
+	change := func(id, clock int64, actor, from, to string) Event {
+		return notificationChange(key, id, clock, actor, from, to)
+	}
+	// The original delivery arrived late, so its local ID exceeds the replacement's.
+	history := []Event{
+		change(2, 10, SystemActor, "null", scheduled),
+		change(1, 20, SystemActor, scheduled, deadline),
+		change(3, 30, "worker-a", deadline, "null"),
+	}
+	current := json.RawMessage(`{"scheduled_on":"2026-09-16","deadline_on":"2026-09-15"}`)
+	patch, err := PlanDueNotification(current, "worker-a", "coordinator", now, "UTC", "UTC", history, Unblocked{})
+	require.NoError(t, err)
+	require.JSONEq(t, scheduled, string(patch[key]))
+
+	history = append(history,
+		change(4, 40, SystemActor, "null", scheduled),
+		// The offline clear arrived after the withdrawal but sorts before it.
+		change(6, 50, "worker-a", scheduled, "null"),
+		change(5, 60, SystemActor, scheduled, "null"),
+	)
+	patch, err = PlanDueNotification(current, "worker-a", "coordinator", now, "UTC", "UTC", history, Unblocked{})
+	require.NoError(t, err)
+	assert.Empty(t, patch)
+}
+
 func TestPlanDueNotificationRearmsChangedValueAndRejectsInvalidRecipient(t *testing.T) {
 	now := time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)
 	key := notification.MetadataKey("worker-a")
@@ -204,12 +241,7 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 	// setEvent records a metadata write to the slot by the local event with the
 	// given id; from and to are raw JSON.
 	setEvent := func(id int64, from, to string) Event {
-		return Event{
-			ID:      id,
-			Actor:   "worker-a",
-			Type:    "issue.metadata_updated",
-			Payload: `{"diff":{"` + key + `":{"from":` + from + `,"to":` + to + `}}}`,
-		}
+		return notificationChange(key, id, 0, "worker-a", from, to)
 	}
 	plan := func(metadata, owner string, ready bool, history []Event) map[string]json.RawMessage {
 		t.Helper()
