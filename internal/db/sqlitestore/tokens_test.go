@@ -231,6 +231,53 @@ func TestResolveAPITokenEnforcesExpiry(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestResolveAPITokenSkipsBusyWriter(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		fresh bool
+		conns int
+	}{
+		{"fresh", true, 2},
+		{"unused", false, 2},
+		{"full writer pool", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := openTestDB(t)
+			d.SetMaxOpenConns(tc.conns)
+			tok, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
+				PlaintextToken: "secret-token",
+				Actor:          "alice",
+				AdminActor:     db.BootstrapActor,
+			})
+			require.NoError(t, err)
+			if tc.fresh {
+				tok, err = d.ResolveAPIToken(ctx, "secret-token")
+				require.NoError(t, err)
+				require.NotNil(t, tok.LastUsedAt)
+			}
+
+			tx, err := d.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			deadline, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			got, err := d.ResolveAPIToken(deadline, "secret-token")
+			require.NoError(t, err)
+			require.NoError(t, deadline.Err())
+			require.Equal(t, tok.ID, got.ID)
+			require.Equal(t, tok.LastUsedAt, got.LastUsedAt)
+
+			require.NoError(t, tx.Rollback())
+			got, err = d.ResolveAPIToken(ctx, "secret-token")
+			require.NoError(t, err)
+			require.NotNil(t, got.LastUsedAt)
+		})
+	}
+}
+
 func TestResolveAPITokenLazilyUpdatesLastUsedAt(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)

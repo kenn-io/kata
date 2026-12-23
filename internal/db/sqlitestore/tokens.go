@@ -273,7 +273,23 @@ func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APITo
 	if err != nil {
 		return db.APIToken{}, err
 	}
-	res, err := d.ExecContext(ctx, `
+	if tok.LastUsedAt != nil && time.Since(*tok.LastUsedAt) < time.Hour {
+		return tok, nil
+	}
+
+	// Queued writers already hold connections. Skip a full pool and bound
+	// checkout in case another writer takes the last connection after Stats.
+	stats := d.Stats()
+	if stats.MaxOpenConnections > 0 && stats.InUse >= stats.MaxOpenConnections {
+		return tok, nil
+	}
+	checkout, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	conn, err := d.Conn(checkout)
+	cancel()
+	if err != nil {
+		return tok, nil
+	}
+	res, err := conn.ExecContext(context.WithValue(ctx, skipBusyWriterKey{}, true), `
 		 UPDATE api_tokens
 		   SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE id = ?
@@ -283,6 +299,7 @@ func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APITo
 		     last_used_at IS NULL OR
 		     last_used_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')
 		   )`, tok.ID)
+	_ = conn.Close()
 	if err != nil {
 		return tok, nil
 	}

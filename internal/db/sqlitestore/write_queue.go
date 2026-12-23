@@ -41,6 +41,8 @@ type writeQueue struct {
 
 func newWriteQueue() *writeQueue { return &writeQueue{} }
 
+type skipBusyWriterKey struct{}
+
 // acquire keeps its arrival order until admitted or ctx ends. A separate
 // busy timer would send a retrying writer to the back of the queue. Callers
 // that need a bounded admission wait must provide a context deadline.
@@ -53,6 +55,10 @@ func (q *writeQueue) acquire(ctx context.Context) error {
 		q.held = true
 		q.mu.Unlock()
 		return nil
+	}
+	if ctx.Value(skipBusyWriterKey{}) != nil {
+		q.mu.Unlock()
+		return fmt.Errorf("SQLite writer busy")
 	}
 	turn := make(chan struct{})
 	q.waiters = append(q.waiters, turn)
