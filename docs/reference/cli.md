@@ -1126,8 +1126,9 @@ never match.
 
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
-match's score unchanged. In ranked results for a project, zero-score hits rank
-last, after all matches found through titles, bodies, and comments alone. On a
+match's score unchanged. In ranked results for a project, issues that need a
+close message to match rank last, after all matches found through titles,
+bodies, and comments alone. On a
 direct spoke, that order holds within the local results and within the hub
 results, which Kata then interleaves. Cursor pages use creation order.
 
@@ -1143,6 +1144,8 @@ For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 `com.example.MenuService.save`. The words in `session.go` must be adjacent.
 
 On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
 Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
 `kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:

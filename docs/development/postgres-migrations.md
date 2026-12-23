@@ -758,16 +758,16 @@ the matching older binary.
 ## Schema 69: close message search
 
 `kata search` can find words that appear only in the message written when an
-issue was closed. The 68→69 migration builds two partial indexes on
-`issue.closed` events and runs `ANALYZE events`. Fresh installs build the same
-indexes. The GIN index `idx_events_close_message_search` covers messages of up
-to 100,000 characters, to stay under PostgreSQL's 1 MiB limit for one search
-document. `idx_events_large_close_message` locates longer messages, which are
-searched in full at query time.
+issue was closed. The 68→69 migration raises the planner cost of
+`kata_search_vector`, builds the partial GIN index
+`idx_events_close_message_search` on `issue.closed` events, and runs
+`ANALYZE events`. Fresh installs get the same cost and index. The index covers
+the complete words in each message's first 100,000 characters, to stay under
+PostgreSQL's 1 MiB limit for one search document.
 
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` with schema-owner credentials. Building the
-indexes scans the event log and blocks event writes, so allow an offline window
+index scans the event log and blocks event writes, so allow an offline window
 that fits the table's size. Existing runtime grants remain sufficient; runtime
 credentials cannot migrate. Start the matching schema 69 binary after
 migration. Older binaries cannot open schema 69; rollback requires the
