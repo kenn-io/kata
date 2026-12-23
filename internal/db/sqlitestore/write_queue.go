@@ -208,6 +208,13 @@ func (c *queuedConn) ExecContext(ctx context.Context, query string, args []drive
 		result, err := c.inner.ExecContext(ctx, query, args)
 		if err != nil {
 			if joined {
+				// Cancellation can hide a BEGIN that SQLite already executed.
+				// End it before releasing the writer slot or reusing the connection.
+				// An optimistic or read-only transaction can exist without a slot;
+				// a failed nested BEGIN must leave that transaction alone.
+				if !c.inTx {
+					_, _ = c.inner.ExecContext(context.WithoutCancel(ctx), "ROLLBACK", nil)
+				}
 				c.holding = false
 				c.queue.release()
 			}
