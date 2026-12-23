@@ -2450,11 +2450,25 @@ keeping the binding's history.
 ## Events and audit
 
 ```sh
-kata events [--after N] [--limit N] [--project-id N | --all]
-kata events --tail [--last-event-id N] [--project-id N | --all]
+kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
+
+Use `kata events --exclude-type cron.run.` to hide cron run events.
+One-shot polling and `--tail` both accept repeatable `--type` and
+`--exclude-type` flags with daemon API `0.154.0` or newer; the CLI refuses to
+filter against older daemons, which ignore these parameters. Each value
+matches a literal, case-sensitive prefix. For example,
+`kata events --tail --type issue. --type project.` follows either family.
+Exclusions win. See [event type filters](http-api.md#event-type-filters) for
+cursor behavior.
+
+When a filtered poll advances the cursor past the last displayed event, or
+returns an empty page with a newer cursor, human output prints a command to
+resume with the new cursor, scope, and filters. Use it even when the page is
+empty.
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,
@@ -2462,7 +2476,7 @@ and advances `next_after_id` to `reset_after_id`. Reload current state, then run
 `--after <reset_after_id>`. Human output prints that command, `--agent` appends
 `next="..."` to the `OK events` line, and `--json` adds a `reset_required`
 entry to `hints` with `message` and `next`. Each follow-up command keeps your
-scope, output, and `--limit` flags and omits `--as`.
+scope, type filters, output, and `--limit` flags and omits `--as`.
 
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset

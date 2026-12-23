@@ -15,7 +15,7 @@ func TestEventsDisplayContribution(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	data := []byte(`{"events":[{"actor":"actor","attributed_teammate":"writer","type":"issue.updated"}]}`)
-	require.NoError(t, printEventsHuman(cmd, data))
+	require.NoError(t, printEventsHuman(cmd, data, eventsPollOptions{}))
 	require.Contains(t, out.String(), "actor / writer")
 	out.Reset()
 	require.NoError(t, printEventsAgent(cmd, data))
