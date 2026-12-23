@@ -42,6 +42,16 @@ func Decode(value string) Stamp {
 	return s
 }
 
+// SessionVariable names an environment variable that holds an agent's session ID.
+type SessionVariable struct{ Agent, Name string }
+
+// NativeSessionVariables lists the session variables that harnesses set themselves.
+var NativeSessionVariables = [...]SessionVariable{
+	{"claude", "CLAUDE_CODE_SESSION_ID"},
+	{"codex", "CODEX_THREAD_ID"},
+	{"codex", "CODEX_SESSION_ID"},
+}
+
 // ErrAmbiguousSession indicates conflicting session environment variables.
 var ErrAmbiguousSession = errors.New("ambiguous current session")
 
@@ -50,20 +60,20 @@ func Discover(getenv func(string) string, configured map[string]string) (*Transc
 	agent, id := getenv("KATA_TRANSCRIPT_AGENT"), getenv("KATA_TRANSCRIPT_SESSION_ID")
 	source := ""
 	if agent == "" && id == "" {
-		variables := []struct{ agent, name string }{{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"codex", "CODEX_SESSION_ID"}}
+		variables := NativeSessionVariables[:]
 		for a, n := range configured {
-			variables = append(variables, struct{ agent, name string }{a, n})
+			variables = append(variables, SessionVariable{Agent: a, Name: n})
 		}
 		for _, v := range variables {
-			value := getenv(v.name)
+			value := getenv(v.Name)
 			if value == "" {
 				continue
 			}
-			if id != "" && (agent != v.agent || id != value) {
+			if id != "" && (agent != v.Agent || id != value) {
 				return nil, "", ErrAmbiguousSession
 			}
 			if id == "" {
-				agent, id, source = v.agent, value, v.name
+				agent, id, source = v.Agent, value, v.Name
 			}
 		}
 	}
