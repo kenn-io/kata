@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/ed25519"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,16 +10,16 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestRootKeyRepinQuotesProject(t *testing.T) {
-	err := rootSigningKeyAPIError(&db.RootSigningKeyError{Project: "review notes"})
+func TestRootKeyRepinUsesProjectID(t *testing.T) {
+	err := rootSigningKeyAPIError(&db.RootSigningKeyError{ProjectID: 42, Project: "review notes"})
 	var got *api.APIError
 	require.ErrorAs(t, err, &got)
-	const command = `kata federation root-key repin --project "review notes"`
+	const command = `kata federation root-key repin --project id:42`
 	require.Contains(t, got.Message, command)
 	require.Equal(t, command, got.Hint)
 }
 
-func TestRelayHandshakeRepinQuotesProject(t *testing.T) {
+func TestRelayHandshakeRepinUsesProjectID(t *testing.T) {
 	ctx := t.Context()
 	store := openAuthTestDB(t)
 	project, err := store.CreateProject(ctx, "Sam's notes")
@@ -39,6 +40,6 @@ func TestRelayHandshakeRepinQuotesProject(t *testing.T) {
 		var got *api.APIError
 		require.ErrorAs(t, err, &got)
 		require.Equal(t, message, got.Message)
-		require.Contains(t, got.Hint, `kata federation root-key repin --project "Sam's notes"`)
+		require.Contains(t, got.Hint, fmt.Sprintf("kata federation root-key repin --project id:%d", project.ID))
 	}
 }

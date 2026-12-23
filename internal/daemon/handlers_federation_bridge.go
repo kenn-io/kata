@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
-	"go.kenn.io/kata/internal/shellquote"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -387,11 +386,11 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *RootSigning,
 	if signing != nil && binding.Role == db.FederationRoleHub {
 		signer := signing.Signer()
 		if signer.AuthorityUID != store.InstanceUID() || len(signer.PrivateKey) != ed25519.PrivateKeySize {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key is unavailable", "restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project "+shellquote.RepinProject(project.Name), nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key is unavailable", fmt.Sprintf("restore federation-root.key from backup and restart the daemon, or run kata federation root-key repin --project id:%d", project.ID), nil)
 		}
 		expected := signerRootPin(project.UID, signer)
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
-			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", "restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project "+shellquote.RepinProject(project.Name), nil)
+			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", fmt.Sprintf("restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project id:%d", project.ID), nil)
 		}
 		if _, _, attributed := db.RootAttributionFromContext(ctx); attributed && errors.Is(err, db.ErrNotFound) && binding.Enabled {
 			// An authorized first enrollment may precede the project's first signed

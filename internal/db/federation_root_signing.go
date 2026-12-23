@@ -4,21 +4,21 @@ import (
 	"context"
 	"crypto/ed25519"
 	"fmt"
-	"go.kenn.io/kata/internal/shellquote"
 )
 
 // RootSigningKeyError reports that this daemon cannot sign root receipts for a
 // project because its owner-only signing key is missing or no longer matches
 // the project's pin. The write that needed the receipt does not commit.
 type RootSigningKeyError struct {
-	Project string
+	ProjectID int64
+	Project   string
 }
 
 func (e *RootSigningKeyError) Error() string {
 	return fmt.Sprintf("project %s needs this daemon's root signing key (federation-root.key), "+
 		"which is missing or does not match the project's pin; restore the key file from backup "+
-		"and restart the daemon, or run `kata federation root-key repin --project %s`",
-		e.Project, shellquote.RepinProject(e.Project))
+		"and restart the daemon, or run `kata federation root-key repin --project id:%d`",
+		e.Project, e.ProjectID)
 }
 
 // RootSignerKeyID returns the public key ID of loaded signing material, or ""

@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/shellquote"
 )
 
 // ErrHostAccessDenied is the private adapter sentinel for a host decision that
@@ -447,7 +446,7 @@ func rootSigningKeyAPIError(err error) error {
 		return nil
 	}
 	return api.NewError(http.StatusConflict, "root_signing_key_unavailable", keyErr.Error(),
-		"kata federation root-key repin --project "+shellquote.RepinProject(keyErr.Project), nil)
+		"kata federation root-key repin --project id:"+strconv.FormatInt(keyErr.ProjectID, 10), nil)
 }
 
 func externalRootConflictError(err error) error {

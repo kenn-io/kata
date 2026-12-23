@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/kata/internal/federation/joincommand"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/shellquote"
 	"go.kenn.io/kata/internal/textsafe"
 	katauid "go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -2570,7 +2569,7 @@ func formatRootSigningKeyStatus(status api.FederationProjectStatus) string {
 	if status.RootSigningKey != "unavailable" {
 		return textsafe.Line(status.RootSigningKey)
 	}
-	return "unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project " + shellquote.RepinProject(textsafe.Line(status.ProjectName))
+	return fmt.Sprintf("unavailable; restore federation-root.key and restart the daemon, or run kata federation root-key repin --project id:%d", status.ProjectID)
 }
 
 // federationRelayCapacityLines reports how close a root hub project is to the

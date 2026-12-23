@@ -1,4 +1,4 @@
-// Package shellquote renders arguments for suggested commands.
+// Package shellquote renders arguments for POSIX shells.
 package shellquote
 
 import "strings"
@@ -12,24 +12,4 @@ func Quote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
-}
-
-// RepinProject prefers double quotes that also work in Command Prompt and PowerShell.
-// Fall back to POSIX single quotes when double quotes can't preserve the name across shells.
-func RepinProject(s string) string {
-	needsQuotes := s == "" || strings.HasPrefix(s, "=") // Zsh expands =command to its path.
-	for _, r := range s {
-		switch {
-		case strings.ContainsRune("\"$`\\%!“”„", r):
-			return Quote(s)
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("-_./:=", r):
-			continue
-		default:
-			needsQuotes = true
-		}
-	}
-	if needsQuotes {
-		return `"` + s + `"`
-	}
-	return s
 }

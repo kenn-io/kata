@@ -3645,7 +3645,8 @@ See the
 `kata federation root-key repin --project <project>` pins a hub project that
 this daemon roots to the daemon's loaded `federation-root.key`, and creates the
 key file when it is missing. Use it to restore signed writes after the key is
-lost or replaced. Without `--previous-key-file`, the command retires the old
+lost or replaced. Pass the exact project name or its local ID, such as
+`--project id:42`. Recovery hints use the ID. Without `--previous-key-file`, the command retires the old
 pin, and downstream relays that pinned the old key can no longer sync the
 project. While the project has active relay enrollments, the command refuses a
 repin without `--previous-key-file` unless you pass `--strand-relays`.
