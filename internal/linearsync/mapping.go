@@ -154,9 +154,9 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "issue:" + id, Title: title, Body: i.Description + "\n\n---\nImported from Linear: " + i.URL, Author: "linear-unknown", CreatedAt: i.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: i.UpdatedAt.UTC().Truncate(time.Millisecond)}
-		item.TitlePrefix = "[Linear " + i.Identifier + "] "
+		item.SourceTitle, item.SourceBody = &i.Title, &i.Description
 		if c.UseTitlePrefix() {
-			item.Title = item.TitlePrefix + title
+			item.Title = "[Linear " + i.Identifier + "] " + title
 		} else {
 			item.Labels = []string{"linear"}
 		}
@@ -182,6 +182,9 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 		item.Status, item.ClosedReason, item.ClosedAt, err = issueStatus(i, typ)
 		if err != nil {
 			return db.ImportBatchParams{}, err
+		}
+		if item.Status == "closed" {
+			item.ClosedAtFromEdit = (typ == "completed" && i.CompletedAt == nil) || (typ != "completed" && i.CanceledAt == nil)
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

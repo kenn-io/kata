@@ -454,7 +454,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
-		record = incoming
+		record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
 		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err

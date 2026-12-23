@@ -84,9 +84,9 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 			CreatedAt:  page.CreatedAt.UTC().Truncate(time.Millisecond),
 			UpdatedAt:  page.UpdatedAt.UTC().Truncate(time.Millisecond),
 		}
-		item.TitlePrefix = "[Notion] "
+		item.SourceTitle, item.SourceBody = &content.Title, &content.Markdown
 		if c.UseTitlePrefix() {
-			item.Title = item.TitlePrefix + title
+			item.Title = "[Notion] " + title
 		} else {
 			item.Labels = importlabels.AppendNormalized(nil, map[string]struct{}{}, "Notion")
 		}

@@ -16,7 +16,7 @@ func TestImportSnapshotReplay(t *testing.T) {
 	existing := db.Issue{Title: "Task", Status: "closed", UpdatedAt: at}
 	require.False(t, db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item))
 	item.Labels = []string{"bug"}
-	require.True(t, db.ImportSourceNewer(mapping, existing, item, db.SnapshotImport(params, item)))
+	require.False(t, db.ImportSourceNewer(mapping, existing, item, db.SnapshotImport(params, item)))
 }
 
 func TestImportSnapshotPrefix(t *testing.T) {
@@ -26,7 +26,7 @@ func TestImportSnapshotPrefix(t *testing.T) {
 		{"[EX-1] Task", "[EX-1] Task", "[NEW-1] Task"},
 		{"Task", "[NEW-1] Task", "[NEW-1] Task"},
 	} {
-		item := db.ImportItem{Title: tc.old, TitlePrefix: "[EX-1] ", UpdatedAt: at}
+		item := db.ImportItem{Title: tc.old, SourceTitle: new("Task"), TitlePrefix: "[EX-1] ", UpdatedAt: at}
 		mapping := db.ImportMapping{SourceUpdatedAt: &at, SourceSnapshot: db.SnapshotImport(params, item)}
 		existing := db.Issue{Title: tc.local}
 		item.TitlePrefix = "[NEW-1] "
@@ -56,4 +56,13 @@ func TestImportSnapshotCloseTime(t *testing.T) {
 		got, _ := db.ImportedContent(params, mapping, db.Issue{Status: "open"}, item, incoming, at.Add(time.Minute))
 		require.Equal(t, synthetic, got.Status == "open")
 	}
+}
+
+func TestImportLegacyGitHubPrefix(t *testing.T) {
+	at := time.Now().UTC()
+	mapping := db.ImportMapping{SourceUpdatedAt: &at, SourceSnapshot: &db.SourceSnapshot{Title: new("Task")}}
+	item := db.ImportItem{Title: "Task", TitlePrefix: "[GitHub #1] ", UpdatedAt: at}
+	incoming := db.SnapshotImport(db.ImportBatchParams{SourceOwnsContent: true}, item)
+	require.True(t, db.ImportPresentationTitle(mapping, db.Issue{Title: "[GitHub #1] Task"}, item, incoming))
+	require.False(t, db.ImportPresentationTitle(mapping, db.Issue{Title: "Local"}, item, incoming))
 }

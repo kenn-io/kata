@@ -22,6 +22,7 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				continue
 			}
 			t.Run(provider+"/"+collision, func(t *testing.T) {
+				sourceAt := sourceAt
 				project, err := store.CreateProject(ctx, fmt.Sprintf("example-%s-%s", provider, collision))
 				require.NoError(t, err)
 				build := func(prefix bool, at time.Time, upstream []string) db.ImportBatchParams {
@@ -123,14 +124,21 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 					require.NoError(t, err)
 					require.Equal(t, sourceAt, *observed.SourceUpdatedAt)
 				}
+				if provider == "github" && collision == "none" {
+					for _, stamp := range []time.Time{sourceAt, sourceAt.Add(time.Second)} {
+						_, _, err = store.ImportBatch(ctx, build(true, stamp, []string{"new-label"}))
+						require.NoError(t, err)
+						if stamp.After(sourceAt) {
+							expected = []string{"local", "new-label"}
+						}
+						assertLabels(expected...)
+					}
+					sourceAt = sourceAt.Add(time.Second)
+				}
 				// Local scalar edits fence title/body writes but do not strand source tags.
 				localTitle, localBody := "Local task", "Local body"
 				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issueID, Actor: "editor", Title: &localTitle, Body: &localBody})
 				require.NoError(t, err)
-				// A label-only edit can share the previous timestamp.
-				if provider == "github" && collision != "upstream" {
-					expected = []string{"local", "same-time"}
-				}
 				for _, prefix := range []bool{true, false, true} {
 					batch := build(prefix, sourceAt, []string{"same-time"})
 					// Preserve the current upstream github label even in the same-version

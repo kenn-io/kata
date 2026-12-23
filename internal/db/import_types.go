@@ -167,7 +167,11 @@ type ImportItem struct {
 	// so a canonical-key change does not duplicate already-imported issues.
 	LegacyExternalIDs []string
 	Title             string
-	// TitlePrefix is the provider's prefix, whether or not Title shows it.
+	// SourceTitle and SourceBody omit presentation added by the importer.
+	// Nil uses Title and Body as supplied.
+	SourceTitle *string `json:"-"`
+	SourceBody  *string `json:"-"`
+	// TitlePrefix lets older GitHub snapshots recognize unedited titles.
 	TitlePrefix  string `json:"-"`
 	Body         string
 	Author       string

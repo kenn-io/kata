@@ -432,7 +432,7 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
-		record = incoming
+		record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
 		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err

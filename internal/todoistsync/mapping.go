@@ -32,9 +32,9 @@ func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
 			CreatedAt: t.AddedAt.Truncate(time.Millisecond),
 			UpdatedAt: t.UpdatedAt.Truncate(time.Millisecond),
 		}
-		item.TitlePrefix = todoistTitlePrefix
+		item.SourceTitle, item.SourceBody = &t.Content, &t.Description
 		if c.UseTitlePrefix() {
-			item.Title = item.TitlePrefix + title
+			item.Title = todoistTitlePrefix + title
 		} else {
 			item.Labels = importlabels.AppendNormalized(item.Labels, seenLabels, "todoist")
 		}

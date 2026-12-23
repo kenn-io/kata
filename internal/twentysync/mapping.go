@@ -55,9 +55,9 @@ func BuildImportBatch(sourceKey string, c Config, schema Schema, tasks []Task) (
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "task:" + id, Title: title, Body: task.Markdown + "\n---\nImported from Twenty: " + c.WebOrigin + "/object/task/" + id, Author: "twenty-unknown", Status: status, CreatedAt: task.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: task.UpdatedAt.UTC().Truncate(time.Millisecond)}
-		item.TitlePrefix = "[Twenty " + id[:8] + "] "
+		item.SourceTitle, item.SourceBody = &task.Title, &task.Markdown
 		if c.UseTitlePrefix() {
-			item.Title = item.TitlePrefix + title
+			item.Title = "[Twenty " + id[:8] + "] " + title
 		} else {
 			item.Labels = []string{"twenty"}
 		}

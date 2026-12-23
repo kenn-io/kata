@@ -22,10 +22,13 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 	prefix := cfg.UseTitlePrefix()
 	for _, issue := range issues {
 		createdAt, updatedAt := normalizedTimes(issue, syncStartedAt)
+		body := issueDescription(issue)
 		item := db.ImportItem{
 			ExternalID:  IssueExternalID(issue.ID),
-			TitlePrefix: fmt.Sprintf("[GitLab #%d] ", issue.IID),
-			Body:        issueBody(issue),
+			Title:       issueTitle(issue, prefix),
+			SourceTitle: new(strings.TrimSpace(issue.Title)),
+			SourceBody:  &body,
+			Body:        body + "\n---\nImported from GitLab: " + strings.TrimSpace(issue.WebURL),
 			Author:      username(issue.Author),
 			Owner:       firstAssignee(issue.Assignees),
 			Status:      issueStatus(issue),
@@ -33,7 +36,6 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 			UpdatedAt:   updatedAt,
 			Comments:    importNotes(notes[issue.IID], updatedAt, syncStartedAt),
 		}
-		item.Title = issueTitle(issue, prefix, item.TitlePrefix)
 		seen := map[string]struct{}{}
 		item.Labels = importlabels.AppendNormalized(nil, seen, issue.Labels...)
 		if !prefix {
@@ -45,6 +47,7 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 			closedAt := timeValue(issue.ClosedAt)
 			if closedAt.IsZero() || closedAt.Before(createdAt) {
 				closedAt = updatedAt
+				item.ClosedAtFromEdit = true
 			}
 			item.ClosedAt = &closedAt
 		}
@@ -72,13 +75,13 @@ func IssueExternalID(id int64) string { return fmt.Sprintf("issue-id:%d", id) }
 // NoteExternalID is the canonical import key for an issue note.
 func NoteExternalID(id int64) string { return fmt.Sprintf("note-id:%d", id) }
 
-func issueTitle(issue Issue, prefix bool, titlePrefix string) string {
+func issueTitle(issue Issue, prefix bool) string {
 	title := strings.TrimSpace(issue.Title)
 	if prefix {
 		if title == "" {
 			title = "(untitled)"
 		}
-		return titlePrefix + title
+		return fmt.Sprintf("[GitLab #%d] %s", issue.IID, title)
 	}
 	if title == "" {
 		return fmt.Sprintf("(untitled GitLab issue #%d)", issue.IID)
@@ -86,12 +89,12 @@ func issueTitle(issue Issue, prefix bool, titlePrefix string) string {
 	return issue.Title
 }
 
-func issueBody(issue Issue) string {
+func issueDescription(issue Issue) string {
 	body := ""
 	if issue.Description != nil {
 		body = strings.TrimRight(*issue.Description, "\n")
 	}
-	return body + "\n---\nImported from GitLab: " + strings.TrimSpace(issue.WebURL)
+	return body
 }
 
 func username(u *User) string {

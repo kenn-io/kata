@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"net/url"
 	"testing"
 	"time"
 
@@ -25,20 +26,31 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 	notion := notionsync.Config{DataSourceID: workspace, DatabaseID: projectID, TitlePropertyID: "title", StatusPropertyID: "status", AssigneePropertyID: "people", DoneStatusIDs: []string{"done"}}
 	plane := planesync.Config{APIOrigin: "https://api.plane.so", WebOrigin: "https://app.plane.so", Workspace: "example-workspace", ProjectID: projectID}
 	twenty := twentysync.Config{APIOrigin: "https://twenty.example", WebOrigin: "https://ui.example", WorkspaceID: workspace}
-	batches := []db.ImportBatchParams{
-		gitlabsync.BuildImportBatch("gitlab:example", gitlabsync.Config{}, []gitlabsync.Issue{{ID: 123, IID: 1, Title: "Task", State: "opened", CreatedAt: &at, UpdatedAt: &at}}, nil, gitlabsync.ParentData{}, at),
-		{Source: "beads", Actor: "importer", SourceOwnsContent: true, Items: []db.ImportItem{{ExternalID: id, Title: "Task", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}}},
+	build := func(updated time.Time, title, body, identifier string, closed bool, realClose *time.Time) []db.ImportBatchParams {
+		status, gitlabState, group, twentyStatus := "open", "opened", "started", "TODO"
+		var done *string
+		var completed *time.Time
+		if closed {
+			status, gitlabState, group, twentyStatus = "closed", "closed", "completed", "DONE"
+			done, completed = new("done"), &updated
+		}
+		batches := []db.ImportBatchParams{
+			gitlabsync.BuildImportBatch("gitlab:example", gitlabsync.Config{TitlePrefix: new(false)}, []gitlabsync.Issue{{ID: 123, IID: 2, Title: title, State: gitlabState, Description: &body, ClosedAt: realClose, CreatedAt: &at, UpdatedAt: &updated}}, nil, gitlabsync.ParentData{}, at),
+			{Source: "beads", Actor: "importer", SourceOwnsContent: true, Items: []db.ImportItem{{ExternalID: id, Title: title, Author: "alice", Status: status, ClosedAt: completed, Body: body, CreatedAt: at, UpdatedAt: updated}}},
+		}
+		add := func(batch db.ImportBatchParams, err error) {
+			require.NoError(t, err)
+			batches = append(batches, batch)
+		}
+		add(linearsync.BuildImportBatch(linear.SourceKey(), linear, linearsync.Scope{WorkspaceID: workspace, TeamID: projectID, Name: "Example team"}, []linearsync.State{{ID: state, Type: group}}, []linearsync.Issue{{ID: id, TeamID: projectID, StateID: state, Identifier: "EX-1", Title: title, URL: "https://linear.app/example/issue/EX-1/" + url.PathEscape(title), Description: body, CreatedAt: at, UpdatedAt: updated}}))
+		add(notionsync.BuildImportBatch("notion:"+workspace, notion, []notionsync.PageContent{{Page: notionsync.Page{ID: id, DataSourceID: workspace, StatusID: done, URL: "https://www.notion.so/example-page", CreatedAt: at, UpdatedAt: updated}, Markdown: body, Title: title}}))
+		add(planesync.BuildImportBatch(plane.SourceKey(), plane, planesync.Project{ID: projectID, Identifier: identifier, Name: "Example project"}, []planesync.State{{ID: state, Group: group}}, []planesync.WorkItem{{ID: id, ProjectID: projectID, StateID: state, SequenceID: 1, Name: title, DescriptionHTML: body, CreatedAt: at, UpdatedAt: updated}}))
+		add(todoistsync.BuildImportBatch(todoistsync.Config{APIOrigin: "https://api.todoist.com", AccountID: "1234567", ProjectID: "project123", HistorySince: "2026-09-01T00:00:00Z"}, []todoistsync.Task{{ID: "task123", ProjectID: "project123", Content: title, AddedAt: at, UpdatedAt: updated, Priority: 4, Description: body, Checked: closed, CompletedAt: completed}}))
+		add(twentysync.BuildImportBatch(twenty.SourceKey(), twenty, twentysync.Schema{StatusOptions: []string{"TODO", "IN_PROGRESS", "DONE"}}, []twentysync.Task{{ID: id, Title: title, Status: &twentyStatus, Markdown: body, CreatedAt: at, UpdatedAt: updated}}))
+		return batches
 	}
-	add := func(batch db.ImportBatchParams, err error) {
-		require.NoError(t, err)
-		batches = append(batches, batch)
-	}
-	add(linearsync.BuildImportBatch(linear.SourceKey(), linear, linearsync.Scope{WorkspaceID: workspace, TeamID: projectID, Name: "Example team"}, []linearsync.State{{ID: state, Type: "started"}}, []linearsync.Issue{{ID: id, TeamID: projectID, StateID: state, Identifier: "EX-1", Title: "Task", URL: "https://linear.app/example/issue/EX-1/task", CreatedAt: at, UpdatedAt: at}}))
-	add(notionsync.BuildImportBatch("notion:"+workspace, notion, []notionsync.PageContent{{Page: notionsync.Page{ID: id, DataSourceID: workspace, URL: "https://www.notion.so/example-page", CreatedAt: at, UpdatedAt: at}, Title: "Task"}}))
-	add(planesync.BuildImportBatch(plane.SourceKey(), plane, planesync.Project{ID: projectID, Identifier: "EX", Name: "Example project"}, []planesync.State{{ID: state, Group: "started"}}, []planesync.WorkItem{{ID: id, ProjectID: projectID, StateID: state, SequenceID: 1, Name: "Task", CreatedAt: at, UpdatedAt: at}}))
-	add(todoistsync.BuildImportBatch(todoistsync.Config{APIOrigin: "https://api.todoist.com", AccountID: "1234567", ProjectID: "project123", HistorySince: "2026-09-01T00:00:00Z"}, []todoistsync.Task{{ID: "task123", ProjectID: "project123", Content: "Task", AddedAt: at, UpdatedAt: at, Priority: 4}}))
-	add(twentysync.BuildImportBatch(twenty.SourceKey(), twenty, twentysync.Schema{StatusOptions: []string{"TODO", "IN_PROGRESS", "DONE"}}, []twentysync.Task{{ID: id, Title: "Task", Status: new("TODO"), CreatedAt: at, UpdatedAt: at}}))
-	for _, batch := range batches {
+	edited := build(at.Add(time.Minute), "Edited", "Description", "EX", true, nil)
+	for i, batch := range build(at, "Task", "", "EX", false, nil) {
 		t.Run(batch.Actor, func(t *testing.T) {
 			project, err := store.CreateProject(ctx, "activity-"+batch.Actor)
 			require.NoError(t, err)
@@ -60,9 +72,9 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 			require.NoError(t, err)
 			_, err = store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issueID, Actor: "editor", SetPriority: new(int64(3))})
 			require.NoError(t, err)
-			closed := at.Add(time.Minute)
-			item.Title, item.Body = "Edited title", "Edited body"
-			item.UpdatedAt, item.ClosedAt, item.Status = closed, &closed, "closed"
+			batch = edited[i]
+			batch.ProjectID = project.ID
+			item = &batch.Items[0]
 			require.Equal(t, 1, apply().Updated)
 			issue, err := store.IssueByID(ctx, issueID)
 			require.NoError(t, err)
@@ -78,6 +90,44 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 			require.Len(t, comments, 1)
 			require.Equal(t, "Local note", comments[0].Body)
 			require.Equal(t, 1, apply().Unchanged)
+			if batch.Actor == "linear-sync" || batch.Actor == "plane-sync" || batch.Actor == "gitlab-sync" {
+				local := "[GitLab #2] Edited"
+				edit := db.EditIssueParams{IssueID: issueID, Actor: "editor", Body: new("Local body")}
+				if batch.Actor == "gitlab-sync" {
+					edit.Title = &local
+				}
+				_, _, _, err = store.EditIssue(ctx, edit)
+				require.NoError(t, err)
+				_, _, _, err = store.ReopenIssue(ctx, issueID, "editor")
+				require.NoError(t, err)
+				later := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+				title := "Edited"
+				if batch.Actor == "linear-sync" {
+					title = "Renamed"
+				}
+				batch = build(later, title, "Description", "NEW", true, nil)[i]
+				batch.ProjectID = project.ID
+				apply()
+				issue, err = store.IssueByID(ctx, issueID)
+				require.NoError(t, err)
+				require.Equal(t, "open", issue.Status)
+				require.Equal(t, "Local body", issue.Body)
+				if batch.Actor == "gitlab-sync" {
+					require.Equal(t, local, issue.Title)
+					_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issueID, Actor: "editor", Title: new("Local")})
+					require.NoError(t, err)
+					closeAt := later.Add(time.Minute)
+					batch = build(closeAt, local, "Description", "NEW", true, &closeAt)[i]
+					batch.ProjectID = project.ID
+					apply()
+					issue, err = store.IssueByID(ctx, issueID)
+					require.NoError(t, err)
+					require.Equal(t, "closed", issue.Status)
+					require.Equal(t, local, issue.Title)
+				} else {
+					require.Equal(t, batch.Items[0].Title, issue.Title)
+				}
+			}
 			if batch.Source == "beads" {
 				item.Priority = new(int64(1))
 				require.Equal(t, 1, apply().Updated)

@@ -189,13 +189,13 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // SourceSnapshot records the last observed values, including an empty assignee
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
-	TitlePrefix *string  `json:"title_prefix,omitzero"`
-	Title       *string  `json:"title,omitzero"`
-	Body        *string  `json:"body,omitzero"`
-	State       *string  `json:"state,omitzero"`
-	Priority    *int64   `json:"priority,omitzero"`
-	Assignee    *string  `json:"assignee,omitzero"`
-	Labels      []string `json:"labels,omitzero"`
+	ImportedTitle *string  `json:"imported_title,omitzero"`
+	Title         *string  `json:"title,omitzero"`
+	Body          *string  `json:"body,omitzero"`
+	State         *string  `json:"state,omitzero"`
+	Priority      *int64   `json:"priority,omitzero"`
+	Assignee      *string  `json:"assignee,omitzero"`
+	Labels        []string `json:"labels,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -234,12 +234,13 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 		return slices.Contains(presentationLabels, label)
 	})
 	slices.Sort(labels)
-	prefix := item.TitlePrefix
-	if !strings.HasPrefix(item.Title, prefix) {
-		prefix = ""
+	if item.SourceTitle == nil {
+		item.SourceTitle = &item.Title
 	}
-	title := strings.TrimSpace(strings.TrimPrefix(item.Title, prefix))
-	return &SourceSnapshot{Title: &title, TitlePrefix: &prefix, Body: &item.Body, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+	if item.SourceBody == nil {
+		item.SourceBody = &item.Body
+	}
+	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
 }
 
 // ImportChangedLabels lists the labels the source added or removed since the
@@ -268,16 +269,25 @@ func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportI
 		return ImportOwnsSameSourceVersionTitle(mapping, existing, item)
 	}
 	return mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) && item.Title != existing.Title &&
-		equalImportOptionalString(previous.Title, incoming.Title) && previous.sourceTitle(item, existing.Title) == *previous.Title
+		equalImportOptionalString(previous.Title, incoming.Title) && previous.matchesTitle(item, existing.Title)
 }
 
-// sourceTitle strips the provider's prefix so that showing or hiding it is not
-// a title change.
-func (s SourceSnapshot) sourceTitle(item ImportItem, title string) string {
-	if s.TitlePrefix != nil {
-		item.TitlePrefix = *s.TitlePrefix
+func (s SourceSnapshot) matchesTitle(item ImportItem, title string) bool {
+	if s.ImportedTitle != nil {
+		return title == *s.ImportedTitle
 	}
-	return strings.TrimSpace(strings.TrimPrefix(title, item.TitlePrefix))
+	// Older GitHub snapshots only recorded the unprefixed title.
+	return s.Title != nil && strings.TrimSpace(strings.TrimPrefix(title, item.TitlePrefix)) == *s.Title
+}
+
+// WithPresentationTitle records a prefix change without acknowledging other source changes.
+func (s *SourceSnapshot) WithPresentationTitle(title string) *SourceSnapshot {
+	if s == nil || s.Title == nil {
+		return nil
+	}
+	next := *s
+	next.ImportedTitle = &title
+	return &next
 }
 
 // ImportSourceNewer reports whether this observation can update the mapped issue.
@@ -297,8 +307,7 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
-		!equalImportOptionalInt64(previous.Priority, incoming.Priority) ||
-		!slices.Equal(previous.Labels, incoming.Labels))
+		!equalImportOptionalInt64(previous.Priority, incoming.Priority))
 }
 
 // ImportNeedsReopenTime limits history lookups to incoming closes that can change status.
@@ -318,7 +327,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if previous == nil {
 		previous = &SourceSnapshot{}
 	}
-	if equalImportOptionalString(previous.Title, incoming.Title) && previous.sourceTitle(item, existing.Title) != *incoming.Title {
+	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
 	if equalImportOptionalString(previous.Body, incoming.Body) {
