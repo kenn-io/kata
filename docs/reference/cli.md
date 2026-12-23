@@ -1157,9 +1157,8 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
-words inside unspaced text. For example, `kata search 登录` finds `修复登录页面崩溃问题`,
-and `kata search เข้าสู่ระบบ` finds `แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ`. Words containing
-full-width digits match the same way: `１２３` finds `abc１２３xyz`. These limits apply:
+words, and words with full-width digits, inside unspaced text: `kata search 登录`
+finds `修复登录页面崩溃问题`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
