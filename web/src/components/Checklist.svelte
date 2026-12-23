@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Disclosure, IconButton } from '@kenn-io/kit-ui'
+  import { Checkbox, Disclosure, isComposingKey, IconButton } from '@kenn-io/kit-ui'
   import DetailSection from './DetailSection.svelte'
   import PlusIcon from '@lucide/svelte/icons/plus'
   import PencilIcon from '@lucide/svelte/icons/pencil'
@@ -153,7 +153,7 @@
   }
 
   function handleChecklistKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.isComposing) {
+    if (event.key === 'Enter' && !isComposingKey(event)) {
       event.preventDefault()
       void addChecklistItem()
     }
@@ -168,7 +168,7 @@
         bind:value={renameDraft}
         disabled={disabled || checklistPending}
         onkeydown={(event) => {
-          if (event.key === 'Enter' && !event.isComposing) void renameChecklistItem(item.id)
+          if (event.key === 'Enter' && !isComposingKey(event)) void renameChecklistItem(item.id)
           else if (event.key === 'Escape') renamingID = null
         }}
       />

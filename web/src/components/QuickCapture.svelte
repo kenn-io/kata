@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, SelectDropdown } from '@kenn-io/kit-ui'
+  import { Button, isComposingKey, SelectDropdown } from '@kenn-io/kit-ui'
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
@@ -119,7 +119,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
+    if (event.key === 'Enter' && !isComposingKey(event) && !event.shiftKey) {
       event.preventDefault()
       void submit()
     }

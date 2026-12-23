@@ -103,7 +103,7 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     await waitFor(() => expect(link.hasAttribute('disabled')).toBe(false))
     const project = screen.getByRole('combobox', { name: 'Project' })
-    await fireEvent.keyDown(project, { key: 'Enter', isComposing: true })
+    await fireEvent.keyDown(project, { key: 'Enter', keyCode: 229 })
     expect(onLink).not.toHaveBeenCalled()
     await fireEvent.click(link)
     expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)

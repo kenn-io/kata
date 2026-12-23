@@ -60,7 +60,7 @@ describe('Checklist', () => {
     await fireEvent.input(item, {
       target: { value: 'Confirm' },
     })
-    await fireEvent.keyDown(item, { key: 'Enter', isComposing: true })
+    await fireEvent.keyDown(item, { key: 'Enter', keyCode: 229 })
     expect(onPatchMetadata).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
@@ -109,7 +109,7 @@ describe('Checklist', () => {
     await fireEvent.input(rename, {
       target: { value: 'Send report' },
     })
-    await fireEvent.keyDown(rename, { key: 'Enter', isComposing: true })
+    await fireEvent.keyDown(rename, { key: 'Enter', keyCode: 229 })
     expect(onPatchMetadata).not.toHaveBeenCalled()
     await fireEvent.keyDown(rename, { key: 'Enter' })
     await vi.waitFor(() => expect(onPatchMetadata).toHaveBeenCalledOnce())

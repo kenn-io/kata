@@ -8,7 +8,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
   import UsersIcon from '@lucide/svelte/icons/users'
-  import { ScrollBox, showFlash, Tooltip } from '@kenn-io/kit-ui'
+  import { isComposingKey, ScrollBox, showFlash, Tooltip } from '@kenn-io/kit-ui'
 
   import GroupedSidebarSection from './GroupedSidebarSection.svelte'
   import { markColor } from '../lib/marks'
@@ -239,7 +239,7 @@
             placeholder="Project name"
             bind:value={createDraft}
             onkeydown={(event) => {
-              if (event.key === 'Enter' && !event.isComposing) {
+              if (event.key === 'Enter' && !isComposingKey(event)) {
                 event.preventDefault()
                 void submitCreateProject()
               } else if (event.key === 'Escape') {

@@ -417,7 +417,7 @@ describe('IssueDetail', () => {
     await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
-    await fireEvent.keyDown(title, { key: 'Enter', isComposing: true })
+    await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
     expect(onEditIssue).not.toHaveBeenCalled()
     await fireEvent.keyDown(title, { key: 'Enter' })
 
