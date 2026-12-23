@@ -13,7 +13,7 @@ import (
 const (
 	canonicalColumnFingerprint     = "8e9c78b7fa52627fddb3f8820800b14fd52e579559a459ffc6eed8ca6ba18dd4"
 	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
-	canonicalIndexFingerprint      = "ff95d31f9ca149078f7f3f7e9ca0514fce333923c4303c8f2047dc6cd7757d85"
+	canonicalIndexFingerprint      = "8d46b8eae6a45ef7ce2054a0ccf34e4c35b2af01c23e60ead48d0f8f0fb767e3"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
@@ -97,8 +97,8 @@ idx_external_root_bindings_active_issue idx_external_root_bindings_active_root i
 idx_external_field_mappings_active
 idx_issue_sync_bindings_due idx_issue_sync_status_project idx_issue_sync_status_due
 uniq_federation_quarantine_active idx_federation_enrollments_scope idx_federation_enrollments_spoke
-uniq_issue_claims_live_issue idx_issue_claims_project_issue idx_issue_claims_timed_expiry
-uniq_pending_claim_active idx_issues_search_tsv idx_comments_search idx_import_mappings_issue
+uniq_issue_claims_live_issue idx_issue_claims_issue idx_issue_claims_project_issue idx_issue_claims_timed_expiry
+uniq_pending_claim_active idx_pending_claim_requests_issue idx_issues_search_tsv idx_comments_search idx_import_mappings_issue
 idx_import_mappings_comment idx_import_mappings_link`)
 
 var optionalVectorIndexes = []string{"idx_issue_vector_chunks_generation"}

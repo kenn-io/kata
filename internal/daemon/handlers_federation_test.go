@@ -29,8 +29,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-const federationTestSpokeUID = "01HZNQ7VFPK1XGD8R5MABCD4EA"
-
 func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
@@ -42,12 +40,12 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.CreateProject(t.Context(), "original")
 	require.NoError(t, err)
-	credentials.credentials[original.UID] = config.FederationCredential{
+	credentials.Credentials[original.UID] = config.FederationCredential{
 		ManagedByConfig: true, SpokeProjectName: "original", Token: "synthetic-token",
 		Provider: &config.FederationProviderCredential{LocalProjectUID: original.UID, Status: "approval_required"},
 	}
 	// The credential was rekeyed before local attachment finished.
-	credentials.credentials[replicaHubProjectUID] = config.FederationCredential{
+	credentials.Credentials[replicaHubProjectUID] = config.FederationCredential{
 		ManagedByConfig: true, SpokeProjectName: "pending",
 		Provider: &config.FederationProviderCredential{LocalProjectUID: pending.UID, Status: "ready"},
 	}
@@ -61,18 +59,18 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	assert.ElementsMatch(t, []string{"renamed", "renamed-pending"}, []string{body.Statuses[0].ProjectName, body.Statuses[1].ProjectName})
 	assert.Nil(t, body.Statuses[0].CredentialExpiresAt)
 	assert.Nil(t, body.Statuses[1].CredentialExpiresAt)
-	assert.Equal(t, 1, credentials.listCalls)
-	assert.Zero(t, credentials.readCalls, "provider status must not reread each project's secret file")
+	assert.Equal(t, 1, credentials.ListCalls)
+	assert.Zero(t, credentials.ReadCalls, "provider status must not reread each project's secret file")
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: original.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks",
 		HubProjectID: 7, HubProjectUID: original.UID, ReplayHorizonEventID: 1, Enabled: true,
 	})
 	require.NoError(t, err)
-	credentials.listCalls = 0
+	credentials.ListCalls = 0
 	envGetJSON(t, env, "/api/v1/federation/status", &body)
 	require.Len(t, body.Statuses, 2)
-	assert.Equal(t, 1, credentials.listCalls)
-	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
+	assert.Equal(t, 1, credentials.ListCalls)
+	assert.Zero(t, credentials.ReadCalls, "bound providers use the same snapshot as pending ones")
 }
 
 func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
@@ -119,7 +117,7 @@ func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hubHits.Store(0)
-			credentials.credentials[project.UID] = tc.cred
+			credentials.Credentials[project.UID] = tc.cred
 			var statusBody api.FederationStatusBody
 			envGetJSON(t, env, "/api/v1/federation/status", &statusBody)
 			require.Len(t, statusBody.Statuses, 1)
@@ -134,7 +132,7 @@ func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 
 	// Verify the fake hub is reachable once the provider credential is ready.
 	hubHits.Store(0)
-	credentials.credentials[project.UID] = config.FederationCredential{
+	credentials.Credentials[project.UID] = config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: 7, Token: "ready-token", Actor: "Example User",
 		AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
 	}
@@ -164,7 +162,7 @@ func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
 	// A mapping whose request is saved, which status already lists.
 	requested, err := env.DB.CreateProject(t.Context(), "requested")
 	require.NoError(t, err)
-	credentials.credentials[requested.UID] = config.FederationCredential{
+	credentials.Credentials[requested.UID] = config.FederationCredential{
 		ManagedByConfig: true, SpokeProjectName: "requested", Token: "synthetic-token",
 		Provider: &config.FederationProviderCredential{LocalProjectUID: requested.UID, Status: "pending"},
 	}
@@ -537,7 +535,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 	})
 	require.NoError(t, err)
 	credentials := newReplicaCredentialStore()
-	credentials.put(project.UID, config.FederationCredential{
+	credentials.Put(project.UID, config.FederationCredential{
 		HubURL: "http://192.0.2.10:7777", HubProjectID: 42,
 		Token: "enrollment-secret", Capabilities: "pull,push",
 		Actor: "sync-agent", AllowInsecure: true,
@@ -953,8 +951,8 @@ func TestFederationReplicaSetupMapsAtomicRekeyConflictTo409WithoutMutation(t *te
 		Capabilities: "pull,push",
 		Actor:        "sync-agent",
 	}
-	credentials.put(project.UID, source)
-	credentials.rekeyErr = config.ErrFederationCredentialConflict
+	credentials.Put(project.UID, source)
+	credentials.RekeyErr = config.ErrFederationCredentialConflict
 
 	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 source.HubURL,
@@ -3375,16 +3373,6 @@ func createPushQuarantineFixture(t *testing.T, env *testenv.Env) (db.Project, db
 	return project, q
 }
 
-func createFederatedHubProject(t *testing.T, env *testenv.Env, name string) db.Project {
-	t.Helper()
-	ctx := t.Context()
-	project, err := env.DB.CreateProject(ctx, name)
-	require.NoError(t, err)
-	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
-	require.NoError(t, err)
-	return project
-}
-
 func countEvents(t *testing.T, store *sqlitestore.Store) int {
 	t.Helper()
 	var got int
@@ -3397,43 +3385,6 @@ func countIssues(t *testing.T, store *sqlitestore.Store) int {
 	var got int
 	require.NoError(t, store.QueryRowContext(t.Context(), `SELECT count(*) FROM issues`).Scan(&got))
 	return got
-}
-
-func federationRemoteIssueCreatedEvent(t *testing.T, project db.Project, spokeUID string) db.RemoteEvent {
-	t.Helper()
-	issueUID := "01HZNQ7VFPK1XGD8R5MABCD4EC"
-	createdAt := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
-	payload := jsontext.Value(`{"uid":"01HZNQ7VFPK1XGD8R5MABCD4EC","short_id":"cd4ec","title":"spoke work","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)
-	ev := db.RemoteEvent{
-		EventUID:          "01HZNQ7VFPK1XGD8R5MABCD4EB",
-		OriginInstanceUID: spokeUID,
-		ProjectUID:        project.UID,
-		ProjectName:       project.Name,
-		IssueUID:          &issueUID,
-		Type:              "issue.created",
-		Actor:             "tester",
-		HLCPhysicalMS:     1,
-		HLCCounter:        0,
-		Payload:           payload,
-		CreatedAt:         createdAt,
-	}
-	hash, err := db.EventContentHash(db.EventHashInput{
-		UID:               ev.EventUID,
-		OriginInstanceUID: ev.OriginInstanceUID,
-		ProjectUID:        ev.ProjectUID,
-		ProjectName:       ev.ProjectName,
-		IssueUID:          ev.IssueUID,
-		RelatedIssueUID:   ev.RelatedIssueUID,
-		Type:              ev.Type,
-		Actor:             ev.Actor,
-		HLCPhysicalMS:     ev.HLCPhysicalMS,
-		HLCCounter:        ev.HLCCounter,
-		CreatedAt:         ev.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-		Payload:           ev.Payload,
-	})
-	require.NoError(t, err)
-	ev.ContentHash = hash
-	return ev
 }
 
 func federationRemoteIssueSnapshotEvent(
@@ -3503,10 +3454,6 @@ func federationIngestEnvelope(t *testing.T, sourceEventID int64, ev db.RemoteEve
 		out["related_issue_uid"] = *ev.RelatedIssueUID
 	}
 	return out
-}
-
-func bearer(token string) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + token}
 }
 
 type federationStatusBodyForTest struct {
@@ -3903,7 +3850,7 @@ func TestLeaveFederationReplicaManagedConflictRemainsRetryable(t *testing.T) {
 	// Resolve the manual edit back to the exact managed reservation and retry.
 	// The binding is already gone, so reaching exact cleanup again proves the
 	// leave path is resumable independently of detach state.
-	credentials.put(project.UID, expected)
+	credentials.Put(project.UID, expected)
 	resp, raw = envDoRaw(t, env, http.MethodPost,
 		fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID),
 		map[string]any{"disposition": "detach", "actor": "example-actor"}, nil)
