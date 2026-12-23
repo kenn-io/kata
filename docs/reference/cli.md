@@ -940,6 +940,10 @@ kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
+In `kata list`, `ready`, `next` and `search`, a `--label` or `--no-label` value
+can list several labels separated by commas, and Kata ignores spaces around each
+one. An invalid label fails with a validation error.
+
 Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
