@@ -1804,7 +1804,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
-      saveDaemonSelection(sourceDaemon)
+      saveDaemonSelection(sourceExplicitDaemon ?? '')
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined

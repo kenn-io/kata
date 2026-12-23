@@ -138,9 +138,7 @@ describe('App', () => {
         for (const element of expected()) expect(element).not.toBeNull()
         expect(location.search).toBe(search)
       })
-      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe(
-        status ? 'example-remote' : 'example-local',
-      )
+      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe(status ? 'example-remote' : '')
       if (!status) {
         const strip = await screen.findByRole('status', { name: 'Active connection' })
         await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
