@@ -27,6 +27,10 @@ func TestStorageConformance(t *testing.T) {
 			t.Helper()
 			store, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 			require.NoError(t, err)
+			t.Cleanup(func() {
+				// Check before removing the directory: Unix allows unlinking open databases.
+				require.Zero(t, store.Stats().OpenConnections, "scenario must close its database")
+			})
 			return store
 		},
 		OpenSame: func(t *testing.T, existing db.Storage) db.Storage {
