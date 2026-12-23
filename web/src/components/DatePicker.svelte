@@ -38,7 +38,7 @@
   let buttonEl = $state<HTMLButtonElement>()
   let calendarMonth = $derived(validISODate(value) ? value : todayStr())
 
-  const popoverID = `date-picker-${Math.random().toString(36).slice(2)}`
+  const popoverID = $props.id()
   const displayValue = $derived(value ? formatDay(value) : placeholder)
   const selectedDate = $derived(validISODate(value) ? value : '')
 
