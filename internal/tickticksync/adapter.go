@@ -480,24 +480,39 @@ func (a *Adapter) OpenStatus(ctx context.Context, b db.IssueSyncBinding, _ time.
 	if _, err = session.Project(ctx); err != nil {
 		return nil, statusReadError(err)
 	}
-	return &statusRun{session: status}, nil
+	cp, err := decodeCheckpointWithLimit(b.Config, a.taskLimit())
+	if err != nil {
+		return nil, err
+	}
+	return &statusRun{session: status, versions: cp.Versions}, nil
 }
 
-type statusRun struct{ session StatusSession }
+type statusRun struct {
+	session  StatusSession
+	versions map[string]TaskVersion
+}
+
+func (r *statusRun) target(id string, m db.IssueStatusMapping) StatusTarget {
+	target := StatusTarget{ID: id, FirstDue: r.versions[id].FirstDue}
+	if obs := m.State.Observed; obs != nil && obs.Raw != nil {
+		target.Observed = *obs.Raw
+	}
+	return target
+}
 
 func (r *statusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {
 	id, err := mappingTaskID(m.Mapping.ExternalID)
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return r.session.ReadStatus(ctx, id)
+	return r.session.ReadStatus(ctx, r.target(id, m))
 }
 func (r *statusRun) WriteStatus(ctx context.Context, m db.IssueStatusMapping, desired string, admit func() error) (issuesync.StatusObservation, error) {
 	id, err := mappingTaskID(m.Mapping.ExternalID)
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return r.session.WriteStatus(ctx, id, desired, admit)
+	return r.session.WriteStatus(ctx, r.target(id, m), desired, admit)
 }
 
 // RunnerConfig reuses daemon scheduling, event delivery, and drain authority.

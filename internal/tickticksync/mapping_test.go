@@ -181,3 +181,33 @@ func TestTickTickLabelReconciliationFollowsTitlePrefixMode(t *testing.T) {
 		})
 	}
 }
+
+func TestOccurrenceBaseline(t *testing.T) {
+	data := sourceData().data
+	task := &data.Tasks[0]
+	c := Config{ProjectID: task.ProjectID, StatusSync: "one-way"}
+	at := time.Now().UTC()
+	cp := Checkpoint{Versions: map[string]TaskVersion{task.ID: {FirstSeen: at, Version: at}}}
+	check := func(want string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		batch, next, err := BuildImportBatch(c, data, cp, at)
+		require.NoError(t, err)
+		require.Equal(t, want, *batch.ImportStatusObservations["task:"+task.ID].Raw)
+		cp = next
+	}
+	task.DueDate = "2026-03-01T09:00:00+0000"
+	check("0")
+	task.DueDate = "2026-03-02T09:00:00+0000"
+	check("0")
+	task.RepeatFlag = "RRULE:FREQ=DAILY"
+	check("0")
+	task.DueDate = "2026-03-02T01:00:00.000-0800"
+	check("0")
+	task.DueDate = "invalid"
+	check("0")
+	task.DueDate = ""
+	check("0")
+	task.StartDate = "2026-03-03T01:00:00-0800"
+	check("0#2026-03-03T09:00:00Z")
+}

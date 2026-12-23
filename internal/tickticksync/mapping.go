@@ -118,6 +118,9 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 		if !exists {
 			v.FirstSeen = taskAt
 		}
+		if v.FirstDue.IsZero() && *task.Status == 0 && task.RepeatFlag != "" {
+			v.FirstDue = taskDue(task)
+		}
 		advance := !exists || v.Hash != contentHash
 		statusOnly := false
 		// One-way sends the current status every run. The store ignores a repeat of
@@ -125,7 +128,7 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 		// even when another mode already saved this status in the checkpoint.
 		if c.StatusSync == "one-way" {
 			statusOnly = !advance
-			rawStatus := taskStatusRaw(task)
+			rawStatus := taskStatusRaw(task, v.FirstDue)
 			batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
 		}
 		v.Hash, v.Status, v.CompletedTime = contentHash, *task.Status, task.CompletedTime
@@ -214,14 +217,33 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 	return batch, cp, nil
 }
 
+func taskDue(task Task) time.Time {
+	date := task.DueDate
+	if date == "" {
+		date = task.StartDate
+	}
+	due, err := time.Parse("2006-01-02T15:04:05-0700", date)
+	if err != nil {
+		return time.Time{}
+	}
+	return due.UTC()
+}
+
 // taskStatusRaw is the observed_status value for one TickTick status. Both the
 // one-way import and the two-way status pass record it, so a retry of the same
 // observation is idempotent while a new completion time is a new observation.
-func taskStatusRaw(task Task) string {
-	if task.CompletedTime == "" {
-		return strconv.Itoa(*task.Status)
+func taskStatusRaw(task Task, firstDue time.Time) string {
+	raw := strconv.Itoa(*task.Status)
+	if task.CompletedTime != "" {
+		raw += "@" + task.CompletedTime
 	}
-	return strconv.Itoa(*task.Status) + "@" + task.CompletedTime
+	// Keep the legacy value on first sight, including after an upgrade.
+	if *task.Status == 0 && !firstDue.IsZero() {
+		if due := taskDue(task); !due.IsZero() && !due.Equal(firstDue) {
+			raw += "#" + due.Format(time.RFC3339)
+		}
+	}
+	return raw
 }
 
 // taskContentHash covers imported content only. Status, completion time, and

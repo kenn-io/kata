@@ -75,6 +75,7 @@ const maxCheckpointBytes = 2 << 20
 // Hash covers task content only; Status and CompletedTime record the last
 // observed status separately so a status change never ages the content.
 type TaskVersion struct {
+	FirstDue      time.Time `json:"first_due,omitzero"`
 	Hash          string    `json:"hash"`
 	Status        int       `json:"status,omitzero"`
 	CompletedTime string    `json:"completed_time,omitempty"`

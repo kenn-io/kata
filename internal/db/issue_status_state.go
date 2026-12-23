@@ -116,6 +116,7 @@ type IssueStatusObservationParams struct {
 	ClosedAt         *time.Time
 	RemoteLocator    *string
 	ServicedEventUID string
+	Superseded       bool
 }
 
 // IssueStatusWriter atomically records a provider observation and its exact
@@ -135,6 +136,9 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 		return false, false, nil
 	}
 	if p.ServicedEventUID != "" && p.ServicedEventUID == current.State.PendingEventUID {
+		if p.Superseded && current.PendingEvent != nil && current.PendingEvent.Type == "issue.closed" && p.Status == "open" {
+			return true, localStatus != p.Status, nil
+		}
 		if current.PendingEvent == nil || (current.PendingEvent.Type == "issue.closed" && p.Status != "closed") || (current.PendingEvent.Type == "issue.reopened" && p.Status != "open") {
 			return false, false, invalidIssueStatusState()
 		}

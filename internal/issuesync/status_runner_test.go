@@ -495,3 +495,29 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
 }
+
+func TestStatusRunnerSupersededClosePreservesNewerClose(t *testing.T) {
+	s, b, ms, at := statusFixture(t, 1)
+	_, old, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	var latest *db.Event
+	run := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+		return observed("open", at), nil
+	}, write: func(ctx context.Context, m db.IssueStatusMapping, _ string, admit func() error) (StatusObservation, error) {
+		require.Equal(t, old.UID, m.State.PendingEventUID)
+		require.NoError(t, admit())
+		_, _, _, err = s.ReopenIssue(ctx, *m.Mapping.IssueID, "worker")
+		require.NoError(t, err)
+		_, latest, _, err = s.CloseIssue(ctx, *m.Mapping.IssueID, "done", "worker", "Completed new occurrence", nil)
+		require.NoError(t, err)
+		obs := observed("open", at)
+		obs.Superseded = true
+		return obs, nil
+	}}
+	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
+	require.NoError(t, err)
+	require.Equal(t, latest.UID, *privateMapping(t, s, ms[0]).PendingEventUID)
+	issue, err := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", issue.Status)
+}
