@@ -16,7 +16,7 @@ func newHubAdminClient(ctx context.Context, target daemonTarget) (*Client, daemo
 	}
 	resolved := target.resolved
 	if resolved.Source == clientpkg.DaemonSourceUnknown && target.Name != "" {
-		resolved, err = ensureResolvedNamedForTUI(ctx, target.Name)
+		resolved, err = resolveDaemonTarget(ctx, target)
 		if err == nil && !target.Local {
 			var selectedBaseURL string
 			selectedBaseURL, err = normalizeRemoteURLForTUI(
