@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Find Chinese, Japanese, and Korean words inside unspaced text with
+  `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
+  searchable without a reindex. See
+  [issue lifecycle](reference/cli.md#issue-lifecycle) for the limits.
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
