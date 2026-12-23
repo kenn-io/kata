@@ -240,7 +240,7 @@ read-only tokens; see the
 Schema 65 indexes `issue_claims` and `pending_claim_requests` by `issue_id`, so
 purging or pruning issues no longer scans both tables once per issue; see the
 [schema 65 migration requirements](../development/postgres-migrations.md#schema-65-claim-issue-indexes).
-Schema 66 adds `kata_search_text(text)` and `kata_search_vector(text)` and rebuilds search data for all issues and comments. Plan for an
+Schema 66 adds `kata_search_text(text)` and `kata_search_vector(text)` and rebuilds search data for all issues and comments. Comment search data moves to a new `tsv` column on `comments`, which rewrites that table. Plan for an
 [offline migration](../development/postgres-migrations.md#schema-66-file-name-search).
 If indexing path parts would exceed PostgreSQL’s search vector limit, Kata indexes that issue or comment as it did before schema 66. Search for the full path in those documents.
 An upgrade from schema 60 or earlier needs runtime role grants on the two

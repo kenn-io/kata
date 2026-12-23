@@ -181,7 +181,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE table_schema = current_schema()
 		   AND table_name = 'comments'
 		 ORDER BY ordinal_position`)
-	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at"}, commentColumns)
+	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv"}, commentColumns)
 	var teammateNullable string
 	require.NoError(t, s.QueryRowContext(ctx, `
 		SELECT is_nullable
@@ -233,7 +233,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		   AND tablename = 'comments'
 		   AND indexname = 'idx_comments_search'`).Scan(&commentGinIndex)
 	require.NoError(t, err)
-	assert.Contains(t, commentGinIndex, "USING gin (kata_search_vector(body))")
+	assert.Contains(t, commentGinIndex, "USING gin (tsv)")
 
 	// --- text search config ---
 	var textSearchConfig string

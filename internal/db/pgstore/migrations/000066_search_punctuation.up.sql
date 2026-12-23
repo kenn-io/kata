@@ -20,7 +20,8 @@ BEGIN
 END $$;
 
 DROP INDEX IF EXISTS idx_comments_search;
-CREATE INDEX idx_comments_search ON comments USING GIN (kata_search_vector(body));
+ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
+CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
 
 UPDATE issues_search s SET tsv = kata_search_vector(i.title || ' ' || coalesce(i.body, ''))
   FROM issues i WHERE i.id = s.issue_id;

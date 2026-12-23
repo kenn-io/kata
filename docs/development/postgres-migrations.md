@@ -728,8 +728,10 @@ matching schema 65 binary after migration. Older binaries cannot open schema
 ## Schema 66: file name search
 
 The 65→66 migration replaces ASCII punctuation with spaces when indexing
-titles, bodies, and comments. It rebuilds the comment index and updates
-every issue search document. Allow time for both scans and the index build.
+titles, bodies, and comments. It stores comment search data in a new `tsv`
+column, which rewrites the comments table, rebuilds the comment index, and
+updates every issue search document. Allow time for both scans and the index
+build.
 
 Back up the database, stop daemons and imports, and run
 `kata storage postgres migrate` as the schema owner. No new grants are needed.

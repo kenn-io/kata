@@ -25,14 +25,11 @@ type searchFTSRequest struct {
 	any    bool
 }
 
-// commentWordHits matches and ranks comments for each term. A comment's search
-// vector is costly to build, so matching comments keep theirs for every term.
+// commentWordHits matches and ranks comments for each term.
 const commentWordHits = `
- UNION ALL (WITH comment_vectors AS MATERIALIZED (
- SELECT i.id AS issue_id, kata_search_vector(c.body) AS tsv
- FROM comments c JOIN issues i ON i.id = c.issue_id
- WHERE kata_search_vector(c.body) @@ ANY(ARRAY(SELECT q FROM terms)) AND %s
- ) SELECT v.issue_id, terms.word, ts_rank_cd(v.tsv, terms.q), true FROM terms JOIN comment_vectors v ON v.tsv @@ terms.q)`
+ UNION ALL (SELECT i.id, terms.word, ts_rank_cd(c.tsv, terms.q), true
+ FROM terms JOIN comments c ON c.tsv @@ terms.q JOIN issues i ON i.id = c.issue_id
+ WHERE %s)`
 
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)

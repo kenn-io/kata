@@ -722,7 +722,9 @@ CREATE TRIGGER issues_search_after_issue_update
   AFTER UPDATE OF title, body ON issues
   FOR EACH ROW EXECUTE FUNCTION issues_search_trigger_on_issue();
 
-CREATE INDEX idx_comments_search ON comments USING GIN (kata_search_vector(body));
+-- Stored so a search doesn't rebuild the vector of every matching comment.
+ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
+CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

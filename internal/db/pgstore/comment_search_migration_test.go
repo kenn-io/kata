@@ -51,7 +51,7 @@ func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
 
 func checkSearchFields(t *testing.T, upgraded *pgstore.Store, projectID int64) {
 	t.Helper()
-	for query, field := range map[string]string{"session.go": "title", "App.svelte": "comments", "src/file49999.go": "body", "lib/file49999.go": "comments"} {
+	for query, field := range map[string]string{"session.go": "title", "App.svelte": "comments", "src/file.go": "body", "lib/file.go": "comments"} {
 		hits, err := upgraded.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: projectID, Query: query})
 		require.NoError(t, err)
 		require.Len(t, hits, 1, query)
@@ -67,17 +67,19 @@ func checkCommentIndex(t *testing.T, admin *sql.DB) {
 	t.Helper()
 	var indexDefinition string
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE schemaname='search_upgrade' AND indexname='idx_comments_search'`).Scan(&indexDefinition))
-	require.Contains(t, indexDefinition, "USING gin (search_upgrade.kata_search_vector(body))")
+	require.Contains(t, indexDefinition, "USING gin (tsv)")
 }
 
+// seedLargeSearchDocuments adds text whose paths fit PostgreSQL's 1 MB search
+// vector limit whole, but not once their parts are indexed too.
 func seedLargeSearchDocuments(t *testing.T, tx *sql.Tx) {
 	t.Helper()
 	_, err := tx.ExecContext(t.Context(), `
  INSERT INTO issues(uid,project_id,short_id,title,author,body)
  SELECT '00000000000000000000000004',id,'0004','paths','tester',
-   (SELECT string_agg('src/file' || n || '.go', E'\n') FROM generate_series(10000,49999) n) FROM projects;
+   (SELECT string_agg('src/' || repeat('a',1400) || n || '.go', E'\n') || E'\nsrc/file.go' FROM generate_series(100,599) n) FROM projects;
  INSERT INTO comments(uid,issue_id,author,body)
  SELECT '00000000000000000000000005',id,'tester',
-   (SELECT string_agg('lib/file' || n || '.go', E'\n') FROM generate_series(10000,49999) n) FROM issues WHERE short_id='0002';`)
+   (SELECT string_agg('lib/' || repeat('a',1400) || n || '.go', E'\n') || E'\nlib/file.go' FROM generate_series(100,599) n) FROM issues WHERE short_id='0002';`)
 	require.NoError(t, err)
 }

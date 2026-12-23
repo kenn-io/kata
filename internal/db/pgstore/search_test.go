@@ -141,8 +141,8 @@ func TestSearchFTS_PunctuationLexemes(t *testing.T) {
 }
 
 // Building a comment's search vector is most of the cost of matching comments,
-// so adding search words must not build it again.
-func TestSearchFTSCommentVectorCostIgnoresWordCount(t *testing.T) {
+// so a search must read the stored one.
+func TestSearchFTSUsesStoredCommentVectors(t *testing.T) {
 	ctx := t.Context()
 	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
@@ -173,7 +173,6 @@ END $$`)
 			"SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM comment_reads").Scan(&count))
 		return count
 	}
-	one := reads("server")
-	require.Positive(t, one)
-	require.Equal(t, one, reads("server error request"))
+	require.Zero(t, reads("server"))
+	require.Zero(t, reads("server error request"))
 }
