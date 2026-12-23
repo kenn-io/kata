@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/textsafe"
 )
 
 func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -267,7 +266,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if result.CurrentOwner != nil {
 				currentOwner = *result.CurrentOwner
 			}
-			message := fmt.Sprintf("issue is already assigned to %s", textsafe.Line(currentOwner))
+			message := fmt.Sprintf("issue is already assigned to %s", currentOwner)
 			details := map[string]any{"current_owner": currentOwner}
 			if expiry != nil {
 				message += " until " + expiry.UTC().Format(time.RFC3339Nano)
@@ -275,7 +274,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			hint := "use --force to reassign"
 			if in.Body.IfUnowned {
-				hint = "choose another issue or check kata status"
+				hint = "choose another issue or check kata status <ref>"
 				if ownsTimedClaim {
 					hint = "choose another issue; if this session made the claim, omit --if-unowned and pass --ttl to renew it"
 				}

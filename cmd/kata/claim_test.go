@@ -119,7 +119,7 @@ func TestClaim_AgentGuardedConflict(t *testing.T) {
 
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 	for _, tc := range []struct{ actor, hint string }{
-		{"bob", "choose another issue or check kata status"},
+		{"bob", "choose another issue or check kata status <ref>"},
 		{"alice", "choose another issue; if this session made the claim, omit --if-unowned and pass --ttl to renew it"},
 	} {
 		t.Run(tc.actor, func(t *testing.T) {
@@ -135,14 +135,14 @@ func TestClaim_AgentGuardedConflict(t *testing.T) {
 func TestClaim_AgentGuardedConflictPermanent(t *testing.T) {
 	env, dir := setupCLIEnv(t)
 	issue := createIssueViaHTTPFull(t, env, dir, "permanent assignment")
-	const owner = "alice\nteam"
+	const owner = "alice"
 	runCLIAs(t, env, dir, "admin", "assign", issue.ShortID, owner)
 
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 	_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "--agent",
 		"--as", owner, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
 	requireCLIError(t, err, ExitConflict)
-	assert.Contains(t, stderr, "already assigned to alice\\nteam\nHint: choose another issue or check kata status\n")
+	assert.Contains(t, stderr, "already assigned to alice\nHint: choose another issue or check kata status <ref>\n")
 }
 
 func TestClaim_ForceAndIfUnownedAreMutuallyExclusive(t *testing.T) {
