@@ -318,7 +318,7 @@ func metaUnsetGuardFromFlags(
 // almost always a scripting bug (e.g. an unset shell variable interpolated
 // into the flag) rather than an intentional unconditional request. The
 // daemon already rejects a present-but-empty If-Match header the same way
-// (see internal/daemon/handlers_metadata.go); this catches it client-side
+// (see internal/daemon/issueapi/handlers_metadata.go); this catches it client-side
 // before any request is sent.
 func validateMetaIfMatchFlag(cmd *cobra.Command, ifMatch string) error {
 	if cmd.Flags().Changed("if-match") && strings.TrimSpace(ifMatch) == "" {

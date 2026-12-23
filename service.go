@@ -26,6 +26,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/daemon/sweep"
@@ -773,11 +774,11 @@ func newMCPEventsService(
 	service, err := mcpevents.NewService(ctx, mcpevents.ServiceConfig{
 		Store:          server.DB,
 		Keys:           keys,
-		Authority:      daemon.NewMCPEventsAuthority(server),
+		Authority:      eventapi.NewMCPEventsAuthority(server),
 		Webhook:        webhook,
 		MaxTTL:         cfg.MaxTTL,
 		RefuseNoExpiry: cfg.RefuseNoExpiry,
-		Broadcaster:    daemon.NewMCPEventsSubscriber(broadcaster),
+		Broadcaster:    eventapi.NewMCPEventsSubscriber(broadcaster),
 	})
 	if err != nil {
 		logger.Error("kata MCP Events disabled", "err", err)

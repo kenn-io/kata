@@ -302,7 +302,7 @@ checks file naming and immutability; review the SQL itself.
 ## Pre-transaction close guards: accepted v1 trade-off
 
 `CheckSiblingCloseThrottle` and `CheckRepeatedMessageGuard` in
-`internal/daemon/close_guards.go` read before the `CloseIssueGuarded`
+`internal/daemon/issueapi/close_guards.go` read before the `CloseIssueGuarded`
 write tx, so concurrent closes can momentarily exceed the limit by one.
 Both guards run only when `[close.throttle] enabled = true`. The
 function comments document this trade-off; agents are

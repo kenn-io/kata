@@ -6,7 +6,7 @@ import (
 	"log"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -101,8 +101,8 @@ func startDaemonMCPEvents(
 		Config:      *dcfg,
 		KeyPath:     keyPath,
 		Store:       store,
-		Authority:   daemon.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: dcfg.Auth}),
-		Broadcaster: daemon.NewMCPEventsSubscriber(broadcaster),
+		Authority:   eventapi.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: dcfg.Auth}),
+		Broadcaster: eventapi.NewMCPEventsSubscriber(broadcaster),
 		Log:         daemonLog,
 	})
 }

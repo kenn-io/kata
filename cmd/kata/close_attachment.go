@@ -5,8 +5,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -56,7 +57,7 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	if len(files) > 0 {
 		validation = append(validation, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: "pending-link"})
 	}
-	if err := daemon.ValidateCloseInput(reason, message, validation); err != nil {
+	if err := issueapi.ValidateCloseInput(reason, message, validation); err != nil {
 		return nil, externalCLIValidation(err.Error())
 	}
 	if _, _, err := prepareFollowupComment(cmd); err != nil {

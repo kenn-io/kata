@@ -410,7 +410,7 @@ The main implementation locations are:
   explicit scoped decisions added rather than assuming a whole class is safe.
 - `internal/db/storage.go` and both storage implementations for scoped reads,
   atomic authorization, lifecycle persistence, replay, and migration support.
-- `internal/daemon/handlers_events.go` and UI snapshot/session code for shared
+- `internal/daemon/eventapi/handlers_events.go` and UI snapshot/session code for shared
   projections, stream revalidation, authority-aware caching, and browser scope.
 - `internal/api`, generated clients, `cmd/kata/tokens.go`, and
   `internal/mcp/tokens.go` for the common issuance contract and safe file output.

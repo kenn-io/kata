@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -59,7 +59,7 @@ func TestMCPEventsReacquire(t *testing.T) {
 		}
 		identity := func(cfg httpd.Config) mcpevents.Authority {
 			cfg.DB = store
-			return daemon.NewMCPEventsAuthority(cfg)
+			return eventapi.NewMCPEventsAuthority(cfg)
 		}
 		tokenCfg := httpd.Config{Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}}
 
@@ -172,7 +172,7 @@ func TestMCPEventsReacquire(t *testing.T) {
 			require.NoError(t, err, "the same authorization remains usable after recovery")
 		})
 		t.Run("missing context never allows", func(t *testing.T) {
-			_, err := daemon.NewMCPEventsAuthority(httpd.Config{}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"})
+			_, err := eventapi.NewMCPEventsAuthority(httpd.Config{}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"})
 			assert.ErrorIs(t, err, mcpevents.ErrAuthorityUnavailable, "no store")
 		})
 	})
@@ -234,7 +234,7 @@ func newEventsFixture(t *testing.T, store db.Storage) *eventsFixture {
 	f.member = token("member-token", "member-actor", nil)
 	f.outsider = token("outsider-token", "outsider-actor", nil)
 	f.scoped = token("scoped-token", "scoped-actor", &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: f.public.UID, RootIssueUID: f.publicIssue.UID})
-	f.authority = daemon.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}})
+	f.authority = eventapi.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}})
 	return f
 }
 
@@ -294,7 +294,7 @@ func TestMCPEventsAuthorizedVisibleProjects(t *testing.T) {
 			{httpd.Config{}, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"}},
 		} {
 			cfg.cfg.DB = store
-			authorized, err := daemon.NewMCPEventsAuthority(cfg.cfg).Reacquire(ctx, cfg.p)
+			authorized, err := eventapi.NewMCPEventsAuthority(cfg.cfg).Reacquire(ctx, cfg.p)
 			require.NoError(t, err)
 			visible, err = authorized.VisibleProjects(ctx, nil)
 			require.NoError(t, err)
