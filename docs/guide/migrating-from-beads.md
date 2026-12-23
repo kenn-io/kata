@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-11-20
+last_edited: 2026-12-23
 ---
 
 # Migrating from Beads
@@ -99,6 +99,9 @@ internal import mapping, and a footer appended to the issue body.
 | `id` | new kata ULID + `short_id` | Beads ID kept as a `beads-id:<id>` label and a body footer. |
 | `title` | title | Required. An issue with no title aborts the import. |
 | `description` | body | A footer with Beads metadata is appended. |
+| `design`, `acceptance_criteria`, `notes` | body | Added after the description under `## Design`, `## Acceptance criteria`, and `## Notes`. Empty fields get no heading. |
+| `external_ref` | body footer | Kept as `beads_external_ref` when set. |
+| `due_at`, `defer_until` | body footer | Kept as `beads_due_at` and `beads_defer_until` when set. See [What does not carry over](#what-does-not-carry-over). |
 | `status` | `open` or `closed` | Kata has no in-progress state. See below. |
 | `priority` | priority (`0`–`4`) | Pass-through when `0`–`4`; values outside that range are dropped. |
 | `labels` | labels | Lowercased and normalized. `source:beads` and `beads-id:<id>` are always added. |
@@ -127,14 +130,18 @@ issue becomes an open issue tagged `beads-status:in_progress`.
 - **Dependency types.** Every dependency becomes a `blocks` link; `parent` and
   `related` are not generated.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
+- **Active due and defer dates.** Kept as text in the body footer. Kata does not
+  set a deadline or hold a deferred issue out of `kata ready`. Set those dates
+  with [`kata deadline` and `kata schedule`](../reference/cli.md#issue-metadata).
 - **Out-of-range priorities.** Dropped; the original priority is not preserved
   in the body footer.
 - **Non-standard close reasons.** Normalized as above, with the original close
   reason preserved in the body footer.
 
 The footer on each issue records the Beads ID, type, original labels,
-timestamps, raw close reason, and comment count, so you can recover most
-normalized metadata by reading the issue.
+timestamps, raw close reason, and comment count, plus any external reference,
+due date, and defer date. You can recover most normalized metadata by reading
+the issue.
 
 ## Re-running is safe
 
@@ -143,6 +150,10 @@ run updates issues whose Beads copy changed since the last import and leaves
 the rest alone. Issues you edited in Kata after importing are not overwritten
 when the Beads copy is older. You can run a staged migration safely: import,
 keep working in Beads, and re-import to catch up.
+
+Kata 0.28.0 and earlier did not import the design, acceptance criteria, notes,
+external reference, due date, or defer date. Re-importing with a later version
+adds them only to issues whose Beads copy is newer than the Kata issue.
 
 ## Not the same as a kata backup
 
