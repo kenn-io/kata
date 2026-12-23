@@ -58,14 +58,14 @@ func TokenScopeOut(scope *db.APITokenScope) *api.TokenScopeOut {
 
 // UIPolicy is what the web UI may show and do for one caller.
 type UIPolicy struct {
-	AnyEnabledSpoke    bool               `json:"any_enabled_spoke"`
-	Capabilities       api.UICapabilities `json:"capabilities"`
-	Origin             string             `json:"origin"`
-	OriginStable       bool               `json:"origin_stable"`
-	ProjectAccessActor string             `json:"project_access_actor,omitempty"`
-	ProjectAccessEpoch int64              `json:"project_access_epoch,omitempty"`
-	HistoryTargets     []string           `json:"history_targets,omitempty"`
-	HistoryService     *agentsview.Service
+	AnyEnabledSpoke    bool                `json:"any_enabled_spoke"`
+	Capabilities       api.UICapabilities  `json:"capabilities"`
+	Origin             string              `json:"origin"`
+	OriginStable       bool                `json:"origin_stable"`
+	ProjectAccessActor string              `json:"project_access_actor,omitempty"`
+	ProjectAccessEpoch int64               `json:"project_access_epoch,omitempty"`
+	HistoryTargets     []string            `json:"history_targets,omitempty"`
+	HistoryService     *agentsview.Service `json:"-"`
 }
 
 // LoadUIPolicy returns the caller's UI policy, including whether any project
