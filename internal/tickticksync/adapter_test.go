@@ -1233,11 +1233,12 @@ func TestRepeatOccurrence(t *testing.T) {
 			{"earlier", "RRULE:FREQ=DAILY;INTERVAL=3;X-TICKTICK-REPEAT-TYPE=COMPLETION", "13"},
 			{"final", "RRULE:FREQ=DAILY;COUNT=2", "21"},
 			{"missed", "RRULE:FREQ=DAILY", "21"},
+			{"close-after-import", "RRULE:FREQ=DAILY", "21"},
 			{"failed-import", "RRULE:FREQ=DAILY", "21"},
 			{"stale-list", "RRULE:FREQ=DAILY", "21"},
 		} {
 			delayedImport := tc.name == "failed-import" || tc.name == "stale-list"
-			if mode == "one-way" && (tc.name == "missed" || delayedImport) {
+			if mode == "one-way" && (tc.name == "missed" || tc.name == "close-after-import" || delayedImport) {
 				continue
 			}
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
@@ -1284,6 +1285,10 @@ func TestRepeatOccurrence(t *testing.T) {
 					}
 				}
 				*now = time.Now().UTC()
+				if tc.name == "close-after-import" {
+					// Local close events use the store's wall clock.
+					*now = now.Add(-time.Hour)
+				}
 				poll(false)
 				first := mappedIssue(t, s, b, id)
 				closeLocal := func() {
@@ -1295,8 +1300,19 @@ func TestRepeatOccurrence(t *testing.T) {
 					require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", first.ID).Scan(&uid))
 					return uid != nil
 				}
-				closeLocal()
 				day = tc.day
+				if tc.name == "close-after-import" {
+					fail = true
+					poll(true)
+					fail = false
+					require.Contains(t, mappedIssue(t, s, b, id).Body, "2026-03-21")
+					closeLocal()
+					poll(true)
+					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+					require.True(t, pending())
+					return
+				}
+				closeLocal()
 				if tc.name == "final" {
 					rule = ""
 				}

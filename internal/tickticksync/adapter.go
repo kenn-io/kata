@@ -493,7 +493,10 @@ type statusRun struct {
 }
 
 func (r *statusRun) target(id string, m db.IssueStatusMapping) StatusTarget {
-	target := StatusTarget{ID: id, FirstDue: r.versions[id].FirstDue}
+	target := StatusTarget{ID: id, Imported: r.versions[id]}
+	if m.PendingEvent != nil {
+		target.PendingAt = m.PendingEvent.CreatedAt
+	}
 	if obs := m.State.Observed; obs != nil && obs.Raw != nil {
 		target.Observed = *obs.Raw
 	}

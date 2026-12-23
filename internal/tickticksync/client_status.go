@@ -10,11 +10,12 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-// StatusTarget carries a task's baseline date and last recorded raw status.
+// StatusTarget carries the last import, observed status and pending event time.
 type StatusTarget struct {
-	ID       string
-	FirstDue time.Time
-	Observed string
+	ID        string
+	Imported  TaskVersion
+	PendingAt time.Time
+	Observed  string
 }
 
 // StatusSession delivers only completion, with admission after shared pacing.
@@ -44,7 +45,7 @@ func (s *clientSession) ReadStatus(ctx context.Context, target StatusTarget) (is
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return statusObservation(t, target.FirstDue, s.client.cfg.Now())
+	return statusObservation(t, target.Imported.FirstDue, s.client.cfg.Now())
 }
 func statusReadError(err error) error {
 	if _, ok := err.(*issuesync.StatusError); ok {
@@ -55,6 +56,24 @@ func statusReadError(err error) error {
 	}
 	return blocked("TickTick status source is unavailable or outside the selected project")
 }
+
+func (target StatusTarget) supersedesClose(task Task, raw string) (bool, error) {
+	_, previous, _ := strings.Cut(target.Observed, "#")
+	_, fresh, _ := strings.Cut(raw, "#")
+	if fresh == previous || taskDue(task).IsZero() {
+		return false, nil
+	}
+	// The import may have shown the new date before the status read succeeded.
+	if target.PendingAt.Before(target.Imported.Version) {
+		return true, nil
+	}
+	hash, err := taskContentHash(task)
+	if err != nil {
+		return false, err
+	}
+	return hash != target.Imported.Hash, nil
+}
+
 func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, desired string, admission func() error) (issuesync.StatusObservation, error) {
 	var zero issuesync.StatusObservation
 	if s.config.StatusSync != "two-way" || admission == nil || (desired != "open" && desired != "closed") {
@@ -67,20 +86,16 @@ func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, de
 	if err != nil {
 		return zero, statusReadError(err)
 	}
-	obs, err := statusObservation(task, target.FirstDue, s.client.cfg.Now())
+	obs, err := statusObservation(task, target.Imported.FirstDue, s.client.cfg.Now())
 	if err != nil || obs.Status == desired {
 		return obs, err
 	}
 	if desired == "open" {
 		return zero, blocked("TickTick reopening is unsupported by the public status API; reopen the task in TickTick")
 	}
-	// A changed date means the pending close was for the previous occurrence. A
-	// cleared date does not show that the task advanced, so it keeps the close.
-	_, previous, _ := strings.Cut(target.Observed, "#")
-	_, fresh, _ := strings.Cut(*obs.RawStatus, "#")
-	if fresh != previous && !taskDue(task).IsZero() {
-		obs.Superseded = true
-		return obs, nil
+	obs.Superseded, err = target.supersedesClose(task, *obs.RawStatus)
+	if err != nil || obs.Superseded {
+		return obs, err
 	}
 	if task.RepeatFlag != "" {
 		return zero, blocked("TickTick recurring task completion requires manual action in TickTick")
