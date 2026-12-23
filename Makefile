@@ -172,7 +172,7 @@ endif
 # a faster engine. Each fastgcl release supports exactly one golangci-lint
 # version, so update both together. The directory also holds the per-package
 # results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.2
+FASTGCL_VERSION := v0.0.3
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
 
