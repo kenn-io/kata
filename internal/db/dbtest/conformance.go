@@ -624,7 +624,7 @@ var storageScenarios = []scenario{
 	},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
-	{name: "lookalike finds title in another case", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsTitleInAnotherCase},
+	{name: "lookalike finds equivalent title", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsEquivalentTitle},
 	{name: "duplicate survives higher word count distractors", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkDuplicateSurvivesHigherWordCountDistractors},
 	{name: "restricted search reads", methods: []string{"AddLabel", "CreateComment", "CreateIssue", "CreateProject", "SearchFTS", "SearchFTSAny"}, run: checkRestrictedSearchReads},
 	{

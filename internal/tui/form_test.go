@@ -778,7 +778,7 @@ func TestCommitNewIssueForm_SplitLayoutFocusDetail_UsesDetailScopePID(t *testing
 	}
 	m.input.fields[0].input.SetValue("hi")
 
-	_, cmd := m.commitNewIssueForm()
+	_, cmd := m.commitNewIssueForm(false)
 	mut := unwrapMutationCmd(t, cmd)
 	if mut.err != nil {
 		t.Fatalf("CreateIssue dispatch failed: %v (path=%q)", mut.err, *gotPath)
@@ -813,7 +813,7 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 	m, _ = m.openInput(inputNewIssueForm)
 	m.input.fields[0].input.SetValue("hi")
 
-	_, cmd := m.commitNewIssueForm()
+	_, cmd := m.commitNewIssueForm(false)
 	mut := unwrapMutationCmd(t, cmd)
 	if mut.err != nil {
 		t.Fatalf("CreateIssue dispatch failed: %v (path=%q)", mut.err, *gotPath)

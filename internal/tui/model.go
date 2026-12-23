@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -1469,6 +1470,10 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.commitFormInput(inputCommentForm)
 		}
 	}
+	if m.input.kind == inputNewIssueForm && !m.input.saving && msg.String() == "ctrl+f" &&
+		strings.Contains(m.input.err, "duplicate_candidates") {
+		return m.commitNewIssueForm(true)
+	}
 
 	if m.input.kind.isPanelPrompt() {
 		if m.input.saving {
@@ -2281,7 +2286,7 @@ func dateFilterCheckCommand(api dateFilterAPI, result dateFilterCheckedMsg) tea.
 // the user closed this form and opened a different one (jobs 242/244).
 func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 	if kind == inputNewIssueForm {
-		return m.commitNewIssueForm()
+		return m.commitNewIssueForm(false)
 	}
 	if kind == inputDatesForm {
 		return m.commitDatesForm()
@@ -2365,7 +2370,10 @@ func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 // to the right project. Otherwise we use m.scope.projectID (the list
 // view's "n" handler is gated against all-projects scope, so this is
 // non-zero in that path).
-func (m Model) commitNewIssueForm() (Model, tea.Cmd) {
+//
+// force creates the issue in spite of a duplicate warning. It counts only for
+// the title and body the daemon warned about; an edited draft is checked again.
+func (m Model) commitNewIssueForm(force bool) (Model, tea.Cmd) {
 	title := m.input.fieldValue(fieldTitle)
 	if strings.TrimSpace(title) == "" {
 		m.input.err = "title is required"
@@ -2376,6 +2384,8 @@ func (m Model) commitNewIssueForm() (Model, tea.Cmd) {
 		m.input.err = err.Error()
 		return m, m.reportShownError("create")
 	}
+	body.ForceNew = force && body.Title == m.input.target.submittedTitle && body.Body == m.input.target.submittedBody
+	m.input.target.submittedTitle, m.input.target.submittedBody = body.Title, body.Body
 	m.input.saving = true
 	m.input.err = ""
 	// detailIsActive() covers both stacked (m.view == viewDetail) and
@@ -2464,6 +2474,12 @@ func dispatchFormCreateIssue(
 		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, body)
+		if refusal, ok := errors.AsType[*APIError](err); ok && refusal.Code == "duplicate_candidates" {
+			// The daemon's hint names the CLI's --force-new flag.
+			warning := *refusal
+			warning.Hint = "Ctrl+f creates it anyway"
+			err = &warning
+		}
 		return mutationDoneMsg{
 			origin: "form", kind: "create", formGen: formGen,
 			resp: resp, err: err,

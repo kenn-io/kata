@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/similarity"
+	"golang.org/x/text/unicode/norm"
 )
 
 func checkDuplicateSurvivesHigherWordCountDistractors(t *testing.T, store db.Storage) error {
@@ -69,24 +70,37 @@ func checkLookalikeKeepsRewrittenBodyDuplicate(t *testing.T, store db.Storage) e
 }
 
 // The same-title rule decides among the issues retrieval returns, so both
-// backends must find a title that differs only in case. The bodies share no
-// word, common words included, so only the title can retrieve the issue.
-func checkLookalikeFindsTitleInAnotherCase(t *testing.T, store db.Storage) error {
+// backends must find a title that differs only in case or Unicode form. The
+// bodies share no word, common words included, so only the title can retrieve
+// the issue.
+func checkLookalikeFindsEquivalentTitle(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	existing, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Author: "tester", Title: "Fix Login Race", Body: "Safari double-submits the callback",
-	})
-	require.NoError(t, err)
-	const title, body = "fix login race", "token refresh loses cookies"
+	korean, japanese := "로그인 화면", "ガイド"
+	for name, tc := range map[string]struct{ stored, title string }{
+		"case":                {"Fix Login Race", "fix login race"},
+		"Korean decomposed":   {norm.NFC.String(korean), norm.NFD.String(korean)},
+		"Korean composed":     {norm.NFD.String(korean), norm.NFC.String(korean)},
+		"Japanese decomposed": {norm.NFC.String(japanese), norm.NFD.String(japanese)},
+		"Japanese composed":   {norm.NFD.String(japanese), norm.NFC.String(japanese)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NotEqual(t, tc.stored, tc.title)
+			project, err := store.CreateProject(ctx, name)
+			require.NoError(t, err)
+			existing, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Author: "tester", Title: tc.stored, Body: "Safari double-submits the callback",
+			})
+			require.NoError(t, err)
+			const body = "token refresh loses cookies"
 
-	hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{
-		ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body), TitleQuery: title, TitleBody: body, Limit: 20,
-	})
-	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	require.Equal(t, existing.ID, hits[0].Issue.ID)
+			hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{
+				ProjectID: project.ID, Query: similarity.LookalikeQuery(tc.title, body), TitleQuery: tc.title, TitleBody: body, Limit: 20,
+			})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.Equal(t, existing.ID, hits[0].Issue.ID)
+		})
+	}
 	return nil
 }
 

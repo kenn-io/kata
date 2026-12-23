@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newIssueFormFixture returns a Model already at the list view with a
@@ -859,4 +862,49 @@ func TestNewIssueForm_EditorHandoffFollowsBodyIdentity(t *testing.T) {
 	if !s.shouldAdvanceOnEnter() {
 		t.Error("enter on a single-line field must advance to the next field")
 	}
+}
+
+// Ctrl+f forces only the draft the daemon warned about. An edited draft is
+// checked again, and a second press while the create is in flight does nothing.
+func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
+	ctrlF := tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
+	var forced []bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body CreateIssueBody
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+			return
+		}
+		forced = append(forced, body.ForceNew)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"status":409,"error":{"code":"duplicate_candidates","message":"1 existing issue matches this title","hint":"pass --force-new to create anyway"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	m := newIssueFormFixture()
+	m.api = NewClient(srv.URL, srv.Client())
+	m = typeString(openNewIssueForm(t, m), "Weekly release")
+	press := func(key tea.KeyPressMsg) {
+		t.Helper()
+		var cmd tea.Cmd
+		m, cmd = stepModel(m, key)
+		require.NotNil(t, cmd)
+		require.True(t, m.input.saving)
+		var second tea.Cmd
+		if m, second = stepModel(m, ctrlF); second != nil {
+			second()
+		}
+		m, _ = stepModel(m, cmd())
+		require.Contains(t, m.input.err, "Ctrl+f creates it anyway")
+		require.NotContains(t, m.input.err, "--force-new")
+	}
+
+	press(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	press(ctrlF)
+	m = typeString(m, " two")
+	press(ctrlF)
+	press(ctrlF)
+	m = typeString(pressTabN(m, 1), "Another body")
+	press(ctrlF)
+
+	require.Equal(t, []bool{false, true, false, true, false}, forced)
 }
