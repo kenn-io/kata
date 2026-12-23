@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,122 +23,123 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestEvents_OneShotPlainOutput(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
-
-	require.NoError(t, f.Execute("events"))
-
-	out := f.Buf.String()
-	assert.Contains(t, out, "project.created")
-	assert.Contains(t, out, "issue.created")
-	lines := 0
-	for l := range strings.SplitSeq(out, "\n") {
-		if strings.TrimSpace(l) != "" {
-			lines++
+func fakeEvents() []api.EventEnvelope {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	event := func(id int64, project, issue, kind, actor string) api.EventEnvelope {
+		e := api.EventEnvelope{
+			EventID: id, Type: kind, ProjectID: 7, ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4PR", ProjectName: project, Actor: actor,
+			HLCPhysicalMS: 1767323045000, HLCCounter: 3, ContentHash: strings.Repeat("a", 64), CreatedAt: at,
 		}
+		if issue != "" {
+			e.IssueShortID, e.IssueUID = &issue, new(fakeIssue(issue, "").UID)
+		}
+		return e
 	}
-	assert.Equal(t, 3, lines)
-}
-
-func TestEventsHumanOutputDoesNotExposeReplayInternals(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
-
-	require.NoError(t, f.Execute("events"))
-
-	out := f.Buf.String()
-	lower := strings.ToLower(out)
-	assert.NotContains(t, lower, "hlc")
-	assert.NotContains(t, lower, "content_hash")
-	assert.NotContains(t, strings.ToLower(out), "federation")
-}
-
-func TestEvents_OneShotJSON(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "only")
-
-	require.NoError(t, f.Execute("events", "--json"))
-
-	var b struct {
-		KataAPIVersion int `json:"kata_api_version"`
-		Events         []struct {
-			EventID     int64   `json:"event_id"`
-			Type        string  `json:"type"`
-			ProjectUID  string  `json:"project_uid"`
-			IssueUID    *string `json:"issue_uid"`
-			ContentHash string  `json:"content_hash"`
-		} `json:"events"`
-		NextAfterID int64 `json:"next_after_id"`
+	return []api.EventEnvelope{
+		event(1, "spoke-project", "", "project.created", "system"),
+		event(2, "spoke-project", "aaa1", "issue.created", "user-a"),
+		event(3, "hub-project", "bbb2", "issue.created", "user-b"),
 	}
-	assert.Contains(t, f.Buf.String(), `"hlc_physical_ms"`)
-	assert.Contains(t, f.Buf.String(), `"content_hash"`)
-	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &b))
-	assert.Equal(t, 1, b.KataAPIVersion)
-	require.Len(t, b.Events, 2)
-	assert.Equal(t, "project.created", b.Events[0].Type)
-	assert.NotEmpty(t, b.Events[0].ProjectUID)
-	assert.Nil(t, b.Events[0].IssueUID)
-	assert.Regexp(t, `^[a-f0-9]{64}$`, b.Events[0].ContentHash)
-	assert.Equal(t, "issue.created", b.Events[1].Type)
-	require.NotNil(t, b.Events[1].IssueUID)
-	assert.NotEmpty(t, *b.Events[1].IssueUID)
-	assert.NotContains(t, f.Buf.String(), `"hints"`)
-	assert.Equal(t, int64(2), b.NextAfterID)
 }
 
-func TestEvents_OneShotAgentOutput(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	first := clitest.RunCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "first")
-	second := clitest.RunCLI(t, env, dir, "--quiet", "--as", "user-a", "create", "second")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "events")
-
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	require.Len(t, lines, 4, "agent output should be header plus one row per event: %q", out)
-	assert.Equal(t, "OK events count=3 next_after_id=3", lines[0])
-	assert.Equal(t, "- id=1 type=project.created project=kata actor=system", lines[1])
-	assert.Equal(t, "- id=2 type=issue.created project=kata issue="+first+" actor=user-a", lines[2])
-	assert.Equal(t, "- id=3 type=issue.created project=kata issue="+second+" actor=user-a", lines[3])
+func respondEvents(d *clitest.FakeDaemon, body api.PollEventsBody) {
+	d.Respond("GET "+fakeProjectPath+"/events", api.PollEventsResponse{Body: body})
+	d.Respond("GET /api/v1/events", api.PollEventsResponse{Body: body})
 }
 
-func TestEvents_OneShotAgentResetRequired(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
+// eventScopes lists the ways to choose events and the route that each one uses.
+var eventScopes = []struct {
+	name, path string
+	args       []string
+}{
+	{"workspace", fakeProjectPath + "/events", nil},
+	{"project id", fakeProjectPath + "/events", []string{"--project-id", "7"}},
+	{"all", "/api/v1/events", []string{"--all"}},
+}
 
-	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+// Human output leaves out the fields that only replay needs.
+func TestEventsOneShotOutput(t *testing.T) {
+	for _, scope := range eventScopes {
+		t.Run(scope.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondEvents(d, api.PollEventsBody{Events: fakeEvents(), NextAfterID: 3})
+			run := func(mode ...string) string { return d.Output(append(append(mode, "events"), scope.args...)...) }
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "events", "--after", "0")
+			assert.Equal(t, ""+
+				"1       project.created         proj=7    -         by system  2026-01-02T03:04:05Z\n"+
+				"2       issue.created           proj=7    aaa1      by user-a  2026-01-02T03:04:05Z\n"+
+				"3       issue.created           proj=7    bbb2      by user-b  2026-01-02T03:04:05Z\n", run())
+			assert.Equal(t, "OK events count=3 next_after_id=3\n"+
+				"- id=1 type=project.created project=spoke-project actor=system\n"+
+				"- id=2 type=issue.created project=spoke-project issue=aaa1 actor=user-a\n"+
+				"- id=3 type=issue.created project=hub-project issue=bbb2 actor=user-b\n", run("--agent"))
 
-	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
-	require.NoError(t, err)
-	wantNext := "kata events --after " + strconv.FormatInt(resetID, 10) + " --workspace " + dir + " --agent"
-	if runtime.GOOS == "windows" {
-		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--workspace' '" + strings.ReplaceAll(dir, "'", "''") + "' '--agent'"
+			var got struct {
+				Version int `json:"kata_api_version"`
+				api.PollEventsBody
+			}
+			out := run("--json")
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			assert.Equal(t, 1, got.Version)
+			assert.Equal(t, fakeEvents(), got.Events)
+			assert.Equal(t, int64(3), got.NextAfterID)
+			assert.NotContains(t, out, `"hints"`)
+
+			requests := d.Requests(http.MethodGet, scope.path)
+			require.Len(t, requests, 3)
+			assert.Equal(t, url.Values{"after_id": {"0"}, "limit": {"100"}}, requests[0].Query)
+		})
 	}
-	assert.Equal(t, "OK events reset_required=true reset_after_id="+strconv.FormatInt(resetID, 10)+" next="+cli.AgentValue(wantNext), out)
 }
 
-func TestEvents_OneShotHumanResetRequired(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
-	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+func TestEventsOneShotSendsCursorAndLimit(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondEvents(d, api.PollEventsBody{NextAfterID: 40})
+	assert.Equal(t, "OK events count=0 next_after_id=40\n", d.Output("--agent", "events", "--after", "40", "--limit", "5"))
+	assert.Equal(t, url.Values{"after_id": {"40"}, "limit": {"5"}}, d.Request(http.MethodGet, fakeProjectPath+"/events").Query)
+}
 
-	out := clitest.RunCLI(t, env, dir, "events", "--after", "0")
+// The daemon refuses a cursor that it can no longer continue from. The command
+// prints how to resume with the same scope, limit and output.
+func TestEventsOneShotResetRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		args           []string
+		posix, windows string
+	}{
+		{"workspace", nil, "", ""},
+		{"all", []string{"--all", "--limit", "25"}, " --all --limit 25", " '--all' '--limit' '25'"},
+		{"project id", []string{"--project-id", "7"}, " --project-id 7", " '--project-id' '7'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondEvents(d, api.PollEventsBody{ResetRequired: true, ResetAfterID: 12, NextAfterID: 12})
+			next := func(posixMode, windowsMode string) string {
+				if runtime.GOOS == "windows" {
+					return "& 'kata' 'events' '--after' '12'" + windowsMode + tc.windows
+				}
+				return "kata events --after 12" + posixMode + tc.posix
+			}
+			run := func(mode ...string) string {
+				return d.Output(append(append([]string{"events", "--after", "3"}, tc.args...), mode...)...)
+			}
 
-	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
-	require.NoError(t, err)
-	wantNext := "kata events --after " + strconv.FormatInt(resetID, 10) + " --workspace " + dir
-	if runtime.GOOS == "windows" {
-		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--workspace' '" + strings.ReplaceAll(dir, "'", "''") + "'"
+			assert.Equal(t, "reset_required: reload current state, then resume with "+next("", "")+"\n", run())
+			assert.Equal(t, "OK events reset_required=true reset_after_id=12 next="+cli.AgentValue(next(" --agent", " '--agent'"))+"\n", run("--agent"))
+			var got struct {
+				Hints []cli.Hint `json:"hints"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(run("--format", "json")), &got))
+			want := next(" --format json", " '--format' 'json'")
+			assert.Equal(t, []cli.Hint{{Code: "reset_required", Message: "reload current state, then resume with " + want, Next: want}}, got.Hints)
+		})
 	}
-	assert.Equal(t, "reset_required: reload current state, then resume with "+wantNext, out)
 }
 
 func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
@@ -205,45 +209,6 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	assert.Equal(t, afterPurge, *follow.Events[0].IssueShortID)
 }
 
-func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
-	clitest.RunCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
-	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
-	require.NoError(t, err)
-	resetStr := strconv.FormatInt(resetID, 10)
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-
-	t.Run("all_agent", func(t *testing.T) {
-		out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "events", "--all", "--after", "0", "--limit", "25", "--agent")
-		require.NoError(t, err, stderr)
-		assert.Empty(t, stderr)
-		wantNext := "kata events --after " + resetStr + " --agent --all --limit 25"
-		if runtime.GOOS == "windows" {
-			wantNext = "& 'kata' 'events' '--after' '" + resetStr + "' '--agent' '--all' '--limit' '25'"
-		}
-		assert.Equal(t, "OK events reset_required=true reset_after_id="+resetStr+" next="+cli.AgentValue(wantNext)+"\n", out)
-	})
-
-	t.Run("project_id_json", func(t *testing.T) {
-		pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-		pidStr := strconv.FormatInt(pid, 10)
-		out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project-id", pidStr, "--after", "0", "--format", "json")
-		require.NoError(t, err, stderr)
-		assert.Empty(t, stderr)
-		var got struct {
-			Hints []cli.Hint `json:"hints"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(out), &got))
-		require.Len(t, got.Hints, 1)
-		wantNext := "kata events --after " + resetStr + " --format json --project-id " + pidStr
-		if runtime.GOOS == "windows" {
-			wantNext = "& 'kata' 'events' '--after' '" + resetStr + "' '--format' 'json' '--project-id' '" + pidStr + "'"
-		}
-		assert.Equal(t, wantNext, got.Hints[0].Next)
-	})
-}
-
 func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
 	clitest.ResetFlags(t)
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "events", "--help"))
@@ -252,77 +217,72 @@ func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
 	assert.Contains(t, out, "--after <reset_after_id>")
 }
 
-func TestEvents_OneShotAllProjectsHitsCrossProject(t *testing.T) {
-	env := testenv.New(t)
-	dirA := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
-	dirB := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
-	clitest.CreateIssueViaHTTP(t, env, dirA, "a-issue")
-	clitest.CreateIssueViaHTTP(t, env, dirB, "b-issue")
-
-	out := clitest.RequireCmdOutput(t, env, "events", "--all", "--json")
-
-	var b struct {
-		Events []struct {
-			ProjectID int64 `json:"project_id"`
-		} `json:"events"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &b))
-	assert.Len(t, b.Events, 4, "all-projects must include creation and issue events for both projects")
-}
-
-func TestEvents_OneShotAllProjectsAgentIncludesProject(t *testing.T) {
-	env := testenv.New(t)
-	dirA := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/a.git")
-	dirB := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/b.git")
-	clitest.CreateIssueViaHTTP(t, env, dirA, "a-issue")
-	clitest.CreateIssueViaHTTP(t, env, dirB, "b-issue")
-
-	out := clitest.RequireCmdOutput(t, env, "events", "--all", "--agent")
-
-	assert.Contains(t, out, "project=a")
-	assert.Contains(t, out, "project=b")
-}
-
-func TestEvents_TailAgentEmitsOneLinePerEvent(t *testing.T) {
-	env := testenv.New(t)
-	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-
-	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+// tailEvents runs --tail until the stream reconnects, which is after it has
+// printed all of the first reply. It returns the output and the cursor of each
+// connection.
+func tailEvents(t *testing.T, frames string, args ...string) (string, []string) {
+	t.Helper()
+	d := newBoundFakeDaemon(t)
+	reconnected := make(chan struct{})
+	var calls atomic.Int32
+	d.Handle("GET /api/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			_, _ = io.WriteString(w, frames)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(reconnected)
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithTimeout(d.Context(), 10*time.Second)
 	defer cancel()
-	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id=1")
-	defer a.Stop()
-
-	time.Sleep(200 * time.Millisecond)
-	first := clitest.CreateIssueViaHTTP(t, env, dir, "first")
-	second := clitest.CreateIssueViaHTTP(t, env, dir, "second")
-
-	out := a.AwaitOutput(func(s string) bool {
-		return completeAgentEventLineCount(s) >= 2
-	}, 2*time.Second)
-
-	lines := []string{}
-	for l := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
-		if strings.TrimSpace(l) != "" {
-			lines = append(lines, l)
-		}
+	tail := clitest.StartAsyncCLI(t, ctx, append([]string{"events", "--tail"}, args...)...)
+	select {
+	case <-reconnected:
+	case <-ctx.Done():
+		t.Error("tail did not reconnect after the stream ended")
 	}
-	require.GreaterOrEqual(t, len(lines), 2, "expected at least 2 agent event lines, got: %q", out)
-	for _, l := range lines[:2] {
-		assert.Regexp(t, `^OK event id=\d+ type=issue\.created issue=\S+ project=kata actor=tester$`, l)
-		assert.NotContains(t, l, "{", "agent tail output must not be NDJSON")
+	tail.Stop()
+	var cursors []string
+	for _, request := range d.Requests(http.MethodGet, "/api/v1/events/stream") {
+		assert.Equal(t, url.Values{"project_id": {"7"}}, request.Query)
+		cursors = append(cursors, request.Header.Get("Last-Event-ID"))
 	}
-	assert.Contains(t, lines[0], "issue="+first)
-	assert.Contains(t, lines[1], "issue="+second)
+	return tail.AwaitOutput(func(string) bool { return true }, time.Second), cursors
 }
 
-func completeAgentEventLineCount(output string) int {
-	count := 0
-	for _, line := range strings.SplitAfter(output, "\n") {
-		if strings.HasPrefix(line, "OK event ") && strings.HasSuffix(line, "\n") {
-			count++
-		}
+func eventFrame(t *testing.T, event api.EventEnvelope) string {
+	t.Helper()
+	data, err := json.Marshal(event)
+	require.NoError(t, err)
+	return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", event.EventID, event.Type, data)
+}
+
+func TestEventsTailPrintsOneLinePerEventAndResumesAfterTheLast(t *testing.T) {
+	events := fakeEvents()[1:]
+	frames := eventFrame(t, events[0]) + eventFrame(t, events[1])
+
+	out, cursors := tailEvents(t, frames, "--agent", "--last-event-id=1")
+	assert.Equal(t, "OK event id=2 type=issue.created issue=aaa1 project=spoke-project actor=user-a\n"+
+		"OK event id=3 type=issue.created issue=bbb2 project=hub-project actor=user-b\n", out)
+	assert.Equal(t, []string{"1", "3"}, cursors)
+
+	out, _ = tailEvents(t, frames, "--json", "--last-event-id=1")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	require.Len(t, lines, 2)
+	for i, line := range lines {
+		var got api.EventEnvelope
+		require.NoError(t, json.Unmarshal([]byte(line), &got))
+		assert.Equal(t, events[i], got)
 	}
-	return count
+}
+
+func TestEventsTailFollowsResetRequired(t *testing.T) {
+	out, cursors := tailEvents(t, "id: 100\nevent: sync.reset_required\ndata: {\"reset_after_id\":100}\n\n", "--json")
+	assert.Equal(t, `{"reset_required":true,"reset_after_id":100}`+"\n", out)
+	assert.Equal(t, []string{"", "100"}, cursors)
 }
 
 func TestEvents_TailAgentProgressUsesSSEID(t *testing.T) {
@@ -360,39 +320,6 @@ func TestEvents_TailAgentResetRequired(t *testing.T) {
 	assert.Equal(t, "OK events reset_required=true reset_after_id=100\n", out.String())
 }
 
-func TestEvents_TailEmitsNDJSON(t *testing.T) {
-	env := testenv.New(t)
-	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-
-	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
-	defer cancel()
-	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json", "--last-event-id=1")
-	defer a.Stop()
-
-	time.Sleep(200 * time.Millisecond)
-	clitest.CreateIssueViaHTTP(t, env, dir, "first")
-	clitest.CreateIssueViaHTTP(t, env, dir, "second")
-
-	out := a.AwaitOutput(func(s string) bool {
-		return strings.Count(s, "issue.created") >= 2
-	}, 2*time.Second)
-
-	lines := []string{}
-	for l := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
-		if strings.TrimSpace(l) != "" {
-			lines = append(lines, l)
-		}
-	}
-	require.GreaterOrEqual(t, len(lines), 2, "expected at least 2 NDJSON lines, got: %q", out)
-	for _, l := range lines[:2] {
-		var envObj map[string]any
-		require.NoError(t, json.Unmarshal([]byte(l), &envObj), "each line must be a JSON object")
-		assert.Equal(t, "issue.created", envObj["type"])
-		assert.NotEmpty(t, envObj["project_uid"])
-		assert.NotEmpty(t, envObj["issue_uid"])
-	}
-}
-
 func TestEvents_NegativeAfterRejected(t *testing.T) {
 	_, err := clitest.RunCmdOutput(t, nil, "events", "--all", "--after=-1")
 	ce := clitest.RequireCLIError(t, err, cli.ExitUsage)
@@ -405,50 +332,17 @@ func TestEvents_NegativeLastEventIDRejected(t *testing.T) {
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
-// TestEvents_TailFailsFastOn4xx pins the spec §7.2 rule: HTTP 4xx responses
-// are terminal, not retryable. A bad cursor or unknown project must surface
-// to the caller, not spin in the reconnect loop.
-func TestEvents_TailFailsFastOn4xx(t *testing.T) {
-	clitest.ResetFlags(t)
-	env := testenv.New(t)
-	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+// A 4xx reply will not improve, so the command reports it and does not
+// reconnect.
+func TestEventsTailFailsFastOn4xx(t *testing.T) {
+	d := newFakeDaemon(t)
+	respondError(d, "GET /api/v1/events/stream", http.StatusNotFound, api.ErrorBody{Code: "project_not_found", Message: "project not found"})
+	ctx, cancel := context.WithTimeout(d.Context(), 5*time.Second)
 	defer cancel()
-	_, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project-id", "99999", "--tail")
-	require.Error(t, err, "tail must surface 404 instead of looping")
-	assert.Contains(t, err.Error(), "404")
-}
-
-func TestEvents_TailFollowsResetRequired(t *testing.T) {
-	env := testenv.New(t)
-	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "doomed")
-
-	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), env.URL), 5*time.Second)
-	defer cancel()
-	// --json so the reset envelope is emitted as JSON for the assertion;
-	// text mode would surface a reset line in a different shape.
-	a := clitest.StartAsyncCLI(t, ctx, "--workspace", dir, "events", "--tail", "--json")
-	defer a.Stop()
-
-	time.Sleep(300 * time.Millisecond)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	project, err := env.DB.ProjectByID(t.Context(), pid)
-	require.NoError(t, err)
-	purgeURL := env.URL + "/api/v1/projects/" + clitest.Itoa(pid) + "/issues/" + short + "/actions/purge"
-	body := strings.NewReader(`{"actor":"tester"}`)
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, purgeURL, body)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Kata-Confirm", "PURGE "+project.Name+"#"+short)
-	resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	require.Equal(t, 200, resp.StatusCode)
-
-	out := a.AwaitOutput(func(s string) bool {
-		return strings.Contains(s, `"reset_required":true`)
-	}, 2*time.Second)
-	assert.Contains(t, out, `"reset_required":true`,
-		"--tail must emit a reset envelope when the daemon sends sync.reset_required")
+	_, _, err := clitest.ExecuteRootCapture(t, ctx, "events", "--project-id", "99", "--tail")
+	require.ErrorIs(t, err, errTerminalHTTP, "the command kept reconnecting")
+	require.ErrorContains(t, err, "404")
+	assert.Equal(t, url.Values{"project_id": {"99"}}, d.Request(http.MethodGet, "/api/v1/events/stream").Query)
 }
 
 // TestEvents_TailRejectsOneShotFlags covers hammer-test finding #6:
@@ -482,35 +376,6 @@ func TestEvents_OneShotRejectsNonPositiveLimit(t *testing.T) {
 		_, err := clitest.RunCmdOutput(t, nil, "events", "--limit", lim)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
-}
-
-// TestEvents_PayloadShape pins the JSON wire shape: each event row carries
-// issue_short_id (display) and issue_uid (canonical); the legacy
-// issue_number field is gone.
-func TestEvents_PayloadShape(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
-
-	require.NoError(t, f.Execute("--json", "events"))
-	var got struct {
-		Events []map[string]any `json:"events"`
-	}
-	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &got))
-	require.NotEmpty(t, got.Events)
-	var ev map[string]any
-	for _, candidate := range got.Events {
-		if candidate["type"] == "issue.created" {
-			ev = candidate
-			break
-		}
-	}
-	require.NotNil(t, ev)
-	_, hasShort := ev["issue_short_id"]
-	_, hasUID := ev["issue_uid"]
-	_, hasNumber := ev["issue_number"]
-	assert.True(t, hasShort, "issue_short_id missing from event row: %v", ev)
-	assert.True(t, hasUID, "issue_uid missing from event row: %v", ev)
-	assert.False(t, hasNumber, "issue_number still present in event row: %v", ev)
 }
 
 // Federated event actors carry a connection suffix; event labels show the name.
