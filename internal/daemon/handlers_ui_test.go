@@ -787,11 +787,13 @@ func TestUIReferencesStatus(t *testing.T) {
 	store := &countingUIStore{cursor: 7, snapshotCursor: 7}
 	ts := newUISnapshotServer(t, store, false)
 
-	resp, body := getUIReferences(t, ts, url.Values{"status": {"unknown"}}, "")
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
-	require.Zero(t, store.referenceReads)
+	for _, status := range []string{"unknown", ""} {
+		resp, body := getUIReferences(t, ts, url.Values{"status": {status}}, "")
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+		require.Zero(t, store.referenceReads)
+	}
 
-	resp, body = getUIReferences(t, ts, url.Values{}, "")
+	resp, body := getUIReferences(t, ts, url.Values{}, "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	etag := resp.Header.Get("ETag")
 	require.NotEmpty(t, etag)

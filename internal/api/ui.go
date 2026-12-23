@@ -136,11 +136,12 @@ type UIReferencesRequest struct {
 	Limit       OptionalInt `query:"limit"`
 }
 
-// Resolve preserves every repeated stable issue identifier.
+// Resolve preserves repeated issue identifiers and rejects an empty status.
 func (in *UIReferencesRequest) Resolve(ctx huma.Context) []error {
 	requestURL := ctx.URL()
-	in.IssueUID = append([]string(nil), requestURL.Query()["issue_uid"]...)
-	return nil
+	query := requestURL.Query()
+	in.IssueUID = append([]string(nil), query["issue_uid"]...)
+	return validateIssueStatusQuery(query)
 }
 
 // UIReferencesResponseBody contains bounded, coherent reference choices.
