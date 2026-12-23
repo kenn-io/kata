@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -362,7 +363,7 @@ func runActionWithHeaders(
 		return err
 	}
 	var bs []byte
-	var parentRef string
+	var parent *generated.IssueRef
 	switch action {
 	case "close":
 		var payload generated.CloseIssueBody
@@ -390,8 +391,8 @@ func runActionWithHeaders(
 			return err
 		}
 		bs = response.Body
-		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
-			parentRef = response.JSON200.ParentReady.QualifiedID
+		if response.JSON200 != nil {
+			parent = response.JSON200.ParentReady
 		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
@@ -444,11 +445,12 @@ func runActionWithHeaders(
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
-	if commentErr != nil && parentRef == "" {
+	if commentErr != nil && parent == nil {
 		return commentErr
 	}
-	if parentRef != "" {
-		bs, err = reportHint(cmd, bs, parentReadyHint(parentRef))
+	if parent != nil && (!flags.Quiet || currentOutputMode() == outputJSON) {
+		blockers := parentBlockers(ctx, apiClient, pid, issue.ProjectName, parent)
+		bs, err = reportHint(cmd, bs, parentReadyHint(parent.QualifiedID, blockers))
 		if err != nil {
 			return errors.Join(commentErr, err)
 		}
@@ -459,13 +461,47 @@ func runActionWithHeaders(
 	return commentErr
 }
 
-func parentReadyHint(ref string) cliHint {
-	quoted := shellQuote(ref)
-	if project, short, ok := strings.Cut(ref, "#"); ok && shellQuote(project) == project && shellQuote(short) == short {
-		quoted = ref
+// The close has already succeeded. If the graph is unavailable, keep the
+// review hint without making any claim about outstanding dependencies.
+func parentBlockers(ctx context.Context, client *kataclient.Client, pid int64, project string, parent *generated.IssueRef) []string {
+	if name := strings.TrimSuffix(parent.QualifiedID, "#"+parent.ShortID); name != project {
+		result, err := client.ReadProjectByName(ctx, &generated.ReadProjectByNameRequestOptions{
+			Query: &generated.ReadProjectByNameQuery{Name: name},
+		})
+		if err != nil {
+			return nil
+		}
+		pid = result.Project.ID
 	}
-	command := "kata close " + quoted + moveBatchRecoveryFlags() + " --done …"
-	return cliHint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
+	graph, err := client.ReachableIssueGraph(ctx, &generated.ReachableIssueGraphRequestOptions{
+		PathParams: &generated.ReachableIssueGraphPath{ProjectID: pid, Ref: parent.UID},
+		Query:      &generated.ReachableIssueGraphQuery{Depth: new("1"), HideDone: new(true)},
+	})
+	if err != nil {
+		return nil
+	}
+	incoming := make(map[string]bool)
+	for _, edge := range graph.Edges {
+		if edge.Kind == generated.ReachableGraphEdgeKindBlocks && edge.ToUID == parent.UID {
+			incoming[edge.FromUID] = true
+		}
+	}
+	var refs []string
+	for _, node := range graph.Nodes {
+		if incoming[node.UID] {
+			refs = append(refs, node.QualifiedID)
+		}
+	}
+	return refs
+}
+
+func parentReadyHint(ref string, blockers []string) cliHint {
+	message := "parent " + ref + " has no open children"
+	if len(blockers) > 0 {
+		message += " and is still blocked by " + strings.Join(blockers, ", ")
+	}
+	show := "kata show" + moveBatchRecoveryFlags() + " -- " + shellQuote(ref)
+	return cliHint{Code: "parent_ready", Message: message + ". Review it with " + show}
 }
 
 // findDuplicateEvidence returns the first duplicate "type:value" pair, or
