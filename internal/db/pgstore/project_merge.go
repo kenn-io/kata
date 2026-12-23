@@ -74,7 +74,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
 			return err
 		}
-		cronEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
+		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
 		if err != nil {
 			return err
 		}
@@ -153,11 +153,6 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := recomputeEventContentHashesTx(ctx, tx, movedEventIDs); err != nil {
 			return err
 		}
-		if params.TargetName != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = $1 WHERE id = $2`, *params.TargetName, target.ID); err != nil {
-				return mapSQLError(err, nil)
-			}
-		}
 		if err := deleteProjectRelayMetadataTx(ctx, tx, source.UID); err != nil {
 			return err
 		}
@@ -166,6 +161,12 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, source.ID); err != nil {
 			return mapSQLError(err, nil)
+		}
+		// Rename after the delete, so the target can take the source's name.
+		if params.TargetName != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = $1 WHERE id = $2`, *params.TargetName, target.ID); err != nil {
+				return mapSQLError(err, projectNameConstraint)
+			}
 		}
 		mergedTarget, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, target.ID))
 		if err != nil {
@@ -191,7 +192,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 			Source: source, Target: mergedTarget,
 			IssuesMoved: issuesMoved, AliasesMoved: aliasesMoved,
 			EventsMoved: eventsMoved, PurgeLogsMoved: purgeLogsMoved,
-			ShortIDExtensions: extensions, Event: event, CronEvent: cronEvent,
+			ShortIDExtensions: extensions, Event: event, MetadataEvent: metadataEvent,
 		}
 		return nil
 	})

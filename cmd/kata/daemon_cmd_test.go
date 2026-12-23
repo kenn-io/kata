@@ -4562,3 +4562,28 @@ func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
 		return os.IsNotExist(statErr)
 	}, 5*time.Second, 10*time.Millisecond, "SeedPruner must total pre-existing files and prune oldest group over cap")
 }
+
+func TestSetupHooksDropsConfiguredSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook fixture requires POSIX /bin/sh")
+	}
+	home := setupKataEnv(t)
+	t.Setenv("PI_SESSION_ID", "launcher")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[close.transcript.session_id_env]\npi = \"PI_SESSION_ID\"\n"), 0o600))
+	script := filepath.Join(home, "session.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s' \"$PI_SESSION_ID\" > session\n"), 0o700)) //nolint:gosec // executable test hook
+	path := filepath.Join(home, "hooks.toml")
+	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "[[hook]]\nevent = \"issue.created\"\ncommand = %q\nworking_dir = %q\n", script, home), 0o600))
+	loaded, err := hooks.LoadStartup(path)
+	require.NoError(t, err)
+	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	disp, _, err := setupHooks(store, "sessionhook", home, loaded, nil, os.Environ(), io.Discard)
+	require.NoError(t, err)
+	disp.Enqueue(db.Event{ID: 1, Type: "issue.created", ProjectID: 1, ProjectName: "example-project"})
+	require.NoError(t, disp.Shutdown(t.Context()))
+	//nolint:gosec // Test reads a file under its own temporary directory.
+	data, err := os.ReadFile(filepath.Join(home, "session"))
+	require.NoError(t, err)
+	require.Empty(t, string(data))
+}

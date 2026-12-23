@@ -9,18 +9,34 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Run daemon hooks when an issue moves to another project. `hooks.toml` now
+  accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
+  receiving this event too, once per moved issue, so check that their scripts
+  handle it. See [issue lifecycle](reference/cli.md#issue-lifecycle).
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- See why the daemon did not start when its socket path is too long for the
+  operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
+  fixes it. Commands that start the daemon automatically now show the daemon's
+  own error when it exits during startup.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the limits.
+- Use Kata in repositories whose remote path contains `~`, as on SourceHut
+  (`git@git.sr.ht:~someone/tool`) or `git@host:~/repos/x.git`, or accented and
+  non-Latin letters, such as an Azure DevOps project named `Café`. Every command
+  used to stop with `identity contains disallowed characters`. Upgrade a shared
+  daemon as well. See
+  [Workspaces and projects](guide/workspaces-projects.md#initialize).
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
   next date. The CLI close now prints the reopen command, and `kata show`, the
-  TUI, and the web task page say the series has stopped. Closing an older
+  TUI, and the web task page say the series has stopped. Deleting the latest
+  task stops the series too, and `kata show` on the older tasks now says so and
+  names the `kata restore` command. Closing an older
   reopened task as done again no longer moves the series back or creates a task
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
@@ -42,6 +58,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   become a `blocks` link. Run `kata import --source-format beads` again to
   correct a project you already imported. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
+- Keep the source project's metadata, including the Inbox role, when you run
+  `kata projects merge`. The target keeps its own value when both projects have
+  a key, and the command prints the value it dropped. `--rename-target` now
+  accepts the source's name. Renaming a project to a taken name says which
+  project has it instead of showing a database error. See
+  [Projects](reference/cli.md#projects).
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
