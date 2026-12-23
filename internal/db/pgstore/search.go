@@ -123,7 +123,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
-   AND (strpos(terms.word, '<') = 0 OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q
+   AND (strpos(terms.q::text, '<') = 0 OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q
         OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) || strip(to_tsvector('kata_simple_unaccent', i.body))) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
