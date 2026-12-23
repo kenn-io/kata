@@ -784,7 +784,7 @@ func TestRoot_CommandGroupArguments(t *testing.T) {
 func TestRoot_CommandGroupSuggestions(t *testing.T) {
 	for _, tc := range []struct{ group, typo, suggestion string }{
 		{"projects", "remvoe", "remove"},
-		{"agent-hook attention", "strat", "start"},
+		{"agent-hook attention", "strt", "start"},
 	} {
 		t.Run(tc.group, func(t *testing.T) {
 			_, stderr, err := executeRootCapture(t, t.Context(), append(strings.Fields(tc.group), tc.typo)...)
