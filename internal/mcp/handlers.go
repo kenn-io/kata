@@ -379,23 +379,26 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if shown.CommentsTruncated {
 		output.Context.Guidance += "\nComments are truncated; findings may be incomplete."
 	}
-	if err := briefReadingList(&output.Context, shown.Issue.Metadata); err != nil {
-		return nil, BriefOutput{}, err
-	}
+	briefReadingList(&output.Context, shown.Issue.Metadata)
 	output.ShowOutput = shown
 	return result, output, nil
 }
 
-func briefReadingList(packet *brief.Context, metadata map[string]any) error {
+func briefReadingList(packet *brief.Context, metadata map[string]any) {
 	paths, err := briefStrings("context.paths", metadata["context.paths"])
 	if err != nil {
-		return err
+		packet.Warnings = append(packet.Warnings, err.Error())
+	} else {
+		for _, path := range paths {
+			packet.Paths = append(packet.Paths, brief.Path{Path: path})
+		}
 	}
-	for _, path := range paths {
-		packet.Paths = append(packet.Paths, brief.Path{Path: path})
+	urls, err := briefStrings("context.urls", metadata["context.urls"])
+	if err != nil {
+		packet.Warnings = append(packet.Warnings, err.Error())
+	} else {
+		packet.URLs = urls
 	}
-	packet.URLs, err = briefStrings("context.urls", metadata["context.urls"])
-	return err
 }
 
 func briefStrings(key string, value any) ([]string, error) {

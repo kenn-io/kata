@@ -37,6 +37,7 @@ type Context struct {
 	Findings []string `json:"findings,omitempty"`
 	Paths    []Path   `json:"paths,omitempty"`
 	URLs     []string `json:"urls,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	Guidance string   `json:"guidance"`
 }
 

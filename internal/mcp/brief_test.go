@@ -27,8 +27,10 @@ func TestBriefReadingListShapes(t *testing.T) {
 				scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
 				require.NoError(t, err)
 				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
-				_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
-				require.ErrorContains(t, err, key)
+				_, out, err := h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
+				require.NoError(t, err)
+				require.Len(t, out.Context.Warnings, 1)
+				require.Contains(t, out.Context.Warnings[0], key)
 			})
 		}
 	}
@@ -48,7 +50,7 @@ func TestBriefOutputSchemaDescribesContext(t *testing.T) {
 	for _, key := range []string{"project", "issue", "context"} {
 		require.NotEmpty(t, schema.Properties[key].Properties, key)
 	}
-	for _, key := range []string{"issues", "findings", "paths", "urls", "guidance"} {
+	for _, key := range []string{"issues", "findings", "paths", "urls", "warnings", "guidance"} {
 		require.Contains(t, schema.Properties["context"].Properties, key)
 	}
 }
