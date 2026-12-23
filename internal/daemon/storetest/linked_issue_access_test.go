@@ -1,4 +1,4 @@
-package daemon_test
+package storetest
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -47,10 +48,10 @@ func (s *linkedReadStore) LinkedChildrenByIssues(ctx context.Context, ids []int6
 	return children, err
 }
 
-func linkedIssuePaths(f projectAccessFixture) []string {
+func linkedIssuePaths(f daemontest.ProjectAccessFixture) []string {
 	return []string{
 		"/api/v1/issues", "/api/v1/ready",
-		fmt.Sprintf("/api/v1/projects/%d/issues", f.public.ID), fmt.Sprintf("/api/v1/projects/%d/ready", f.public.ID),
+		fmt.Sprintf("/api/v1/projects/%d/issues", f.Public.ID), fmt.Sprintf("/api/v1/projects/%d/ready", f.Public.ID),
 	}
 }
 
@@ -78,9 +79,9 @@ func listedLinkedUIDs(t *testing.T, body []byte) map[string][]string {
 
 func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
+		f := daemontest.NewProjectAccessFixture(t, store)
 		peers := map[string]db.Issue{}
-		for _, project := range []db.Project{f.public, f.private} {
+		for _, project := range []db.Project{f.Public, f.Private} {
 			for _, kind := range []string{"parent", "child", "blocked", "related"} {
 				peers[project.Name+" "+kind] = createChildLinkIssue(t.Context(), t, store, project.ID, kind)
 			}
@@ -89,13 +90,13 @@ func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 			_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from.ID, ToIssueID: to.ID, Type: kind, Author: "admin"})
 			require.NoError(t, err)
 		}
-		hiddenChild := createChildLinkIssue(t.Context(), t, store, f.public.ID, "visible child of a hidden parent")
-		link(f.visible, peers[f.public.Name+" parent"], "parent")
-		link(hiddenChild, peers[f.private.Name+" parent"], "parent")
-		for _, project := range []db.Project{f.public, f.private} {
-			link(peers[project.Name+" child"], f.visible, "parent")
-			link(f.visible, peers[project.Name+" blocked"], "blocks")
-			link(f.visible, peers[project.Name+" related"], "related")
+		hiddenChild := createChildLinkIssue(t.Context(), t, store, f.Public.ID, "visible child of a hidden parent")
+		link(f.Visible, peers[f.Public.Name+" parent"], "parent")
+		link(hiddenChild, peers[f.Private.Name+" parent"], "parent")
+		for _, project := range []db.Project{f.Public, f.Private} {
+			link(peers[project.Name+" child"], f.Visible, "parent")
+			link(f.Visible, peers[project.Name+" blocked"], "blocks")
+			link(f.Visible, peers[project.Name+" related"], "related")
 		}
 
 		for _, path := range linkedIssuePaths(f) {
@@ -104,12 +105,12 @@ func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 					projects []db.Project
 					counts   db.ChildCounts
 				}{
-					"member":    {[]db.Project{f.public, f.private}, db.ChildCounts{Open: 2, Total: 2}},
-					"nonmember": {[]db.Project{f.public}, db.ChildCounts{Open: 1, Total: 1}},
+					"member":    {[]db.Project{f.Public, f.Private}, db.ChildCounts{Open: 2, Total: 2}},
+					"nonmember": {[]db.Project{f.Public}, db.ChildCounts{Open: 1, Total: 1}},
 				} {
-					status, _, body := f.request(t, http.MethodGet, path, actor, nil, nil)
+					status, _, body := f.Request(t, http.MethodGet, path, actor, nil, nil)
 					require.Equal(t, http.StatusOK, status, string(body))
-					assert.Equal(t, want.counts, listedChildCounts(t, body, f.visible.UID), actor)
+					assert.Equal(t, want.counts, listedChildCounts(t, body, f.Visible.UID), actor)
 					uids := func(kind string) []string {
 						var out []string
 						for _, project := range want.projects {
@@ -118,14 +119,14 @@ func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 						return out
 					}
 					linked := listedLinkedUIDs(t, body)
-					assert.Equal(t, []string{peers[f.public.Name+" parent"].UID}, linked[f.visible.UID+" parent"], "%s: parent", actor)
-					assert.ElementsMatch(t, uids("blocked"), linked[f.visible.UID+" blocked"], "%s: blocked", actor)
-					assert.ElementsMatch(t, uids("related"), linked[f.visible.UID+" related"], "%s: related", actor)
+					assert.Equal(t, []string{peers[f.Public.Name+" parent"].UID}, linked[f.Visible.UID+" parent"], "%s: parent", actor)
+					assert.ElementsMatch(t, uids("blocked"), linked[f.Visible.UID+" blocked"], "%s: blocked", actor)
+					assert.ElementsMatch(t, uids("related"), linked[f.Visible.UID+" related"], "%s: related", actor)
 					// The first project is the public one, and this parent is private.
 					assert.Equal(t, uids("parent")[1:], linked[hiddenChild.UID+" parent"], "%s: restricted parent", actor)
 					if actor == "nonmember" {
 						for _, kind := range []string{"parent", "child", "blocked", "related"} {
-							assert.NotContains(t, string(body), peers[f.private.Name+" "+kind].UID, "nonmember must not see the restricted %s", kind)
+							assert.NotContains(t, string(body), peers[f.Private.Name+" "+kind].UID, "nonmember must not see the restricted %s", kind)
 						}
 					}
 				}
@@ -138,7 +139,7 @@ func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 // when one of them leaves the caller's projects before the response is sent.
 func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
+		f := daemontest.NewProjectAccessFixture(t, store)
 		spoke, err := store.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
 		for _, path := range linkedIssuePaths(f) {
@@ -147,9 +148,9 @@ func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 					linked := createChildLinkIssue(t.Context(), t, store, spoke.ID, "Linked issue")
 					// The linked issue is a child of the listed issue, or its peer.
 					// It is closed so that no list returns it as a row.
-					from, to := linked, f.visible
+					from, to := linked, f.Visible
 					if kind == "related" {
-						from, to = f.visible, linked
+						from, to = f.Visible, linked
 					}
 					_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from.ID, ToIssueID: to.ID, Type: kind, Author: "admin"})
 					require.NoError(t, err)
@@ -159,7 +160,7 @@ func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 					require.NoError(t, err)
 					move := func() {
 						_, moveErr := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
-							IssueID: linked.ID, FromProjectID: spoke.ID, ToProjectID: f.private.ID,
+							IssueID: linked.ID, FromProjectID: spoke.ID, ToProjectID: f.Private.ID,
 							IfMatchRev: linked.Revision, Actor: "admin",
 						})
 						require.NoError(t, moveErr)
@@ -169,9 +170,9 @@ func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 						wrapped = &linkedReadStore{Storage: store, afterPeers: move}
 					}
 					raced := projectAccessFixtureWithStorage(t, f, wrapped)
-					status, _, body := raced.request(t, http.MethodGet, path+"?status=open", "nonmember", nil, nil)
+					status, _, body := raced.Request(t, http.MethodGet, path+"?status=open", "nonmember", nil, nil)
 					assert.Equal(t, http.StatusNotFound, status, string(body))
-					status, _, body = raced.request(t, http.MethodGet, path, "nonmember", nil, nil)
+					status, _, body = raced.Request(t, http.MethodGet, path, "nonmember", nil, nil)
 					assert.Equal(t, http.StatusOK, status, string(body))
 				})
 			}
@@ -183,13 +184,13 @@ func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 // child that moves between the two reads must not stay in the count.
 func TestProjectAccessListDropsChildThatMovedAfterItWasCounted(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
+		f := daemontest.NewProjectAccessFixture(t, store)
 		spoke, err := store.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
-		staying := createChildLinkIssue(t.Context(), t, store, f.public.ID, "Staying child")
+		staying := createChildLinkIssue(t.Context(), t, store, f.Public.ID, "Staying child")
 		moving := createChildLinkIssue(t.Context(), t, store, spoke.ID, "Moving child")
 		for _, child := range []db.Issue{staying, moving} {
-			_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: f.visible.ID, Type: "parent", Author: "admin"})
+			_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: f.Visible.ID, Type: "parent", Author: "admin"})
 			require.NoError(t, err)
 		}
 		// It is closed so that the list does not return it as a row.
@@ -199,13 +200,13 @@ func TestProjectAccessListDropsChildThatMovedAfterItWasCounted(t *testing.T) {
 		require.NoError(t, err)
 		raced := projectAccessFixtureWithStorage(t, f, &linkedReadStore{Storage: store, afterRelationships: func() {
 			_, moveErr := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
-				IssueID: moving.ID, FromProjectID: spoke.ID, ToProjectID: f.private.ID,
+				IssueID: moving.ID, FromProjectID: spoke.ID, ToProjectID: f.Private.ID,
 				IfMatchRev: moving.Revision, Actor: "admin",
 			})
 			require.NoError(t, moveErr)
 		}})
-		status, _, body := raced.request(t, http.MethodGet, "/api/v1/issues?status=open", "nonmember", nil, nil)
+		status, _, body := raced.Request(t, http.MethodGet, "/api/v1/issues?status=open", "nonmember", nil, nil)
 		require.Equal(t, http.StatusOK, status, string(body))
-		assert.Equal(t, db.ChildCounts{Open: 1, Total: 1}, listedChildCounts(t, body, f.visible.UID))
+		assert.Equal(t, db.ChildCounts{Open: 1, Total: 1}, listedChildCounts(t, body, f.Visible.UID))
 	})
 }
