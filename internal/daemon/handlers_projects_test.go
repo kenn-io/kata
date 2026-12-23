@@ -420,12 +420,12 @@ func TestResolve_NotInitializedHint(t *testing.T) {
 					if state == "archived" {
 						_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "tester"})
 						require.NoError(t, err)
-						hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" in this workspace`, project.ID)
+						hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" in this workspace`, project.ID)
 						switch shape {
 						case "name":
-							hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 						case "alias with name":
-							hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
 						}
 					}
 				}
@@ -2023,4 +2023,23 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	bound, err := env.DB.AliasByIdentity(t.Context(), "github.com/work-co/restricted-project")
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bound.ProjectID)
+}
+
+func TestMergeProject_CronRepairHintUsesSourceID(t *testing.T) {
+	env, source, job, _ := deliveryHTTPFixture(t)
+	_, err := env.DB.RenameProject(t.Context(), source.ID, "review notes")
+	require.NoError(t, err)
+	target := daemontest.SeedProject(t, env, "target")
+	for key, command := range map[string]string{ // #nosec G101 -- cron.passover keys map to CLI commands, not credentials.
+		"cron.passover":            "kata cron resume",
+		"cron.passover." + job.UID: "kata cron job resume " + job.UID,
+	} {
+		_, err := env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{"%s":{"version":1}}`, key), source.ID)
+		require.NoError(t, err)
+		status, body := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/merge", target.ID), map[string]any{
+			"source_project_id": source.ID, "actor": "tester",
+		})
+		envelope := daemontest.AssertAPIError(t, status, body, 409, "project_merge_cron_passover")
+		assert.Contains(t, envelope.Error.Hint, fmt.Sprintf("%s --discard-missed --project id:%d,", command, source.ID))
+	}
 }

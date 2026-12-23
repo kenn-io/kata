@@ -51,7 +51,7 @@ func TestCronCLIDiscardContract(t *testing.T) {
 					case r.Method == http.MethodPost || r.Method == http.MethodDelete:
 						writes++
 						if project {
-							assert.Equal(t, "rev-7", r.Header.Get("If-Match"))
+							assert.Equal(t, `"rev-7"`, r.Header.Get("If-Match"))
 							assert.Equal(t, "true", r.URL.Query().Get("discard_missed"))
 						} else {
 							var body struct {

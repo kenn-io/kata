@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -27,9 +28,9 @@ func TestActiveProjectByIDHintsRestoreOnlyForCallersWhoMayReadIt(t *testing.T) {
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	archived, err := store.CreateProject(t.Context(), "retired-project")
-	require.NoError(t, err)
 	other, err := store.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	archived, err := store.CreateProject(t.Context(), "2")
 	require.NoError(t, err)
 	scopedTo := func(project db.Project) context.Context {
 		return WithPrincipal(t.Context(), Principal{
@@ -67,7 +68,7 @@ func TestActiveProjectByIDHintsRestoreOnlyForCallersWhoMayReadIt(t *testing.T) {
 			assert.Equal(t, 404, apiErr.Status)
 			assert.Equal(t, "project_not_found", apiErr.Code)
 			if tc.archived {
-				assert.Equal(t, "project retired-project is archived; run 'kata projects restore retired-project' to bring it back", apiErr.Hint)
+				assert.Equal(t, fmt.Sprintf("project 2 is archived; run 'kata projects restore id:%d' to bring it back", archived.ID), apiErr.Hint)
 				return
 			}
 			assert.Empty(t, apiErr.Hint)
