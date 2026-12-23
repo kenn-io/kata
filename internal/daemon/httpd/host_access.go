@@ -461,7 +461,7 @@ func RootSigningKeyAPIError(err error) error {
 		return nil
 	}
 	return api.NewError(http.StatusConflict, "root_signing_key_unavailable", keyErr.Error(),
-		"kata federation root-key repin --project "+keyErr.Project, nil)
+		"kata federation root-key repin --project id:"+strconv.FormatInt(keyErr.ProjectID, 10), nil)
 }
 
 // ExternalRootConflictError maps a conflict with an issue's external root to
