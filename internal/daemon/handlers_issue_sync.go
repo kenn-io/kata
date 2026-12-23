@@ -53,3 +53,16 @@ func issueSyncIntervalSeconds(body api.EnableIssueSyncRequestBody, fallback int,
 	}
 	return int(duration.Round(time.Second) / time.Second), nil
 }
+
+// withDefaultSyncFetchers fills each provider fetcher once, so all routes share
+// the fetcher's cached upstream state.
+func withDefaultSyncFetchers(cfg ServerConfig) ServerConfig {
+	cfg.TwentySyncFetcher = twentySyncFetcher(cfg)
+	cfg.TodoistSyncFetcher = todoistSyncFetcher(cfg)
+	cfg.TickTickSyncFetcher = tickTickSyncFetcher(cfg)
+	cfg.GitLabSyncFetcher = gitlabSyncFetcher(cfg)
+	cfg.PlaneSyncFetcher = planeSyncFetcher(cfg)
+	cfg.LinearSyncFetcher = linearSyncFetcher(cfg)
+	cfg.NotionSyncFetcher = notionSyncFetcher(cfg)
+	return cfg
+}

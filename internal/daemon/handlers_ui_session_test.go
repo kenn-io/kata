@@ -27,7 +27,7 @@ import (
 )
 
 func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "attachments")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "example", Author: "operator"})
@@ -55,7 +55,7 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true})
 	require.NoError(t, err)
-	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
@@ -90,7 +90,7 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 }
 
 func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "project")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "operator"})
@@ -154,8 +154,8 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 }
 
 func TestIssueLocalUISession(t *testing.T) {
-	store := openAuthTestDB(t)
-	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	store := testfix.OpenStore(t)
+	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 	})
@@ -186,7 +186,7 @@ func TestIssueLocalUISession(t *testing.T) {
 }
 
 func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testing.T) {
-	manager := newDeterministicSessionManager(t, "https://daemon.example", "instance_a")
+	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
 	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata?view=credentials")
 	require.NoError(t, err)
 	response := httptest.NewRecorder()
@@ -201,8 +201,8 @@ func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testin
 }
 
 func TestIssueTrustedProxyUISession(t *testing.T) {
-	store := openAuthTestDB(t)
-	manager := newDeterministicSessionManager(t, "https://daemon.example", "instance_a")
+	store := testfix.OpenStore(t)
+	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
 	server := NewServer(ServerConfig{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Proxy: config.ProxyConfig{
@@ -237,8 +237,8 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 }
 
 func TestWebLocalSessionProjectInitPath(t *testing.T) {
-	store := openAuthTestDB(t)
-	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	store := testfix.OpenStore(t)
+	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
 	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
@@ -535,7 +535,7 @@ func (c uiCapabilityCredentials) FederationCredential(context.Context, string) (
 }
 
 func TestUIAttachmentCapabilityBindingChangeInvalidatesSnapshot(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "project")
 	require.NoError(t, err)
 	server := NewServer(ServerConfig{DB: store, UIStore: store})

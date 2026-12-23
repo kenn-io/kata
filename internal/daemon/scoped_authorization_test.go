@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
@@ -22,8 +24,8 @@ func TestScopedPrincipalTransactionFenceRejectsRevocationBeforeFirstWrite(t *tes
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	principal, ok := PrincipalFromContext(ctx)
 	require.True(t, ok)
 	gated := &gatedIssueScopedFenceStore{
@@ -71,9 +73,9 @@ func TestScopedMutationRechecksTargetMembershipInsideTransaction(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		require.NoError(t, authorizeIssueScopedIssue(request.Context(), store, child))
 		parent, err := store.ParentOf(t.Context(), child.ID)
@@ -119,12 +121,12 @@ func TestIssueScopedAuthorizationFollowsOnlyActiveParentContainment(t *testing.T
 	require.NoError(t, err)
 	otherProject, err := store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	grandchild := createScopedAuthIssue(t, store, project.ID, "Grandchild", &child)
-	outside := createScopedAuthIssue(t, store, project.ID, "Outside", nil)
-	foreignChild := createScopedAuthIssue(t, store, otherProject.ID, "Foreign", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	grandchild := testfix.CreateIssue(t, store, project.ID, "Grandchild", &child)
+	outside := testfix.CreateIssue(t, store, project.ID, "Outside", nil)
+	foreignChild := testfix.CreateIssue(t, store, otherProject.ID, "Foreign", &root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 
 	for _, issue := range []db.Issue{root, child, grandchild} {
 		require.NoError(t, authorizeIssueScopedIssue(ctx, store, issue))
@@ -158,9 +160,9 @@ func TestScopedEventVisibilityRechecksMembershipAfterSelection(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	event := db.Event{IssueID: &child.ID, ProjectUID: project.UID, Type: "issue.updated"}
 
 	visible, err := scopedEventStillVisible(ctx, store, event)
@@ -172,35 +174,4 @@ func TestScopedEventVisibilityRechecksMembershipAfterSelection(t *testing.T) {
 	visible, err = scopedEventStillVisible(ctx, store, event)
 	require.NoError(t, err)
 	require.False(t, visible)
-}
-
-func withScopedAuthorizationTestPrincipal(
-	t *testing.T, store db.Storage, project db.Project, root db.Issue,
-) context.Context {
-	t.Helper()
-	expiresAt := time.Now().UTC().Add(time.Hour)
-	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "scoped-authorization-test-token", Actor: "worker-a",
-		AdminActor: db.BootstrapActor,
-		Scope: &db.APITokenScope{
-			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
-		},
-		ExpiresAt: &expiresAt,
-	})
-	require.NoError(t, err)
-	return WithPrincipal(t.Context(), Principal{
-		Kind: PrincipalDBToken, Actor: token.Actor, TokenID: token.ID,
-		Scope: token.Scope, ExpiresAt: token.ExpiresAt,
-	})
-}
-
-func createScopedAuthIssue(t *testing.T, store db.Storage, projectID int64, title string, parent *db.Issue) db.Issue {
-	t.Helper()
-	params := db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "coordinator"}
-	if parent != nil {
-		params.Links = []db.InitialLink{{Type: "parent", ToNumber: parent.ID}}
-	}
-	issue, _, err := store.CreateIssue(t.Context(), params)
-	require.NoError(t, err)
-	return issue
 }

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,8 +29,8 @@ func TestWebLocalFolders(t *testing.T) {
 		}
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
-	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{DB: openAuthTestDB(t), StartedAt: time.Now().UTC(), WebSessions: manager})
+	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	server := NewServer(ServerConfig{DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
 	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)

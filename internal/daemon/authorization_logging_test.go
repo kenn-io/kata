@@ -9,7 +9,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -113,9 +116,9 @@ func TestScopedReleaseFailuresAreLogged(t *testing.T) {
 
 func authorizationLoggingFixture(t *testing.T) (db.Storage, db.Issue, context.Context) {
 	t.Helper()
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	return store, root, withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	return store, root, WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 }

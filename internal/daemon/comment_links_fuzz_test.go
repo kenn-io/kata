@@ -8,7 +8,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -42,12 +45,12 @@ func TestTypedReplyTargetMembershipFence(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	source := createScopedAuthIssue(t, store, project.ID, "Source", &root)
-	target := createScopedAuthIssue(t, store, project.ID, "Target", &root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	source := testfix.CreateIssue(t, store, project.ID, "Source", &root)
+	target := testfix.CreateIssue(t, store, project.ID, "Target", &root)
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, source))
 		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, target))

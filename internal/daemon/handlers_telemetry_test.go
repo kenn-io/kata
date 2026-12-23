@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,11 +31,11 @@ type telemetryTestServer struct {
 
 func newTelemetryTestServer(t *testing.T, reporter TelemetryReporter, principal Principal, stores ...db.Storage) telemetryTestServer {
 	t.Helper()
-	var store db.Storage = openAuthTestDB(t)
+	var store db.Storage = testfix.OpenStore(t)
 	if len(stores) > 0 {
 		store = stores[0]
 	}
-	manager := newDeterministicSessionManager(t, telemetryTestOrigin, "instance_a")
+	manager := newUISessionManager(t, telemetryTestOrigin, "instance_a")
 	server := NewServer(ServerConfig{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager, Telemetry: reporter,
 	})
@@ -251,7 +253,7 @@ func TestCaptureTelemetryAcceptsBearerClientOnEitherListener(t *testing.T) {
 			{name: "identity token", auth: config.AuthConfig{Token: "configured-token", RequireTokenIdentity: true}, token: "user-token"},
 		} {
 			t.Run(string(kind)+"/"+test.name, func(t *testing.T) {
-				store := openAuthTestDB(t)
+				store := testfix.OpenStore(t)
 				_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 					PlaintextToken: "user-token", Actor: "alice", AdminActor: db.BootstrapActor,
 				})
@@ -400,7 +402,7 @@ func (failingScreenStore) ClaimScreenView(context.Context, string, string) (bool
 	return false, errors.New("storage unavailable")
 }
 func TestScreenViewClaimFailureAndOptOut(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
 	claimed, err := store.ClaimScreenView(t.Context(), "inbox", yesterday)
 	require.NoError(t, err)

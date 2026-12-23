@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -58,10 +61,10 @@ func (f *localEmbeddingsFixture) TurnOff(context.Context) error {
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
 
 func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedAuthIssue(t, store, project.ID, "Example issue", nil)
+	issue := testfix.CreateIssue(t, store, project.ID, "Example issue", nil)
 	expires := time.Now().Add(time.Hour)
 	_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "scoped-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -97,7 +100,7 @@ func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 }
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
-	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := NewServer(ServerConfig{DB: testfix.OpenStore(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		name, remote string
@@ -146,8 +149,10 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				return ReconcilerHealth{Configured: true, Backlog: 2, LastError: "private detail", FailureCause: "Preparation failed."}
 			}}
 			if tc.sessions {
-				manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "readonly")
-				manager.writable = false
+				manager, err := NewWebSessionManager(WebSessionManagerConfig{
+					Origin: "http://127.0.0.1:27123", InstanceID: "readonly", Updates: "sse",
+				})
+				require.NoError(t, err)
 				cfg.WebSessions = manager
 			}
 			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)

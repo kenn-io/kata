@@ -12,7 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -35,8 +41,8 @@ func TestSelectedCommentGraphSkipsUnrelatedBodiesAndTargets(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	selected := createScopedAuthIssue(t, store, project.ID, "Selected", nil)
-	other := createScopedAuthIssue(t, store, project.ID, "Other", nil)
+	selected := testfix.CreateIssue(t, store, project.ID, "Selected", nil)
+	other := testfix.CreateIssue(t, store, project.ID, "Other", nil)
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: other.ID, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
 	comment, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: selected.ID, Author: "worker", Body: "Selected reply", ReplyToUID: finding.UID, ReplyKind: "reply"})
@@ -80,7 +86,7 @@ func TestCommentReferenceWritesReadOnlyMatchingIdentity(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedAuthIssue(t, store, project.ID, "Finding", nil)
+	issue := testfix.CreateIssue(t, store, project.ID, "Finding", nil)
 	target, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
 	for index := range 16 {
@@ -88,7 +94,8 @@ func TestCommentReferenceWritesReadOnlyMatchingIdentity(t *testing.T) {
 		require.NoError(t, err)
 	}
 	counted := &commentGraphWorkStore{Storage: store}
-	server := NewServer(ServerConfig{DB: counted, StartedAt: time.Now()})
+	mux := http.NewServeMux()
+	registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DB: counted, StartedAt: time.Now()})
 	for _, method := range []string{http.MethodPost, http.MethodPatch} {
 		t.Run(method, func(t *testing.T) {
 			counted.graphs = nil
@@ -105,7 +112,7 @@ func TestCommentReferenceWritesReadOnlyMatchingIdentity(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
-			server.baseHandler.ServeHTTP(response, request)
+			mux.ServeHTTP(response, request)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			require.Contains(t, response.Body.String(), target.UID)
 			require.Len(t, counted.graphs, 1)
@@ -126,7 +133,7 @@ func TestImportedCommentReferenceCase(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			project, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			issue := createScopedAuthIssue(t, store, project.ID, "Imported finding", nil)
+			issue := testfix.CreateIssue(t, store, project.ID, "Imported finding", nil)
 			target, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "finder", Body: "Original finding"})
 			require.NoError(t, err)
 			records, err := dbtest.CollectImportRecords(t.Context(), store, db.ExportFilter{ProjectID: &project.ID})
@@ -141,7 +148,8 @@ func TestImportedCommentReferenceCase(t *testing.T) {
 				}
 			}
 			require.NoError(t, store.ImportReplay(t.Context(), records, db.ImportOptions{}))
-			server := NewServer(ServerConfig{DB: store, StartedAt: time.Now()})
+			mux := http.NewServeMux()
+			registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DB: store, StartedAt: time.Now()})
 			for _, ref := range []string{target.UID, "c:" + strings.ToLower(target.UID[20:])} {
 				for _, method := range []string{http.MethodPost, http.MethodPatch} {
 					t.Run(method+"/"+ref, func(t *testing.T) {
@@ -157,7 +165,7 @@ func TestImportedCommentReferenceCase(t *testing.T) {
 						request := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
 						request.Header.Set("Content-Type", "application/json")
 						response := httptest.NewRecorder()
-						server.baseHandler.ServeHTTP(response, request)
+						mux.ServeHTTP(response, request)
 						require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 						var out struct {
 							Comment db.Comment `json:"comment"`

@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -22,8 +25,8 @@ func checkNotificationStreamReferences(t *testing.T, count uint8, distinct, prev
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	target := createScopedAuthIssue(t, store, project.ID, "Target", &root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	target := testfix.CreateIssue(t, store, project.ID, "Target", &root)
 	var comments []db.Comment
 	for range 2 {
 		comment, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "reader", Body: "Finding"})
@@ -45,54 +48,54 @@ func checkNotificationStreamReferences(t *testing.T, count uint8, distinct, prev
 	}
 	payload, err := json.Marshal(map[string]any{"diff": diff})
 	require.NoError(t, err)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	visible, err := scopedEventStillVisible(ctx, store, db.Event{Type: "issue.metadata_updated", IssueID: &root.ID, Payload: string(payload)})
 	require.NoError(t, err)
 	require.True(t, visible, "authorized notification fan-out must not reset the stream")
 }
 
 func TestUnscopedNotificationEventStillVisible(t *testing.T) {
-	fixture := newLateReplyTargetFixture(t)
-	result, err := fixture.store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
-		IssueID: fixture.source.ID, Actor: "worker",
-		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q}`, fixture.targetUID))},
+	fixture := testfix.NewLateReplyTarget(t)
+	result, err := fixture.Store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+		IssueID: fixture.Source.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q}`, fixture.TargetUID))},
 	})
 	require.NoError(t, err)
 
-	visible, err := notificationEventStillVisible(t.Context(), fixture.store, result.Event)
+	visible, err := notificationEventStillVisible(t.Context(), fixture.Store, result.Event)
 	require.NoError(t, err)
 	require.True(t, visible, "unscoped streams keep notification events visible")
 }
 
 func TestNotificationStreamRechecksMovedProjectTarget(t *testing.T) {
-	fixture := newLateReplyTargetFixture(t)
-	result, err := fixture.store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
-		IssueID: fixture.source.ID, Actor: "worker",
-		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q,"message":"Target context"}`, fixture.targetUID))},
+	fixture := testfix.NewLateReplyTarget(t)
+	result, err := fixture.Store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+		IssueID: fixture.Source.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q,"message":"Target context"}`, fixture.TargetUID))},
 	})
 	require.NoError(t, err)
-	ctx := db.WithAuthorizedProjects(t.Context(), []string{fixture.project.UID})
-	projected, err := projectNotificationEventPayload(ctx, fixture.store, result.Event)
+	ctx := db.WithAuthorizedProjects(t.Context(), []string{fixture.Project.UID})
+	projected, err := projectNotificationEventPayload(ctx, fixture.Store, result.Event)
 	require.NoError(t, err)
 	result.Event.Payload = string(projected)
 	response := httptest.NewRecorder()
-	require.True(t, writeRevalidatedEventFrame(ctx, fixture.store, response, response, result.Event))
-	require.Contains(t, response.Body.String(), fixture.targetUID)
+	require.True(t, writeRevalidatedEventFrame(ctx, fixture.Store, response, response, result.Event))
+	require.Contains(t, response.Body.String(), fixture.TargetUID)
 
-	ids, err := fixture.store.CommentIssueIDsByUIDs(t.Context(), []string{fixture.targetUID})
+	ids, err := fixture.Store.CommentIssueIDsByUIDs(t.Context(), []string{fixture.TargetUID})
 	require.NoError(t, err)
-	target, err := fixture.store.IssueByID(t.Context(), ids[fixture.targetUID])
+	target, err := fixture.Store.IssueByID(t.Context(), ids[fixture.TargetUID])
 	require.NoError(t, err)
-	hidden, err := fixture.store.CreateProject(t.Context(), "restricted-project")
+	hidden, err := fixture.Store.CreateProject(t.Context(), "restricted-project")
 	require.NoError(t, err)
-	_, err = fixture.store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: target.ID,
+	_, err = fixture.Store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: target.ID,
 		FromProjectID: target.ProjectID, ToProjectID: hidden.ID, IfMatchRev: target.Revision, Actor: "admin"})
 	require.NoError(t, err)
 
 	response = httptest.NewRecorder()
-	require.False(t, writeRevalidatedEventFrame(ctx, fixture.store, response, response, result.Event))
+	require.False(t, writeRevalidatedEventFrame(ctx, fixture.Store, response, response, result.Event))
 	require.Contains(t, response.Body.String(), "sync.reset_required")
-	require.NotContains(t, response.Body.String(), fixture.targetUID)
+	require.NotContains(t, response.Body.String(), fixture.TargetUID)
 	require.NotContains(t, response.Body.String(), "Target context")
 }
 
@@ -106,33 +109,33 @@ func FuzzNotificationStreamReferences(f *testing.F) {
 // A whole-issue copy carries the issue's metadata, including notification
 // slots. A reader who cannot see a slot's target must not receive it.
 func TestNotificationStreamRechecksTargetsInARepeatedImportEvent(t *testing.T) {
-	fixture := newLateReplyTargetFixture(t)
-	result, err := fixture.store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
-		IssueID: fixture.source.ID, Actor: "worker",
-		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q,"message":"Target context"}`, fixture.targetUID))},
+	fixture := testfix.NewLateReplyTarget(t)
+	result, err := fixture.Store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+		IssueID: fixture.Source.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{"notify.worker": jsontext.Value(fmt.Sprintf(`{"re":%q,"message":"Target context"}`, fixture.TargetUID))},
 	})
 	require.NoError(t, err)
 	event := result.Event
 	event.Type = db.RepeatedImportEventType
-	event.Payload = fmt.Sprintf(`{"title":"t","status":"open","updated_at":"2026-06-01T09:00:00.000Z","metadata":{"notify.worker":{"re":%q,"message":"Target context"}}}`, fixture.targetUID)
-	ctx := db.WithAuthorizedProjects(t.Context(), []string{fixture.project.UID})
+	event.Payload = fmt.Sprintf(`{"title":"t","status":"open","updated_at":"2026-06-01T09:00:00.000Z","metadata":{"notify.worker":{"re":%q,"message":"Target context"}}}`, fixture.TargetUID)
+	ctx := db.WithAuthorizedProjects(t.Context(), []string{fixture.Project.UID})
 
-	ids, err := fixture.store.CommentIssueIDsByUIDs(t.Context(), []string{fixture.targetUID})
+	ids, err := fixture.Store.CommentIssueIDsByUIDs(t.Context(), []string{fixture.TargetUID})
 	require.NoError(t, err)
-	target, err := fixture.store.IssueByID(t.Context(), ids[fixture.targetUID])
+	target, err := fixture.Store.IssueByID(t.Context(), ids[fixture.TargetUID])
 	require.NoError(t, err)
-	hidden, err := fixture.store.CreateProject(t.Context(), "restricted-project")
+	hidden, err := fixture.Store.CreateProject(t.Context(), "restricted-project")
 	require.NoError(t, err)
-	_, err = fixture.store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: target.ID,
+	_, err = fixture.Store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: target.ID,
 		FromProjectID: target.ProjectID, ToProjectID: hidden.ID, IfMatchRev: target.Revision, Actor: "admin"})
 	require.NoError(t, err)
 
-	projected, err := projectNotificationEventPayload(ctx, fixture.store, event)
+	projected, err := projectNotificationEventPayload(ctx, fixture.Store, event)
 	require.NoError(t, err)
-	require.NotContains(t, string(projected), fixture.targetUID, "a page read leaves out the slot")
+	require.NotContains(t, string(projected), fixture.TargetUID, "a page read leaves out the slot")
 	require.NotContains(t, string(projected), "Target context")
 
-	visible, err := notificationEventStillVisible(ctx, fixture.store, event)
+	visible, err := notificationEventStillVisible(ctx, fixture.Store, event)
 	require.NoError(t, err)
 	require.False(t, visible, "the stream recheck sees the slot's target in the whole copy")
 }
@@ -146,9 +149,9 @@ func TestHiddenRepeatedImportEventResetsAScopedReader(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	visible := createScopedAuthIssue(t, store, project.ID, "Visible", nil)
-	blocker := createScopedAuthIssue(t, store, project.ID, "Hidden blocker", nil)
-	unrelated := createScopedAuthIssue(t, store, project.ID, "Hidden and unrelated", nil)
+	visible := testfix.CreateIssue(t, store, project.ID, "Visible", nil)
+	blocker := testfix.CreateIssue(t, store, project.ID, "Hidden blocker", nil)
+	unrelated := testfix.CreateIssue(t, store, project.ID, "Hidden and unrelated", nil)
 	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: visible.ID, Type: "blocks", Author: "coordinator"})
 	require.NoError(t, err)
 	allowed := map[int64]struct{}{visible.ID: {}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 )
@@ -33,7 +35,7 @@ func (s *lookalikeQueryRecordingStore) SearchFTSAny(_ context.Context, params db
 
 func TestMatchLookalikesSkipsSearchWhenHostDeniesRead(t *testing.T) {
 	ctx := context.WithValue(t.Context(), hostAccessStateContextKey{},
-		&hostAccessState{controller: denyProjectHost{deniedID: 7}, authorized: true})
+		&hostAccessState{controller: deniedProjectHost{deniedID: 7}, authorized: true})
 	store := &lookalikeQueryRecordingStore{}
 	in := &api.CreateIssueRequest{ProjectID: 7}
 	in.Body.Title = "Fix login race"
@@ -282,10 +284,19 @@ func TestLookalikeCandidatesFollowCallerAccess(t *testing.T) {
 	assert.Equal(t, lookalikeReadCountingStore{Storage: store, labels: 1}, *counting)
 
 	host := context.WithValue(t.Context(), hostAccessStateContextKey{},
-		&hostAccessState{controller: denyProjectHost{}, request: HostAccessRequest{Operation: HostOperation{ID: "createIssue"}}})
+		&hostAccessState{controller: deniedProjectHost{}, request: HostAccessRequest{Operation: HostOperation{ID: "createIssue"}}})
 	counting = &lookalikeReadCountingStore{Storage: store}
 	candidates, err = lookalikeCandidates(host, ServerConfig{DB: counting}, project.ID, project.Name, matches)
 	require.NoError(t, err)
 	assert.Equal(t, []api.LookalikeCandidate{reference}, candidates)
 	assert.Equal(t, lookalikeReadCountingStore{Storage: store}, *counting)
+}
+
+type deniedProjectHost struct{ deniedID int64 }
+
+func (h deniedProjectHost) Authorize(_ context.Context, request HostAccessRequest) (HostAccessDecision, error) {
+	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) {
+		return HostAccessDecision{}, ErrHostAccessDenied
+	}
+	return HostAccessDecision{}, nil
 }

@@ -3,14 +3,13 @@ package daemon
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -99,7 +98,7 @@ func TestAuthMiddleware_TokenConfigured_CorrectToken_OK(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeDBTokenSetsPrincipal(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	_, _, err := d.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "user-token",
 		Actor:          "alice",
@@ -123,7 +122,7 @@ func TestAuthMiddleware_IdentityModeDBTokenSetsPrincipal(t *testing.T) {
 }
 
 func TestAuthMiddleware_IssueScopedTokenUsesExplicitRouteAllowlist(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err := d.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "scoped-token",
@@ -181,7 +180,7 @@ func TestAuthMiddleware_IssueScopedTokenUsesExplicitRouteAllowlist(t *testing.T)
 }
 
 func TestAuthMiddleware_IdentityModeMissingBearer401(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	mw := requireBearer(authPolicy{Token: "bootstrap-token", RequireTokenIdentity: true}, d)
 	h := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
@@ -194,7 +193,7 @@ func TestAuthMiddleware_IdentityModeMissingBearer401(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeUnknownToken403(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	mw := requireBearer(authPolicy{Token: "bootstrap-token", RequireTokenIdentity: true}, d)
 	h := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/projects", nil)
@@ -207,7 +206,7 @@ func TestAuthMiddleware_IdentityModeUnknownToken403(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeTokenLookupError500(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	_, err := d.ExecContext(t.Context(), `DROP TABLE api_tokens`)
 	require.NoError(t, err)
 
@@ -223,7 +222,7 @@ func TestAuthMiddleware_IdentityModeTokenLookupError500(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeRevokedToken403(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	tok, _, err := d.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "revoked-token",
 		Actor:          "alice",
@@ -245,7 +244,7 @@ func TestAuthMiddleware_IdentityModeRevokedToken403(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeBootstrapTokenSetsPrincipal(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	mw := requireBearer(authPolicy{Token: "bootstrap-token", RequireTokenIdentity: true}, d)
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := PrincipalFromContext(r.Context())
@@ -263,7 +262,7 @@ func TestAuthMiddleware_IdentityModeBootstrapTokenSetsPrincipal(t *testing.T) {
 }
 
 func TestAuthMiddleware_IdentityModeBootstrapTokenReachesPostHandlers(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	mw := requireBearer(authPolicy{Token: "bootstrap-token", RequireTokenIdentity: true}, d)
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -277,7 +276,7 @@ func TestAuthMiddleware_IdentityModeBootstrapTokenReachesPostHandlers(t *testing
 }
 
 func TestAuthMiddleware_IdentityModeBootstrapTokenCanAdminTokens(t *testing.T) {
-	d := openAuthTestDB(t)
+	d := testfix.OpenStore(t)
 	mw := requireBearer(authPolicy{Token: "bootstrap-token", RequireTokenIdentity: true}, d)
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -454,16 +453,6 @@ func TestAuthMiddleware_FederationSetupRouteUsesAdminBearer(t *testing.T) {
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusAccepted, rr.Code)
-}
-
-func openAuthTestDB(t *testing.T) *sqlitestore.Store {
-	t.Helper()
-	t.Setenv("KATA_HOME", t.TempDir())
-	ctx := t.Context()
-	d, err := testfix.OpenSQLite(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	return d
 }
 
 // selfAuthenticatedRoutesForTest builds the bypass matcher the daemon

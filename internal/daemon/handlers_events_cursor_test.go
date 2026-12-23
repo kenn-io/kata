@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -225,8 +228,8 @@ func TestReadVisibleEventsDoesNotHydrateUIDsWithoutCompoundLinkEvents(t *testing
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	_ = createScopedAuthIssue(t, store, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	_ = testfix.CreateIssue(t, store, project.ID, "Child", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -257,7 +260,7 @@ func TestReadVisibleEventsNeverJumpsToSeparateMaxRead(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -304,12 +307,12 @@ func TestReadVisibleEventsScopedEmptyWindowAdvancesCursorToThroughID(t *testing.
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	through, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Greater(t, through, int64(0))
 	lastSent := through - 1
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	wrapped := &purgedWindowStorage{Storage: store}
 
 	rows, scannedTo, resetTo, err := readVisibleEvents(ctx, wrapped, lastSent, project.ID, through, sseLiveBatch)
@@ -329,13 +332,13 @@ func TestLivePhaseScopedPurgedWindowTerminatesDrain(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	through, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Greater(t, through, int64(0))
 	lastSent := through - 1
 
-	ctx, cancel := context.WithCancel(withScopedAuthorizationTestPrincipal(t, store, project, root))
+	ctx, cancel := context.WithCancel(WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root))))
 	defer cancel()
 	wrapped := &purgedWindowStorage{Storage: store}
 	response := httptest.NewRecorder()
@@ -368,9 +371,9 @@ func TestScopedEventFrameDoesNotBlockWritesWhileClientStalls(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	writer := &blockingResponseWriter{
 		header: make(http.Header), entered: make(chan struct{}), release: make(chan struct{}),
 	}
@@ -405,9 +408,9 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	hidden := createScopedAuthIssue(t, store, project.ID, "Outside", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, store, project.ID, "Outside", nil)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	const scanLimit = 5
@@ -463,9 +466,9 @@ func TestScopedPollAuthorizesMembershipAfterReadingEvents(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	wrapped := &reparentBeforeEventsStorage{Storage: store, childID: child.ID, rootID: root.ID}
@@ -483,9 +486,9 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 	require.NoError(t, err)
 	hiddenProject, err := store.CreateProject(t.Context(), "hidden-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Granted root", nil)
-	hidden := createScopedAuthIssue(t, store, hiddenProject.ID, "Unrelated issue", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Granted root", nil)
+	hidden := testfix.CreateIssue(t, store, hiddenProject.ID, "Unrelated issue", nil)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	_, event, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: hidden.ID, Author: "coordinator", Body: "Unrelated update",
 	})

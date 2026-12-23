@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 )
@@ -18,7 +21,7 @@ import (
 func TestCoreActionTelemetry(t *testing.T) {
 	for _, surface := range []string{"web", ""} {
 		t.Run(surface, func(t *testing.T) {
-			store := openAuthTestDB(t)
+			store := testfix.OpenStore(t)
 			project, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			reporter := &fakeTelemetryReporter{}
@@ -92,7 +95,7 @@ func coreActionPost(t *testing.T, s telemetryTestServer, path, body, surface, ke
 }
 
 func TestCoreActionTelemetryCaptureFailure(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	reporter := &fakeTelemetryReporter{failNext: true}
@@ -109,11 +112,11 @@ func TestCoreActionTelemetryCaptureFailure(t *testing.T) {
 }
 
 func TestCoreActionTelemetryScopedMutations(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Example task", nil)
-	_ = withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Example task", nil)
+	_ = WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	reporter := &fakeTelemetryReporter{}
 	server := NewServer(ServerConfig{DB: store, Telemetry: reporter, Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { _ = server.Close() })

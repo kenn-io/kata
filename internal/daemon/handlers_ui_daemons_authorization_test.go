@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -386,7 +389,7 @@ func TestWebDaemonGatewayLetsRequestActorSourceWriteThroughAccountBoundTarget(t 
 // A write through an account-bound hub token lands as that account even when
 // the browser sends another actor, so the gateway grants no actor forgery.
 func TestWebDaemonGatewayAccountBoundTargetAttributesWritesToTokenAccount(t *testing.T) {
-	targetStore := openAuthTestDB(t)
+	targetStore := testfix.OpenStore(t)
 	project, err := targetStore.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
 	_, _, err = targetStore.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
@@ -505,7 +508,7 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 }
 
 func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
-	targetStore := openAuthTestDB(t)
+	targetStore := testfix.OpenStore(t)
 	project, err := targetStore.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
 	issue, _, err := targetStore.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -935,7 +938,7 @@ func TestWebDaemonGatewayRejectsRemoteStreamsAndCredentialedReadonlyTargets(t *t
 }
 
 func TestSharedTCPBearerUISnapshotAcceptsCanonicalPublicAuthority(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	manager, err := NewWebSessionManager(WebSessionManagerConfig{
 		Origin: "https://daemon.example", InstanceID: "instance_a", Writable: true,
 		Auth: config.AuthConfig{Token: "configured-token"}, DB: store,
@@ -981,7 +984,13 @@ func newAuthorizedWebDaemonGateway(
 	t *testing.T, insecureReadonly, writable bool, target config.CatalogDaemonConfig,
 ) (http.Handler, *WebSessionManager) {
 	t.Helper()
-	store := openAuthTestDB(t)
+	return newWebDaemonGatewayForStore(t, testfix.OpenStore(t), insecureReadonly, writable, target)
+}
+
+func newWebDaemonGatewayForStore(
+	t *testing.T, store db.Storage, insecureReadonly, writable bool, target config.CatalogDaemonConfig,
+) (http.Handler, *WebSessionManager) {
+	t.Helper()
 	manager, err := NewWebSessionManager(WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: writable,
 		Updates: "sse", DB: store,
@@ -1033,7 +1042,7 @@ func authorizedGatewayRequest(
 // gateway path. The stream must flush live frames there exactly as it does on
 // the direct path; a buffered read-withholding response cannot carry SSE.
 func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "member-test-token", Actor: "member", AdminActor: "admin"})
 	require.NoError(t, err)
@@ -1086,7 +1095,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{configured: true}
 			targetDaemon := NewServer(ServerConfig{
-				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
+				DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
 				LocalEmbeddings: fixture,
 				ReconcilerHealth: func() ReconcilerHealth {
@@ -1096,12 +1105,13 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			t.Cleanup(func() { _ = targetDaemon.Close() })
 			target := httptest.NewServer(targetDaemon.Handler())
 			t.Cleanup(target.Close)
-			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+			store := testfix.OpenStore(t)
+			handler, manager := newWebDaemonGatewayForStore(t, store, false, true, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 			})
 			principal := Principal{Kind: PrincipalBootstrap}
 			if !administrator {
-				token, _, err := manager.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+				token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 					PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor,
 				})
 				require.NoError(t, err)

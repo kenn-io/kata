@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
@@ -11,24 +13,25 @@ import (
 )
 
 func TestScopedCommentReplyTargetReparentedDuringProjectionFailsBufferedResponse(t *testing.T) {
-	fixture := newLateReplyTargetFixture(t)
-	principal, ok := PrincipalFromContext(fixture.ctx)
+	fixture := testfix.NewLateReplyTarget(t)
+	ctx := lateReplyContext(t, fixture)
+	principal, ok := PrincipalFromContext(ctx)
 	require.True(t, ok)
 	require.NotNil(t, principal.Scope)
-	comments, err := fixture.store.CommentsByIssue(t.Context(), fixture.source.ID)
+	comments, err := fixture.Store.CommentsByIssue(t.Context(), fixture.Source.ID)
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
-	require.Equal(t, fixture.targetUID, comments[0].ReplyToUID)
+	require.Equal(t, fixture.TargetUID, comments[0].ReplyToUID)
 
-	store := &reparentAfterMembershipReadStore{Storage: fixture.store, parentLinkID: fixture.parentLinkID}
-	projected, _, scoped, err := projectScopedCommentReplies(fixture.ctx, store, comments)
+	store := &reparentAfterMembershipReadStore{Storage: fixture.Store, parentLinkID: fixture.ParentLinkID}
+	projected, _, scoped, err := projectScopedCommentReplies(ctx, store, comments)
 	require.NoError(t, err)
 	require.True(t, scoped)
-	require.Equal(t, fixture.targetUID, projected[0].ReplyToUID)
+	require.Equal(t, fixture.TargetUID, projected[0].ReplyToUID)
 
 	// Show and edit responses are buffered. Registering the retained target
 	// lets the response guard reject it after the target leaves the subtree.
-	err = validateScopedResponse(fixture.ctx, store, *principal.Scope)
+	err = validateScopedResponse(ctx, store, *principal.Scope)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 404, apiErr.Status)

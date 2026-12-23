@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/commentref"
@@ -91,14 +93,14 @@ func TestCommentGraphResponseRejectsReparentedBacklink(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			project, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := createScopedAuthIssue(t, store, project.ID, "Finding", nil)
-			container := createScopedAuthIssue(t, store, project.ID, "Responses", &root)
-			child := createScopedAuthIssue(t, store, project.ID, "Response", &container)
+			root := testfix.CreateIssue(t, store, project.ID, "Finding", nil)
+			container := testfix.CreateIssue(t, store, project.ID, "Responses", &root)
+			child := testfix.CreateIssue(t, store, project.ID, "Response", &container)
 			finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "finder", Body: "Finding"})
 			require.NoError(t, err)
 			reply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: child.ID, Author: "worker", Body: "Answer", ReplyToUID: finding.UID, ReplyKind: "reply"})
 			require.NoError(t, err)
-			ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+			ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 			handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, root))
 				var comments []commentref.Record
@@ -144,13 +146,13 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: root.ID, Author: "finder", Body: "Finding",
 	})
 	require.NoError(t, err)
-	existingIssue := createScopedAuthIssue(t, store, project.ID, "Existing response", &root)
-	requestIssue := createScopedAuthIssue(t, store, project.ID, "Retry response", &root)
+	existingIssue := testfix.CreateIssue(t, store, project.ID, "Existing response", &root)
+	requestIssue := testfix.CreateIssue(t, store, project.ID, "Retry response", &root)
 	existingReply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: existingIssue.ID, Author: "worker-a", Body: "Existing evidence",
 		ReplyToUID: finding.UID, ReplyKind: "reply",
@@ -158,12 +160,12 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 	require.NoError(t, err)
 	parent, err := store.ParentOf(t.Context(), existingIssue.ID)
 	require.NoError(t, err)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	storeWithReparent := &reparentAfterCommentGraphReadStore{
 		Storage: store, parentLinkID: parent.ID, reparentAfter: 2,
 	}
 	server := NewServer(ServerConfig{DB: storeWithReparent, StartedAt: time.Now()})
-	handler := withScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.baseHandler)
+	handler := withScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.Handler())
 	body, err := json.Marshal(map[string]any{
 		"actor": "worker-a", "body": "Retry evidence",
 		"reply_to": finding.UID, "kind": "reply",

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -157,7 +159,7 @@ func TestBearerMiddlewareRequiresTokenForUnusableProjectID(t *testing.T) {
 // handler for both routes, but the host-access middleware only dispatches an
 // unattributed bearer for routes that accept an enrollment credential.
 func TestHostAccessRejectsFederationBearerOnForceReleaseOnly(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	srv := NewServer(ServerConfig{DB: store, HostAccess: allowAllHostAccess{}})
 	t.Cleanup(func() { _ = srv.Close() })
 

@@ -4,7 +4,10 @@ import (
 	"errors"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 )
@@ -12,7 +15,7 @@ import (
 // The recovery hint is a command an operator pastes into a shell, so a
 // project name with spaces or quotes must survive as one argument.
 func TestFederationRelayLeaveHintQuotesProjectName(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "spoke project 'two'")
 	require.NoError(t, err)
 	binding := db.FederationBinding{ProjectID: project.ID, RelayConfig: &db.RelayBindingConfig{}}

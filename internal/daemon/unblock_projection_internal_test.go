@@ -5,7 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
@@ -39,7 +42,7 @@ func TestUnblockProjectionDecidesDeletedBlockersByProjectAccess(t *testing.T) {
 		t.Run(departure, func(t *testing.T) {
 			ctx := t.Context()
 			store, own, other := unblockProjectionFixture(t)
-			blocker := createScopedAuthIssue(t, store, own.ID, "Prerequisite", nil)
+			blocker := testfix.CreateIssue(t, store, own.ID, "Prerequisite", nil)
 			var err error
 			if departure == "deleted" {
 				_, _, _, err = store.SoftDeleteIssue(ctx, blocker.ID, "coordinator", "")

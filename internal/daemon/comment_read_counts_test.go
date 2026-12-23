@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
@@ -37,7 +39,7 @@ func checkShowCommentReadCount(t *testing.T, deleted, scoped bool, count uint8) 
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedAuthIssue(t, store, project.ID, "Finding", nil)
+	issue := testfix.CreateIssue(t, store, project.ID, "Finding", nil)
 	n := int(count%3) + 1
 	for range n {
 		_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "finder", Body: "Evidence"})
@@ -48,7 +50,7 @@ func checkShowCommentReadCount(t *testing.T, deleted, scoped bool, count uint8) 
 		issue, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "finder", "")
 		require.NoError(t, err)
 	} else if scoped {
-		ctx = withScopedAuthorizationTestPrincipal(t, store, project, issue)
+		ctx = WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, issue)))
 	}
 	counted := &commentReadCountingStore{Storage: store}
 	out, err := hydrateShowIssueResponse(ctx, ServerConfig{DB: counted, InsecureReadonly: true}, issue, deleted)

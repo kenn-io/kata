@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -169,7 +171,7 @@ func TestClaimHandoffActor(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openAuthTestDB(t)
+			d := testfix.OpenStore(t)
 			project, err := d.CreateProject(t.Context(), "a")
 			require.NoError(t, err)
 			if tc.federated {

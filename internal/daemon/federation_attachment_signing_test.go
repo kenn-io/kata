@@ -14,9 +14,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/kata/internal/testfix"
+
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -187,7 +190,7 @@ func (*attachmentSigningRevocationBody) Close() error { return nil }
 func TestFederationAttachmentReadAndUploadAdmissionAreIndependent(t *testing.T) {
 	t.Setenv("TEST_TRANSFER_POOLS_KEY", strings.Repeat("k", 64))
 	source := signingpolicy.Source{KeyID: "key-a", KeyEnv: "TEST_TRANSFER_POOLS_KEY"}
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(t.Context(), project.ID, "tester")
