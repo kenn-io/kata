@@ -31,18 +31,14 @@ func NewBriefCmd() *cobra.Command {
 	}
 }
 
-func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project, requestedProject string) (*brief.Context, error) {
+func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project string) (*brief.Context, error) {
 	var b showResponseForCLI
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, err
 	}
 	packet := brief.New()
-	linkProject := project
-	if linkProject == "" {
-		linkProject = requestedProject
-	}
 	for _, link := range b.Links {
-		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, linkProject, link.From, link.To)
+		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, "", link.From, link.To)
 		peer := link.To
 		if peer.UID == b.Issue.UID {
 			peer = link.From

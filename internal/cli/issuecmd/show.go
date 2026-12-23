@@ -192,8 +192,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	// displayProject is "" when the issue's current project could not be shown
 	// and the ref fell back to the full UID.
 	var displayProject string
-	// Only brief shortens peer refs relative to the subject. Show refs must work in any workspace.
-	var subjectProject string
 	if agentOperation == "brief" {
 		var identity struct {
 			Issue cli.IssueIdentityForOutput `json:"issue"`
@@ -205,11 +203,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		if err != nil {
 			return err
 		}
-		subjectProject = displayProject
-		if subjectProject == "" {
-			subjectProject = ref.ProjectName
-		}
-		packet, err = buildBrief(ctx, apiClient, bs, displayProject, ref.ProjectName)
+		packet, err = buildBrief(ctx, apiClient, bs, displayProject)
 		if err != nil {
 			return err
 		}
@@ -306,7 +300,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			return err
 		}
 		view.trailing = trailing.Len()
-		if err := printShowAgent(cmd.OutOrStdout(), b, subjectProject, agentOperation, view); err != nil {
+		if err := printShowAgent(cmd.OutOrStdout(), b, "", agentOperation, view); err != nil {
 			return err
 		}
 		_, err = trailing.WriteTo(cmd.OutOrStdout())
@@ -315,7 +309,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	out := cmd.OutOrStdout()
 	terminal, shouldRender := cli.OutputTerminal(out)
 	if !opts.Render || !shouldRender {
-		if err := printShowHuman(out, b, subjectProject, nil, view); err != nil {
+		if err := printShowHuman(out, b, "", nil, view); err != nil {
 			return err
 		}
 		return printBrief(out, packet, view.agent.LineWidth)
@@ -329,7 +323,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := cli.TerminalWidth(terminal)
 	renderer := cli.ConfiguredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.Downsample(out), b, subjectProject, renderer, width, view,
+		cmd.Context(), rows.downsample(out), b, "", renderer, width, view,
 	)
 }
 

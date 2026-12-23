@@ -1027,8 +1027,8 @@ names, but it reads RFC 3339 instants in the viewer's zone. See
 Closed issues show why they closed in `kata show`, `kata search` and `kata
 list`. `kata show` prints `[closed · done]` after the title, or `[closed ·
 superseded by example-project#abcd]` or `[closed · duplicate of
-example-project#abcd]` when the close named a successor. `kata show` and `kata
-next --full` always include the successor's project, with or without `--agent`.
+example-project#abcd]` when the close named a successor. `kata show`, `kata brief`, and
+`kata next --full` always include the successor's project, with or without `--agent`.
 `kata search` puts the close reason and successor in its status column. `kata
 list` appends `· superseded by abcd` after a closed row's owner. In `search` and
 `list`, a successor in the same project prints bare and one in another project
@@ -1309,8 +1309,8 @@ restore the time limit, claim the issue again with `--ttl`.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
-`project#short_id`, or a full ULID. `kata show` and `kata next --full` print
-every peer as `project#short_id`. The one-line change summary from `kata edit`
+`project#short_id`, or a full ULID. `kata show`, `kata brief`, and `kata next --full`
+print every peer as `project#short_id`. The one-line change summary from `kata edit`
 does so only for cross-project peers; same-project peers stay bare. The summary from `kata create`
 echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the

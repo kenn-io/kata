@@ -120,18 +120,19 @@ func TestMoveCLI_OldReference(t *testing.T) {
 	runCLI(t, env, dir, "meta", "set", "--json-value", oldRef, "context.paths", `["reading.md"]`)
 	peer := createIssue(t, env, target.ID, "related target")
 	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", peer)
+	targetRef := target.Name + "#" + peer
 	for _, tc := range []struct {
 		name string
 		args []string
 		link string
 	}{
-		{"human", nil, "related: " + peer + "\n"},
-		{"agent", []string{"--agent"}, "type=related issue=" + peer + "\n"},
+		{"human", nil, "related: " + targetRef + "\n"},
+		{"agent", []string{"--agent"}, "type=related issue=" + targetRef + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := runCLI(t, env, sourceDir, append([]string{"brief", oldRef}, tc.args...)...)
 			assert.Contains(t, out, tc.link)
-			assert.Contains(t, out, "kind=related ref="+peer+" ")
+			assert.Contains(t, out, "kind=related ref="+targetRef+" ")
 		})
 	}
 	for _, tc := range []struct {
@@ -155,7 +156,7 @@ func TestMoveCLI_OldReference(t *testing.T) {
 		assert.Equal(t, tc.path, result.Context.Paths[0].Path)
 		assert.Equal(t, tc.exists, result.Context.Paths[0].Exists)
 		require.Len(t, result.Context.Issues, 1)
-		assert.Equal(t, peer, result.Context.Issues[0].Ref)
+		assert.Equal(t, targetRef, result.Context.Issues[0].Ref)
 	}
 	sourcePeer := createIssue(t, env, source.ID, "related source")
 	createLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", source.Name+"#"+sourcePeer)
@@ -169,10 +170,6 @@ func TestMoveCLI_OldReference(t *testing.T) {
 		} {
 			t.Run(command+"/"+tc.name+"/peer projects", func(t *testing.T) {
 				out := runCLI(t, env, sourceDir, append([]string{command, oldRef}, tc.args...)...) + "\n"
-				targetRef := peer
-				if command == "show" {
-					targetRef = target.Name + "#" + peer
-				}
 				assert.Contains(t, out, tc.prefix+targetRef+"\n")
 				assert.Contains(t, out, tc.prefix+source.Name+"#"+sourcePeer+"\n")
 			})

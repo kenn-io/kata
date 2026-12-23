@@ -679,7 +679,8 @@ func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
 
 	assert.Contains(t, out, "Parent body:")
 	assert.Contains(t, out, "parent specification")
-	assert.Contains(t, out, "kind=blocked-by")
+	assert.Contains(t, out, "kind=parent ref=kata#"+parent+" ")
+	assert.Contains(t, out, "kind=blocked-by ref=kata#"+blocker+" ")
 	assert.Contains(t, out, "status=open")
 }
 
