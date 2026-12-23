@@ -242,6 +242,9 @@ purging or pruning issues no longer scans both tables once per issue; see the
 [schema 65 migration requirements](../development/postgres-migrations.md#schema-65-claim-issue-indexes).
 Schema 66 adds `kata_search_text(text)` and rebuilds search data for all issues and comments. Plan for an
 [offline migration](../development/postgres-migrations.md#schema-66-file-name-search).
+An issue or comment with hundreds of KB of distinct file paths can exceed PostgreSQL’s search vector limit and cause the upgrade to fail with SQLSTATE `54000`.
+Shorten the affected text on the old version, then retry the upgrade.
+After upgrading, you can’t create issues or comments that exceed this limit.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
 before migrating. Schemas 56 through 60 and schemas 62 through 65 add no new tables,
