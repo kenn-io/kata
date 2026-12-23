@@ -6998,6 +6998,125 @@ describe('App', () => {
     }
   })
 
+  it('keeps task writes tied to the accepted graph selection', async () => {
+    const firstUID = '01J00000000000000000000001'
+    const secondUID = '01J00000000000000000000003'
+    history.replaceState(null, '', `/kata?issue=${firstUID}#direct=1`)
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    const firstIssue = base.collection[0]!
+    const secondIssue = {
+      ...firstIssue,
+      id: 2,
+      uid: secondUID,
+      short_id: 'a2',
+      qualified_id: 'example-project#a2',
+      title: 'Second issue',
+    }
+    const links = [
+      {
+        id: 1,
+        type: 'parent',
+        author: firstIssue.author,
+        created_at: firstIssue.created_at,
+        from_issue_id: secondIssue.id,
+        from_issue_uid: secondUID,
+        from_qualified_id: secondIssue.qualified_id,
+        from_status: 'open',
+        to_issue_id: firstIssue.id,
+        to_issue_uid: firstUID,
+        to_qualified_id: firstIssue.qualified_id,
+        to_status: 'open',
+      },
+    ]
+    const collection = [firstIssue, secondIssue]
+    let pending: { uid: string | null; release: () => void } | undefined
+    const closeRequests: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (path === '/api/v1/ui/snapshot') {
+          const selectedUID = url.searchParams.get('selected_issue_uid')
+          const includeGraph = url.searchParams.get('include_graph') === 'true'
+          const response = Response.json({
+            ...base,
+            capabilities: { ...base.capabilities, actor_policy: 'request', auth_kind: 'web_local' },
+            collection,
+            collection_links: links,
+            ...(includeGraph
+              ? { graph: { issues: collection, links, edges: [], unresolved_refs: [] } }
+              : {}),
+            ...(selectedUID
+              ? {
+                  selected: availableSelection(
+                    collection.find((issue) => issue.uid === selectedUID),
+                  ),
+                }
+              : {}),
+          })
+          if (includeGraph || !selectedUID) {
+            return new Promise<Response>((resolve) => {
+              pending = { uid: selectedUID, release: () => resolve(response) }
+            })
+          }
+          return response
+        }
+        if (path.endsWith('/actions/close')) {
+          closeRequests.push(path)
+          return Response.json({ error: { code: 'validation' } }, { status: 422 })
+        }
+        throw new Error(`Unexpected request: ${request.method} ${path}`)
+      }),
+    )
+
+    render(App)
+    const complete = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Complete…' })
+    await waitFor(() => expect(complete().disabled).toBe(false))
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await waitFor(() => expect(pending?.uid).toBe(firstUID))
+    expect(complete().disabled).toBe(false)
+    pending!.release()
+
+    const graph = await screen.findByRole('region', { name: 'Reachable task graph' })
+    await fireEvent.click(await within(graph).findByRole('button', { name: /Second issue/ }))
+    await waitFor(() => expect(pending?.uid).toBe(secondUID))
+    expect(complete().disabled).toBe(true)
+    expect(screen.getByRole('heading', { name: firstIssue.title })).not.toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
+
+    pending!.release()
+    await screen.findByRole('heading', { name: secondIssue.title })
+    await waitFor(() => expect(complete().disabled).toBe(false))
+
+    // A browser history navigation can leave a completion dialog open while
+    // the next graph selection loads, then leave that selection for the list.
+    await fireEvent.click(complete())
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    history.pushState(null, '', `/kata?issue=${firstUID}&graph=1`)
+    await fireEvent(window, new PopStateEvent('popstate'))
+    await waitFor(() => expect(pending?.uid).toBe(firstUID))
+    history.pushState(null, '', '/kata?view=all-open')
+    await fireEvent(window, new PopStateEvent('popstate'))
+    await waitFor(() => expect(pending?.uid).toBeNull())
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+    expect(closeRequests).toEqual([])
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(complete().disabled).toBe(true)
+    pending!.release()
+  })
+
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
     render(App)
     window.dispatchEvent(new Event('kata:versionMismatch'))

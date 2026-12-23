@@ -5,7 +5,7 @@ import {
   createUISnapshotRequest,
   projectUISnapshot,
   reuseOpenSnapshotIntent,
-  selectsInSameList,
+  retainsWriteAuthority,
   SnapshotController,
   snapshotIntentForRoute,
   snapshotRequestIntent,
@@ -208,7 +208,7 @@ describe('SnapshotController', () => {
       pending.push(deferred)
       return deferred.promise
     }
-    const controller = new SnapshotController(request, uiSnapshotIntentKey, selectsInSameList)
+    const controller = new SnapshotController(request, uiSnapshotIntentKey, retainsWriteAuthority)
     const list = (selectedIssueUID?: string, includeGraph = false): UISnapshotIntent => ({
       view: 'all-open',
       statuses: [],
@@ -227,7 +227,7 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: true })
 
     void controller.load(list('01J00000000000000000000001', true))
-    expect(controller.state).toMatchObject({ loading: true, canMutate: false })
+    expect(controller.state).toMatchObject({ loading: true, canMutate: true })
     void controller.load({ ...list('01J00000000000000000000001'), view: 'closed' })
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
   })

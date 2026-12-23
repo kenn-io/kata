@@ -382,17 +382,14 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
   })
 }
 
-// Reports whether the requested intent shows the accepted list with only its
-// selected task changed. A graph loads more than the list, so it never counts.
-export function selectsInSameList(
+// Whether the accepted snapshot remains the write-authority basis: same issue
+// collection (view, filters, project scope, etc.). Selection, graph, and
+// history are read-side enrichments and may differ while a load is in flight.
+export function retainsWriteAuthority(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  return (
-    !accepted.includeGraph &&
-    !requested.includeGraph &&
-    collectionIntentKey(accepted) === collectionIntentKey(requested)
-  )
+  return collectionIntentKey(accepted) === collectionIntentKey(requested)
 }
 
 type ReadUISnapshot = typeof readUISnapshot

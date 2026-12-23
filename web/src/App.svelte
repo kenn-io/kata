@@ -115,7 +115,7 @@
     collectionIntentKey,
     createUISnapshotRequest,
     projectUISnapshot,
-    selectsInSameList,
+    retainsWriteAuthority,
     SnapshotController,
     isOpenSubview,
     reuseOpenSnapshotIntent,
@@ -332,7 +332,7 @@
   const snapshots = new SnapshotController(
     createUISnapshotRequest(),
     uiSnapshotIntentKey,
-    selectsInSameList,
+    retainsWriteAuthority,
   )
   const mutations = new MutationController({
     authority: () => ({
@@ -834,6 +834,7 @@
     target?: string | { id: number; uid: string },
     forceNew?: boolean,
   ): Promise<void> {
+    if (parent && !selectedMutationTarget(parent.issueUID)) return
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
           ?.project
@@ -1473,9 +1474,15 @@
     return authority?.snapshot?.selected?.issue
   }
 
+  let selectedTaskReady = $derived(
+    route.kind === 'kata' &&
+      route.issueUID !== undefined &&
+      route.issueUID === selectedIssue()?.uid,
+  )
+
   function selectedMutationTarget(uid: string): { project_id: number; ref: string } | undefined {
     const selected = selectedIssue()
-    return selected?.uid === uid
+    return selectedTaskReady && selected?.uid === uid
       ? { project_id: selected.project_id, ref: selected.uid }
       : undefined
   }
@@ -2052,6 +2059,7 @@
           : requestActor}
         loading={authority.loading}
         canMutate={authority.canMutate}
+        {selectedTaskReady}
         {mutationPending}
         mutationMessage={mutationMessage(mutationState)}
         draftResetGeneration={authority.cursor}

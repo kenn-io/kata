@@ -106,6 +106,7 @@
     selfActor?: string | undefined
     loading: boolean
     canMutate: boolean
+    selectedTaskReady: boolean
     mutationPending: boolean
     mutationMessage?: string | undefined
     draftResetGeneration: number
@@ -224,6 +225,7 @@
     selfActor = undefined,
     loading,
     canMutate,
+    selectedTaskReady,
     mutationPending,
     mutationMessage = undefined,
     draftResetGeneration,
@@ -492,6 +494,7 @@
   let scopedAuthority = $derived(snapshot.capabilities.scope !== undefined)
   let projectWideMutationAllowed = $derived(canMutate && !scopedAuthority)
   let childParent = $derived.by<ChildParent | undefined>(() => {
+    if (!selectedTaskReady) return undefined
     const issue = projection.selected_detail?.issue
     if (!issue) return undefined
     return {
@@ -1821,7 +1824,7 @@
         projects={[...projection.projects]}
         {ownerOptions}
         selectedRecurrences={[...projection.selected_recurrences]}
-        actionsDisabled={!canMutate || mutationPending || projection.selected_pending === true}
+        actionsDisabled={!canMutate || mutationPending || !selectedTaskReady}
         authorityBlocked={stale || projection.selected_pending === true}
         pending={projection.selected_pending === true}
         {statusRequest}
@@ -1842,7 +1845,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
-        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
+        onMarkHandled={canMutate && selectedTaskReady ? onMoveBoardIssue : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}
