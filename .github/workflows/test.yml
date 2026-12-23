@@ -206,7 +206,7 @@ jobs:
           fi
           cli=$(node -p "require.resolve('@playwright/test/cli')")
           kit-retry 3 5 docker pull "$PLAYWRIGHT_IMAGE"
-          container_id=$(docker run --detach --interactive --init --network host --ipc host \
+          container_id=$(docker run --detach --interactive --init --user pwuser --network host --ipc host \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
             --workdir "$GITHUB_WORKSPACE/web" \
             "$PLAYWRIGHT_IMAGE" node "$cli" run-server --host 127.0.0.1 --port 3000)
@@ -774,7 +774,7 @@ jobs:
           POSTGRES_IMAGE: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
         run: |
           kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
-          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+          docker run -d --name kata-postgres --user postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
