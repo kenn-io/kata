@@ -2,6 +2,8 @@ package issuecmd
 
 import (
 	"bytes"
+	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
@@ -41,22 +44,6 @@ func TestClaim_Success(t *testing.T) {
 	assert.Equal(t, "agent1", *iss.Owner)
 }
 
-func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "timed claim")
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--ttl", "2m")
-
-	assert.Contains(t, out, "assigned to agent1 until ")
-	stored := mustGetTimedIssueViaHTTP(t, env.URL, pid, issue.ShortID)
-	require.NotNil(t, stored.AssignmentExpiresOn)
-	remaining := time.Until(*stored.AssignmentExpiresOn)
-	assert.Greater(t, remaining, 115*time.Second)
-	assert.LessOrEqual(t, remaining, 2*time.Minute)
-}
-
 func TestClaim_TTLValidation(t *testing.T) {
 	for _, tc := range []struct {
 		value string
@@ -76,42 +63,6 @@ func TestClaim_TTLValidation(t *testing.T) {
 	}
 }
 
-func TestClaim_AlreadyAssignedBySameActor(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-
-	// Create and claim an issue as agent1
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim")
-	clitest.ResetFlags(t)
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	// Claim it again as agent1
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	// Should show no-op
-	require.Contains(t, out, issue.ShortID)
-	require.Contains(t, out, "already assigned to agent1")
-	require.Contains(t, out, "no-op")
-
-	// Verify the issue is still claimed in the database
-	iss := mustGetIssueViaHTTP(t, env.URL, pid, issue.ShortID)
-	require.NotNil(t, iss.Owner)
-	assert.Equal(t, "agent1", *iss.Owner)
-}
-
-func TestClaim_IfUnownedRejectsSameActor(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "guarded claim")
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	_, err := clitest.RunCLICapture(t, env, dir, "--as", "agent1", "claim", issue.ShortID, "--if-unowned")
-
-	cliErr := clitest.RequireCLIError(t, err, cli.ExitConflict)
-	assert.Contains(t, strings.ToLower(cliErr.Message), "already assigned")
-	assert.NotContains(t, cliErr.Message, "--force")
-}
-
 func TestClaim_ForceAndIfUnownedAreMutuallyExclusive(t *testing.T) {
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"claim", "abcd", "--force", "--if-unowned")
@@ -119,85 +70,6 @@ func TestClaim_ForceAndIfUnownedAreMutuallyExclusive(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "if-unowned")
 	assert.Contains(t, err.Error(), "force")
-}
-
-func TestClaim_Conflict(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-
-	// Create and claim an issue as agent1
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim conflict")
-	clitest.ResetFlags(t)
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	// Try to claim it as agent2 without force
-	clitest.ResetFlags(t)
-	_, err := clitest.RunCLICapture(t, env, dir, "--as", "agent2", "claim", issue.ShortID)
-
-	// Should return conflict error
-	require.Error(t, err)
-	ce := clitest.RequireCLIError(t, err, cli.ExitConflict)
-	assert.Contains(t, strings.ToLower(ce.Message), "already assigned")
-}
-
-func TestClaim_ForceOverride(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-
-	// Create and claim an issue as agent1
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim force")
-	clitest.ResetFlags(t)
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	// Claim it as agent2 with force
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent2", "claim", "--force", issue.ShortID)
-
-	// Should succeed
-	require.Contains(t, out, issue.ShortID)
-	require.Contains(t, out, "assigned to agent2")
-
-	// Verify the issue is now assigned to agent2
-	iss := mustGetIssueViaHTTP(t, env.URL, pid, issue.ShortID)
-	require.NotNil(t, iss.Owner)
-	assert.Equal(t, "agent2", *iss.Owner)
-}
-
-func TestClaim_ForceOverrideShowsPreviousOwner(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim force previous")
-	clitest.ResetFlags(t)
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent2", "claim", "--force", issue.ShortID)
-
-	require.Contains(t, out, "assigned to agent2")
-	require.Contains(t, out, "was: agent1")
-}
-
-func TestClaim_AgentOutputIncludesOwner(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim agent")
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent1", "--agent", "claim", issue.ShortID)
-
-	assert.Regexp(t, `(?m)^OK claim \S+`, out)
-	assert.Contains(t, out, "Owner: agent1")
-}
-
-func TestClaim_AgentForceOutputIncludesPreviousOwner(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim agent previous")
-	clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID)
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent2", "--agent", "claim", "--force", issue.ShortID)
-
-	assert.Regexp(t, `(?m)^OK claim \S+`, out)
-	assert.Contains(t, out, "Owner: agent2")
-	assert.Contains(t, out, "Previous-Owner: agent1")
 }
 
 func TestPrintClaimMutationIncludesAssignmentExpiry(t *testing.T) {
@@ -237,19 +109,113 @@ func TestPrintClaimMutationTimedNoOpIncludesAssignmentExpiry(t *testing.T) {
 	assert.Equal(t, "abcd already assigned to agent1 until 2026-09-17T21:30:00Z (no-op)\n", out.String())
 }
 
-func TestClaim_WithComment(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
+var claimPath = fakeIssuePath("abc4", "/actions/claim")
 
-	// Create an unowned issue
-	issue := clitest.CreateIssueViaHTTPFull(t, env, dir, "test claim with comment")
+func TestClaimSendsItsOptions(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want api.ClaimRequestBody
+	}{
+		{nil, api.ClaimRequestBody{}},
+		{[]string{"--ttl", "2m"}, api.ClaimRequestBody{TTLSeconds: new(int64(120))}},
+		{[]string{"--if-unowned", "--ttl", "2h"}, api.ClaimRequestBody{IfUnowned: true, TTLSeconds: new(int64(7200))}},
+		{[]string{"--force"}, api.ClaimRequestBody{Force: true}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("POST "+claimPath, api.ClaimResponse{Body: api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work").Issue, Changed: true}})
+			d.Output(append([]string{"--as", "worker", "claim", "abc4"}, tc.args...)...)
+			var got api.ClaimRequestBody
+			d.Request(http.MethodPost, claimPath).Decode(t, &got)
+			tc.want.Actor = "worker"
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
 
-	// Claim it with a comment
-	clitest.ResetFlags(t)
-	out := clitest.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--comment", "Working on this now")
+func TestClaimOutput(t *testing.T) {
+	expires := time.Date(2026, 9, 17, 21, 30, 0, 0, time.UTC)
+	owned := func(i *api.IssueOut) { i.Owner = new("worker") }
+	timed := func(i *api.IssueOut) { i.AssignmentExpiresOn = &expires }
+	for _, tc := range []struct {
+		name         string
+		response     api.ClaimResponseBody
+		human, agent string
+	}{
+		{
+			"claimed", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue, Changed: true},
+			"abc4 assigned to worker\n",
+			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
+		},
+		{
+			"timed", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned, timed).Issue, Changed: true},
+			"abc4 assigned to worker until 2026-09-17T21:30:00Z\n",
+			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: 2026-09-17T21:30:00Z\n",
+		},
+		{
+			"already owned", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue},
+			"abc4 already assigned to worker (no-op)\n",
+			"OK claim abc4 changed=false\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
+		},
+		{
+			"taken over", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue, Changed: true, PreviousOwner: new("former-worker")},
+			"abc4 assigned to worker (was: former-worker)\n",
+			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\nPrevious-Owner: former-worker\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("POST "+claimPath, api.ClaimResponse{Body: tc.response})
+			assert.Equal(t, tc.human, d.Output("claim", "abc4"))
+			assert.Equal(t, tc.agent, d.Output("--agent", "claim", "abc4"))
+			assert.Empty(t, d.Output("--quiet", "claim", "abc4"))
+		})
+	}
+}
 
-	// Should succeed
-	require.Contains(t, out, issue.ShortID)
-	require.Contains(t, out, "assigned to agent1")
+// A refused claim must not leave its follow-up comment. The fake daemon fails
+// the test if one is sent.
+func TestClaimReportsARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		status, exit int
+		kind         cli.ErrKind
+		refusal      api.ErrorEnvelope
+	}{
+		{http.StatusConflict, cli.ExitConflict, cli.KindConflict, fakeError("already_claimed", "issue is already assigned to other-worker", "choose another issue")},
+		{http.StatusServiceUnavailable, cli.ExitDaemonUnavail, cli.KindFederationOffline, fakeError("federation_offline", "failed to push pending events for project spoke-project; claim was not sent", "retry once federation sync catches up")},
+	} {
+		t.Run(tc.refusal.Error.Code, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.RespondStatus("POST "+claimPath, tc.status, tc.refusal)
+			stdout, _, err := d.Run("claim", "abc4", "--if-unowned", "--comment", "starting")
+			got := clitest.RequireCLIError(t, err, tc.exit)
+			assert.Equal(t, tc.refusal.Error, api.ErrorBody{Code: got.Code, Message: got.Message, Hint: got.Hint})
+			assert.Equal(t, tc.kind, got.Kind)
+			assert.Empty(t, stdout)
+		})
+	}
+}
+
+func TestClaimPostsItsCommentAfterTheClaim(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.Respond("POST "+claimPath, api.ClaimResponse{Body: api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work").Issue, Changed: true}})
+	comments := fakeIssuePath("abc4", "/comments")
+	respondComment(t, d, comments, claimPath)
+	d.Output("claim", "abc4", "--comment", "Working on this now")
+	assert.Equal(t, []string{"Working on this now"}, commentBodies(t, d, comments))
+}
+
+// On a spoke, the daemon forwards a timed claim to the hub inside the time that
+// the command allows. That must leave one full remote dial plus time to finish.
+func TestClaimSendsBudgetThatOutlivesHubForward(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
+	d := newBoundFakeDaemon(t)
+	d.Respond("POST "+claimPath, api.ClaimResponse{Body: api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work").Issue, Changed: true}})
+	d.Output("claim", "abc4", "--ttl", "1h")
+	budget, err := strconv.Atoi(d.Request(http.MethodPost, claimPath).Header.Get(api.RequestTimeoutHeader))
+	require.NoError(t, err)
+	assert.Greater(t, budget, 12_000)
+	assert.LessOrEqual(t, budget, 15_000)
 }
 
 // mustGetIssueViaHTTP retrieves an issue from the API and fails the test if it doesn't exist.
@@ -260,21 +226,6 @@ func mustGetIssueViaHTTP(t *testing.T, baseURL string, pid int64, ref string) st
 	type response struct {
 		Issue struct {
 			Owner *string `json:"owner"`
-		} `json:"issue"`
-	}
-	resp := clitest.GetJSON[response](t, baseURL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues/"+ref)
-	return resp.Issue
-}
-
-func mustGetTimedIssueViaHTTP(t *testing.T, baseURL string, pid int64, ref string) struct {
-	Owner               *string    `json:"owner"`
-	AssignmentExpiresOn *time.Time `json:"assignment_expires_on"`
-} {
-	t.Helper()
-	type response struct {
-		Issue struct {
-			Owner               *string    `json:"owner"`
-			AssignmentExpiresOn *time.Time `json:"assignment_expires_on"`
 		} `json:"issue"`
 	}
 	resp := clitest.GetJSON[response](t, baseURL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues/"+ref)
