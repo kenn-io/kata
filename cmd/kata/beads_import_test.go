@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,6 +263,7 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 }
 
 func installFakeBD(t *testing.T) {
+	t.Setenv("KATA_TEST_BD_EXPORT", "")
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bd is a POSIX shell script; beads-from-live-bd import isn't exercised on Windows")
@@ -269,7 +272,13 @@ func installFakeBD(t *testing.T) {
 	path := filepath.Join(bin, "bd")
 	script := `#!/bin/sh
 set -eu
-if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
+if [ -n "$KATA_TEST_BD_EXPORT" ]; then
+  case "$1" in
+    export) printf '%s\n' "$KATA_TEST_BD_EXPORT" ;;
+    comments) echo '[]' ;;
+    *) exit 2 ;;
+  esac
+elif [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
 {"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
 JSONL
@@ -634,4 +643,116 @@ func mustParseTime(t *testing.T, s string) time.Time {
 	ts, err := time.Parse(time.RFC3339Nano, s)
 	require.NoError(t, err)
 	return ts
+}
+
+func TestImportBeadsReimportDependencies(t *testing.T) {
+	const foundation = `{"id":"b1","title":"Foundation","status":"open","created_at":"2026-05-01T10:00:00Z","updated_at":"2026-05-01T10:00:00Z","comment_count":0}`
+	const walls = `{"id":"b2","title":"Walls","status":"open","created_at":"2026-05-01T10:00:00Z","updated_at":"2026-05-01T10:30:00Z","comment_count":0}`
+	both := foundation + "\n" + walls
+	dependent := func(kind string) string {
+		return strings.TrimSuffix(both, "}") + `,"dependencies":[{"depends_on_id":"b1","type":"` + kind + `"}]}`
+	}
+	setup := func(t *testing.T, initial string) (*testenv.Env, string) {
+		t.Helper()
+		env, dir, _ := setupCLIWorkspace(t)
+		installFakeBD(t)
+		t.Setenv("KATA_TEST_BD_EXPORT", initial)
+		runCLI(t, env, dir, "import", "--source-format", "beads")
+		return env, dir
+	}
+	t.Run("new waiting issue", func(t *testing.T) {
+		env, dir := setup(t, foundation)
+		t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
+		out := runCLI(t, env, dir, "import", "--source-format", "beads")
+		assert.Contains(t, out, "links 1")
+		ready := runCLI(t, env, dir, "ready")
+		assert.Contains(t, ready, "Foundation")
+		assert.NotContains(t, ready, "Walls")
+	})
+	t.Run("quiet still adds links", func(t *testing.T) {
+		env, dir := setup(t, foundation)
+		t.Setenv("KATA_TEST_BD_EXPORT", dependent(""))
+		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--quiet")
+		require.NoError(t, err)
+		assert.Empty(t, out)
+		assert.Empty(t, warn)
+		assert.NotContains(t, runCLI(t, env, dir, "ready"), "Walls")
+	})
+	t.Run("updated waiting issue", func(t *testing.T) {
+		env, dir := setup(t, both)
+		t.Setenv("KATA_TEST_BD_EXPORT", strings.Replace(dependent("conditional-blocks"), "10:30:00Z", "11:00:00Z", 1))
+		out := runCLI(t, env, dir, "import", "--source-format", "beads", "--json")
+		var result struct {
+			Updated, Links int
+			Items          []json.RawMessage
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		assert.Equal(t, 1, result.Updated)
+		assert.Equal(t, 1, result.Links)
+		assert.Len(t, result.Items, 2)
+	})
+	t.Run("dependency only", func(t *testing.T) {
+		env, dir := setup(t, both)
+		t.Setenv("KATA_TEST_BD_EXPORT", dependent("waits-for"))
+		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		require.NoError(t, err)
+		assert.Contains(t, out, "links 0")
+		assert.Regexp(t, `warning: Beads issue b2 \((\w+)\) depends on b1 \((\w+)\).*kata edit --blocked-by .*--workspace .* -- \w+`, warn)
+		assert.Contains(t, runCLI(t, env, dir, "ready"), "Walls")
+		_, warn, err = runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--quiet")
+		require.NoError(t, err)
+		assert.Empty(t, warn)
+	})
+	t.Run("parent child", func(t *testing.T) {
+		env, dir := setup(t, both)
+		t.Setenv("KATA_TEST_BD_EXPORT", dependent("parent-child"))
+		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		require.NoError(t, err)
+		assert.Contains(t, out, "links 0")
+		assert.Empty(t, warn)
+	})
+	for _, tc := range []struct{ name, initial, refuse, warning string }{
+		{"identical", dependent("blocks"), "", ""},
+		{"refused link", foundation, "/links", "but Kata could not add that dependency"},
+		{"failed list", foundation, "/issues", "could not check for missing Beads dependencies"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir, _ := setupCLIWorkspace(t)
+			installFakeBD(t)
+			var lists, posts atomic.Int32
+			env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues"):
+					lists.Add(1)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/links"):
+					posts.Add(1)
+				}
+				if tc.refuse != "" && strings.HasSuffix(r.URL.Path, tc.refuse) {
+					http.Error(w, "refused", http.StatusForbidden)
+					return true
+				}
+				return false
+			})
+			t.Setenv("KATA_TEST_BD_EXPORT", tc.initial)
+			runCLI(t, env, dir, "import", "--source-format", "beads")
+			assert.Zero(t, lists.Load())
+			assert.Zero(t, posts.Load())
+			t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
+			out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--agent")
+			require.NoError(t, err)
+			assert.Contains(t, out, "links=0")
+			assert.Equal(t, int32(1), lists.Load())
+			if tc.refuse == "/links" {
+				assert.Equal(t, int32(1), posts.Load())
+				assert.Contains(t, warn, "kata edit --blocked-by")
+			} else {
+				assert.Zero(t, posts.Load())
+			}
+			if tc.warning == "" {
+				assert.Empty(t, warn)
+			} else {
+				assert.Contains(t, warn, tc.warning)
+			}
+		})
+	}
 }

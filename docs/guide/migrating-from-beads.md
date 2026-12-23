@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-11-20
+last_edited: 2026-12-23
 ---
 
 # Migrating from Beads
@@ -83,7 +83,8 @@ The data is live right away, with no restart. Inspect it with `kata list` and
 
 For each Beads issue, the importer runs `bd comments <id> --json` to pull
 comments, then upserts the issue, its comments, labels, and dependency links
-into the current project in one all-or-nothing transaction. Large migrations
+into the current project in one all-or-nothing transaction. Missing links
+on previously imported blockers follow in separate requests. Large migrations
 are supported: the daemon accepts import bodies up to 64 MiB, roughly 25k
 issues. On SQLite, the import holds other writes until it commits, so run a
 large migration when nothing else is writing.
@@ -138,11 +139,26 @@ normalized metadata by reading the issue.
 
 ## Re-running is safe
 
-The import is idempotent. Because it keys each issue on its Beads ID, a second
-run updates issues whose Beads copy changed since the last import and leaves
-the rest alone. Issues you edited in Kata after importing are not overwritten
-when the Beads copy is older. You can run a staged migration safely: import,
-keep working in Beads, and re-import to catch up.
+You can migrate in stages: import, keep working in Beads, and import again to
+catch up. Kata recognizes each issue by its Beads ID, so importing again does
+not create duplicates. It updates issues whose Beads copy changed since the
+last import. If you edited an issue in Kata after its last change in Beads,
+Kata keeps your edits.
+
+**New dependencies.** When an import creates or updates an issue, it also adds
+any missing links to the issues that block it, even if those blockers have not
+changed. This brings back a link you removed in Kata if the waiting issue later
+changes in Beads.
+
+**Dependencies you need to check.** If you add only a dependency in Beads, the
+waiting issue may not count as changed. Kata then can't tell a new dependency
+from a link you removed in Kata, so it does not add the link. If both issues
+are open in Beads, it prints a warning with the command to add it. The warning
+repeats on each import while the link is missing. Use `--quiet` to hide it.
+
+**Dependencies you remove in Beads.** A link added this way stays in Kata even
+if you later drop the dependency in Beads. To remove it, run
+`kata edit <waiting-issue> --remove-blocked-by <blocker>`.
 
 ## Not the same as a kata backup
 

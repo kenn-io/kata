@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/importlabels"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -84,10 +87,13 @@ func (c *beadsComment) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("beads comment id must be a string or number")
 }
 
+type beadsDependencyPair struct{ blocker, waiting int }
+
 type beadsImportRequest struct {
-	Actor  string                  `json:"actor"`
-	Source string                  `json:"source"`
-	Items  []beadsImportIssueInput `json:"items"`
+	dependencies []beadsDependencyPair
+	Actor        string                  `json:"actor"`
+	Source       string                  `json:"source"`
+	Items        []beadsImportIssueInput `json:"items"`
 }
 
 type beadsImportIssueInput struct {
@@ -117,15 +123,6 @@ type beadsImportCommentInput struct {
 type beadsImportLinkInput struct {
 	Type             string `json:"type"`
 	TargetExternalID string `json:"target_external_id"`
-}
-
-type beadsImportSummary struct {
-	Source    string `json:"source"`
-	Created   int    `json:"created"`
-	Updated   int    `json:"updated"`
-	Unchanged int    `json:"unchanged"`
-	Comments  int    `json:"comments"`
-	Links     int    `json:"links"`
 }
 
 func runBeadsImport(cmd *cobra.Command) error {
@@ -175,7 +172,126 @@ func runBeadsImport(cmd *cobra.Command) error {
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	return printBeadsImportResult(cmd, response.Body, projectID)
+	if response.JSON200 == nil {
+		return fmt.Errorf("missing Beads import result")
+	}
+	summary := response.JSON200
+	summary.Links += req.addMissingDependencies(ctx, cmd, apiClient, projectID, summary.Items)
+	return printBeadsImportResult(cmd, summary, projectID)
+}
+
+// ImportBatch handles links on new blockers, but skips unchanged blockers
+// even when the issue waiting on them is new.
+func (req beadsImportRequest) addMissingDependencies(ctx context.Context, cmd *cobra.Command, client *kataclient.Client, projectID int64, results []generated.ImportItemResult) int64 {
+	if len(req.dependencies) == 0 {
+		return 0
+	}
+	byID := make(map[string]generated.ImportItemResult, len(results))
+	for _, result := range results {
+		byID[result.ExternalID] = result
+	}
+	pairs := slices.DeleteFunc(req.dependencies, func(pair beadsDependencyPair) bool {
+		return byID[req.Items[pair.blocker].ExternalID].Status == "created"
+	})
+	if len(pairs) == 0 {
+		return 0
+	}
+	issues, err := listBeadsIssues(ctx, client, projectID)
+	if err != nil {
+		if !flags.Quiet {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the import finished, but Kata could not check for missing Beads dependencies: %s. To check again, rerun the same import command.\n", textsafe.Line(err.Error()))
+		}
+		return 0
+	}
+	var added int64
+	for _, pair := range pairs {
+		blocker, waiting := req.Items[pair.blocker], req.Items[pair.waiting]
+		from, to := byID[blocker.ExternalID], byID[waiting.ExternalID]
+		source, ok := issues[from.IssueShortID]
+		target, found := issues[to.IssueShortID]
+		if !ok || !found || slices.ContainsFunc(source.Blocks, func(link generated.LinkPeer) bool { return link.UID == target.UID }) {
+			continue
+		}
+		var linkErr error
+		switch to.Status {
+		case "created", "updated":
+			changed, err := addBeadsLink(ctx, client, projectID, req.Actor, from.IssueShortID, to.IssueShortID)
+			if err == nil {
+				if changed {
+					added++
+				}
+				continue
+			}
+			linkErr = err
+		case "unchanged":
+			if blocker.Status != "open" || waiting.Status != "open" {
+				continue
+			}
+		default:
+			continue
+		}
+		if !flags.Quiet {
+			warnMissingBeadsLink(cmd, from, to, linkErr)
+		}
+	}
+	return added
+}
+
+func listBeadsIssues(ctx context.Context, client *kataclient.Client, projectID int64) (map[string]*generated.IssueOut, error) {
+	resp, err := client.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
+		PathParams: &generated.ListIssuesPath{ProjectID: projectID},
+		Query:      &generated.ListIssuesQuery{Compact: new(true)},
+	})
+	if resp == nil {
+		return nil, externalCLITransportError(resp, err)
+	}
+	if err := externalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("missing issue list")
+	}
+	issues := make(map[string]*generated.IssueOut, len(resp.JSON200.Issues))
+	for i := range resp.JSON200.Issues {
+		issue := &resp.JSON200.Issues[i]
+		issues[issue.ShortID] = issue
+	}
+	return issues, nil
+}
+
+func addBeadsLink(ctx context.Context, client *kataclient.Client, projectID int64, actor, blocker, waiting string) (bool, error) {
+	resp, err := client.CreateLinkWithResponse(ctx, &generated.CreateLinkRequestOptions{
+		PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: blocker},
+		Body:       &generated.CreateLinkBody{Actor: &actor, Type: "blocks", ToRef: waiting},
+	})
+	if resp == nil {
+		return false, externalCLITransportError(resp, err)
+	}
+	if err := externalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
+		return false, err
+	}
+	if resp.JSON200 == nil {
+		return false, errors.New("missing link result")
+	}
+	return resp.JSON200.Changed, nil
+}
+
+func warnMissingBeadsLink(cmd *cobra.Command, from, to generated.ImportItemResult, linkErr error) {
+	commands, err := retryCommandArgs(cmd, "edit", []string{"--blocked-by", from.IssueShortID}, nil, []string{to.IssueShortID})
+	command := commands.POSIX
+	if runtime.GOOS == "windows" {
+		command = commands.PowerShell
+	}
+	if err != nil {
+		command = fmt.Sprintf("kata edit --blocked-by %s -- %s", from.IssueShortID, to.IssueShortID)
+	}
+	waiting := fmt.Sprintf("%s (%s)", textsafe.Line(to.ExternalID), to.IssueShortID)
+	blocker := fmt.Sprintf("%s (%s)", textsafe.Line(from.ExternalID), from.IssueShortID)
+	if linkErr != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads issue %s depends on %s, but Kata could not add that dependency: %s. To try again, run: %s\n", waiting, blocker, textsafe.Line(linkErr.Error()), command)
+		return
+	}
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads issue %s depends on %s, but that dependency is missing in Kata. The import did not add it because you may have removed it on purpose. To add it, run: %s\n", waiting, blocker, command)
 }
 
 func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (beadsImportRequest, error) {
@@ -278,17 +394,12 @@ func beadsInitRequiredError() error {
 	return &cliError{Message: "run kata init first", Kind: kindValidation, ExitCode: ExitValidation}
 }
 
-func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64) error {
+func printBeadsImportResult(cmd *cobra.Command, summary *generated.ImportBatchResult, projectID int64) error {
 	if currentOutputMode() == outputJSON {
-		_, err := cmd.OutOrStdout().Write(bs)
-		return err
+		return json.MarshalWrite(cmd.OutOrStdout(), summary)
 	}
 	if flags.Quiet {
 		return nil
-	}
-	var summary beadsImportSummary
-	if err := json.Unmarshal(bs, &summary); err != nil {
-		return err
 	}
 	if currentOutputMode() == outputAgent {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
@@ -446,7 +557,8 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		indexByID[b.ID] = len(req.Items) - 1
 	}
 
-	for _, b := range issues {
+	seen := make(map[beadsDependencyPair]bool)
+	for i, b := range issues {
 		for _, dep := range b.Dependencies {
 			if strings.TrimSpace(dep.DependsOnID) == "" {
 				continue
@@ -456,6 +568,14 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 				return beadsImportRequest{}, fmt.Errorf("beads dependency target %q for %s not found in export", dep.DependsOnID, b.ID)
 			}
 			req.Items[idx].Links = append(req.Items[idx].Links, beadsImportLinkInput{Type: "blocks", TargetExternalID: b.ID})
+			switch dep.Type {
+			case "", "blocks", "conditional-blocks", "waits-for":
+				pair := beadsDependencyPair{idx, i}
+				if !seen[pair] {
+					seen[pair] = true
+					req.dependencies = append(req.dependencies, pair)
+				}
+			}
 		}
 	}
 
