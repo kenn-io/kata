@@ -1,9 +1,8 @@
-package issuecmd
+package commands
 
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -190,19 +189,13 @@ func TestCLISearchPreservesNativeFlagErrors(t *testing.T) {
 func TestCLISearchWriterErrors(t *testing.T) {
 	for _, selector := range [][]string{nil, {"--agent"}, {"--json"}} {
 		root := clitest.NewRootCmd()
-		root.SetOut(cliSearchErrorWriter{})
+		root.SetOut(clitest.CLISearchErrorWriter{})
 		root.SetArgs(append([]string{"cli", "search", "issue"}, selector...))
 		err := root.ExecuteContext(t.Context())
-		require.ErrorIs(t, err, errCLISearchWrite)
+		require.ErrorIs(t, err, clitest.ErrCLISearchWrite)
 		require.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, cli.RunEEntered))
 	}
 }
-
-var errCLISearchWrite = errors.New("fixture output failure")
-
-type cliSearchErrorWriter struct{}
-
-func (cliSearchErrorWriter) Write([]byte) (int, error) { return 0, errCLISearchWrite }
 
 func TestCLISearchHelpDiscovery(t *testing.T) {
 	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--help")

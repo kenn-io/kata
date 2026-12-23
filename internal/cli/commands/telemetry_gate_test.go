@@ -1,4 +1,4 @@
-package daemoncmd
+package commands
 
 import (
 	"fmt"
@@ -13,10 +13,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/hooks"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestContractHookQuietPreflight(t *testing.T) {

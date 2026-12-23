@@ -38,7 +38,7 @@ func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	// Same-launch duplicate must preserve an explicit handoff.
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
+	clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
 	invoke("start", "old-session")
 	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "stuck", got)
@@ -430,7 +430,7 @@ func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
 	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
+	clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, "stuck")
 	beforeChild := attentionSnapshot(t, env, pid, ref)
 
 	// Subagents fire SessionStart with a new conversationId and no parent id

@@ -155,7 +155,7 @@ func newMCPServeCmd() *cobra.Command {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
 			resolveCreate := mcpCreateProjectHook(scope, httpAddress, cli.DaemonAPI{Client: httpClient, BaseURL: baseURL})
-			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
+			observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
 			// served only on stdio and the 2026-07-28 HTTP path. The legacy-session
@@ -246,8 +246,9 @@ func newMCPAPIClients(ctx context.Context, resolved client.ResolvedDaemon, httpC
 	return apiClient, longRunningAPIClient, err
 }
 
-// drainOnStop lets modern request cleanup finish queued observations within one second.
-func startMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client, target client.ResolvedDaemon, drainOnStop bool) (func(), context.CancelFunc) {
+// StartMCPAgentUseReporter returns a function that reports agent use after a tool
+// call, and one that stops reporting. drainOnStop lets modern request cleanup finish queued observations within one second.
+func StartMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client, target client.ResolvedDaemon, drainOnStop bool) (func(), context.CancelFunc) {
 	if !telemetry.Eligible() {
 		return nil, func() {}
 	}

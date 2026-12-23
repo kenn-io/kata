@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/kata/internal/version"
 )
 
+// DaemonMCPUnavailableHandler logs why MCP could not start and answers every
+// request with a 503 that points to the daemon log.
 func DaemonMCPUnavailableHandler(err error) http.Handler {
 	slog.Error("daemon MCP endpoint disabled", "err", err)
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -30,6 +32,8 @@ func DaemonMCPUnavailableHandler(err error) http.Handler {
 	})
 }
 
+// NewDaemonMCPHandler serves MCP from inside the daemon, through the daemon's
+// own API.
 func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (http.Handler, error) {
 	scope, err := daemonMCPScope(ctx, store, cfg)
 	if err != nil {
@@ -58,7 +62,7 @@ func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	if err != nil {
 		return nil, err
 	}
-	observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
+	observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, false)
 	// Token administration remains an explicit sidecar-only capability.
 	admission := mcpserver.NewToolAdmission()
 	transcriptConfig, _ := config.ReadCloseTranscriptConfig()
@@ -110,6 +114,8 @@ func daemonMCPScope(ctx context.Context, store db.Storage, cfg config.MCPConfig)
 	return scope, nil
 }
 
+// DaemonMCPSelfEndpoint returns the address at which the daemon can call
+// itself.
 func DaemonMCPSelfEndpoint(endpoint kitdaemon.Endpoint) (kitdaemon.Endpoint, error) {
 	if endpoint.Network == kitdaemon.NetworkUnix {
 		return endpoint, nil
@@ -126,6 +132,8 @@ func DaemonMCPSelfEndpoint(endpoint kitdaemon.Endpoint) (kitdaemon.Endpoint, err
 	return endpoint, nil
 }
 
+// ResolveDaemonMCPStartup checks the MCP settings before the daemon starts and
+// returns the bearer token.
 func ResolveDaemonMCPStartup(ctx context.Context, cfg *config.DaemonConfig, endpoint kitdaemon.Endpoint) (string, error) {
 	if !cfg.MCP.Enabled {
 		return "", nil

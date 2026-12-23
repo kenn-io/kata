@@ -21,7 +21,7 @@ func newConfiguredTickTickSyncFetcher(c config.TickTickSyncConfig) tickticksync.
 }
 func startTickTickSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher tickticksync.Fetcher,

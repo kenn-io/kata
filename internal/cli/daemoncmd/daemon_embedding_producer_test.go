@@ -53,7 +53,7 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	_, idx, health, _, err := startEmbeddingReconciler(ctx, workers, nil, ec, client, filepath.Join(home, "vectors.db"), store, broadcaster, log.New(io.Discard, "", 0))
 	require.NoError(t, err)
 	// t.Context() is already canceled when cleanup runs.

@@ -113,15 +113,6 @@ func TestTeammateCloseFollowupContribution(t *testing.T) {
 	require.Equal(t, map[string]bool{"issue.closed": true, "issue.commented": true}, seen)
 }
 
-func TestTeammateInvalidDefaultAllowsNonIssueCommands(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_TEAMMATE", "bad/handle")
-	_, err := clitest.RunCLICapture(t, env, dir, "projects", "rename", clitest.Itoa(pid), "renamed-project")
-	require.NoError(t, err)
-	_, err = clitest.RunCLICapture(t, env, dir, "tokens", "create", "--actor", "worker", "--expires-in", "1h")
-	require.NoError(t, err)
-}
-
 func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 	for _, mode := range []string{"missing", "malformed", "reused-missing"} {
 		t.Run(mode, func(t *testing.T) {

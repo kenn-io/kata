@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/daemoncmd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -523,7 +524,7 @@ func TestHealthCommandDoesNotAutoStartDaemon(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_SERVER", "")
 
-	cmd := newHealthCmd()
+	cmd := daemoncmd.NewHealthCmd()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	err := cmd.ExecuteContext(t.Context())

@@ -91,7 +91,7 @@ func TestEmbeddingCredentialReloadRetriesRejectedBacklog(t *testing.T) {
 	ec := config.EmbeddingsConfig{BaseURL: srv.URL, Model: "m", Dims: 2, APIKey: "rejected-key"}
 	client, _, err := PreflightEmbeddingStartup(ec, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	cycles := make(chan struct{}, 1)
 	admission := func() (*activity.Lease, bool, <-chan struct{}) {
 		return activity.NewLease(func() { cycles <- struct{}{} }, nil), true, nil

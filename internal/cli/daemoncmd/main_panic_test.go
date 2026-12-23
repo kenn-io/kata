@@ -101,5 +101,5 @@ func runCLIPanicFixture() {
 			return nil
 		}
 	}
-	RunKata()
+	cli.Main(testCommands)
 }

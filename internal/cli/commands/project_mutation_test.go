@@ -1,4 +1,4 @@
-package projectcmd
+package commands
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/projectcmd"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -104,7 +105,7 @@ func TestMergeRepairsSymlinkedWorkspaceBinding(t *testing.T) {
 		t.Skipf("symlink unavailable: %v", err)
 	}
 	t.Chdir(dir)
-	require.NoError(t, repairMergedWorkspaceBinding(cli.ProjectRef{Name: "old"}, cli.ProjectRef{Name: "new"}))
+	require.NoError(t, projectcmd.RepairMergedWorkspaceBinding(cli.ProjectRef{Name: "old"}, cli.ProjectRef{Name: "new"}))
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "new", cfg.Project.Name)

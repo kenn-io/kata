@@ -511,17 +511,17 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 			if mode == "write-error" || mode == "unsent-write-error" {
 				clitest.ResetFlags(t)
 				cmd := clitest.NewRootCmd()
-				cmd.SetOut(cliSearchErrorWriter{})
+				cmd.SetOut(clitest.CLISearchErrorWriter{})
 				cmd.SetArgs(args)
 				err := cmd.ExecuteContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
-				require.ErrorIs(t, err, errCLISearchWrite)
+				require.ErrorIs(t, err, clitest.ErrCLISearchWrite)
 				var stderr bytes.Buffer
 				cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
 				if mode == "unsent-write-error" {
 					require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 					require.Contains(t, stderr.String(), "1 rows not attempted")
 				} else {
-					require.Contains(t, stderr.String(), errCLISearchWrite.Error())
+					require.Contains(t, stderr.String(), clitest.ErrCLISearchWrite.Error())
 				}
 				return
 			}

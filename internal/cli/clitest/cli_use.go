@@ -35,6 +35,7 @@ type cliUseDaemon struct {
 	Receipt atomic.Value
 }
 
+// NewCLIUseDaemon starts a CLIUseDaemon that accepts every report.
 func NewCLIUseDaemon(t *testing.T) *cliUseDaemon {
 	t.Helper()
 	d := &cliUseDaemon{}
@@ -63,6 +64,7 @@ func (d *cliUseDaemon) WaitForPosts(t *testing.T, want int32) {
 	require.Eventually(t, func() bool { return d.Posts.Load() == want }, 5*time.Second, time.Millisecond)
 }
 
+// SetCLIUseClock fixes the time that CLI use reports see until the test ends.
 func SetCLIUseClock(t *testing.T, now time.Time) {
 	t.Helper()
 	saved := cli.CLIUseNow

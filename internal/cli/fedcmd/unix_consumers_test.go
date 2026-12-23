@@ -3,18 +3,13 @@ package fedcmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,71 +19,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/testenv"
 )
-
-// Expose the real authenticated daemon and SQLite store through an independent
-// Unix endpoint, without publishing a runtime record for that endpoint.
-func unixConsumerEndpoint(t *testing.T, target string, observers ...func(*http.Request)) (string, func()) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "kata-cli-uds-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "api.sock")
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", path)
-	require.NoError(t, err)
-	upstream, err := url.Parse(target)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(upstream)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, observe := range observers {
-			observe(r)
-		}
-		proxy.ServeHTTP(w, r)
-	}), ReadHeaderTimeout: time.Second}
-	go func() { _ = server.Serve(listener) }()
-	stop := func() { _ = server.Close() }
-	t.Cleanup(stop)
-	return path, stop
-}
-
-func TestUnixConsumerHealthAndDiagnosisPreserveEndpoint(t *testing.T) {
-	clitest.ResetFlags(t)
-	env := testenv.New(t, testenv.WithAuthToken("endpoint-test-token"))
-	path, _ := unixConsumerEndpoint(t, env.URL)
-	t.Setenv("KATA_SERVER", "unix://"+path)
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"health", []string{"health", "--json"}},
-		{"diagnose", []string{"daemon", "diagnose", "--json"}},
-		{"locate", []string{"daemon", "locate", "--json"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), tc.args...)
-			require.NoError(t, err)
-			var response struct {
-				Selected struct {
-					Endpoint string `json:"endpoint"`
-				} `json:"selected"`
-				Endpoint       string          `json:"endpoint"`
-				Address        string          `json:"address"`
-				RequestBaseURL json.RawMessage `json:"request_base_url"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out), &response))
-			endpoint := response.Endpoint
-			switch tc.name {
-			case "health":
-				endpoint = response.Selected.Endpoint
-			case "locate":
-				endpoint = response.Address
-				assert.Nil(t, response.RequestBaseURL, "locate must omit the synthetic HTTP request base")
-			}
-			assert.Equal(t, "unix://"+path, endpoint)
-			assert.NotContains(t, out, "kata.invalid")
-			t.Logf("selected socket endpoint: %q", endpoint)
-		})
-	}
-}
 
 func TestUnixConsumerTransportErrorPreservesEndpoint(t *testing.T) {
 	clitest.ResetFlags(t)
@@ -121,7 +51,7 @@ func testUnixConsumerFederationTarget(t *testing.T, selection string) {
 		_, err = hub.DB.CreateProject(t.Context(), "only-hub")
 		require.NoError(t, err)
 		authorization := make(chan []string, 4)
-		path, stop := unixConsumerEndpoint(t, spoke.URL, func(r *http.Request) {
+		path, stop := clitest.UnixConsumerEndpoint(t, spoke.URL, func(r *http.Request) {
 			if r.URL.Path == "/api/v1/projects" {
 				authorization <- r.Header.Values("Authorization")
 			}

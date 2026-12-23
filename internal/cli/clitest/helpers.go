@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -960,6 +961,8 @@ func StubDistribution(t *testing.T, distribution string) {
 	t.Cleanup(func() { version.Distribution = orig })
 }
 
+// DeploymentHome creates an owner-only KATA_HOME and clears the settings that
+// would override it.
 func DeploymentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -974,6 +977,8 @@ func DeploymentHome(t *testing.T) string {
 	return home
 }
 
+// StoppedProfileCLI creates a workspace bound to a named local daemon that is
+// not running.
 func StoppedProfileCLI(t *testing.T) (home, workspace, instanceUID, projectUID string) {
 	t.Helper()
 	personal := t.TempDir()
@@ -1001,3 +1006,25 @@ instance_uid = %q
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \"work\"\n"), 0600))
 	return
 }
+
+// WriteActiveExportProfile writes a config whose active daemon is a local
+// profile.
+func WriteActiveExportProfile(t *testing.T, home, profileHome, uid string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = %q
+`, profileHome, uid)), 0600))
+}
+
+// ErrCLISearchWrite is the error that CLISearchErrorWriter returns.
+var ErrCLISearchWrite = errors.New("fixture output failure")
+
+// CLISearchErrorWriter is a writer that always fails with ErrCLISearchWrite.
+type CLISearchErrorWriter struct{}
+
+// Write fails.
+func (CLISearchErrorWriter) Write([]byte) (int, error) { return 0, ErrCLISearchWrite }

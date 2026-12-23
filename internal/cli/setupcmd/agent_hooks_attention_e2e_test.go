@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"encoding/json/jsontext"
+
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
@@ -96,17 +98,16 @@ func TestE2E_AgentHooksAttentionParity(t *testing.T) {
 			var deltas []int64
 			for _, visible := range []bool{false, true} {
 				ref := clitest.CreateIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
-				clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionMsgKey, "existing context")
+				clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionMsgKey, "existing context")
 				if scenario.name == "end number" {
 					// Seed a legacy value that metadata validation now rejects.
 					_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=json_set(metadata, '$."work.attention"', 7) WHERE short_id=?`, ref)
 					require.NoError(t, err)
 				} else if scenario.initial != "" {
-					clitest.RunCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, scenario.initial, "--json-value")
+					clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, jsontext.Value(scenario.initial))
 				}
 				if scenario.closed {
-					clitest.RunCLIAs(t, env, dir, "example-actor", "close", ref, "--done", "--message",
-						"Completed example work before the session ended; lifecycle must preserve it.", "--commit", "deadbeef")
+					clitest.CloseIssue(t, env, pid, ref, "example-actor")
 				}
 				before := attentionSnapshot(t, env, pid, ref)
 				t.Setenv("KATA_REF", ref)

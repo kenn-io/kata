@@ -592,16 +592,6 @@ func TestFederationHelpIsVisible(t *testing.T) {
 	assert.NotContains(t, out, "rewrite-author")
 }
 
-func TestFederationStatusInvisibilityNonFederatedShowUnchanged(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "ordinary issue")
-
-	out := clitest.RunCLI(t, env, dir, "show", short)
-
-	assert.Contains(t, out, short+"  ordinary issue  [open]  by tester")
-	clitest.AssertNoFederationInternals(t, out)
-}
-
 func TestFederationIdentityCLIShowsInstanceUID(t *testing.T) {
 	env := testenv.New(t)
 
@@ -1061,7 +1051,7 @@ token = "hub-token"
 `), 0600))
 			address := strings.TrimPrefix(spoke.URL, "http://")
 			if network == "unix" {
-				socket, _ := unixConsumerEndpoint(t, spoke.URL)
+				socket, _ := clitest.UnixConsumerEndpoint(t, spoke.URL)
 				address = "unix://" + socket
 			}
 			require.NoError(t, clitest.WriteRuntimeFor(clientHome, address))

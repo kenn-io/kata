@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
@@ -27,7 +28,7 @@ func TestForegroundDaemonLoggingProcess(t *testing.T) {
 	}
 	if mode == "entrypoint" {
 		os.Args = []string{"kata", "daemon", "start", "--foreground", "--listen", "not-a-host-port"}
-		RunKata()
+		cli.Main(testCommands)
 		return
 	}
 	if mode == "startup-panic" || mode == "panic-discarded" {

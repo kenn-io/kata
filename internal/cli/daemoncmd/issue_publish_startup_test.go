@@ -1,7 +1,7 @@
 package daemoncmd
 
 import (
-	"encoding/json"
+	"net/http"
 	"os"
 	"testing"
 
@@ -10,6 +10,8 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
@@ -18,7 +20,9 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	env := &testenv.Env{URL: "http://" + record.Address}
 	store := clitest.OpenKataTestDB(t, os.Getenv("KATA_DB"))
 	defer func() { _ = store.Close() }()
-	dir := clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
+	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
+	require.NoError(t, err)
+	clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
 	p, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	for _, provider := range []string{"github", "notion", "linear", "plane", "ticktick", "todoist", "twenty"} {
@@ -34,14 +38,16 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 			require.NoError(t, err)
 			_, err = store.UpsertIssueSyncBinding(t.Context(), upstream.Binding(t, project.ID, provider))
 			require.NoError(t, err)
-			out := clitest.RunCLI(t, env, dir, "sync", provider, "publish", project.Name+"#"+i.ShortID, "--json")
-			require.Contains(t, out, "created")
+			response, err := client.PublishIssueWithResponse(t.Context(), &generated.PublishIssueRequestOptions{
+				PathParams: &generated.PublishIssuePath{ProjectID: project.ID, Provider: provider},
+				Body:       &generated.PublishIssueBody{IssueRef: i.ShortID, Actor: new("worker")},
+			})
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, response.StatusCode, string(response.Body))
 			require.Equal(t, 1, upstream.Creates(provider))
-			var result struct {
-				ExternalID string `json:"external_id"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out), &result))
-			require.NotEmpty(t, result.ExternalID)
+			require.Equal(t, "created", response.JSON200.Result)
+			require.NotNil(t, response.JSON200.ExternalID)
+			require.NotEmpty(t, *response.JSON200.ExternalID)
 		})
 	}
 }

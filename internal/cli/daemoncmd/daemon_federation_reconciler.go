@@ -25,9 +25,11 @@ var newFederationConfigReconciler = func(
 	return federation.NewReconciler(cfg)
 }
 
-func startFederationConfigReconciler(
+// StartFederationConfigReconciler starts the worker that applies the
+// federation settings, and returns its health.
+func StartFederationConfigReconciler(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	daemonConfig *config.DaemonConfig,
 	store db.Storage,

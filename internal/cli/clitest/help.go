@@ -2,7 +2,11 @@ package clitest
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // HelpCommandLines returns the kata commands in help text, joining trailing
@@ -100,4 +104,45 @@ func ValidateHelpCommand(line string) error {
 	}
 	// An advertised command must also carry every flag it requires.
 	return cmd.ValidateRequiredFlags()
+}
+
+// AssertClosedBodyStdinHeredoc checks that a guide passes comment text through a
+// quoted heredoc that it also closes. The <<- operator strips tabs, but not
+// spaces, from a heredoc terminator.
+func AssertClosedBodyStdinHeredoc(t *testing.T, name, text string) {
+	t.Helper()
+	open, found := false, 0
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.Contains(line, "--body-stdin") && strings.HasSuffix(line, "<<-'EOF'") {
+			if open {
+				t.Errorf("%s: heredoc opened before the previous one closed", name)
+			}
+			open = true
+			found++
+		} else if open && strings.TrimLeft(line, "\t") == "EOF" {
+			open = false
+		}
+	}
+	if open {
+		t.Errorf("%s: heredoc never closed by an EOF line with only tabs before it", name)
+	}
+	if found == 0 {
+		t.Errorf("%s: no --body-stdin <<-'EOF' example", name)
+	}
+}
+
+var claimCommand = regexp.MustCompile("kata claim [<\\w][^\\n`<#\"]*")
+
+// AssertClaimsCarryTTL checks that each matched claim command names --ttl.
+func AssertClaimsCarryTTL(t *testing.T, name, text string) {
+	t.Helper()
+	matches := claimCommand.FindAllString(text, -1)
+	assert.NotEmpty(t, matches, name)
+	for _, match := range matches {
+		command := strings.TrimSpace(match)
+		if strings.HasSuffix(command, "[flags]") {
+			continue // the cobra usage line is a synopsis, not a command
+		}
+		assert.Contains(t, command, "--ttl", "%s: %q", name, command)
+	}
 }

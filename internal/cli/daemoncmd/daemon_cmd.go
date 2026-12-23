@@ -1534,7 +1534,7 @@ func runDaemonProcess(
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	shutdownTrigger := newDaemonShutdownTrigger(cancel)
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	closeDependencies := true
 	hooksClosed := false
 
@@ -1824,7 +1824,7 @@ func runDaemonProcess(
 		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog, cronRecorder,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
-	federationConfigHealth, federationConfigProjectStatus, notifyProviderRefused := startFederationConfigReconciler(
+	federationConfigHealth, federationConfigProjectStatus, notifyProviderRefused := StartFederationConfigReconciler(
 		ctx, workers, waitableDrainAdmission, dcfg, store, federationWake, func(event db.Event, fork activity.Admission) {
 			publisher.EventFrom(event.ProjectID, event, fork)
 		}, publisher.Reset, daemonLog,
@@ -2201,7 +2201,7 @@ func runDaemonProcess(
 
 func startDueNotificationSweeper(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	publisher httpd.EventPublisher,
@@ -2225,7 +2225,7 @@ func startDueNotificationSweeper(
 
 func startAssignmentSweeper(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	publisher httpd.EventPublisher,
@@ -2245,7 +2245,7 @@ func startAssignmentSweeper(
 
 func startExternalRootEventWake(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	store db.Storage,
 	bcast *httpd.EventBroadcaster,
 	wake func(int64),
@@ -2347,7 +2347,7 @@ func captureDaemonStartedTelemetry(ctx context.Context, store db.Storage, report
 
 func startDaemonTelemetryHeartbeat(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	store db.Storage,
 	reporter telemetry.Client,
 ) {
@@ -2400,7 +2400,7 @@ func captureDaemonTelemetryEvent(ctx context.Context, store db.Storage, reporter
 
 func startFederationRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	publisher httpd.EventPublisher,
@@ -2526,7 +2526,7 @@ func PreflightEmbeddingStartup(
 // lifetime and must close it on shutdown.
 func startEmbeddingReconciler(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	ec config.EmbeddingsConfig,
 	embedder *embedding.Client,
@@ -2564,7 +2564,7 @@ func startEmbeddingReconciler(
 // always releases the subscription via Unsub.
 func startEmbeddingNudge(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	bcast *httpd.EventBroadcaster,
 	r *search.Reconciler,
 ) {
@@ -2601,7 +2601,7 @@ func federationRunnerInterval() time.Duration {
 
 func startGitHubSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher githubsync.Fetcher,
@@ -2636,7 +2636,7 @@ func startGitHubSyncRunner(
 
 func startNotionSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher notionsync.Fetcher,
@@ -2666,7 +2666,7 @@ func startNotionSyncRunner(
 
 func startPlaneSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher planesync.Fetcher,
@@ -2695,7 +2695,7 @@ func startPlaneSyncRunner(
 }
 func startTwentySyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher twentysync.Fetcher,
@@ -2725,7 +2725,7 @@ func startTwentySyncRunner(
 
 func startLinearSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher linearsync.Fetcher,
@@ -2755,7 +2755,7 @@ func startLinearSyncRunner(
 
 func startTodoistSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher todoistsync.Fetcher,
@@ -2784,7 +2784,7 @@ func startTodoistSyncRunner(
 }
 
 // startIssueSyncRunner owns the shared wake channel and worker lifecycle.
-func startIssueSyncRunner(ctx context.Context, workers *daemonWorkerGroup, daemonLog *log.Logger, provider string, build func(<-chan struct{}, *slog.Logger) issueSyncDaemonRunner) func() {
+func startIssueSyncRunner(ctx context.Context, workers *DaemonWorkerGroup, daemonLog *log.Logger, provider string, build func(<-chan struct{}, *slog.Logger) issueSyncDaemonRunner) func() {
 	wake := make(chan struct{}, 1)
 	logger := slog.Default()
 	if daemonLog != nil {

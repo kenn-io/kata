@@ -88,7 +88,7 @@ func TestDaemonTickTickScheduledProgress(t *testing.T) {
 	runtimeTickTickBinding(t, store, p.ID)
 	f := newRuntimeTickTickFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	bcast := httpd.NewEventBroadcaster()
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()

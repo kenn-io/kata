@@ -89,7 +89,7 @@ func TestDaemonTodoistScheduledProgress(t *testing.T) {
 	runtimeTodoistBinding(t, store, p.ID)
 	f := newRuntimeTodoistFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	bcast := httpd.NewEventBroadcaster()
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()

@@ -25,7 +25,7 @@ const daemonBackupInitialDelay = 5 * time.Second
 // configuration changes.
 type daemonBackups struct {
 	ctx       context.Context // the daemon's lifetime; the controller cancels only children of it
-	workers   *daemonWorkerGroup
+	workers   *DaemonWorkerGroup
 	store     db.Storage
 	storageID string
 	logger    *log.Logger

@@ -3,7 +3,6 @@ package transfercmd
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,13 +13,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemonruntime"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/importlabels"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/testenv"
@@ -95,10 +90,11 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	var short string
 	require.NoError(t, rows.Scan(&short))
 
-	show := clitest.RunCLI(t, env, dir, "show", short)
-	assert.Contains(t, show, "Imported from Beads")
-	assert.Contains(t, show, "beads_id: b1")
-	assert.Contains(t, show, "Comment body from beads")
+	show := clitest.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
+	assert.Contains(t, show.Issue.Body, "Imported from Beads")
+	assert.Contains(t, show.Issue.Body, "beads_id: b1")
+	require.Len(t, show.Comments, 1)
+	assert.Contains(t, show.Comments[0].Body, "Comment body from beads")
 }
 
 func TestImportBeadsFromLegacyBD(t *testing.T) {
@@ -118,9 +114,10 @@ func TestImportBeadsFromLegacyBD(t *testing.T) {
 	require.NoError(t, rows.Scan(&short, &owner))
 	assert.Equal(t, "user-a", owner)
 
-	show := clitest.RunCLI(t, env, dir, "show", short)
-	assert.Contains(t, show, "Legacy comment")
-	assert.Contains(t, show, "beads_comment_count: 1")
+	show := clitest.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
+	require.Len(t, show.Comments, 1)
+	assert.Contains(t, show.Comments[0].Body, "Legacy comment")
+	assert.Contains(t, show.Issue.Body, "beads_comment_count: 1")
 
 	out, err = clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
@@ -189,66 +186,6 @@ func TestBeadsImport_AssignsShortIDs(t *testing.T) {
 		assert.True(t, shortid.Valid(item.IssueShortID),
 			"short_id %q for external_id %q must be valid", item.IssueShortID, item.ExternalID)
 	}
-}
-
-func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
-	clitest.ResetFlags(t)
-	clitest.StubIsTTY(t, true)
-	env := testenv.New(t)
-	dir := t.TempDir()
-	clitest.RunGit(t, dir, "init", "--quiet")
-	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-	clitest.InstallFakeBD(t)
-
-	out, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
-	assert.Contains(t, out+stderr, "created and bound project")
-	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
-	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
-}
-
-func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {
-	clitest.ResetFlags(t)
-	clitest.StubIsTTY(t, true)
-	env := testenv.New(t, testenv.WithAuthToken("work-token"))
-	personalHome, dir := t.TempDir(), t.TempDir()
-	t.Setenv("KATA_HOME", personalHome)
-	t.Setenv("KATA_DB", filepath.Join(personalHome, "kata.db"))
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_SERVER", "")
-	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
-	clitest.InstallFakeBD(t)
-
-	uid := env.DB.InstanceUID()
-	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"),
-		[]byte("[auth]\ntoken = \"work-token\"\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(personalHome, "config.toml"),
-		[]byte(fmt.Sprintf("[[daemon]]\nname = \"work\"\nlocal = true\nhome = %q\ninstance_uid = %q\n", env.Home, uid)), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"),
-		[]byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"),
-		[]byte("version = 1\n[server]\ndaemon = \"work\"\n"), 0o600))
-	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{
-		Name: "work", Local: true, Home: env.Home, InstanceUID: uid,
-	})
-	require.NoError(t, err)
-	ns, err := daemonruntime.NewNamespaceForHome(env.Home, profile.StorageID)
-	require.NoError(t, err)
-	require.NoError(t, ns.EnsureDirs())
-	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{
-		PID: os.Getpid(), Address: strings.TrimPrefix(env.URL, "http://"), Network: "tcp",
-	})
-	require.NoError(t, err)
-	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.ErrorIs(t, err, db.ErrNotFound)
-
-	out, _, err := clitest.RunAtTerminal(t, nil, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
-
-	require.NoError(t, err)
-	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
-	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.NoError(t, err)
 }
 
 func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {

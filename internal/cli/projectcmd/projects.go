@@ -354,7 +354,7 @@ func projectsMergeCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if err := repairMergedWorkspaceBinding(source, b.Target); err != nil {
+			if err := RepairMergedWorkspaceBinding(source, b.Target); err != nil {
 				return err
 			}
 			if cli.CurrentOutputMode() == cli.OutputJSON {
@@ -411,7 +411,9 @@ func projectsMergeCmd() *cobra.Command {
 	return cmd
 }
 
-func repairMergedWorkspaceBinding(source, target cli.ProjectRef) error {
+// RepairMergedWorkspaceBinding points the workspace at the project that its
+// own project was merged into.
+func RepairMergedWorkspaceBinding(source, target cli.ProjectRef) error {
 	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return err

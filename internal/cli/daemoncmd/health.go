@@ -1,4 +1,4 @@
-package commands
+package daemoncmd
 
 import (
 	"bytes"
@@ -16,7 +16,8 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
-func newHealthCmd() *cobra.Command {
+// NewHealthCmd builds the `kata health` command.
+func NewHealthCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "health",
 		Short:   "report daemon health",

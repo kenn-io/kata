@@ -22,7 +22,7 @@ func newConfiguredGitLabSyncFetcher(c config.GitLabSyncConfig) gitlabsync.Fetche
 
 func startGitLabSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher gitlabsync.Fetcher,

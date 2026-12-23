@@ -2375,7 +2375,7 @@ func TestDaemonTelemetryProducersIncludeProjectCount(t *testing.T) {
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
@@ -2634,7 +2634,7 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 		t.Cleanup(func() { newGitHubSyncDaemonRunner = orig })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
@@ -2670,7 +2670,7 @@ func TestDaemonStartGitHubSyncRunnerNilFetcherUsesHTTPFetcher(t *testing.T) {
 		t.Cleanup(func() { newGitHubSyncDaemonRunner = orig })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		startGitHubSyncRunner(ctx, workers, nil, store, nil, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
@@ -2693,7 +2693,7 @@ func TestDaemonGitHubSyncRunnerTickerSyncsDueBindingWithoutManualOnce(t *testing
 		bcast := httpd.NewEventBroadcaster()
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
@@ -2723,7 +2723,7 @@ func TestDaemonGitHubSyncRunnerBroadcastsNativeImportEvents(t *testing.T) {
 		hookSink := &recordingDaemonHookSink{}
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hookSink), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
@@ -2762,7 +2762,7 @@ func TestDaemonGitHubSyncRunnerDoesNotOverlapWakeWhileBindingIsInFlight(t *testi
 		fetcher.releaseRepository = make(chan struct{})
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
@@ -3291,7 +3291,7 @@ func TestExternalRootEventWakeUsesActualNativeEventsAndSkipsProjectionLoops(t *t
 	broadcaster := httpd.NewEventBroadcaster()
 	wakes := make(chan int64, 10)
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	t.Cleanup(func() {
 		cancel()
 		// t.Context() is already canceled when cleanup runs.
@@ -3359,7 +3359,7 @@ func TestExternalRootEventWakeReconnectsAfterBroadcasterOverflow(t *testing.T) {
 		release := make(chan struct{})
 		var wakeCount atomic.Int64
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		defer func() {
 			cancel()
 			synctest.Wait()
@@ -3423,7 +3423,7 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 		release := make(chan struct{})
 		var wakeCount atomic.Int64
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		defer func() {
 			cancel()
 			synctest.Wait()
@@ -3666,7 +3666,7 @@ func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 
 		progress := githubsync.NewProgressTracker()
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(nil, hooks.NewNoop()), log.New(io.Discard, "", 0), progress)
 		defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
 
@@ -3708,7 +3708,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	githubFetcher.blockRepository = make(chan struct{}, 1)
 	githubFetcher.releaseRepository = make(chan struct{})
 	githubTracker := githubsync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	startGitHubSyncRunner(ctx, workers, nil, store, githubFetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), githubTracker)
 	wake := startNotionSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
@@ -3777,7 +3777,7 @@ func TestDaemonNotionScheduledFactorySharesDependencies(t *testing.T) {
 	newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) issueSyncDaemonRunner { captured = cfg; return runner }
 	defer func() { newNotionSyncDaemonRunner = original }()
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	admission := activity.WaitableAdmission(func() (*activity.Lease, bool, <-chan struct{}) { return nil, false, nil })
 	wake := startNotionSyncRunner(ctx, workers, admission, store, fetcher, httpd.NewEventPublisher(nil, hooks.NewNoop()), nil, tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
@@ -3885,7 +3885,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 			defer func() { require.NoError(t, store.Close()) }()
 			ctx, cancel := context.WithCancel(t.Context())
-			workers := newDaemonWorkerGroup()
+			workers := NewDaemonWorkerGroup()
 			defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
 			project, err := store.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
@@ -3934,7 +3934,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 		defer func() { require.NoError(t, store.Close()) }()
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := NewDaemonWorkerGroup()
 		t.Cleanup(func() {
 			cancel()
 			// t.Context() is already canceled when cleanup runs.
