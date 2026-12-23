@@ -247,7 +247,11 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 
 func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
 	merged := *current
-	merged.Revision = updated.Revision
+	// Fields an earlier change left stale keep their old revision until the
+	// refetch, so a confirmation that names them is refused.
+	if current.Revision == entry.revision {
+		merged.Revision = updated.Revision
+	}
 	merged.UpdatedAt = updated.UpdatedAt
 	switch entry.kind {
 	case "close", "reopen":

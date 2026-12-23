@@ -394,6 +394,10 @@ func TestModelRealDaemonUndoParentSwapThenReplaceBeforeRefresh(t *testing.T) {
 		m, _ = updateModel(m, cmd())
 	}
 
+	priority := int64(1)
+	resp, err := client.SetPriority(ctx, project.ID, child.UID, &priority, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
 	detail := read()
 	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
 	replaceWith(second.ShortID)
@@ -405,6 +409,13 @@ func TestModelRealDaemonUndoParentSwapThenReplaceBeforeRefresh(t *testing.T) {
 	m = runUndoKey(t, m)
 	require.Equal(t, first.UID, read().Parent.UID)
 
+	replaceWith(third.ShortID)
+	require.Equal(t, first.UID, read().Parent.UID, "a confirmation naming the old parent must not write")
+
+	// A second undo must not make the stale parent look current.
+	m.input = inputState{}
+	m = runUndoKey(t, m)
+	require.Nil(t, read().Issue.Priority)
 	replaceWith(third.ShortID)
 	require.Equal(t, first.UID, read().Parent.UID, "a confirmation naming the old parent must not write")
 }
