@@ -50,9 +50,14 @@ The pinned Docker `--check` is the authoritative byte-for-byte verification.
 For verification, append `--check` to the second command and mount the
 checkout read-only with `--volume "$PWD:/work:ro"`. Pull request CI runs the
 same check when the SVG, generated assets, or generator scripts change. The
-`icon-assets` pre-commit hook runs `scripts/generate-icons.sh --check` when those
-paths are staged; committing generated files without the SVG fails unless the
-bytes match the current SVG.
+`icon-assets` pre-commit hook inspects the Git index (staged paths only) and
+does not run image tools locally. When icon-related paths are staged, it rejects
+generated binaries (`assets/icons/favicon.ico`, `assets/icons/apple-touch-icon.png`,
+and `internal/mcpicon/assets/icon.png`) unless `docs/website/favicon.svg` or a
+correct `docs/overrides/assets/images/favicon.svg` symlink is also staged, allows
+generator script or Dockerfile updates alongside generated files, and rejects
+replacing or deleting that symlink or repointing it away from the canonical SVG.
+Pull request CI verifies bytes with the pinned Docker environment.
 
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
