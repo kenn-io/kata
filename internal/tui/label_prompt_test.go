@@ -221,6 +221,7 @@ func indexOf(lines []string, prefix string) int {
 
 func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 	applyColorMode(colorDark, true)
+	defer applyDefaultColorMode()
 	labels := []LabelCount{{Label: "apple"}, {Label: "apricot"}, {Label: "berry"}, {Label: "pear"}}
 
 	for _, tc := range []struct {
