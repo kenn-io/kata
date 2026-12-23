@@ -381,6 +381,7 @@ type formTarget struct {
 	replyKind      string
 	forceReply     bool
 	idempotencyKey string
+	submittedTitle string
 	submittedBody  string
 	submittedKind  string
 	projectID      int64

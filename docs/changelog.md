@@ -94,6 +94,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Handle a repeated issue title without leaving the tool you're in. When
+  `kata_create` is refused over MCP, the error names the existing issues. In the
+  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
+  Korean or Japanese title that you paste in decomposed Unicode form, as macOS
+  file names often are.
 
 - `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
   comma split the name in two. Scripts that pass two people as `--actor a,b`
