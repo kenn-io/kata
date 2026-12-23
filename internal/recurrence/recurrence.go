@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/teambition/rrule-go"
+
+	"go.kenn.io/kata/internal/metadata"
 )
 
 const dateFmt = "2006-01-02"
@@ -44,19 +46,17 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		return nil, fmt.Errorf("build rrule: %w", err)
 	}
 
-	// Walk advances by date, not by sub-day occurrence. If the RRULE has
-	// sub-day components (FREQ=HOURLY, BYHOUR, etc.), r.After may return a
-	// time on the same calendar date as afterDate. Skip any same-date (or
-	// earlier) results by advancing until we get a strictly-later date or
-	// the series is exhausted.
+	// Sub-day rules can return more occurrences on the same date.
 	afterFormatted := afterDate.Format(dateFmt)
 	n := r.After(afterDate, false)
 	for !n.IsZero() {
 		// Compare instants too because wall times can repeat when clocks fall back.
 		if !cutoff.IsZero() {
-			year, month, day := n.Date()
-			hour, minute, second := n.Clock()
-			if time.Date(year, month, day, hour, minute, second, 0, loc).After(cutoff) {
+			instant, err := metadata.ResolveLocalWallTime(n, loc)
+			if err != nil {
+				return nil, err
+			}
+			if instant.After(cutoff) {
 				return nil, nil
 			}
 		}

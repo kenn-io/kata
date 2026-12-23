@@ -36,6 +36,7 @@ func TestWalk_WeeklyDailyMonthly(t *testing.T) {
 		{"FREQ=YEARLY;INTERVAL=300;UNTIL=24000101T000000Z", "2026-01-01", "UTC", "2026-01-01", "2326-01-01"},
 		// The first 01:45 is 05:45 UTC, before the cutoff at the second 01:15.
 		{"FREQ=DAILY;BYHOUR=1;BYMINUTE=45;UNTIL=20261101T061500Z", "2026-10-31", "America/New_York", "2026-10-31", "2026-11-01"},
+		{"FREQ=DAILY;BYHOUR=2;BYMINUTE=45;UNTIL=20261025T010000Z", "2026-10-24", "Europe/Berlin", "2026-10-24", "2026-10-25"},
 	}
 	for _, c := range cases {
 		t.Run(c.rule+"/"+c.after, func(t *testing.T) {
