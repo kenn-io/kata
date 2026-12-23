@@ -2053,6 +2053,7 @@ func TestCreate_IdempotencyMismatch(t *testing.T) {
 		map[string]any{"actor": "agent-1", "title": "different title", "body": "different body"})
 	require.Equal(t, 409, second.Status, string(second.Body))
 	assert.Contains(t, string(second.Body), `"code":"idempotency_mismatch"`)
+	assert.Contains(t, string(second.Body), `"hint":"use a fresh --idempotency-key, or repeat the original create exactly"`)
 	// Decode the response and pin the short_id echo so a future regression
 	// that drops the data field surfaces immediately. The wire envelope is
 	// {status, error: {code, message, data: {...}}}.
@@ -2516,6 +2517,25 @@ func TestListIssues_BlockedFieldFollowsReadyPredicate(t *testing.T) {
 		"closed issue with an open blocker must not serialize blocked:true")
 	require.Len(t, closedRow.blockedBy, 1,
 		"closed issue's blocker edge must still hydrate into blocked_by")
+}
+
+// Clients name an issue by the refs in its row. The old "number" field would
+// give them a second identity that no command accepts.
+func TestListIssues_RowsCarryRefs(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	issue := daemontest.MakeIssue(t, env, pid, "example work")
+
+	for _, path := range []string{daemontest.ProjectPath(pid) + "/issues", "/api/v1/issues"} {
+		var out struct {
+			Issues []map[string]any `json:"issues"`
+		}
+		daemontest.EnvGetJSON(t, env, path, &out)
+		require.Len(t, out.Issues, 1)
+		assert.Equal(t, issue.ShortID, out.Issues[0]["short_id"], path)
+		assert.Equal(t, "example-project#"+issue.ShortID, out.Issues[0]["qualified_id"], path)
+		assert.NotContains(t, out.Issues[0], "number", path)
+	}
 }
 
 // TestListAllIssues_AcrossProjects pins #22's wire contract: GET /api/v1/issues

@@ -71,6 +71,33 @@ func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
 	require.Equal(t, want, search.Results[0].Successor.QualifiedID)
 }
 
+// A close can name an issue in another project by its qualified ref or its ULID.
+func TestCloseNamesSuccessorInAnotherProject(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	replacement := daemontest.MakeIssue(t, env, daemontest.MakeProject(t, env, "", "other-project"), "Canonical plan")
+	want := "other-project#" + replacement.ShortID
+
+	for _, tc := range []struct{ evidence, reason, ref string }{
+		{"superseded-by", "superseded", want},
+		{"duplicate-of", "duplicate", replacement.UID},
+	} {
+		t.Run(tc.evidence, func(t *testing.T) {
+			old := daemontest.MakeIssue(t, env, pid, "Old plan "+tc.reason)
+			resp, body := closeIssueWithEvidence(t, env, pid, old.ID, "tester", tc.reason,
+				"Continued in the canonical plan in the other project.", []map[string]any{{"type": tc.evidence, "issue_ref": tc.ref}})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+			var show struct {
+				Issue successorProbe `json:"issue"`
+			}
+			daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues/"+old.ShortID, &show)
+			require.NotNil(t, show.Issue.Successor)
+			require.Equal(t, want, show.Issue.Successor.QualifiedID)
+		})
+	}
+}
+
 func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
