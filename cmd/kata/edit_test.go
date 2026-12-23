@@ -340,7 +340,7 @@ func TestEdit_CrossProjectLinkViaQualifiedRef(t *testing.T) {
 // using a qualified ref) renders the hub subject as "blocked-by: hub-project#<sid>".
 // This exercises the wire-data reverse-POV rendering path in linkLabelFromPOV:
 // from the spoke issue's viewpoint the link type is "blocks" and from == hub
-// subject, so linkLabelFromPOV returns ("blocked-by", peerRefForDisplay(from, spokeProject)).
+// subject, so linkLabelFromPOV returns ("blocked-by", peerRefForDisplay(from, "")).
 // Since from.Project == "hub-project" != "spoke-project", it must render qualified.
 func TestEdit_CrossProjectLinkReversePOV(t *testing.T) {
 	env := testenv.New(t)

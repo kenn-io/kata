@@ -44,29 +44,29 @@ func TestShowClosedStatusIncludesReasonAndSuccessor(t *testing.T) {
 		return response
 	}
 	const head = `"short_id":"x43q","uid":"01TEST","title":"agenda usage meter","author":"user-a","status":"closed",`
-	t.Run("same project successor is bare", func(t *testing.T) {
+	t.Run("same project successor is qualified", func(t *testing.T) {
 		response := show(t, `{`+head+`"closed_reason":"superseded","successor":{"short_id":"abcd","qualified_id":"agenda#abcd"}}`)
 		var out bytes.Buffer
-		require.NoError(t, printShowHuman(&out, response, "agenda", nil, showView{}))
-		assert.Contains(t, out.String(), "x43q  agenda usage meter  [closed · superseded by abcd]  by user-a\n")
+		require.NoError(t, printShowHuman(&out, response, nil, showView{}))
+		assert.Contains(t, out.String(), "x43q  agenda usage meter  [closed · superseded by agenda#abcd]  by user-a\n")
 		out.Reset()
-		require.NoError(t, printShowAgent(&out, response, "agenda", "show", showView{}))
+		require.NoError(t, printShowAgent(&out, response, "show", showView{}))
 		assert.Contains(t, out.String(), "Reason: superseded")
-		assert.Contains(t, out.String(), "Successor: abcd")
+		assert.Contains(t, out.String(), "Successor: agenda#abcd")
 	})
 	t.Run("cross project successor is qualified", func(t *testing.T) {
 		response := show(t, `{`+head+`"closed_reason":"duplicate","successor":{"short_id":"abcd","qualified_id":"other#abcd"}}`)
 		var out bytes.Buffer
-		require.NoError(t, printShowHuman(&out, response, "agenda", nil, showView{}))
+		require.NoError(t, printShowHuman(&out, response, nil, showView{}))
 		assert.Contains(t, out.String(), "[closed · duplicate of other#abcd]")
 	})
 	t.Run("reason only", func(t *testing.T) {
 		response := show(t, `{`+head+`"closed_reason":"done"}`)
 		var out bytes.Buffer
-		require.NoError(t, printShowHuman(&out, response, "agenda", nil, showView{}))
+		require.NoError(t, printShowHuman(&out, response, nil, showView{}))
 		assert.Contains(t, out.String(), "[closed · done]")
 		out.Reset()
-		require.NoError(t, printShowAgent(&out, response, "agenda", "show", showView{}))
+		require.NoError(t, printShowAgent(&out, response, "show", showView{}))
 		assert.NotContains(t, out.String(), "Successor")
 	})
 }

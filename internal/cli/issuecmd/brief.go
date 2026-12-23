@@ -38,7 +38,7 @@ func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, proj
 	}
 	packet := brief.New()
 	for _, link := range b.Links {
-		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, "", link.From, link.To)
+		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, link.From, link.To)
 		peer := link.To
 		if peer.UID == b.Issue.UID {
 			peer = link.From
