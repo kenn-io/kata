@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Backup and restore
@@ -240,12 +240,26 @@ against volume loss.
 
 ## Restore
 
-To restore into a fresh SQLite database file, run:
+To return a SQLite database to a full backup (for a single-project export,
+[merge it](#merge-a-single-project-snapshot) instead), replace its contents
+while the daemon is stopped. This discards everything that isn't in the backup:
 
 ```sh
-kata import --input backups/kata-20260531.jsonl --target ~/.kata/restored.db
+kata daemon stop &&
+  kata import --force --input backups/kata-20260531.jsonl --target "${KATA_HOME:-$HOME/.kata}/kata.db" &&
+  kata daemon start
 ```
 
+These steps act on the current `KATA_HOME`, even when the workspace selects a
+[local daemon profile](local-daemon-profiles.md). To restore a profile's
+database, first run `unset KATA_DSN KATA_DB` and
+`export KATA_HOME=/absolute/profile-home`, then run the steps above.
+
+If `KATA_DSN`, `KATA_DB`, or `[storage].dsn` is set, use the path of the
+[database it selects](../reference/configuration.md#database-selection) as
+`--target` instead.
+
+To restore into a separate copy, omit `--force` and choose a new path.
 Import checks for a running daemon in the current `KATA_HOME` before it
 checks `--target`. If the source daemon needs to stay up, use a separate
 idle home and a fresh SQLite path:
@@ -256,8 +270,8 @@ KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl 
 
 Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
-database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file
-or move it into `KATA_HOME` as `kata.db`, and then restart.
+database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file,
+and then restart.
 
 Without `--merge`, `kata import` replaces the target contents with the input
 snapshot instead of adding records to an existing database.
@@ -265,7 +279,7 @@ snapshot instead of adding records to an existing database.
 For SQLite, `--force` replaces an existing current-schema database in one
 transaction while keeping its file identity. It refuses an existing target with
 an older or unknown schema version without upgrading or modifying it; restore
-to a fresh path with the command above, or explicitly upgrade the existing
+into a separate copy as described above, or explicitly upgrade the existing
 target separately before retrying. Orphan `-wal` or `-shm` files also cause a
 refusal, so recover or remove that file set explicitly or choose a fresh
 destination. A destination that appears after import starts is never
