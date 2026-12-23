@@ -6,6 +6,7 @@ workflows:
     '.github/workflows/release-commands.yml':
         - 'actions/checkout@v7.0.1'
         - 'kenn-io/actions@main'
+    '.github/workflows/runner-label-probe.yml': []
     '.github/workflows/sibling-pins.yml':
         - 'kenn-io/actions@main'
     '.github/workflows/test-pr.yml': []
