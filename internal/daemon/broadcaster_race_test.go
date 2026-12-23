@@ -35,9 +35,9 @@ func TestSSE_OutOfOrderBroadcastsEmitInIDOrder(t *testing.T) {
 	require.True(t, ok)
 	second, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
-	assert.Equal(t, strconv.FormatInt(evt1.ID, 10), first.id,
+	assert.Equal(t, strconv.FormatInt(evt1.ID, 10), first.ID,
 		"first frame must be the lower id, regardless of broadcast order")
-	assert.Equal(t, strconv.FormatInt(evt2.ID, 10), second.id)
+	assert.Equal(t, strconv.FormatInt(evt2.ID, 10), second.ID)
 }
 
 // TestSSE_LivePhaseChecksPurgeResetBeforeReplay pins the cross-cutting fix
@@ -62,7 +62,7 @@ func TestSSE_LivePhaseChecksPurgeResetBeforeReplay(t *testing.T) {
 
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
-	assert.Equal(t, "sync.reset_required", frame.event,
+	assert.Equal(t, "sync.reset_required", frame.Event,
 		"live phase must surface the reset before replaying post-purge events")
 }
 

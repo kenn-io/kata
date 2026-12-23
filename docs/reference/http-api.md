@@ -42,19 +42,25 @@ aliases or filesystem paths.
 ## Local embeddings setup
 
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
-bytes, Ollama availability, setup job, indexing progress, `can_change`, and
-`can_restart`. While the daemon keeps retrying after an indexing error,
-`indexing.failed` reports that error. Daemon administrators also see aggregate
-indexing counts, time estimates, and detailed setup errors. The provider's
-endpoint, model, and dimensions are shown to administrators and to the local
-owner of a read-only daemon. Issue-scoped credentials and remote daemon views
-get progress and failure state without provider details. For the built-in
-provider, `endpoint` is omitted until its local server is running; reading
-status does not start a server.
+bytes, Ollama availability, setup job, indexing progress, `can_change`,
+`can_turn_off`, and `can_restart`. While the daemon keeps retrying after an
+indexing error, `indexing.failed` reports that error. Daemon administrators also
+see aggregate indexing counts, time estimates, and detailed setup errors. The
+provider's endpoint, model, and dimensions are shown to administrators and to
+the local owner of a read-only daemon. Issue-scoped credentials and remote
+daemon views get progress and failure state without provider details. For the
+built-in provider, `endpoint` is omitted until its local server is running;
+reading status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
-the setting, and reports the `restart` job state until the daemon restarts. When
+the setting, and reports the `restart` job state until the daemon restarts. To
+turn search by meaning off while keeping saved provider settings (API
+`0.132.0`), call `DELETE /api/v1/embeddings/local`. It returns `202` with the
+status payload, writes `off = true` under `[search.embeddings]`, and reports a
+`restart` job with `turning_off: true` until the daemon restarts (returning
+`403` without daemon administration, `404` when setup is unavailable, and `409`
+when a job is already active or search by meaning is already off). When
 `can_restart` is true, a daemon administrator can call
 `POST /api/v1/embeddings/local/restart`. That route returns `202` with an empty
 body, keeps the job state at `restart`, sets `restart_in_progress`, disables
@@ -98,6 +104,11 @@ scripts, branch on `code` instead of matching `message` or `hint`.
 HTTP 429 with code `server_busy` means an upstream hub refused the request
 because it is busy. The message names the hub. A `Retry-After` header, when
 present, states when to retry.
+
+HTTP 499 with code `client_closed` means the caller canceled the HTTP request
+before the daemon finished answering (for example, disconnecting a held
+federation watch or long poll). Deadlines, custom cancel causes, and real
+server errors keep their own error status instead of returning `499`.
 
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
@@ -474,9 +485,11 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
+| `0.136.0` | Browser issue history events (`UIHistoryEvent`) include optional `transcript_url` on `issue.closed`, rebuilt against `[agentsview].browser_url` when recorded under `[agentsview].former_urls`. |
 | `0.135.0` | Issue and lease status may report `timed_claim_actor`, the actor the hub assigns to a forwarded timed claim. |
 | `0.134.0` | Relays can offer signed root key transitions to recover a restored hub. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |

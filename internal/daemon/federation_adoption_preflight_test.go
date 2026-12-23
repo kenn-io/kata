@@ -5,54 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/uid"
 )
-
-func adoptionRun(t *testing.T, store db.Storage, project db.Project, sessions bool) db.ObserveCronRun {
-	t.Helper()
-	return adoptionRunAs(t, store, project, sessions, "worker")
-}
-
-// adoptionRunAs records the run's local events as actor, so a test that pushes
-// them to a hub can use the actor its enrollment is bound to.
-func adoptionRunAs(t *testing.T, store db.Storage, project db.Project, sessions bool, actor string) db.ObserveCronRun {
-	t.Helper()
-	definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"}
-	job, _, err := store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: actor, Definition: definition})
-	require.NoError(t, err)
-	runUID, err := uid.New()
-	require.NoError(t, err)
-	summary := cron.Summary{Version: 1}
-	if sessions {
-		marker := true
-		summary.SessionsIncomplete = &marker
-	}
-	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: actor, Status: "succeeded", Summary: summary}
-	observed, err := store.ObserveCronRun(t.Context(), in)
-	require.NoError(t, err)
-	in.ExpectedRevision = observed.Run.Revision
-	return in
-}
-
-func adoptionParams(project db.Project, hubURL string) daemon.EnsureFederationReplicaParams {
-	params := replicaServiceParams()
-	params.ProjectName = project.Name
-	params.AdoptExisting = true
-	params.HubURL = hubURL
-	params.Credential.HubURL = hubURL
-	return params
-}
 
 // A session-bearing adoption probes the hub before any rekey. Session-free
 // adoption never probes; that is asserted by the saved-credential matrix below.
@@ -72,7 +33,7 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	source := params.Credential
 	source.Capabilities = "pull,push"
-	credentials.put(project.UID, source)
+	credentials.Put(project.UID, source)
 	params.HubClientFactory = func(_ context.Context, c config.FederationCredential) (*http.Client, error) {
 		require.Equal(t, params.Credential.Token, c.Token)
 		return server.Client(), nil
@@ -81,7 +42,7 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Contains(t, err.Error(), "cron_run_sessions_v1")
 	require.Equal(t, 1, gets)
-	require.Zero(t, credentials.rekeyCalls)
+	require.Zero(t, credentials.RekeyCalls)
 	current, err := store.ProjectByID(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, project.UID, current.UID)
@@ -125,7 +86,7 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	source := params.Credential
 	source.Capabilities = "pull,push"
-	credentials.put(project.UID, source)
+	credentials.Put(project.UID, source)
 	wrapped := &lateSessionStore{Store: store, before: func() { adoptionRun(t, store, project, true) }}
 	// The store's own refusal reaches the service. That the refusal leaves the
 	// project, binding, events and cursor untouched is owned by the dbtest
@@ -173,7 +134,7 @@ func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {
 	existing.Capabilities = "pull,push"
 	existing.Signing = &signingpolicy.Source{KeyID: "example", HubURL: server.URL}
 	credentials := newReplicaCredentialStore()
-	credentials.put(replicaHubProjectUID, existing)
+	credentials.Put(replicaHubProjectUID, existing)
 	calls := 0
 	params.HubClientFactory = func(_ context.Context, c config.FederationCredential) (*http.Client, error) {
 		calls++
@@ -184,8 +145,8 @@ func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {
 	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.ErrorIs(t, err, daemon.ErrFederationReplicaBindingConflict)
 	require.Equal(t, 1, calls)
-	require.Zero(t, credentials.rekeyCalls)
-	require.Zero(t, credentials.storeCalls)
+	require.Zero(t, credentials.RekeyCalls)
+	require.Zero(t, credentials.StoreCalls)
 }
 
 func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
@@ -210,109 +171,4 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, gets)
-}
-
-// D24: omitted enrollment tokens use the saved hub credential without writing it.
-func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
-	t.Setenv("TEST_REPLICA_SIGNING_KEY", strings.Repeat("k", 64))
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		for _, name := range []string{"supporting hub", "explicit signing", "replaced during probe", "removed during probe", "no saved credential", "different origin", "different project", "session-free"} {
-			t.Run(name, func(t *testing.T) {
-				projectUID, err := uid.New()
-				require.NoError(t, err)
-				hubUID, err := uid.New()
-				require.NoError(t, err)
-				project, err := store.CreateProjectWithUID(t.Context(), "spoke-"+projectUID, projectUID)
-				require.NoError(t, err)
-				adoptionRun(t, store, project, name != "session-free")
-				before, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-				require.NoError(t, err)
-				cursor, err := store.MaxEventID(t.Context())
-				require.NoError(t, err)
-				runs, err := store.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
-				require.NoError(t, err)
-				credentials := newReplicaCredentialStore()
-				var calls atomic.Int32
-				var saved, replacement config.FederationCredential
-				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					calls.Add(1)
-					switch name {
-					case "replaced during probe":
-						credentials.put(hubUID, replacement)
-					case "removed during probe":
-						_ = credentials.DeleteFederationCredential(t.Context(), hubUID)
-					}
-					w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-					_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubUID)
-				}))
-				t.Cleanup(server.Close)
-				params := adoptionParams(project, server.URL)
-				params.HubProjectUID = hubUID
-				saved = params.Credential
-				saved.Signing = &signingpolicy.Source{KeyID: "saved", KeyEnv: "TEST_REPLICA_SIGNING_KEY", HubURL: server.URL}
-				if name == "different origin" {
-					saved.HubURL = "http://other.example"
-				}
-				if name == "different project" {
-					saved.HubProjectID++
-				}
-				replacement = saved
-				replacement.Token = "replacement-token"
-				if name != "no saved credential" && name != "session-free" {
-					credentials.put(hubUID, saved)
-				}
-				params.Credential.Token = ""
-				if name == "explicit signing" {
-					params.Credential.Signing = &signingpolicy.Source{KeyID: "requested", KeyEnv: "TEST_REPLICA_SIGNING_KEY", HubURL: server.URL}
-				}
-				params.HubClientFactory = func(_ context.Context, c config.FederationCredential) (*http.Client, error) {
-					require.Equal(t, saved, c)
-					return server.Client(), nil
-				}
-				_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-				success := name == "supporting hub" || name == "explicit signing" || name == "session-free"
-				if success {
-					require.NoError(t, err)
-				} else {
-					require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
-					if name == "replaced during probe" || name == "removed during probe" {
-						require.Contains(t, err.Error(), "federation credential changed while contacting the hub")
-					}
-					current, e := store.ProjectByID(t.Context(), project.ID)
-					require.NoError(t, e)
-					require.Equal(t, project, current)
-					_, e = store.FederationBindingByProject(t.Context(), project.ID)
-					require.ErrorIs(t, e, db.ErrNotFound)
-					after, e := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-					require.NoError(t, e)
-					require.Equal(t, before, after)
-					afterCursor, e := store.MaxEventID(t.Context())
-					require.NoError(t, e)
-					require.Equal(t, cursor, afterCursor)
-					afterRuns, e := store.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
-					require.NoError(t, e)
-					require.Equal(t, runs, afterRuns)
-				}
-				if name == "no saved credential" || name == "different origin" || name == "different project" || name == "session-free" {
-					require.Zero(t, calls.Load())
-				} else {
-					require.EqualValues(t, 1, calls.Load())
-				}
-				currentCredential, found, err := credentials.FederationCredential(t.Context(), hubUID)
-				require.NoError(t, err)
-				if name == "no saved credential" || name == "session-free" || name == "removed during probe" {
-					require.False(t, found)
-				} else {
-					require.True(t, found)
-					if name == "replaced during probe" {
-						require.Equal(t, replacement, currentCredential)
-					} else {
-						require.Equal(t, saved, currentCredential)
-					}
-				}
-				require.Zero(t, credentials.storeCalls)
-				require.Zero(t, credentials.rekeyCalls)
-			})
-		}
-	})
 }
