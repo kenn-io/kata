@@ -74,7 +74,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, issueSyncStorageError(statusErr, issueSyncProviderGitHub)
 			}
 			if status.SyncStartedAt == nil && status.LastErrorAt != nil && (status.LastSuccessAt == nil || status.LastErrorAt.After(*status.LastSuccessAt)) {
-				if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, existing.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
+				if runErr := retryGitHubImport(ctx, cfg, existing.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
 					return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
 				}
 			}
@@ -296,6 +296,13 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Import:        result.Import,
 		}}, nil
 	})
+}
+
+// retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
+func retryGitHubImport(ctx context.Context, cfg ServerConfig, bindingID int64) error {
+	_, err := githubSyncRunner(cfg).RunOnce(ctx, bindingID)
+	wakeIssueSync(cfg, issueSyncProviderGitHub)
+	return err
 }
 
 func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {

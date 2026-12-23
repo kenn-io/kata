@@ -188,7 +188,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			delay = min(delay, next.Sub(r.now()))
 			if delay <= 0 && err != nil {
 				// A failed claim can leave the same binding due indefinitely.
-				delay = min(r.config.Interval, time.Second)
+				delay = min(r.config.Interval, 30*time.Second)
 			}
 		}
 		select {

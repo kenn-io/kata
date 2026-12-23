@@ -530,3 +530,32 @@ func TestRunnerSchedulesFromLastAttempt(t *testing.T) {
 		}
 	})
 }
+
+type failingClaimStore struct {
+	db.Storage
+	claims []time.Time
+}
+
+func (s *failingClaimStore) ClaimIssueSyncBinding(context.Context, int64, string, time.Time, time.Time) (db.IssueSyncBinding, bool, error) {
+	s.claims = append(s.claims, time.Now())
+	return db.IssueSyncBinding{}, false, errors.New("claim write failed")
+}
+
+func TestRunnerBacksOffPersistentClaimFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testStore(t)
+		testBinding(t, s, "example-project", "synthetic")
+		store := &failingClaimStore{Storage: s}
+		r := NewRunner(RunnerConfig{Store: store, Adapter: &testAdapter{}, Interval: 5 * time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(2 * time.Minute)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		require.Greater(t, len(store.claims), 1)
+		for i := 1; i < len(store.claims); i++ {
+			require.GreaterOrEqual(t, store.claims[i].Sub(store.claims[i-1]), 30*time.Second)
+		}
+	})
+}
