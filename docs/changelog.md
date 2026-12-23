@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep creating, commenting on, and completing tasks in the browser while
+  Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
   reopened, `kata inbox`, `kata inbox --watch`, the TUI, the `kata_inbox` MCP
   tool, and the browser's **Needs attention** list and task editor now hide the
