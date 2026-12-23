@@ -1671,6 +1671,7 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 	check("ログイン", ja, "title")
 	check("クラッシュ", ja, "title")
 	check("登录。", zh, "title")
+	check("登录……", zh, "title")
 	check("「登录」", zh, "title")
 	check("설정", zh, "body")
 	if backend.SearchIndexesEmoji {
