@@ -782,7 +782,7 @@ missing one. For the reported endpoints and token-file paths, see
 
 ## Issue lifecycle
 
-Create:
+### Create
 
 ```sh
 kata create <title> \
@@ -922,7 +922,7 @@ retrying a request with a value that is now invalid, such as
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 
-List and inspect:
+### List and inspect
 
 ```sh
 kata list [--status open|closed|all] [--sort oldest|created] [--limit N]
@@ -1252,7 +1252,7 @@ requires API 0.21.0 or newer. Against an older daemon, the command fails before
 running the query with `daemon_api_too_old` and an upgrade message. See
 [HTTP API compatibility](http-api.md#detecting-the-api-version).
 
-Edit:
+### Edit
 
 ```sh
 kata edit <issue-ref> \
@@ -1290,7 +1290,7 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-Move between projects:
+### Move between projects
 
 ```sh
 kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
