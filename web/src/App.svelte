@@ -1511,8 +1511,6 @@
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
-    if (state.kind === 'domain-error' && state.code === 'federated_read_only' && state.hint)
-      return `${state.detail}. ${state.hint}`
     if (state.kind === 'domain-error') return `${state.code}: ${state.detail}`
     if (state.kind === 'uncertain') {
       return 'The write result is uncertain. Kata refreshed current authority before retry.'

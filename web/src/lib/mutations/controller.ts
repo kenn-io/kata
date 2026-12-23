@@ -31,7 +31,6 @@ export type MutationState<TDraft = unknown> =
       kind: 'domain-error'
       code: string
       detail: string
-      hint?: string
       data?: Record<string, unknown>
       draft?: TDraft
     }
@@ -46,7 +45,6 @@ interface ControllerOptions {
 interface MutationError {
   code: string
   detail: string
-  hint?: string
   data?: Record<string, unknown>
 }
 
@@ -120,7 +118,6 @@ export class MutationController {
             kind: 'domain-error',
             code: error.code,
             detail: error.detail,
-            ...(error.hint ? { hint: error.hint } : {}),
             ...(error.data ? { data: error.data } : {}),
           },
           options.draft,
@@ -150,9 +147,7 @@ export class MutationController {
 function mutationError(error: unknown, status: number): MutationError {
   const source = objectValue(error, 'error') ?? asObject(error)
   const data = objectValue(source, 'data')
-  const hint = stringValue(source, 'hint')
   return {
-    ...(hint ? { hint } : {}),
     code: stringValue(source, 'code') ?? `http_${status}`,
     detail:
       stringValue(source, 'detail') ??
