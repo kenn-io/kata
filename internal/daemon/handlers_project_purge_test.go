@@ -72,7 +72,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
 			map[string]string{"X-Kata-Confirm": "PURGE review notes"},
 			map[string]any{"actor": "tester"})
-		envelope := assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		envelope := daemontest.AssertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
 		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata projects remove id:%d`", pid))
 	})
 
@@ -117,7 +117,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 			resp := postWithHeader(t, ts, purgeProjectPath(pid),
 				map[string]string{"X-Kata-Confirm": "PURGE review notes"},
 				map[string]any{"actor": "tester"})
-			envelope := assertAPIError(t, resp.status, resp.body, 409, "project_federated")
+			envelope := daemontest.AssertAPIError(t, resp.status, resp.body, 409, "project_federated")
 			assert.Equal(t, tc.role, envelope.Error.Data["role"])
 			if tc.role == "spoke" {
 				require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata federation leave id:%d`", pid))
